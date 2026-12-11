@@ -17,7 +17,7 @@ the changelog. Last updated: 2026-12-11.
 | `READ_FIRST_PROJECT_CONTEXT.md` | Guardrails, toolchain, repository map, invariants, milestones |
 | `docs/VISION.md` | The concept and the target architecture |
 | `docs/CODE_STYLE.md` | How code is laid out, named, documented and tested |
-| `docs/ARCHITECTURE.md` | The design of what is built, with a "where is X" table (from M0 on) |
+| `docs/ARCHITECTURE.md` | The design of what is built, with a "where is X" table |
 | `CLAUDE.md` | How the agent team works |
 
 ## What the project is
@@ -45,50 +45,129 @@ the changelog. Last updated: 2026-12-11.
 
 ## Toolchain
 
-Checked on the owner's Mac on 2026-12-11:
+Checked on the owner's Mac on 2026-12-11. Both tools below were installed with the owner's
+approval. Installing or upgrading anything else downloads software onto the owner's Mac: ask the
+owner first, naming the package, its source and its size.
 
-- Xcode's Swift is 6.4.2 and its toolchain carries no Embedded Swift standard library for
-  bare-metal targets, so the kernel cannot be built with it as is.
-- Not installed: QEMU, `swiftly`, a swift.org toolchain, `ld.lld`, `llvm-objcopy`, `gdb`.
-  Homebrew, `make` and `lldb` are present.
-- Installing any of these downloads software onto the owner's Mac: ask the owner first, naming the
-  package, its source and its size.
+- **Swift 6.4.3, the swift.org release toolchain,** in
+  `~/Library/Developer/Toolchains/swift-6.4.3-RELEASE.xctoolchain`. It builds the kernel, runs the
+  host tests and formats the code. The Makefile calls its `swiftc`, `swift`, `swift-format`,
+  `clang` and `ld.lld` by full path and never through `PATH`. `llvm-nm`, `llvm-objdump` and
+  `llvm-objcopy` are in the same `usr/bin`, and are not on `PATH` either.
+- **QEMU 11.1.4** from Homebrew, `/opt/homebrew/bin/qemu-system-aarch64`, found on `PATH`
+  (`make QEMU=...` overrides it). `dtc` came with it.
+- **Xcode's Swift is 6.4.2,** and it is what a bare `swift` runs. Its toolchain carries no
+  Embedded Swift standard library for bare-metal targets, so it cannot build the kernel. Xcode's
+  `lldb` is the debugger; it attaches to QEMU's debugger stub.
+- Not installed and not needed: `swiftly`, a separate `lld`, `gdb`.
+
+`make tools` prints the path and version of every tool in use.
+
+Traps:
+
+- **A bare `swift-format` on this Mac is Homebrew's 601.0.0,** which cannot parse `unsafe`
+  expressions. Use `make lint`, or the toolchain's binary by its full path.
+- **A bare `swift test` uses Xcode's compiler.** It passes today; `make test` is the reference.
+- **QEMU's source is the hardware reference for the `virt` machine,** at tag `v11.1.4`. A comment
+  cites the file and function that was read. It cites an Arm document only when someone opened
+  it; several constants still say "not opened", and they get real citations when the exception
+  work reads those documents.
 
 ## Build, run and test
 
-None of this exists yet; milestone M0 creates it. The contract M0 must provide, so that every
-agent uses the same entry points **(default)**:
+Everything goes through the Makefile in the repository root. `build`, `run`, `test`, `debug`,
+`lint` and `host` are the contract every agent uses **(default)**; `tools` and `clean` were added
+when the build was written.
 
-- `make build` — builds the kernel ELF.
-- `make run` — boots it in QEMU with the serial port on the terminal.
-- `make test` — runs host unit tests, then boots the kernel headless under a timeout and checks
-  the serial log for the pass marker.
-- `make debug` — boots QEMU halted, waiting for a debugger.
-- `make host` — builds and starts the hosted Mac application (from the hosted track on).
-- `make lint` — runs `swift-format lint --strict` with the repository's `.swift-format`, and the
-  other mechanical checks `docs/CODE_STYLE.md` lists.
+| Command | What it does |
+|---|---|
+| `make build` | Builds `build/kernel.elf`: four Embedded Swift modules and three assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`. |
+| `make run` | Boots the kernel in QEMU with the serial port on the terminal. The kernel prints its banner and the pass marker and powers the machine off, so the command returns. |
+| `make test` | Five steps, stopping at the first failure: the host tests of `Support`; a fixture that must fail to compile because it allocates; a headless boot that must print `SwiftOS: BOOT PASS` and take no exception except its power-off call; a kernel built to panic, which the harness must report as `panic`; a kernel built to hang, which it must report as `hang`. |
+| `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches. |
+| `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may make MMIO registers, the single owners of the two hard-coded addresses, banned words, file length. |
+| `make tools` | Prints the path and version of every tool in use. Installs nothing. |
+| `make clean` | Removes `build/` and `.build/`. |
+| `make host` | Not defined until the hosted track. |
 
-Once M0 lands, replace this section with the real commands and their traps.
+A boot test leaves its logs in `build/boot-test/<pass|panic|hang>/`: `serial.log` (what the
+kernel printed), `qemu.log` (every exception the CPU took) and `qemu-stderr.log`. To run one by
+hand: `sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>`.
+
+Traps:
+
+- **There is no heap, and the compiler enforces it.** `-no-allocations` rejects classes, arrays,
+  `String` and escaping closures with "cannot use allocating type". An option-set array literal
+  such as `[.portEnabled, .transmitEnabled]` builds an array too: combine options with `union`.
+- **Unsafe code must be marked.** `-strict-memory-safety` is an error. An unsafe operation needs
+  the `unsafe` keyword and a comment saying what makes it valid; today that is two places,
+  `Register.swift` and `ByteSink.swift`.
+- **An import across the layers does not build.** Each module is compiled with only the modules
+  it may import on its search path, so the error is "no such module".
+- **All Swift code is generated in `Core`'s compile step.** `Support`, `Arch` and `Drivers` are
+  only emitted as modules first. An error in their code can therefore appear while `Core`
+  compiles, and a flag applies to every module and to the standard library.
+- **`-mstrict-align` stays while the MMU is off.** QEMU then treats all memory as Device memory
+  and faults an unaligned access. A small kernel can boot without the flag by luck, as the
+  prototype did; the flag protects the code not yet written.
+- **The kernel is linked at `0x4020_0000`, 2 MiB above the start of RAM.** QEMU writes a 1 MiB
+  device tree at the start of RAM and silently leaves it out when the kernel starts lower. The
+  linker script asserts the distance.
+- **Every allocated input section needs a rule in `kernel.ld`.** The linker puts an unplaced one
+  where its own heuristics choose, which can be before `.text`, moving the entry point. The script
+  asserts that `_start` is the first byte.
+- **There are no exception vectors yet.** A CPU fault or a Swift trap (a failed `precondition`, an
+  integer overflow) does not print: the CPU jumps to an unset vector and the boot test reports
+  `hang` at its timeout. The first `Taking exception` line in `qemu.log` names the cause. Only an
+  explicit `panic` prints.
+- **Set breakpoints by address.** `breakpoint set -n kernelMain` resolves and never stops; the
+  cause is not known. Take the address from the toolchain's `llvm-nm build/kernel.elf`.
+- **The pass marker and the panic prefix exist twice:** as constants in `KernelMain.swift` and
+  `Panic.swift`, and in `Tests/Boot/boot-test.sh`. Change both together.
+- **The panic and hang kernels are compile-time variants** (`-DSELFTEST_PANIC`,
+  `-DSELFTEST_HANG`), built into `build/selftest-panic` and `build/selftest-hang`. Nothing can be
+  passed to the kernel at run time until it reads the device tree.
+- **`.gitignore` anchors `/build/` to the root.** Git matches names without regard to case on
+  macOS, and an unanchored `build/` hides the sources in `Tests/Build`.
 
 ## Repository map
 
-Empty until M0 lands. The intended layering **(default)**:
+`docs/ARCHITECTURE.md` says where each concern lives. Each layer under `Kernel/` is one Swift
+module, so the compiler enforces which way dependencies point **(default)**.
 
-- `Kernel/Arch/<arch>` — everything that knows the CPU: boot assembly, exception vectors, system
-  registers, MMU, context switch, the linker script. `Kernel/Arch/host` is the hosted
-  implementation of the same interface.
-- `Kernel/Drivers` — device drivers; the only code that knows MMIO addresses and register layouts.
+Built:
+
+- `Kernel/Arch/aarch64` — module `Arch`, imports `Support`. Everything that knows the CPU.
+  - `Boot/`: the linker script and the entry stub.
+  - `Machine/`: the public `Machine`, which is all `Core` sees of the CPU, with the exception
+    level, the firmware call and the memory map internal to the module, and their assembly.
+  - `Runtime/`: the C symbols the compiler expects.
+  - `include/`: the Clang module `ArchAssembly`, which declares the assembly to Swift.
+- `Kernel/Drivers` — module `Drivers`, imports `Support`. The only code that knows MMIO addresses
+  and register layouts. `MMIO/` is the fenced register access; `Serial/` is the PL011 and the
+  early console.
+- `Kernel/Core` — module `Core`, imports `Arch`, `Drivers` and `Support`. The portable kernel:
+  today `Boot/` (the first Swift code) and `Panic/`.
+- `Kernel/Support` — module `Support`, imports nothing. Pure logic with no hardware in it, also
+  built and tested on the host: today `Formatting/` and `Memory/`.
+- `Tests/SupportTests` — host unit tests, in folders that mirror `Kernel/Support`.
+- `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome.
+- `Tests/Build` — sources that must fail to compile with the kernel's flags.
+- `Tests/Lint` — the source checks `make lint` runs.
+- `Makefile` — the build, and every entry point above.
+- `Package.swift` — the host tests only. The kernel is not a package product.
+- `build/`, `.build/` — build output and boot-test logs; git-ignored.
+- `artifacts/` — design specs, logs and scratch output; git-ignored.
+
+Planned **(default)**:
+
+- `Kernel/Arch/host` — the hosted implementation of the interface `Arch` gives `Core`.
 - `Host` — the macOS application the hosted system runs in, and the host drivers (file as disk,
   window as console and display, Metal). With `Kernel/Arch/host`, the only code that may import
   macOS modules.
-- `Kernel/Core` — the portable kernel: memory management, scheduler, system calls.
-- `Kernel/Support` — pure logic with no hardware in it (data structures, allocator algorithms,
-  parsers), also built and tested on the host.
 - `System` — services that run as typed domains above the kernel: storage, display, network.
 - `Personalities` — the POSIX layer and the C library port.
 - `Products` — composition roots: one per product, saying what starts with which capabilities.
-- `Tests` — host unit tests and the in-QEMU boot tests.
-- `artifacts/` — design specs, logs and build output; git-ignored.
 
 ## Stable invariants
 
@@ -97,16 +176,23 @@ Rules 11–15 follow from the concept the owner approved on 2026-12-11 (`docs/VI
 them here when the owner or the code says otherwise.
 
 1. **Dependencies point down.** `Core` never reads a system register or an MMIO address; it calls
-   `Arch` and `Drivers`. `Support` imports nothing from the kernel.
+   `Arch` and `Drivers`. `Support` imports nothing from the kernel. Each layer is a Swift module
+   compiled with only the modules it may import on its search path, and `make lint` checks the
+   imports and the bottom-layer names `Core` must not use.
 2. **Embedded Swift only.** Nothing that needs the Swift runtime, Foundation or reflection. The C
    symbols the compiler expects (`memcpy`, `memset`, the allocation hooks) are provided in one
    place, each with a comment saying who calls it.
 3. **No heap before the heap.** Code that runs before the allocator is up uses no classes, arrays,
-   strings that allocate or escaping closures. Early-boot code is marked as such.
+   strings that allocate or escaping closures. Until the heap exists that is the whole kernel, and
+   the compiler flag `-no-allocations` makes an allocation a compile error; `make test` proves the
+   flag is on with a source that must fail to compile. Once the heap exists, early-boot code is
+   marked as such.
 4. **Interrupt context is bounded.** A handler never allocates, never blocks and takes no lock that
    thread context holds with interrupts enabled.
 5. **Unsafe is fenced.** Raw pointers and volatile MMIO access live in small named types; the rest
-   of the kernel uses their safe API. Every unsafe use says what makes it valid.
+   of the kernel uses their safe API. Every unsafe use says what makes it valid. The kernel is
+   compiled with `-strict-memory-safety` as an error, so an unsafe operation that is not marked
+   `unsafe` does not compile.
 6. **One owner per resource.** Page frames, address spaces and handles are `~Copyable` where the
    language allows, so a resource cannot be duplicated or leaked by accident.
 7. **Hardware facts are named and cited.** Addresses, register offsets, bit fields and magic values
@@ -145,8 +231,8 @@ for any kernel; the concept in `docs/VISION.md` starts to shape the work at M4.
 
 - **M0 Boot:** toolchain, build, QEMU launch, a boot stub that reaches Swift, a line on the serial
   port, a headless boot test.
-- **M1 Exceptions:** exception vectors, a readable panic, the device tree, the interrupt
-  controller, a timer tick.
+- **M1 Exceptions:** exception vectors, faults and Swift traps that print through `panic`, the
+  device tree, the interrupt controller, a timer tick.
 - **M2 Memory:** page-frame allocator, page tables and the MMU, a kernel heap (classes and
   collections work from here on).
 - **M3 Threads:** kernel threads, context switch, a scheduler that serves as the executor for Swift
@@ -170,8 +256,8 @@ Add or update a test when touching the boot path, the memory map, page tables, t
 context switch, exception entry and return, or any `Support` logic. A change to anything the CPU
 executes before Swift starts, or to the linker script, needs a headless boot run, not only a build.
 
-Preserve unrelated working-tree changes. Keep build output and scratch files under `artifacts/` or
-the system temp directory.
+Preserve unrelated working-tree changes. Build output goes to `build/` and `.build/`; design specs,
+logs and scratch files go under `artifacts/` or the system temp directory.
 
 Code, comments, symbols, file names and commits are English. Conversation with the owner may be
 Russian. `docs/CODE_STYLE.md` applies to all code here, with a section for assembly, linker scripts

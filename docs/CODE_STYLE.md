@@ -67,7 +67,7 @@ with fixes for what does not, and not yet confirmed by the owner.
   `Manager`, `Helper`, `Util` or `Service`.
 - Booleans read as assertions: `isMapped`, `hasWaiters`, `canPreempt`, `masksInterrupts`.
 - A hardware name keeps its meaning, not its mnemonic: the Swift name says what the register or bit
-  does (`transmitQueueFullBit`), and the doc comment gives the specification's own name (`UARTFR`,
+  does (`transmitQueueFull`), and the doc comment gives the specification's own name (`UARTFR`,
   `TXFF`) so it can be searched.
 - Acronyms are uniformly cased: `uart`, `UART`, `mmu`, `GICDistributor`.
 - Tests are named as sentences that state the behaviour:
@@ -184,27 +184,82 @@ body says why when the sentence does not.
 
 ## An example
 
-The shape these rules give. `MMIORegion` is illustrative.
+The shape these rules give: `Kernel/Drivers/Serial/PL011.swift`, shortened to the two registers
+that sending a byte uses.
 
 ```swift
-/// The PL011 serial port: the console the kernel writes to once the device tree is parsed.
+/// The Arm PL011 serial port, transmit side.
 ///
-/// A write waits until the transmit queue has room, so this is for diagnostics, not for bulk output.
+/// A write waits until the transmit queue has room, so this is for diagnostics, not bulk output.
+/// The driver holds the register offsets and bits of the port (Arm DDI 0183G, the PrimeCell UART
+/// (PL011) Technical Reference Manual, r1p5) and no address: it is handed its registers as an
+/// ``MMIORegion`` and owns them from then on.
 ///
-/// - Context: Thread and interrupt context. Takes no lock; the caller serializes writers.
-struct PL011Console: ~Copyable {
-    /// The flag register, `UARTFR` (Arm DDI 0183G, Table 3-1).
-    private static let flagRegisterOffset = 0x018
+/// Each register it uses has its own value type, so storing the bits of one register into another
+/// does not compile.
+///
+/// - Context: Any. Takes no lock; the caller serializes writers.
+public struct PL011: ~Copyable {
+    // MARK: - Register values
 
-    /// `UARTFR.TXFF`: the transmit queue is full (Arm DDI 0183G, Table 3-4).
-    private static let transmitQueueFullBit: UInt32 = 1 << 5
+    /// What is written to the data register, `UARTDR`: one character for the transmit queue
+    /// (Arm DDI 0183G, Table 3-2, bits 7:0 `DATA`).
+    private struct Data: RegisterValue {
+        let rawValue: UInt32
 
+        init(rawValue: UInt32) {
+            self.rawValue = rawValue
+        }
+
+        /// The character `byte`, with the register's upper bits clear.
+        init(byte: UInt8) {
+            self.rawValue = UInt32(byte)
+        }
+    }
+
+    /// The flag register, `UARTFR`: the state of the queues (Arm DDI 0183G, Table 3-4).
+    private struct Flags: OptionSet, RegisterValue {
+        /// `UARTFR.TXFF`, bit 5: the transmit queue is full, or with the queues disabled, the
+        /// transmit holding register is (Arm DDI 0183G, Table 3-4).
+        static let transmitQueueFull = Flags(rawValue: 1 << 5)
+
+        let rawValue: UInt32
+    }
+
+    // MARK: - Register layout
+
+    /// The offset of the data register, `UARTDR`, in bytes (Arm DDI 0183G, Table 3-1).
+    private static let dataOffset: UInt64 = 0x000
+
+    /// The offset of the flag register, `UARTFR`, in bytes (Arm DDI 0183G, Table 3-1).
+    private static let flagsOffset: UInt64 = 0x018
+
+    // MARK: - State
+
+    /// The port's registers, owned for the life of the driver.
     private let registers: MMIORegion
 
-    /// Whether the port can take another byte right now.
-    var canTransmit: Bool {
-        let flags: UInt32 = registers.read(at: Self.flagRegisterOffset)
-        return flags & Self.transmitQueueFullBit == 0
+    private var data: Register<Data> {
+        registers.register(at: Self.dataOffset)
+    }
+
+    private var flags: Register<Flags> {
+        registers.register(at: Self.flagsOffset)
+    }
+
+    // MARK: - Sending
+
+    /// Sends one byte as it is, waiting while the transmit queue is full.
+    ///
+    /// - Important: The wait has no bound. A port whose transmit queue never drains hangs the
+    ///   caller here.
+    /// - Context: Any. Takes no lock; the caller serializes writers.
+    public func transmit(_ byte: UInt8) {
+        while flags.load().contains(.transmitQueueFull) {
+            continue
+        }
+
+        data.store(Data(byte: byte))
     }
 }
 ```
