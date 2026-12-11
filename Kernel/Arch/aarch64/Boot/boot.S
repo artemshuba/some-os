@@ -1,7 +1,7 @@
 // The kernel's entry point: the first instruction the CPU runs after QEMU loads the image.
 //
-// `_start` establishes what Swift code assumes already holds — interrupts masked, floating point
-// usable, a stack, zeroed globals — and calls `kernelMain` in `Core` as early as it can. It relies
+// `_start` establishes what Swift code assumes already holds (interrupts masked, floating point
+// usable, a stack, zeroed globals) and calls `kernelMain` in `Core` as early as it can. It relies
 // only on what QEMU guarantees for a bare-metal ELF on the `virt` machine: AArch64 state at EL1,
 // the MMU off, the PC at the ELF entry point and the image loaded at its link address. It assumes
 // nothing about the general-purpose registers, which carry no arguments.
@@ -46,8 +46,9 @@ _start:
     msr     daifset, #DAIF_ALL_MASKED
 
     // Step 2: stop floating-point and SIMD instructions from trapping. CPACR_EL1 resets to zero,
-    // and compiled Swift uses SIMD registers in ordinary code (a `ldr q0` within the first few
-    // instructions of `kernelMain`). The ISB makes the new value apply to the next instruction.
+    // which traps them (QEMU 11.1.4 target/arm/helper.c, cpacr_reset writes 0), and compiled Swift
+    // uses SIMD registers in ordinary code (a `ldr q0` within the first few instructions of
+    // `kernelMain`). The ISB makes the new value apply to the next instruction.
     mov     x0, #CPACR_EL1_FP_ENABLED
     msr     cpacr_el1, x0
     isb

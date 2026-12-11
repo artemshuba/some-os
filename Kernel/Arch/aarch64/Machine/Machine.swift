@@ -6,9 +6,10 @@ import Support
 /// This is the whole of what `Core` asks of the CPU layer: it names no register, exception level or
 /// linker address. Whatever the kernel says about the machine, this type writes.
 public enum Machine {
-    /// The exception level the kernel is written for. QEMU's `virt` machine starts a bare-metal image
-    /// there when it has neither EL2 nor EL3 (QEMU 11.1.4 hw/arm/boot.c, `arm_load_kernel`); the
-    /// kernel does not yet know how to step down from a higher level.
+    /// The exception level the kernel is written for. A CPU with neither EL2 nor EL3, as QEMU's
+    /// `virt` machine has by default, resets into EL1 (QEMU 11.1.4 target/arm/cpu.c,
+    /// `arm_cpu_reset_hold`, which resets into the highest level the CPU has). The kernel does not
+    /// yet know how to step down from a higher level.
     private static let supportedExceptionLevel = ExceptionLevel.el1
 
     /// Checks that the CPU entered the kernel in a state the kernel supports.

@@ -64,9 +64,14 @@ CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort)
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/module.modulemap
 
-SUPPORT_MODULE := $(BUILD_DIR)/modules/Support.swiftmodule
-ARCH_MODULE := $(BUILD_DIR)/modules/Arch.swiftmodule
-DRIVERS_MODULE := $(BUILD_DIR)/modules/Drivers.swiftmodule
+# Each module file goes into a directory of its own, so a module's search path can hold exactly the
+# modules it may import and no others.
+SUPPORT_MODULE_DIR := $(BUILD_DIR)/modules/Support
+ARCH_MODULE_DIR := $(BUILD_DIR)/modules/Arch
+DRIVERS_MODULE_DIR := $(BUILD_DIR)/modules/Drivers
+SUPPORT_MODULE := $(SUPPORT_MODULE_DIR)/Support.swiftmodule
+ARCH_MODULE := $(ARCH_MODULE_DIR)/Arch.swiftmodule
+DRIVERS_MODULE := $(DRIVERS_MODULE_DIR)/Drivers.swiftmodule
 CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
 ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 
@@ -79,7 +84,8 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DR
 # normal kernel; the test targets set it for the kernels they build.
 SELFTEST_DEFINES ?=
 
-# The Swift flags every kernel module is compiled with, the same for all four.
+# The Swift flags every kernel module is compiled with, the same for all four. Search paths are
+# not among them: each module gets its own, below.
 # - Embedded Swift and the Volatile module for MMIO (Embedded Swift documentation, "Learning the
 #   basics of Embedded Swift" and "Using Embedded Swift in baremetal mode").
 # - Whole-module optimization, Swift 6 mode, size optimization with debug information.
@@ -100,8 +106,21 @@ SWIFT_FLAGS := \
 	-Xfrontend -disable-stack-protector \
 	-Xfrontend -function-sections \
 	-Xcc -mstrict-align -Xcc -ffreestanding \
-	-I $(BUILD_DIR)/modules -I $(ARCH_INCLUDE_DIR) \
 	$(SELFTEST_DEFINES)
+
+# Where each module finds the modules it imports: only its own dependencies, so an import across
+# the layering fails to build instead of relying on lint.
+# - Support imports nothing from the kernel.
+# - Arch sees Support and its own assembly's Clang module, ArchAssembly.
+# - Drivers sees Support. `_Volatile` comes with the toolchain.
+# - Core sees Support, Arch and Drivers. It also needs ArchAssembly's directory: Embedded Swift
+#   compiles Arch's code inside Core's build, and that code calls the assembly. Lint keeps Core from
+#   importing ArchAssembly itself.
+SUPPORT_SEARCH_PATHS :=
+ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
+DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
+CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
+	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR))
 
 # The assembler's flags: the same target, with debug line information for the debugger.
 ASSEMBLY_FLAGS := -target $(TARGET) -g
@@ -218,33 +237,40 @@ check-tools:
 	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)"; do \
 		if [ ! -x "$$tool" ]; then \
 			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
-			echo "       or point TOOLCHAIN at it: make TOOLCHAIN=/path/to/swift-$(SWIFT_VERSION)-RELEASE.xctoolchain"; \
+			echo "       or point TOOLCHAIN at it:"; \
+			echo "       make TOOLCHAIN=/path/to/swift-$(SWIFT_VERSION)-RELEASE.xctoolchain"; \
 			exit 1; \
 		fi; \
 	done
 	@if ! command -v $(QEMU) > /dev/null; then \
-		echo "error: $(QEMU) not found. Install QEMU, or point QEMU at its binary: make QEMU=/path/to/qemu-system-aarch64"; \
+		echo "error: $(QEMU) not found. Install QEMU, or point QEMU at its binary:"; \
+		echo "       make QEMU=/path/to/qemu-system-aarch64"; \
 		exit 1; \
 	fi
 
 # The Support module: pure logic, compiled with no other kernel module on its search path.
 $(SUPPORT_MODULE): $(SUPPORT_SOURCES) Makefile | check-tools
 	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) -module-name Support -emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
+	$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) -module-name Support \
+		-emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
 
 # The Arch module: the CPU layer, calling its assembly through the ArchAssembly Clang module.
 $(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(SUPPORT_MODULE) Makefile | check-tools
-	$(SWIFTC) $(SWIFT_FLAGS) -module-name Arch -emit-module -emit-module-path $@ $(ARCH_SOURCES)
+	@mkdir -p $(dir $@)
+	$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
+		-emit-module -emit-module-path $@ $(ARCH_SOURCES)
 
 # The Drivers module: device drivers and the fenced MMIO access.
 $(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) Makefile | check-tools
-	$(SWIFTC) $(SWIFT_FLAGS) -module-name Drivers -emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
+	@mkdir -p $(dir $@)
+	$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
+		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
 
 # The Core module, compiled to the kernel's one Swift object: Embedded Swift generates the code of
 # every module it imports, and of the standard library, in this step.
 $(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) Makefile | check-tools
 	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) -module-name Core -c -o $@ $(CORE_SOURCES)
+	$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
 
 # One object per assembly file, in a tree that mirrors the sources.
 $(BUILD_DIR)/objects/%.o: %.S Makefile | check-tools

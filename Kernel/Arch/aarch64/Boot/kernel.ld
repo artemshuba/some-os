@@ -19,8 +19,8 @@ RAM_BASE = 0x40000000;
  * The largest device tree blob QEMU writes at RAM_BASE for a bare-metal ELF: 1 MiB
  * (QEMU 11.1.4 system/device_tree.c, FDT_MAX_SIZE; the installed QEMU's dumped blob is exactly
  * 1048576 bytes). QEMU silently skips the blob when the image starts less than this above
- * RAM_BASE (hw/arm/boot.c, arm_setup_direct_kernel_boot passes the image's lowest address as the
- * limit to arm_load_dtb).
+ * RAM_BASE: in QEMU 11.1.4 hw/arm/boot.c, arm_setup_direct_kernel_boot stores the image's lowest
+ * address as info->dtb_limit, and arm_load_kernel passes that limit to arm_load_dtb.
  */
 DEVICE_TREE_MAX_SIZE = 0x100000;
 
@@ -53,6 +53,12 @@ BOOT_STACK_SIZE = 0x10000;
 ASSERT(KERNEL_BASE - RAM_BASE >= DEVICE_TREE_MAX_SIZE,
        "the kernel must start at least 1 MiB above RAM_BASE, or QEMU leaves out the device tree")
 
+/*
+ * The entry point must be the image's first byte, at KERNEL_BASE: QEMU jumps to the ELF entry, and
+ * an allocated input section placed before `.text.boot` would move `_start` without any error.
+ */
+ASSERT(_start == KERNEL_BASE, "_start must be the first byte of the image, at KERNEL_BASE")
+
 ENTRY(_start)
 
 SECTIONS
@@ -76,18 +82,27 @@ SECTIONS
 
     /*
      * Read-only data. The Swift object's allocated `.swift_modhash` must be placed here: left
-     * unplaced, the linker puts it before `.text` and moves the entry point. `.got` and `.got.plt`
-     * are read-only in a static image.
+     * unplaced, the linker puts it before `.text` and moves the entry point.
      */
     .rodata : ALIGN(PAGE_SIZE) {
         *(.rodata .rodata.*)
-        *(.got .got.plt)
         *(.swift_modhash)
     }
 
     /* Initialized writable data. */
     .data : ALIGN(PAGE_SIZE) {
         *(.data .data.*)
+    }
+
+    /*
+     * The global offset table: one 64-bit address per global that compiled code reaches
+     * indirectly. Swift reads the C globals of `ArchAssembly.h` through it. The linker fills it in
+     * when it links the image, and nothing writes it at run time, but the linker marks it writable
+     * (it is the table a dynamic loader would patch), so it sits with the writable data and keeps
+     * `.rodata` read-only.
+     */
+    .got : {
+        *(.got .got.plt)
     }
 
     /*
