@@ -2,6 +2,12 @@ import Arch
 import Drivers
 import Support
 
+/// The line the kernel prints when it has booted as far as it can: the boot test's pass marker.
+///
+/// Part of the boot-test interface: `Tests/Boot/boot-test.sh` matches this exact line as its
+/// `PASS_MARKER`. Change both together.
+private let bootPassMarker: StaticString = "SwiftOS: BOOT PASS"
+
 /// The first Swift code to run. The bottom layer calls it once, on the boot stack.
 ///
 /// It opens the console, checks that the machine started the kernel in a state it supports, and
@@ -29,7 +35,8 @@ public func kernelMain() -> Never {
     #elseif SELFTEST_HANG
         Machine.halt()
     #else
-        console.write("SwiftOS: BOOT PASS\n")
+        console.write(bootPassMarker)
+        console.write("\n")
         Machine.powerOff()
     #endif
 }

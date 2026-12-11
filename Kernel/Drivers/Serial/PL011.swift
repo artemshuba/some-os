@@ -117,12 +117,14 @@ public struct PL011: ~Copyable {
     /// Takes ownership of the port's registers and enables the transmitter.
     ///
     /// Sets the frame to eight data bits with the queues enabled, then enables the port and its
-    /// transmit section. The baud rate is left as it is: QEMU ignores it, and on a real board it
-    /// depends on the port's clock, which the device tree describes.
+    /// transmit section, and switches its receive section off: the driver has no receive path. The
+    /// baud rate is left as it is: QEMU ignores it, and on a real board it depends on the port's
+    /// clock, which the device tree describes.
     ///
     /// - Throws: ``MMIOError/regionTooSmall(requiredByteCount:actualByteCount:)`` when `registers`
     ///   is shorter than the port's register block. The port is not touched then.
-    /// - Context: Early boot or thread.
+    /// - Context: Early boot or thread, and inside `panic`, which takes the port over from its first
+    ///   owner.
     public init(registers: consuming MMIORegion) throws(MMIOError) {
         guard registers.byteCount >= Self.registerBlockByteCount else {
             throw .regionTooSmall(
@@ -133,10 +135,13 @@ public struct PL011: ~Copyable {
 
         self.registers = registers
 
-        // The line control register must not change while the port is enabled (Arm DDI 0183G,
-        // section 3.3.7), and the port may already be: a second owner takes it over on the panic
-        // path. Disabling it first lets the character in flight finish (section 3.3.8, `UARTEN`).
-        control.store(Control())
+        // Two stores, not the manual's reprogramming sequence (disable, wait for the character in
+        // flight, flush, reprogram, enable; Arm DDI 0183G, sections 3.3.7 and 3.3.8), which is
+        // left out on purpose until the driver is discovered from the device tree and meets real
+        // hardware. The manual forbids changing the line control register while the port is
+        // enabled. The first bring-up finds the port disabled. On the panic path the port is
+        // already enabled, and this store writes the line control register with the value it
+        // already holds; the port is never disabled, so no transmission is cut short.
         lineControl.store(LineControl.eightBitWords.union(.queuesEnabled))
 
         // QEMU resets the control register with transmit and receive enabled but the port itself
@@ -150,6 +155,8 @@ public struct PL011: ~Copyable {
 
     /// Sends one byte as it is, waiting while the transmit queue is full.
     ///
+    /// - Important: The wait has no bound. A port whose transmit queue never drains hangs the
+    ///   caller here.
     /// - Context: Any. Takes no lock; the caller serializes writers.
     public func transmit(_ byte: UInt8) {
         while flags.load().contains(.transmitQueueFull) {

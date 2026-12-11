@@ -5,8 +5,8 @@ import _Volatile
 ///
 /// This is the one fence around memory-mapped I/O: `load()` and `store(_:)` are the only code in the
 /// kernel that turns a number into a memory access. Only ``MMIORegion`` makes registers, and only
-/// for offsets inside its own range, so the address a register holds always lies in a device's
-/// register window.
+/// at addresses inside its own range and aligned to 32 bits, which it checks, so the address a
+/// register holds always lies in a device's register window and suits a 32-bit access.
 ///
 /// - Context: Any. A load or a store is one 32-bit access with no lock; the driver that owns the
 ///   region serializes its callers.
@@ -15,7 +15,7 @@ public struct Register<Value: RegisterValue> {
     private let address: UInt
 
     /// Makes the register at `address`, which ``MMIORegion/register(at:as:)`` has checked to lie
-    /// inside its region and to be aligned.
+    /// inside its region and to be aligned to the register's size.
     init(address: UInt) {
         self.address = address
     }
