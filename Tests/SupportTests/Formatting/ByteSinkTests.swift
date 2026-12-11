@@ -1,6 +1,7 @@
 import Support
 import Testing
 
+/// The text and number formatting every ``ByteSink`` gets: string literals, decimal and hexadecimal.
 struct ByteSinkTests {
     /// A sink that keeps every byte, the way a test reads what a console would have shown.
     private struct Recorder: ByteSink {
@@ -41,6 +42,22 @@ struct ByteSinkTests {
         sink.write(decimal: 42 as UInt8)
 
         #expect(sink.text == "42", "only the significant digits appear")
+    }
+
+    @Test func aNumberJustBelowAPowerOfTenKeepsAllItsDigits() {
+        var sink = Recorder()
+
+        sink.write(decimal: 999 as UInt16)
+
+        #expect(sink.text == "999", "three nines, no rounding up to the next place")
+    }
+
+    @Test func theLargestSignedValueIsWrittenInFull() {
+        var sink = Recorder()
+
+        sink.write(decimal: Int64.max)
+
+        #expect(sink.text == "9223372036854775807", "all nineteen digits of 2^63 - 1, with no sign")
     }
 
     @Test func theLargestUnsignedValueIsWrittenInFull() {
@@ -93,6 +110,22 @@ struct ByteSinkTests {
         #expect(sink.text == "0x0a", "a UInt8 keeps its leading zero and uses lower case")
     }
 
+    @Test func zeroIsWrittenWithEveryHexDigitOfItsWidth() {
+        var sink = Recorder()
+
+        sink.write(hex: 0 as UInt8)
+
+        #expect(sink.text == "0x00", "zero still fills the two digits of a UInt8")
+    }
+
+    @Test func aHalfWordIsWrittenAsFourHexDigits() {
+        var sink = Recorder()
+
+        sink.write(hex: 0x1f as UInt16)
+
+        #expect(sink.text == "0x001f", "a UInt16 is padded with zeros to its full width")
+    }
+
     @Test func aWordIsWrittenAsEightHexDigits() {
         var sink = Recorder()
 
@@ -135,13 +168,21 @@ struct ByteSinkTests {
         #expect(sink.text == "SwiftOS: ", "the literal's bytes, with nothing added")
     }
 
-    @Test func aSingleScalarLiteralIsWrittenAsUTF8() {
+    @Test func aNonASCIILiteralIsWrittenAsItsUTF8Bytes() {
         var sink = Recorder()
-        let accentedE = StaticString(unicodeScalarLiteral: "é")
+        let accentedE: StaticString = "é"
 
         sink.write(accentedE)
 
         #expect(sink.bytes == [0xC3, 0xA9], "U+00E9 is two bytes in UTF-8")
+    }
+
+    @Test func anEmptyLiteralWritesNothing() {
+        var sink = Recorder()
+
+        sink.write("")
+
+        #expect(sink.bytes.isEmpty, "an empty literal has no bytes to append")
     }
 
     @Test func consecutiveWritesAreAppendedInOrder() {

@@ -3,9 +3,11 @@
 ///
 /// This is the console interface between the portable kernel and the layer below it. Code that
 /// writes text takes its sink as a generic parameter, `<Sink: ByteSink & ~Copyable>`, never as
-/// `any ByteSink`: Embedded Swift has no existential containers for such a protocol, and a generic
-/// call is specialized for the concrete sink, so each byte reaches the device with a direct call.
-/// A sink may be `~Copyable`, because a device driver that owns its registers is.
+/// `any ByteSink`. Through an existential only `write(_:)` itself can be called: the formatters
+/// in the extension are generic, and Embedded Swift cannot specialize them for an `any ByteSink`
+/// ("cannot specialize generic function or default protocol method in this context"). A generic
+/// parameter is specialized for the concrete sink, so each byte reaches the device with a direct
+/// call. A sink may be `~Copyable`, because a device driver that owns its registers is.
 ///
 /// - Context: The formatting methods run in any context. They allocate nothing, keep no buffer and
 ///   touch no global state; whatever `write(_:)` does is all they do.
@@ -31,9 +33,10 @@ extension ByteSink where Self: ~Copyable {
 
     /// Appends the bytes of a string literal.
     public mutating func write(_ text: StaticString) {
-        // The buffer is the literal's own storage in the image's read-only data, or a copy of a
-        // single scalar on the stack; either is valid for the closure's whole duration, and the
-        // loop reads exactly the buffer's count of bytes.
+        // A string literal is stored as a pointer to its bytes in the image's read-only data,
+        // valid for the life of the program, and the loop reads exactly the buffer's count of
+        // bytes. The other representation, a single scalar, is never produced by a literal, and
+        // Embedded Swift's `withUTF8Buffer` traps on it rather than read anything.
         text.withUTF8Buffer { bytes in
             for unsafe byte in unsafe bytes {
                 write(byte)
@@ -43,11 +46,12 @@ extension ByteSink where Self: ~Copyable {
 
     /// Appends a number in base ten: "0", "42", "-9223372036854775808". No padding, no separators.
     public mutating func write<Value: BinaryInteger>(decimal value: Value) {
-        // Working on the magnitude keeps the most negative value of a signed type in range.
         if value < 0 {
             write("-")
         }
 
+        // The digits come from the magnitude, which is unsigned: it holds the most negative value
+        // of a signed type, whose negation would not fit in the type itself.
         let radix = Value.Magnitude(Self.decimalRadix)
         var remainder = value.magnitude
 
