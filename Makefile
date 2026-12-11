@@ -1,0 +1,256 @@
+# Builds the SwiftOS kernel, boots it in QEMU, and runs its tests and lint.
+#
+# The kernel is four Swift modules compiled with Embedded Swift for bare-metal aarch64: Support,
+# Arch and Drivers are compiled to module files only, and Core, compiled last, generates the code
+# of all four into one object. The assembly files are assembled beside it, and ld.lld links the lot
+# with Kernel/Arch/aarch64/Boot/kernel.ld into build/kernel.elf, which QEMU's `virt` machine loads
+# directly. Every tool is addressed by its full path; nothing relies on PATH except QEMU.
+
+# MARK: - Tools
+
+# The pinned Swift release. The kernel, the host tests and the formatter all use this toolchain.
+SWIFT_VERSION := 6.4.3
+
+# Where the swift.org toolchain is installed. Xcode's Swift has no Embedded standard library for
+# bare-metal targets, so it cannot build the kernel.
+TOOLCHAIN ?= $(HOME)/Library/Developer/Toolchains/swift-$(SWIFT_VERSION)-RELEASE.xctoolchain
+
+# The toolchain's binaries. A bare `swift-format` on PATH may be an older one that cannot parse
+# `unsafe` expressions, so the formatter is addressed by path like the rest.
+TOOLCHAIN_BIN := $(TOOLCHAIN)/usr/bin
+SWIFTC := $(TOOLCHAIN_BIN)/swiftc
+SWIFT := $(TOOLCHAIN_BIN)/swift
+SWIFT_FORMAT := $(TOOLCHAIN_BIN)/swift-format
+CLANG := $(TOOLCHAIN_BIN)/clang
+LINKER := $(TOOLCHAIN_BIN)/ld.lld
+
+# The emulator. Found on PATH; override with a full path to use another build.
+QEMU ?= qemu-system-aarch64
+
+# The debugger `make debug` suggests: Xcode's lldb, which attaches to QEMU's debugger stub.
+LLDB ?= lldb
+
+# MARK: - Target
+
+# The target triple: aarch64, no vendor, no operating system, ELF objects. The toolchain ships an
+# Embedded standard library for it (usr/lib/swift/embedded/aarch64-none-none-elf), and the Embedded
+# Swift documentation's Raspberry Pi 5 guide builds for the same triple.
+TARGET := aarch64-none-none-elf
+
+# The machine QEMU emulates.
+# - `-cpu cortex-a72`: under TCG the default CPU of `virt` is a 32-bit cortex-a15 (QEMU 11.1.4
+#   hw/arm/virt.c, virt_get_default_cpu_type).
+# - `-accel tcg`: the same emulated machine on any host.
+# - `virt` defaults to secure=off and virtualization=off, so the CPU has no EL3 or EL2 and the
+#   kernel starts at EL1 (QEMU 11.1.4 docs/system/arm/virt.rst, "Machine-specific options").
+QEMU_MACHINE_FLAGS := -machine virt -accel tcg -cpu cortex-a72 -smp 1 -m 128M -display none -monitor none
+
+# The port QEMU's debugger stub listens on, on localhost only, for `make debug`.
+GDB_PORT ?= 1234
+
+# MARK: - Sources and output
+
+# Where build output goes. The self-test kernels are built into their own directories below it.
+BUILD_DIR ?= build
+
+KERNEL := $(BUILD_DIR)/kernel.elf
+LINKER_SCRIPT := Kernel/Arch/aarch64/Boot/kernel.ld
+ARCH_INCLUDE_DIR := Kernel/Arch/aarch64/include
+
+SUPPORT_SOURCES := $(shell find Kernel/Support -name '*.swift' 2>/dev/null | sort)
+ARCH_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.swift' 2>/dev/null | sort)
+DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sort)
+CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort)
+ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
+ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/module.modulemap
+
+SUPPORT_MODULE := $(BUILD_DIR)/modules/Support.swiftmodule
+ARCH_MODULE := $(BUILD_DIR)/modules/Arch.swiftmodule
+DRIVERS_MODULE := $(BUILD_DIR)/modules/Drivers.swiftmodule
+CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
+ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
+
+# The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
+LIBRARY_MODULES := $(SUPPORT_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
+
+# MARK: - Flags
+
+# Compile-time conditions for Core's self-test variants, such as -DSELFTEST_PANIC. Empty for the
+# normal kernel; the test targets set it for the kernels they build.
+SELFTEST_DEFINES ?=
+
+# The Swift flags every kernel module is compiled with, the same for all four.
+# - Embedded Swift and the Volatile module for MMIO (Embedded Swift documentation, "Learning the
+#   basics of Embedded Swift" and "Using Embedded Swift in baremetal mode").
+# - Whole-module optimization, Swift 6 mode, size optimization with debug information.
+# - -no-allocations: until the kernel has a heap, any allocation is a compile error.
+# - Strict memory safety as an error: every unsafe operation must be marked `unsafe`.
+# - No stack protector: the kernel provides no __stack_chk_guard or __stack_chk_fail.
+# - One section per function, so the linker drops what nothing calls.
+# - -mstrict-align: with the MMU off every data access is to Device memory, and QEMU faults an
+#   unaligned one (QEMU 11.1.4 target/arm/tcg/hflags.c, aprofile_require_alignment).
+# - -ffreestanding: no C library behind the imported headers.
+SWIFT_FLAGS := \
+	-target $(TARGET) \
+	-enable-experimental-feature Embedded \
+	-enable-experimental-feature Volatile \
+	-wmo -parse-as-library -swift-version 6 -Osize -g \
+	-no-allocations \
+	-strict-memory-safety -Werror StrictMemorySafety \
+	-Xfrontend -disable-stack-protector \
+	-Xfrontend -function-sections \
+	-Xcc -mstrict-align -Xcc -ffreestanding \
+	-I $(BUILD_DIR)/modules -I $(ARCH_INCLUDE_DIR) \
+	$(SELFTEST_DEFINES)
+
+# The assembler's flags: the same target, with debug line information for the debugger.
+ASSEMBLY_FLAGS := -target $(TARGET) -g
+
+# The linker's flags: a static image with no C library, unused sections dropped, laid out by the
+# linker script. No option tolerates an undefined symbol.
+LINKER_FLAGS := -static -nostdlib --gc-sections -T $(LINKER_SCRIPT) -Map=$(BUILD_DIR)/kernel.map
+
+# MARK: - Tests
+
+# Seconds a boot that should pass or panic may take before it counts as a hang. A boot takes
+# under one second.
+BOOT_TIMEOUT_SECONDS := 10
+
+# Seconds the deliberately hanging kernel runs before the timeout ends it.
+HANG_TIMEOUT_SECONDS := 3
+
+BOOT_TEST := Tests/Boot/boot-test.sh
+EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh
+SOURCE_CHECKS := Tests/Lint/source-checks.sh
+ALLOCATION_FIXTURE := Tests/Build/AllocatesOnHeap.swift
+
+# The message the compiler gives when -no-allocations rejects the fixture.
+ALLOCATION_ERROR := cannot use allocating type
+
+# The boot test starts QEMU with the same binary and machine as `make run`.
+export QEMU QEMU_MACHINE_FLAGS
+
+# MARK: - Main targets
+
+.DEFAULT_GOAL := build
+.PHONY: build run test debug lint tools clean check-tools
+.PHONY: test-host test-fixture test-boot test-panic test-hang
+
+# build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
+build: $(KERNEL)
+
+# run: boots the kernel in QEMU with its serial port on this terminal.
+run: $(KERNEL)
+	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -kernel $(KERNEL)
+
+# test: runs the host tests, the allocation fixture and the three boot tests, stopping at the first failure.
+test:
+	@$(MAKE) --no-print-directory test-host
+	@$(MAKE) --no-print-directory test-fixture
+	@$(MAKE) --no-print-directory test-boot
+	@$(MAKE) --no-print-directory test-panic
+	@$(MAKE) --no-print-directory test-hang
+
+# debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
+debug: $(KERNEL)
+	@echo "QEMU is halted at reset. Attach with:"
+	@echo "    $(LLDB) $(KERNEL) -o 'gdb-remote localhost:$(GDB_PORT)'"
+	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -S -gdb tcp:localhost:$(GDB_PORT) -kernel $(KERNEL)
+
+# lint: checks formatting with the toolchain's swift-format, then the source tree's rules.
+lint: check-tools
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Tests Package.swift
+	sh $(SOURCE_CHECKS)
+
+# tools: prints the path and version of every tool the build uses. Installs nothing.
+tools: check-tools
+	@printf '%-20s %s\n    %s\n' swiftc "$(SWIFTC)" "$$($(SWIFTC) --version 2>&1 | head -n 1)"
+	@printf '%-20s %s\n    %s\n' swift-format "$(SWIFT_FORMAT)" "$$($(SWIFT_FORMAT) --version 2>&1 | head -n 1)"
+	@printf '%-20s %s\n    %s\n' clang "$(CLANG)" "$$($(CLANG) --version 2>&1 | head -n 1)"
+	@printf '%-20s %s\n    %s\n' ld.lld "$(LINKER)" "$$($(LINKER) --version 2>&1 | head -n 1)"
+	@printf '%-20s %s\n    %s\n' qemu-system-aarch64 "$$(command -v $(QEMU))" "$$($(QEMU) --version 2>&1 | head -n 1)"
+
+# clean: removes all build output, the kernel's and the host tests'.
+clean:
+	rm -rf $(BUILD_DIR) .build
+
+# MARK: - Test steps
+
+# test-host: runs the Support module's unit tests on macOS with the pinned toolchain.
+test-host: check-tools
+	$(SWIFT) test
+
+# test-fixture: checks that a heap allocation does not compile with the kernel's flags.
+test-fixture: check-tools
+	@mkdir -p $(BUILD_DIR)/fixture
+	@if $(SWIFTC) $(SWIFT_FLAGS) -module-name AllocatesOnHeap -c -o $(BUILD_DIR)/fixture/AllocatesOnHeap.o \
+		$(ALLOCATION_FIXTURE) > $(BUILD_DIR)/fixture/build.log 2>&1; then \
+		echo "ALLOCATION FIXTURE: compiled, but the kernel's flags must reject it"; exit 1; \
+	fi
+	@if ! grep -q "$(ALLOCATION_ERROR)" $(BUILD_DIR)/fixture/build.log; then \
+		cat $(BUILD_DIR)/fixture/build.log; \
+		echo "ALLOCATION FIXTURE: failed to compile, but not with \"$(ALLOCATION_ERROR)\""; exit 1; \
+	fi
+	@grep "$(ALLOCATION_ERROR)" $(BUILD_DIR)/fixture/build.log
+	@echo "ALLOCATION FIXTURE: rejected as expected"
+
+# test-boot: boots the normal kernel, expects the pass marker, then checks the exception log.
+test-boot: $(KERNEL)
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(KERNEL) $(BUILD_DIR)/boot-test/pass
+	sh $(EXCEPTION_LOG_CHECK) $(BUILD_DIR)/boot-test/pass/qemu.log
+
+# test-panic: boots a kernel built to panic on purpose, and expects the harness to see a panic.
+test-panic:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-panic SELFTEST_DEFINES=-DSELFTEST_PANIC
+	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-panic/kernel.elf $(BUILD_DIR)/boot-test/panic
+
+# test-hang: boots a kernel built to hang on purpose, and expects the harness to see a hang.
+test-hang:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-hang SELFTEST_DEFINES=-DSELFTEST_HANG
+	sh $(BOOT_TEST) --expect hang --timeout $(HANG_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-hang/kernel.elf $(BUILD_DIR)/boot-test/hang
+
+# MARK: - Build steps
+
+# check-tools: fails with a clear message when a tool the build needs is missing.
+check-tools:
+	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)"; do \
+		if [ ! -x "$$tool" ]; then \
+			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
+			echo "       or point TOOLCHAIN at it: make TOOLCHAIN=/path/to/swift-$(SWIFT_VERSION)-RELEASE.xctoolchain"; \
+			exit 1; \
+		fi; \
+	done
+	@if ! command -v $(QEMU) > /dev/null; then \
+		echo "error: $(QEMU) not found. Install QEMU, or point QEMU at its binary: make QEMU=/path/to/qemu-system-aarch64"; \
+		exit 1; \
+	fi
+
+# The Support module: pure logic, compiled with no other kernel module on its search path.
+$(SUPPORT_MODULE): $(SUPPORT_SOURCES) Makefile | check-tools
+	@mkdir -p $(dir $@)
+	$(SWIFTC) $(SWIFT_FLAGS) -module-name Support -emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
+
+# The Arch module: the CPU layer, calling its assembly through the ArchAssembly Clang module.
+$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(SUPPORT_MODULE) Makefile | check-tools
+	$(SWIFTC) $(SWIFT_FLAGS) -module-name Arch -emit-module -emit-module-path $@ $(ARCH_SOURCES)
+
+# The Drivers module: device drivers and the fenced MMIO access.
+$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) Makefile | check-tools
+	$(SWIFTC) $(SWIFT_FLAGS) -module-name Drivers -emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
+
+# The Core module, compiled to the kernel's one Swift object: Embedded Swift generates the code of
+# every module it imports, and of the standard library, in this step.
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) Makefile | check-tools
+	@mkdir -p $(dir $@)
+	$(SWIFTC) $(SWIFT_FLAGS) -module-name Core -c -o $@ $(CORE_SOURCES)
+
+# One object per assembly file, in a tree that mirrors the sources.
+$(BUILD_DIR)/objects/%.o: %.S Makefile | check-tools
+	@mkdir -p $(dir $@)
+	$(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
+
+# The kernel image.
+$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT)
+	$(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)

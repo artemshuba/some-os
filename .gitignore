@@ -1,8 +1,9 @@
 .DS_Store
 
-# Build output
-.build/
-build/
+# Build output, at the root only: git matches names case-insensitively on macOS, and an
+# unanchored `build/` would also hide the sources in Tests/Build.
+/.build/
+/build/
 
 # Design specs, logs and scratch output written by the team
 artifacts/

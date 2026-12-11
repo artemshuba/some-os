@@ -1,0 +1,5 @@
+// The Clang module through which the `Arch` module's Swift files call its assembly.
+module ArchAssembly {
+    header "ArchAssembly.h"
+    export *
+}
