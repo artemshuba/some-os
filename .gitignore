@@ -1,0 +1,12 @@
+.DS_Store
+
+# Build output
+.build/
+build/
+
+# Design specs, logs and scratch output written by the team
+artifacts/
+
+# Per-agent worktrees and machine-local Claude settings
+.claude/worktrees/
+.claude/settings.local.json
