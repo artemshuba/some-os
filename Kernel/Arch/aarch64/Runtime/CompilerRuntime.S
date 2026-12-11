@@ -3,9 +3,11 @@
 // Embedded Swift has no C library underneath it, yet LLVM inserts calls to memset and memcpy for
 // zeroing, filling and copying memory (Embedded Swift documentation, "Managing external
 // dependencies"). memmove is not listed there; it is LLVM's form of the copy for storage that may
-// overlap, provided so such a copy links. This file is the one place the three are defined. Each works a byte at a time: a loop written in
-// Swift or C would be recognized by the optimizer and replaced with a call to the very function
-// being written, and a byte access cannot fault on alignment while the MMU is off.
+// overlap, provided so such a copy links. This file is the one place the three are defined.
+//
+// Each works a byte at a time: a loop written in Swift or C would be recognized by the optimizer
+// and replaced with a call to the very function being written, and a byte access cannot fault on
+// alignment while the MMU is off.
 //
 // All three live in one section, `.text.compiler_runtime`, which `Boot/kernel.ld` keeps whole.
 
