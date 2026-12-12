@@ -1,7 +1,8 @@
 #!/bin/sh
 # Boots a kernel headless in QEMU under a timeout and says how the boot ended.
 #
-# Usage: boot-test.sh --expect pass|panic|hang --timeout <seconds> <kernel.elf> <output dir>
+# Usage: boot-test.sh --expect pass|panic|hang [--expect-reason <reason>]
+#                     [--expect-line-start <text>] --timeout <seconds> <kernel.elf> <output dir>
 #
 # The kernel's serial port goes to <output dir>/serial-raw.log, and the same text without carriage
 # returns to <output dir>/serial.log. QEMU's log of exceptions and guest errors goes to
@@ -10,14 +11,25 @@
 #
 #   hang        the timeout ended QEMU;
 #   qemu-error  QEMU exited by itself with a non-zero status;
-#   panic       QEMU exited by itself and a line starts with the panic prefix;
-#   pass        QEMU exited by itself, a line is exactly the pass marker, and no line is a panic;
+#   panic       QEMU exited by itself and the panic prefix appears anywhere in the serial output,
+#               at the start of a line or not;
+#   pass        QEMU exited by itself, a line is exactly the pass marker, and the panic prefix
+#               appears nowhere;
 #   no-marker   QEMU exited by itself with neither.
 #
+# A run whose outcome is the expected one must also meet these requirements:
+#
+#   --expect hang               neither the pass marker nor the panic prefix appears anywhere;
+#   --expect-reason <reason>    (only with --expect panic) the first panic's reason, the text
+#                               between the panic prefix and its " (<file>:<line>)", is exactly
+#                               <reason>;
+#   --expect-line-start <text>  a line starts with <text>.
+#
 # The script prints one result line, "BOOT TEST: <outcome> (expected <expected>) in <seconds>s",
-# then the serial log, and exits 0 only when the outcome is the expected one. It signals no process
-# but the QEMU it started, and leaves none running. Interrupted (Ctrl-C, TERM or HUP), it ends that
-# QEMU and exits non-zero without classifying the run.
+# then a "BOOT TEST: requirement failed: <what>" line for each requirement the run missed, then the
+# serial log. It exits 0 only when the outcome is the expected one and every requirement is met. It
+# signals no process but the QEMU it started, and leaves none running. Interrupted (Ctrl-C, TERM or
+# HUP), it ends that QEMU and exits non-zero without classifying the run.
 #
 # The timeout must be at least one second: `timeout` reads zero as "no limit", and a test without a
 # limit could hang forever.
@@ -33,8 +45,10 @@ set -u
 # Kernel/Core/Boot/KernelMain.swift. Part of the boot-test interface; change both together.
 PASS_MARKER='SwiftOS: BOOT PASS'
 
-# The start of the line a kernel prints when it panics: `panicPrefix` in
-# Kernel/Core/Panic/Panic.swift. Part of the boot-test interface; change both together.
+# The text a kernel prints when it panics, before the reason: `panicPrefix` in
+# Kernel/Core/Panic/Panic.swift. Part of the boot-test interface; change both together. It is
+# searched for anywhere in the output, not only at the start of a line: a panic can interrupt a
+# line, or follow other output on the same line.
 PANIC_PREFIX='SwiftOS: PANIC: '
 
 # Seconds QEMU gets to exit after the timeout's TERM before it is killed.
@@ -61,16 +75,21 @@ QEMU_MACHINE_FLAGS="${QEMU_MACHINE_FLAGS:-$DEFAULT_MACHINE_FLAGS}"
 # MARK: - Arguments
 
 usage() {
-    echo "usage: $0 --expect pass|panic|hang --timeout <seconds> <kernel.elf> <output dir>" >&2
+    echo "usage: $0 --expect pass|panic|hang [--expect-reason <reason>]" >&2
+    echo "       [--expect-line-start <text>] --timeout <seconds> <kernel.elf> <output dir>" >&2
     exit 2
 }
 
 expected=''
+expected_reason=''
+expected_line_start=''
 timeout_seconds=''
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --expect) [ $# -ge 2 ] || usage; expected="$2"; shift 2 ;;
+        --expect-reason) [ $# -ge 2 ] || usage; expected_reason="$2"; shift 2 ;;
+        --expect-line-start) [ $# -ge 2 ] || usage; expected_line_start="$2"; shift 2 ;;
         --timeout) [ $# -ge 2 ] || usage; timeout_seconds="$2"; shift 2 ;;
         --*) usage ;;
         *) break ;;
@@ -85,6 +104,11 @@ case "$expected" in
     pass | panic | hang) ;;
     *) usage ;;
 esac
+
+if [ -n "$expected_reason" ] && [ "$expected" != panic ]; then
+    echo "error: --expect-reason needs --expect panic" >&2
+    exit 2
+fi
 
 case "$timeout_seconds" in
     '' | *[!0-9]*) usage ;;
@@ -147,17 +171,75 @@ if [ "$qemu_status" -eq "$TIMEOUT_STATUS" ] || [ "$qemu_status" -eq "$KILLED_STA
     outcome=hang
 elif [ "$qemu_status" -ne 0 ]; then
     outcome=qemu-error
-elif grep -q "^$PANIC_PREFIX" "$serial_log"; then
+elif grep -qF "$PANIC_PREFIX" "$serial_log"; then
     outcome=panic
-elif grep -qx "$PASS_MARKER" "$serial_log"; then
+elif grep -qxF "$PASS_MARKER" "$serial_log"; then
     outcome=pass
 else
     outcome=no-marker
 fi
 
-# MARK: - Report
+# MARK: - Requirements
+
+# The two helpers below hand their text to awk through the environment, which awk reads as it is;
+# `awk -v` would interpret backslashes in it.
+
+# Prints the reason of the first panic in the serial log: the text after the panic prefix, wherever
+# the prefix starts, without the " (<file>:<line>)" that `panic` appends. Prints nothing when no
+# panic was printed.
+first_panic_reason() {
+    BOOT_TEST_TEXT="$PANIC_PREFIX" awk '
+        !found && (start = index($0, ENVIRON["BOOT_TEST_TEXT"])) > 0 {
+            print substr($0, start + length(ENVIRON["BOOT_TEST_TEXT"]))
+            found = 1
+        }
+    ' "$serial_log" | sed 's/ ([^()]*:[0-9][0-9]*)$//'
+}
+
+# Succeeds when some line of the serial log starts with the text $1, compared as plain text.
+has_line_starting_with() {
+    BOOT_TEST_TEXT="$1" awk '
+        index($0, ENVIRON["BOOT_TEST_TEXT"]) == 1 { found = 1 }
+        END { exit !found }
+    ' "$serial_log"
+}
 
 echo "BOOT TEST: $outcome (expected $expected) in ${elapsed_seconds}s"
+
+# Checked only when the outcome is the expected one; a wrong outcome has already failed.
+requirements_met=true
+
+requirement_failed() {
+    echo "BOOT TEST: requirement failed: $1"
+    requirements_met=false
+}
+
+if [ "$outcome" = "$expected" ]; then
+    # A deliberate hang stops before it passes and without panicking; a kernel that printed either
+    # and then hung has hung for another reason.
+    if [ "$expected" = hang ]; then
+        if grep -qF "$PASS_MARKER" "$serial_log"; then
+            requirement_failed "a hang must not print the pass marker \"$PASS_MARKER\""
+        fi
+        if grep -qF "$PANIC_PREFIX" "$serial_log"; then
+            requirement_failed "a hang must not print the panic prefix \"$PANIC_PREFIX\""
+        fi
+    fi
+
+    if [ -n "$expected_reason" ]; then
+        reason=$(first_panic_reason)
+        if [ "$reason" != "$expected_reason" ]; then
+            requirement_failed "the panic reason is \"$reason\", expected \"$expected_reason\""
+        fi
+    fi
+
+    if [ -n "$expected_line_start" ] && ! has_line_starting_with "$expected_line_start"; then
+        requirement_failed "no line starts with \"$expected_line_start\""
+    fi
+fi
+
+# MARK: - Report
+
 if [ "$outcome" = qemu-error ]; then
     echo "QEMU exited with status $qemu_status:"
     cat "$qemu_stderr_log"
@@ -166,4 +248,4 @@ echo "--- serial log ($serial_log)"
 cat "$serial_log"
 echo "---"
 
-[ "$outcome" = "$expected" ]
+[ "$outcome" = "$expected" ] && [ "$requirements_met" = true ]

@@ -1,13 +1,17 @@
 #!/bin/sh
-# Checks QEMU's exception log of a passing boot: the only exception the kernel may take is its
-# power-off call.
+# Checks QEMU's exception log of a boot test: which exceptions the kernel took.
 #
-# Usage: check-exception-log.sh <qemu.log>
+# Usage: check-exception-log.sh --expect power-off|none <qemu.log>
 #
-# The log is the one `boot-test.sh` writes with `-d int,guest_errors`. It passes when it holds
-# exactly one "Taking exception" line, that line names a hypervisor call, QEMU handled the call as
-# PSCI, and no line reports a PL011 guest error, a data abort or an undefined instruction. Until
-# the kernel has exception vectors, any other exception means it is lost.
+# The log is the one `boot-test.sh` writes with `-d int,guest_errors`. What it must hold:
+#
+#   power-off  exactly one "Taking exception" line, naming a hypervisor call that QEMU handled as
+#              PSCI: the power-off call of a kernel that passed or panicked;
+#   none       no "Taking exception" line at all: a kernel that halted on purpose, and did not hang
+#              because it faulted.
+#
+# Either way no line may report a PL011 guest error, a data abort or an undefined instruction.
+# Until the kernel has exception vectors, any other exception means it is lost.
 #
 # Prints one result line, "EXCEPTION LOG: clean" or "EXCEPTION LOG: <what is wrong>", and exits 0
 # only when the log is clean.
@@ -32,10 +36,25 @@ HANDLED_AS_PSCI='...handled as PSCI call'
 # instruction.
 FORBIDDEN_PATTERN='PL011|Data Abort|Undefined Instruction'
 
+# How many lines of a failing log are printed. A kernel that faults with no vectors takes the same
+# exception over and over until the timeout, and its log can run to millions of lines.
+SHOWN_LOG_LINES=40
+
 # MARK: - Check
 
-[ $# -eq 1 ] || { echo "usage: $0 <qemu.log>" >&2; exit 2; }
-log="$1"
+usage() {
+    echo "usage: $0 --expect power-off|none <qemu.log>" >&2
+    exit 2
+}
+
+[ $# -eq 3 ] && [ "$1" = --expect ] || usage
+expected="$2"
+log="$3"
+
+case "$expected" in
+    power-off | none) ;;
+    *) usage ;;
+esac
 
 if [ ! -f "$log" ]; then
     echo "EXCEPTION LOG: no log at $log"
@@ -44,17 +63,21 @@ fi
 
 fail() {
     echo "EXCEPTION LOG: $1"
-    echo "--- $log"
-    cat "$log"
+    echo "--- $log (first $SHOWN_LOG_LINES lines)"
+    head -n "$SHOWN_LOG_LINES" "$log"
     echo "---"
     exit 1
 }
 
 exception_count=$(grep -c "$EXCEPTION_LINE" "$log")
-[ "$exception_count" -eq 1 ] || fail "expected exactly one exception, found $exception_count"
 
-grep "$EXCEPTION_LINE" "$log" | grep -qF "$HYPERVISOR_CALL" || fail "the one exception is not a hypervisor call"
-grep -qxF "$HANDLED_AS_PSCI" "$log" || fail "the hypervisor call was not handled as PSCI"
+if [ "$expected" = none ]; then
+    [ "$exception_count" -eq 0 ] || fail "expected no exception, found $exception_count"
+else
+    [ "$exception_count" -eq 1 ] || fail "expected exactly one exception, found $exception_count"
+    grep "$EXCEPTION_LINE" "$log" | grep -qF "$HYPERVISOR_CALL" || fail "the one exception is not a hypervisor call"
+    grep -qxF "$HANDLED_AS_PSCI" "$log" || fail "the hypervisor call was not handled as PSCI"
+fi
 
 if grep -qE "$FORBIDDEN_PATTERN" "$log"; then
     fail "the log reports a fault or a PL011 guest error"
