@@ -27,9 +27,14 @@
 #
 # The script prints one result line, "BOOT TEST: <outcome> (expected <expected>) in <seconds>s",
 # then a "BOOT TEST: requirement failed: <what>" line for each requirement the run missed, then the
-# serial log. It exits 0 only when the outcome is the expected one and every requirement is met. It
-# signals no process but the QEMU it started, and leaves none running. Interrupted (Ctrl-C, TERM or
-# HUP), it ends that QEMU and exits non-zero without classifying the run.
+# serial log. When the serial log cannot be converted it prints "BOOT TEST: error: could not convert
+# ...; run not classified" instead. It signals no process but the QEMU it started, and leaves none
+# running. Its exit status:
+#
+#   0    the outcome is the expected one and every requirement is met;
+#   1    any other outcome, a missed requirement, or a serial log that could not be converted;
+#   2    wrong arguments, or no kernel at the path given;
+#   130  interrupted (Ctrl-C, TERM or HUP): it ended that QEMU and did not classify the run.
 #
 # The timeout must be at least one second: `timeout` reads zero as "no limit", and a test without a
 # limit could hang forever.

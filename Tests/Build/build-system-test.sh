@@ -51,6 +51,10 @@ trap 'rm -rf "$scratch"' EXIT
 scratch=$(cd "$scratch" && pwd -P) || exit 1
 # shellcheck disable=SC2086
 cp -R $COPIED_PATHS "$scratch/"
+
+# The makes below are the test's own, not sub-makes of the one that started it: flags such as -s
+# or a BUILD_DIR on its command line would otherwise reach them through the environment.
+unset MAKEFLAGS MFLAGS MAKELEVEL
 output="$scratch/make.out"
 
 failures=0
@@ -82,12 +86,13 @@ printed() {
 
 # Succeeds when make's last output is empty but for make's own "Nothing to be done" line.
 printed_nothing() {
-    ! grep -vE "^make(\[[0-9]+\])?: Nothing to be done for" "$output" | grep -q .
+    ! grep -v "^make: Nothing to be done for" "$output" | grep -q .
 }
 
-# Waits before a change to sources or flags. make 3.81 compares file times to the whole second, so
-# a change made in the same second as the last build is not seen, and an input list written in that
-# second leaves the build stale until `make clean`. No person edits that fast; a script must wait.
+# Waits after a build before the next change to sources or flags. make 3.81 compares file times to
+# the whole second, so a change made in the same second as the last build is not seen, and an input
+# list written in that second leaves the build stale until `make clean`. No person edits that fast;
+# a script must wait, and waiting between the change and the rebuild is too late.
 wait_before_change() {
     sleep 1
 }

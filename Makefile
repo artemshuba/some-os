@@ -99,7 +99,8 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DR
 # changes, so a source that is deleted or added, or a changed flag, rebuilds the step. The sources
 # alone cannot do that: a deleted file simply stops being a prerequisite, and the old output looks
 # up to date. Core's list names the modules it compiles against, and the kernel's names the objects
-# it links.
+# it links. make 3.81 compares times to the whole second, so a change made in the same second as
+# the last build is not seen; a script waits one second after a build before it changes anything.
 INPUT_LISTS_DIR := $(BUILD_DIR)/input-lists
 SUPPORT_INPUT_LIST := $(INPUT_LISTS_DIR)/Support.list
 ARCH_INPUT_LIST := $(INPUT_LISTS_DIR)/Arch.list

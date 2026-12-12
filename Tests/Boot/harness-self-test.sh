@@ -1,14 +1,17 @@
 #!/bin/sh
 # Checks that the boot test and the exception-log check tell every outcome apart, by running them
 # against a fake QEMU (`fake-qemu.sh`) that prints chosen bytes and exits or hangs as told. Each
-# case is a bug the harness once had or could have: a panic hidden after the pass marker, in the
+# case is a way the harness could misjudge a run: a panic hidden after the pass marker, in the
 # middle of a line or behind a byte that is not UTF-8; a marker that is not a whole line; the wrong
 # panic reason; a hang caused by a fault; a timeout of zero.
 #
 # Usage: harness-self-test.sh <work dir>
 #
-# Every boot runs under a UTF-8 locale, where macOS `tr` and `grep` stop at an invalid byte, so the
-# harness must not depend on the caller's locale. The boots run at the same time, so the cases that
+# The work dir must not exist, be empty, or be one this script made before (it holds the marker
+# file below); anything else is refused, so a wrong argument cannot delete a source folder.
+#
+# Every boot runs under a UTF-8 locale, where macOS `tr` stops at an invalid byte, so the harness
+# must not depend on the caller's locale. The boots run at the same time, so the cases that
 # hang overlap and the whole test takes about as long as one timeout.
 #
 # Prints one line per case, "HARNESS SELF-TEST: ok <case>" or "HARNESS SELF-TEST: FAIL <case>: ..."
@@ -22,6 +25,9 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 BOOT_TEST="$SELF_DIR/boot-test.sh"
 EXCEPTION_LOG_CHECK="$SELF_DIR/check-exception-log.sh"
 FAKE_QEMU="$SELF_DIR/fake-qemu.sh"
+
+# The file that marks a work dir as this script's, so a later run may delete it.
+WORK_DIR_MARKER=.harness-self-test
 
 # A locale whose character set is UTF-8; macOS ships it.
 UTF8_LOCALE=en_US.UTF-8
@@ -43,7 +49,8 @@ LATE_PANIC='SwiftOS: PANIC: late panic (Core/KernelMain.swift:42)\r\n'
 
 # Exception logs as QEMU writes them with `-d int,guest_errors`: the power-off call, a fault, and a
 # guest error with no exception.
-PSCI_LOG='Taking exception 11 [Hypervisor Call] on CPU 0\n...from EL1 to EL2\n...with ESR 0x16/0x5a000000\n...handled as PSCI call\n'
+PSCI_LOG='Taking exception 11 [Hypervisor Call] on CPU 0\n...from EL1 to EL2\n'
+PSCI_LOG="$PSCI_LOG"'...with ESR 0x16/0x5a000000\n...handled as PSCI call\n'
 FAULT_LOG='Taking exception 7 [Breakpoint] on CPU 0\n...from EL1 to EL1\n...with ESR 0x3c/0xf2000001\n'
 GUEST_ERROR_LOG='Invalid access at addr 0x9001000, size 4, region (null), reason: rejected\n'
 
@@ -52,8 +59,13 @@ GUEST_ERROR_LOG='Invalid access at addr 0x9001000, size 4, region (null), reason
 [ $# -eq 1 ] || { echo "usage: $0 <work dir>" >&2; exit 2; }
 work="$1"
 
+if [ -e "$work" ] && [ ! -f "$work/$WORK_DIR_MARKER" ] && [ -n "$(ls -A "$work" 2> /dev/null)" ]; then
+    echo "error: $work exists, is not empty and was not made by this script; refusing to use it" >&2
+    exit 2
+fi
 rm -rf "$work"
 mkdir -p "$work"
+: > "$work/$WORK_DIR_MARKER"
 kernel="$work/kernel.elf"
 : > "$kernel"
 expectations="$work/expectations"

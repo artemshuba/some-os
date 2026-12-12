@@ -136,11 +136,12 @@ Traps:
   `Panic.swift`, and in `Tests/Boot/boot-test.sh`. Change both together. The deliberate panic's
   reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
   Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`).
-- **A script that changes sources or flags and rebuilds must wait one second first.** `make`
+- **A script must wait one second after a build before it changes sources or flags.** `make`
   here is GNU Make 3.81, and it compares file times to the whole second: a change made in the
-  same second as the last build is not seen, and an input list (next item) written in that second
-  leaves the build stale until `make clean`. No person edits that fast;
-  `Tests/Build/build-system-test.sh` waits with `sleep 1`.
+  same second as the last build is not seen, even if the script waits before rebuilding, and an
+  input list (next item) written in that second leaves the build stale until `make clean`. No
+  person edits that fast; `Tests/Build/build-system-test.sh` waits with `sleep 1` after each
+  build.
 - **Each build step depends on a list of its tool, flags and inputs** in `build/input-lists/`,
   rewritten by a rule that runs on every build and replaces the list only when it changed. A
   deleted, added or restored source, or a changed flag, therefore rebuilds the step. Because those
