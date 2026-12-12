@@ -60,6 +60,13 @@ REGION_FROM_ADDRESSES='(^|[^A-Za-z0-9_])MMIORegion[[:space:]]*\([[:space:]]*iden
 REGION_FROM_ADDRESSES_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/Discovery/Device.swift \
 Kernel/Drivers/MMIO/MMIORegion.swift"
 
+# A pointer made from a number. Only three files in the CPU layer turn an address into a pointer:
+# the table entries, the page frames and their bitmap, and the device tree's window, each in RAM
+# the kernel maps at its own address.
+POINTER_FROM_ADDRESS='Unsafe(Mutable)?(Raw)?Pointer(<[^>]*>)?[[:space:]]*\([[:space:]]*bitPattern:'
+POINTER_FROM_ADDRESS_FILES="Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
+Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift"
+
 # The other right made from a number: an interrupt line, which only a claimed device makes from an
 # entry of its node's `interrupts`. The line's public initializer, which claims a device from the
 # inventory, is not this call.
@@ -118,7 +125,8 @@ Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machin
 # (invariant 5). Comments are not code; the tests are not the kernel.
 UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteSink.swift \
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
-Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift"
+Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
+Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -326,6 +334,8 @@ check_confined "$REGISTER_FROM_ADDRESS" "$REGISTER_FROM_ADDRESS_FILES" \
 check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
     "only the early console and a claimed device make an MMIORegion"
 check_confined "$LINE_FROM_ID" "$LINE_FROM_ID_FILES" "only a claimed device makes an InterruptLine"
+check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
+    "only the table memory, the kernel's memory and the device tree's window make a pointer from an address"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
 
 # MARK: - The boot authority

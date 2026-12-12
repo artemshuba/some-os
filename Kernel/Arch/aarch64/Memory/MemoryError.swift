@@ -18,6 +18,9 @@ public enum MemoryError: Error, Equatable {
     /// A mapping the adoption needed failed.
     case mapping(MappingError)
 
+    /// No free stretch of RAM is large enough for the bitmap that tracks the page frames.
+    case noRoomForFrameBitmap
+
     /// The violated expectation, in words for a panic message.
     public var reason: StaticString {
         switch self {
@@ -25,6 +28,7 @@ public enum MemoryError: Error, Equatable {
         case .ramDoesNotHoldTheKernel: "the memory the device tree describes does not hold the kernel"
         case .outsideKernelRegion: "memory lies outside the kernel's region"
         case .mapping(let error): error.reason
+        case .noRoomForFrameBitmap: "no free memory is large enough for the page frame bitmap"
         }
     }
 }

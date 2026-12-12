@@ -268,7 +268,9 @@ BANNER_LINE_START := SwiftOS: running on
 # 128 MiB of RAM from 0x4000_0000 (the device tree's `/memory@40000000` node, `reg` entry 0): the
 # text of `memoryLineStart` in Kernel/Core/Boot/KernelMain.swift and the stretch. test-boot
 # requires it.
-BOOT_MEMORY_LINE := SwiftOS: memory 0x0000000040000000..<0x0000000048000000
+BOOT_RAM_START := 0x0000000040000000
+BOOT_RAM_END := 0x0000000048000000
+BOOT_MEMORY_LINE := SwiftOS: memory $(BOOT_RAM_START)..<$(BOOT_RAM_END)
 
 # The memory test's machine: the same flags with more RAM. A later `-m` replaces the earlier one.
 LARGER_MEMORY := 256M
@@ -276,7 +278,23 @@ LARGER_MEMORY := 256M
 # The memory line the kernel must print on that machine, 256 MiB from the same start, read from
 # the device tree and not assumed: the same text as BOOT_MEMORY_LINE with the larger stretch.
 # test-memory requires it.
-LARGER_MEMORY_LINE := SwiftOS: memory 0x0000000040000000..<0x0000000050000000
+LARGER_RAM_END := 0x0000000050000000
+LARGER_MEMORY_LINE := SwiftOS: memory $(BOOT_RAM_START)..<$(LARGER_RAM_END)
+
+# The start of the page line, before its counts: the text of `pageLineStart` in
+# Kernel/Core/Boot/KernelMain.swift.
+PAGE_LINE_START := SwiftOS: page frames:
+
+# The size of a page frame: the 4 KiB translation granule, PAGE_SIZE in
+# Kernel/Arch/aarch64/Boot/kernel.ld.
+PAGE_FRAME_BYTES := 4096
+
+# page-line: the page line the image $(1) must print on a machine whose RAM runs from $(2) to $(3):
+# every frame of that RAM, then the free ones, those above the image's end, `__kernel_end`, read
+# from the image, less the bitmap's pages: one bit per frame, rounded up to whole pages.
+page-line = $(PAGE_LINE_START) $(shell echo $$((($(3) - $(2)) / $(PAGE_FRAME_BYTES)))), free $(shell \
+	echo $$((($(3) - $(call probe-address,$(1),__kernel_end)) / $(PAGE_FRAME_BYTES) - \
+	(($(3) - $(2)) / $(PAGE_FRAME_BYTES) + 8 * $(PAGE_FRAME_BYTES) - 1) / (8 * $(PAGE_FRAME_BYTES)))))
 
 # The reason the kernel built to claim its console twice panics with: the inventory refuses the
 # second claim of the one console node, `DiscoveryError.noSuchDevice.reason` in
@@ -284,19 +302,19 @@ LARGER_MEMORY_LINE := SwiftOS: memory 0x0000000040000000..<0x0000000050000000
 SECOND_OWNER_PANIC_REASON := the device tree has no such device
 
 # How many timer interrupts a boot that gets past discovery takes before it ends: `ticksBeforeEnd` in
-# Kernel/Core/Boot/KernelMain.swift, which waits for that many ticks. test-boot, test-panic and
+# Kernel/Core/Boot/BootTicks.swift, which waits for that many ticks. test-boot, test-panic and
 # test-memory require at least this many IRQs in QEMU's log before the power-off.
 TICK_INTERRUPTS := 3
 
 # The start of the timer line the normal boot prints on the machine of QEMU_MACHINE_FLAGS: the text
-# of `timerLineStart` in Kernel/Core/Boot/KernelMain.swift and the ID of the timer's interrupt, 27:
+# of `timerLineStart` in Kernel/Core/Boot/BootTicks.swift and the ID of the timer's interrupt, 27:
 # entry 2 of the `/timer` node's `interrupts` is private peripheral interrupt 11 (`<1 11 0x104>`,
 # observed in QEMU 11.1.4's device tree), and private peripheral interrupt n is ID 16 + n (Arm IHI
 # 0048B.b, 2.2.1). test-boot requires it.
 TIMER_LINE_START := SwiftOS: timer interrupt 27, counter at
 
 # The line of the last tick the normal boot waits for: the text of `tickLineStart` and
-# `ticksBeforeEnd` in Kernel/Core/Boot/KernelMain.swift. test-boot requires it.
+# `ticksBeforeEnd` in Kernel/Core/Boot/BootTicks.swift. test-boot requires it.
 LAST_TICK_LINE := SwiftOS: tick $(TICK_INTERRUPTS)
 
 # The other interrupt controller's machine: the same flags with a GICv3, which the kernel has no
@@ -473,6 +491,7 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
+		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
@@ -545,6 +564,7 @@ test-fault-overflow:
 # timer's interrupts as the normal boot does.
 test-memory: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(LARGER_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(LARGER_RAM_END))' \
 		--qemu-arg -m --qemu-arg $(LARGER_MEMORY) $(KERNEL) $(BUILD_DIR)/boot-test/memory
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/memory/qemu.log
 

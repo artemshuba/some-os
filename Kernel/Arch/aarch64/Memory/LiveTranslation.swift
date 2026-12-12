@@ -27,12 +27,20 @@ enum LiveTranslation {
     }
 
     /// Maps the pages that cover `addresses` at their own addresses for `use`, with new tables from
-    /// the boot pool, and makes the mapping visible before it returns.
+    /// `source`, and makes the mapping visible before it returns. An empty range maps nothing.
     ///
     /// - Throws: ``MappingError/outsideAddressSpace`` when the pages reach above the kernel's
     ///   region; any error of ``TranslationTables/map(_:at:for:tablesFrom:)``. What was mapped
     ///   before the failure stays mapped.
-    static func mapAtItself(_ addresses: Range<PhysicalAddress>, for use: MemoryUse) throws(MappingError) {
+    static func mapAtItself<Source: TableFrameSource & ~Copyable>(
+        _ addresses: Range<PhysicalAddress>,
+        for use: MemoryUse,
+        tablesFrom source: inout Source
+    ) throws(MappingError) {
+        guard !addresses.isEmpty else {
+            return
+        }
+
         guard let pageEnd = PageGeometry.roundUp(addresses.upperBound.rawValue),
             pageEnd <= kernelRegionEnd.rawValue
         else {
@@ -41,11 +49,10 @@ enum LiveTranslation {
 
         let pages = PhysicalAddress(PageGeometry.roundDown(addresses.lowerBound.rawValue))..<PhysicalAddress(pageEnd)
         var tables = tables
-        var pool = BootTablePool()
 
         // A table write is seen by the walker only after a DSB, and by later instructions only after
         // a context synchronization event; both, whether or not the mapping was completed.
         defer { arch_synchronize_tables() }
-        try tables.map(pages, at: VirtualAddress(pages.lowerBound.rawValue), for: use, tablesFrom: &pool)
+        try tables.map(pages, at: VirtualAddress(pages.lowerBound.rawValue), for: use, tablesFrom: &source)
     }
 }
