@@ -63,8 +63,9 @@ owner first, naming the package, its source and its size.
 - **Arm's documents,** downloaded by the owner, are in `artifacts/reference/` (git-ignored, never
   committed): the Arm ARM (DDI 0487 M.d), GICv3/v4 (IHI 0069 H.b), GICv2 (IHI 0048 B.b), PSCI
   (DEN 0022 F.b) and SMCCC 1.7 (DEN 0028). `artifacts/reference/text/` holds their text, made
-  with `pdftotext -layout`, for searching. Cite the document, its revision and the section or
-  table.
+  with `pdftotext -layout`, for searching. `artifacts/reference/devicetree/` holds the
+  Devicetree Specification v0.4 (PDF and text) and the Linux bindings for the GIC, the
+  architected timer and PSCI. Cite the document, its revision and the section or table.
 
 `make tools` prints the path and version of every tool in use.
 
@@ -75,8 +76,8 @@ Traps:
 - **A bare `swift test` uses Xcode's compiler.** It passes today; `make test` is the reference.
 - **QEMU's source is the hardware reference for the `virt` machine,** at tag `v11.1.4`: a comment
   cites the file and function that was read. Architectural facts cite Arm's documents in
-  `artifacts/reference/`. Some constants written before those documents were available still
-  say "not opened"; they get real citations when the exception work reads them.
+  `artifacts/reference/`. The QEMU source is not on this Mac: a fact taken from it is checked
+  against the running machine where possible, for example by dumping its device tree.
 
 ## Build, run and test
 
@@ -88,9 +89,9 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 |---|---|
 | `make build` | Builds `build/kernel.elf`: five Embedded Swift modules and four assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`, which includes the platform's `Kernel/Platforms/QEMUVirt/memory-map.ld`. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal. The kernel prints its banner and the pass marker and powers the machine off, so the command returns. |
-| `make test` | Eight steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; the sources in `Tests/Build/Rejected/`, each of which must fail to compile with the error its first line names (`make test-fixture`); a headless boot, with the first and last words of `.bss` filled with ones before the CPU starts, that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception; a kernel built to fail a run-time check and one built to read memory that does not exist, which must each print the panic line of that fault, take that one exception and power off (`make test-trap`, `make test-fault`). |
+| `make test` | Nine steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; the sources in `Tests/Build/Rejected/`, each of which must fail to compile with the error its first line names (`make test-fixture`); a headless boot, with the first and last words of `.bss` filled with ones before the CPU starts, that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception; a kernel built to fail a run-time check and one built to read memory that does not exist, which must each print the panic line of that fault, take that one exception and power off (`make test-trap`, `make test-fault`); last, a check of the kernel's disassembly that it holds no exclusive access and no atomic memory instruction (`make test-no-exclusives`). |
 | `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches, loads the image at its link addresses and stops at `kernelMain`. |
-| `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may make MMIO registers, the single owners of the two hard-coded addresses, who may name `Platform.`, which files may say `unsafe`, that the two copies of QEMU's machine flags agree, banned words, file length. |
+| `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may take the boot authority, who may make MMIO registers, the single owners of the two hard-coded addresses, who may name `Platform.`, which files may say `unsafe`, that the two copies of QEMU's machine flags agree, banned words, file length. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/` beside the Makefile, wherever make was started. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a deleted, added or restored source and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
@@ -116,6 +117,13 @@ Traps:
 - **All Swift code is generated in `Core`'s compile step.** `Support`, `Arch` and `Drivers` are
   only emitted as modules first. An error in their code can therefore appear while `Core`
   compiles, and a flag applies to every module and to the standard library.
+- **No read-modify-write atomics while the MMU is off.** `Atomic.compareExchange`,
+  `wrappingAdd` and the like compile to exclusive pairs or atomic memory instructions, which the
+  architecture guarantees only on Normal, Write-Back, Shareable memory (Arm ARM B2.12.2); with the
+  MMU off all data is Device memory. Use `load` and `store` only until M2; `make
+  test-no-exclusives` refuses the rest.
+- **The host tests need macOS 15,** the first with the `Synchronization` module that holds
+  `Atomic`.
 - **`-mstrict-align` stays while the MMU is off.** QEMU then treats all memory as Device memory
   and faults an unaligned access. A small kernel can boot without the flag by luck, as the
   prototype did; the flag protects the code not yet written.
@@ -175,24 +183,33 @@ module, so the compiler enforces which way dependencies point **(default)**.
 
 Built:
 
-- `Kernel/Arch/aarch64` — module `Arch`, imports `Support`. Everything that knows the CPU.
-  - `Boot/`: the linker script and the entry stub.
+- `Kernel/Platforms/QEMUVirt` — module `Platform`, imports `Support`. What the kernel assumes
+  about the board before it has read the device tree (`Platform.swift`: the early console's
+  registers and the firmware conduit), and the board's part of the linker script
+  (`memory-map.ld`: where RAM starts, where the loader leaves the device tree, where the kernel
+  is linked). `Arch` and `Drivers` import it; `Core` never does.
+- `Kernel/Arch/aarch64` — module `Arch`, imports `Support` and `Platform`. Everything that knows
+  the CPU.
+  - `Boot/`: the linker script's section layout and the entry stub.
+  - `Exceptions/`: the vector table, the fault path and the decoding of a fault for `panic`.
   - `Machine/`: the public `Machine`, which is all `Core` sees of the CPU, with the exception
     level, the firmware call and the memory map internal to the module, and their assembly.
   - `Runtime/`: the C symbols the compiler expects.
   - `include/`: the Clang module `ArchAssembly`, which declares the assembly to Swift.
-- `Kernel/Drivers` — module `Drivers`, imports `Support`. The only code that knows MMIO addresses
+- `Kernel/Drivers` — module `Drivers`, imports `Support` and `Platform`. The only code that knows MMIO addresses
   and register layouts. `MMIO/` is the fenced register access; `Serial/` is the PL011 and the
   early console.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers` and `Support`. The portable kernel:
   today `Boot/` (the first Swift code) and `Panic/`.
-- `Kernel/Support` — module `Support`, imports nothing. Pure logic with no hardware in it, also
-  built and tested on the host: today `Formatting/` and `Memory/`.
+- `Kernel/Support` — module `Support`, imports nothing from the kernel (only the standard
+  library's `Synchronization`). Pure logic with no hardware in it, also built and tested on the
+  host: `Authority/` (the boot authority, the one root of every right to touch hardware),
+  `DeviceTree/` (the reader of the flattened device tree), `Formatting/` and `Memory/`.
 - `Tests/SupportTests` — host unit tests, in folders that mirror `Kernel/Support`.
 - `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome; its
   self-test and the fake QEMU it runs against.
-- `Tests/Build` — sources that must fail to compile with the kernel's flags, and the test of the
-  build itself.
+- `Tests/Build` — `Rejected/`, sources that must fail to compile with the kernel's flags, each
+  for the reason its first line names; and the test of the build itself.
 - `Tests/Lint` — the source checks `make lint` runs.
 - `Makefile` — the build, and every entry point above.
 - `Package.swift` — the host tests only. The kernel is not a package product.
@@ -216,7 +233,8 @@ Rules 11–15 follow from the concept the owner approved on 2026-12-11 (`docs/VI
 them here when the owner or the code says otherwise.
 
 1. **Dependencies point down.** `Core` never reads a system register or an MMIO address; it calls
-   `Arch` and `Drivers`. `Support` imports nothing from the kernel. Each layer is a Swift module
+   `Arch` and `Drivers`. `Support` imports nothing from the kernel. `Platform` imports only
+   `Support`, and `Core` never imports `Platform`. Each layer is a Swift module
    compiled with only the modules it may import on its search path, and `make lint` checks the
    imports and the bottom-layer names `Core` must not use.
 2. **Embedded Swift only.** Nothing that needs the Swift runtime, Foundation or reflection. The C
@@ -232,29 +250,30 @@ them here when the owner or the code says otherwise.
 5. **Unsafe is fenced.** Raw pointers and volatile MMIO access live in small named types; the rest
    of the kernel uses their safe API. Every unsafe use says what makes it valid. The kernel is
    compiled with `-strict-memory-safety` as an error, so an unsafe operation that is not marked
-   `unsafe` does not compile.
+   `unsafe` does not compile, and `make lint` lists the files that may contain `unsafe`.
 6. **One owner per resource.** Page frames, address spaces and handles are `~Copyable` where the
    language allows, so a resource cannot be duplicated or leaked by accident.
 7. **Hardware facts are named and cited.** Addresses, register offsets, bit fields and magic values
    are named constants with a comment naming the source (the Arm ARM section, the device's
    datasheet, QEMU's device tree). Never a bare literal, never a value recalled from memory without
    checking the source.
-8. **The memory map has one owner.** The linker script and one Swift file define where the kernel,
-   its stacks and its mappings live; nothing else hard-codes an address.
+8. **The memory map has one owner.** The linker script (`kernel.ld` and the platform's
+   `memory-map.ld`) and one Swift file define where the kernel, its stacks and its mappings live; nothing else hard-codes an address.
 9. **A hang is a failure.** Every QEMU run in a test has a timeout. Success is an explicit marker on
    the serial port; a missing marker fails the test. A kernel panic prints its reason and powers
    QEMU off, so a failing boot ends instead of hanging.
 10. **Pure logic is tested on the host.** Anything in `Support` has unit tests that run on macOS
     with `swift test`, without QEMU.
-11. **Hardware is discovered, not assumed.** A driver takes its base address and interrupt number
-    from the device tree and is matched by its `compatible` string. Rule 7 still covers what the
-    device tree does not carry (register offsets, bit fields). The only exceptions are the two
-    things `panic` needs before and while the device tree is parsed: the early console's address
-    (`Kernel/Drivers/Serial/EarlyConsole.swift`) and the conduit of the firmware's power-off call
-    (`Kernel/Arch/aarch64/Machine/PSCI.swift`). Each is a named constant that cites QEMU's
-    source, and is used only until the device tree has given the real value. Where RAM starts is
-    not discovered either, because the kernel has to be linked at an address before it can read
-    anything; that one fact belongs to rule 8 and lives in the linker script (owner, 2026-12-12).
+11. **Hardware is discovered, not assumed.** A driver takes its registers and its interrupts
+    from the device tree, by claiming the node its `compatible` string matches, and each node is
+    claimed once. Rule 7 still covers what the device tree does not carry (register offsets, bit
+    fields). The only exceptions are what the kernel needs before and while it reads the device
+    tree, and they live in one directory, `Kernel/Platforms/<board>`: the early console's
+    registers and the conduit of the firmware's power-off call, as named constants that cite the
+    board's source, used only until the device tree has given the real value; and where RAM starts
+    and where the loader leaves the device tree, in the board's part of the linker script, because
+    the kernel has to be linked at an address before it can read anything (owner, 2026-12-12;
+    wording of M1, awaiting the owner's confirmation).
 12. **No user interface and no product policy in the kernel.** Windows, input and the shell are
     ordinary domains; what a product starts is decided by its composition root, not by kernel code.
 13. **Authority is a capability.** New interfaces take the right to do something as a value handed

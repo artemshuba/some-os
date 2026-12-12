@@ -129,6 +129,9 @@ with fixes for what does not, and not yet confirmed by the owner.
 - Unsafe operations live in a small type whose public surface is safe; the rest of the kernel never
   sees a raw pointer. Pointers are scoped (`withUnsafe…`) wherever the language allows.
 - Each unsafe step is opened by a comment that says what makes it valid here.
+- **The files that may say `unsafe` are listed** in `Tests/Lint/source-checks.sh`
+  (`UNSAFE_FILES`); `make lint` refuses the word in code anywhere else. A new unsafe type is added
+  to the list in the same change, with its reason.
 - Sizes and offsets come from `MemoryLayout`, and arithmetic on addresses and sizes is checked for
   overflow.
 - **A layout shared with assembly, hardware or another domain has one owner file.** Every field is
@@ -165,6 +168,10 @@ with fixes for what does not, and not yet confirmed by the owner.
 - Arrange, act and assert are separate paragraphs; a comment states the expected behaviour where the
   name does not.
 - A bug fix lands with a test that fails without it.
+- **What must not compile is tested with a rejected source:** a file in `Tests/Build/Rejected/`
+  whose first line names the error, compiled against the kernel's modules by `make test-fixture`,
+  which requires that error. Before adding one, check that the same file with the offending line
+  fixed compiles, so it fails for the reason it names.
 
 ## What a machine checks
 

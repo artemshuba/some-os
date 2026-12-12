@@ -3,8 +3,8 @@
 The design of what is built, and where to find it. `VISION.md` says where the system is going;
 this file follows the code and changes in the same commit as the code. Last updated: 2026-12-12.
 
-Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, and the PL011 manual
-(Arm DDI 0183G). The code carries the same citation beside each constant.
+Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the PL011 manual
+(Arm DDI 0183G), and the Arm ARM (DDI 0487 M.d) for the CPU. The code carries the same citation beside each constant.
 
 ## What exists
 
@@ -16,8 +16,11 @@ SwiftOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…
 SwiftOS: BOOT PASS
 ```
 
-One CPU runs with interrupts masked from the first instruction to the last. There are no
-exception vectors, no device tree parsing, no MMU, no heap and no threads.
+One CPU runs with interrupts masked from the first instruction to the last. A CPU fault or a
+failed Swift run-time check prints its cause through `panic` and powers off. Every right to touch
+hardware comes from one value that exists once per boot. `Support` can read the device tree, but
+nothing calls the reader yet. There is no interrupt controller, no timer, no MMU, no heap and no
+threads.
 
 ## The boot path
 
@@ -29,17 +32,22 @@ exception vectors, no device tree parsing, no MMU, no heap and no threads.
 2. **The state the CPU starts in.** AArch64 at EL1, because `virt` has no EL2 and no EL3 by
    default (`target/arm/cpu.c`, `arm_cpu_reset_hold`); the MMU off; interrupts masked; floating
    point and SIMD instructions trapping (`target/arm/helper.c`, `cpacr_reset`); no stack.
-3. **`_start`, in `Kernel/Arch/aarch64/Boot/boot.S`,** does the five things Swift code assumes
+3. **`_start`, in `Kernel/Arch/aarch64/Boot/boot.S`,** does the six things Swift code assumes
    already hold:
    1. masks every interrupt class;
    2. lets floating point and SIMD instructions run, because compiled Swift uses SIMD registers
       in ordinary code;
    3. points the stack pointer at the top of the boot stack;
    4. zeroes `.bss`;
-   5. clears the frame pointer and the link register, and calls `kernelMain`.
-4. **`kernelMain`, in `Kernel/Core/Boot/KernelMain.swift`,** is the first Swift code. It opens
-   the early console, asks `Machine` to verify the start state (EL1), prints the banner, whose
-   machine part `Machine` writes, prints the pass marker, and asks `Machine` to power off.
+   5. installs the exception vectors (`VBAR_EL1`), after step 4 because the fault path keeps a
+      flag in `.bss`;
+   6. clears the frame pointer and the link register, and calls `kernelMain`.
+4. **`kernelMain`, in `Kernel/Core/Boot/KernelMain.swift`,** is the first Swift code. It takes the
+   boot authority (`BootAuthority.takeOnce()`), opens the early console with the authority's
+   console grant, and asks `Machine` to verify the start state: EL1, `.bss` really cleared (two
+   probe words the boot test fills with ones), and the compiler's memory routines working. Then it
+   prints the banner, whose machine part `Machine` writes, prints the pass marker, and asks
+   `Machine` to power off.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
    calls `PL011.write`, which puts a carriage return before a line feed, then `PL011.transmit`,
    which waits while the flag register says the transmit queue is full. The byte goes through
@@ -49,27 +57,77 @@ exception vectors, no device tree parsing, no MMU, no heap and no threads.
    `0x8400_0008` in `x0`, then `hvc #0`. QEMU serves the call itself (`target/arm/tcg/psci.c`,
    `arm_handle_psci_call`) and exits with status 0. If the call returns, the CPU halts.
 7. **`panic`, in `Kernel/Core/Panic/Panic.swift`,** is the one way the kernel stops on an error.
-   It takes a second owner of the console, prints
+   It masks interrupts, takes the console over without a grant, prints
    `SwiftOS: PANIC: <reason> (<file>:<line>)`, and powers off.
+
+## Faults
+
+1. **The vector table,** `arch_vectors` in `Kernel/Arch/aarch64/Exceptions/Vectors.S`, is 2 KiB
+   aligned with sixteen 128-byte entries (Arm ARM D1.4.1.6). Each entry puts its own number in
+   `x0` and branches to one fault path; interrupts get no handler until the interrupt controller
+   exists.
+2. **The fault path** switches to the fault stack (8 KiB, `.fault_stack` in `kernel.ld`), so a
+   fault caused by a bad stack is still reported, and calls `kernelFault` in
+   `Kernel/Core/Boot/KernelFault.swift`. A second fault while one is being reported halts.
+3. **`Machine.fault(vector:)`** reads `ESR_EL1`, `ELR_EL1` and, when the syndrome says it is valid,
+   `FAR_EL1`, and returns a `Fault`. `Core` treats it as an opaque value and hands it to
+   `panic(_ fault:)`, which prints, for example,
+   `SwiftOS: PANIC: data abort reading: address 0x…, pc 0x…, syndrome 0x…` and powers off.
+4. **A Swift trap is a fault too.** A failed `precondition` or an overflow compiles to `brk #1`,
+   which arrives as a Breakpoint exception: `a run-time check failed: pc 0x…`.
+   `llvm-symbolizer --obj=<absolute path to kernel.elf> <pc>` names the source line.
+5. **A fault never returns.** Nothing resumes after an exception until there is one that must be
+   handled and resumed: a page fault (M2), a system call (M4).
+
+## Who owns a device
+
+- **One root.** `BootAuthority.takeOnce()` (`Kernel/Support/Authority/BootAuthority.swift`)
+  returns a value the first time it is called in a boot and `nil` after. The authority holds the
+  grants, `~Copyable` values that only that file can make. Today there is one grant: the early
+  console's.
+- **A grant is used up.** `EarlyConsole.open(_:)` consumes the console grant, so a second `open`
+  does not compile: "'authority' consumed more than once". `Tests/Build/Rejected/` holds that
+  attempt, a forged grant and a register window made by hand, and `make test` requires each to
+  fail to compile.
+- **The flag behind `takeOnce` is loaded and then stored,** not compared and exchanged: exclusive
+  accesses are not guaranteed while the MMU is off (Arm ARM B2.12.2), and one CPU with interrupts
+  masked needs none. `make test-no-exclusives` checks the disassembly.
+- **What the compiler does not enforce,** and what guards it instead:
+
+  | Gap | Guard |
+  | --- | --- |
+  | `EarlyConsole.stealForPanic()` is public and makes a second owner of the console. | `make lint`: only `Panic.swift` may call it. |
+  | A second `takeOnce()` compiles; it returns `nil` at run time. | `make lint`: only `KernelMain.swift` may call it. |
+  | Any file of `Drivers` could make an `MMIORegion` or a `PL011` from an address. | `make lint`: only `EarlyConsole.swift` may. |
+  | Code that says `unsafe` can forge a grant. | `make lint`: three named files may say `unsafe`. |
+  | A `Register` outlives its window, so a right cannot be revoked. | Nothing yet. |
+
+  The M1 spec (section 4.2) lists every gap. The device-tree stage turns the rest of the hardware
+  into grants: devices claimed once from an inventory.
 
 ## The memory map
 
-`Kernel/Arch/aarch64/Boot/kernel.ld` decides every address. `Machine/MemoryMap.swift` is the only
+`Kernel/Arch/aarch64/Boot/kernel.ld` lays out the sections and includes the board's
+`Kernel/Platforms/QEMUVirt/memory-map.ld`, which says where RAM starts and where the kernel is
+linked. Together they decide every address. `Machine/MemoryMap.swift` is the only
 Swift file that reads them, through four 64-bit words that `Machine/cpu.S` stores as data. The
 MMU is off, so every address below is a physical address and nothing is relocated.
 
 ```
 0x0000_0000  flash, unused                                   QEMU docs/system/arm/virt.rst
 0x0900_0000  PL011 serial port, 4 KiB: the early console     QEMU hw/arm/virt.c, base_memmap
-0x4000_0000  RAM_BASE; QEMU writes the device tree blob here, 1 MiB at most
+                                                             (Platform.swift)
+0x4000_0000  RAM_BASE (memory-map.ld); QEMU writes the device tree blob here, 1 MiB at most
 0x4010_0000  unused: room for a larger blob
-0x4020_0000  KERNEL_BASE = __kernel_start = _start
-               .text    the entry stub first, then the compiler's C routines, then Swift
+0x4020_0000  KERNEL_BASE (memory-map.ld) = __kernel_start = _start
+               .text    the entry stub first, the vector table on a 2 KiB boundary,
+                        the compiler's C routines, then Swift
                .rodata  constants, the four linker addresses, .swift_modhash   (new page)
                .data    initialized data; empty today                          (new page)
                .got     the addresses of the C globals Swift reads
-               .bss     __bss_start ..< __bss_end; empty today
+               .bss     __bss_start ..< __bss_end; a probe word first and last
                .stack   __stack_bottom ..< __stack_top, 64 KiB, grows down
+               .fault_stack  8 KiB, where a fault is reported
              __kernel_end
 0x4800_0000  end of RAM with -m 128M
 ```
@@ -92,33 +150,38 @@ it uses from below:
 
 | `Core` uses | Module | On the machine |
 | --- | --- | --- |
-| `EarlyConsole.open()`, giving a `ByteSink` | `Drivers` | the PL011 at a fixed address |
-| `EarlyConsole.stealForPanic()` | `Drivers` | the same port, a second owner |
+| `BootAuthority.takeOnce()` | `Support` | the root of every right to touch hardware |
+| `EarlyConsole.open(_:)`, given the console grant, giving a `ByteSink` | `Drivers` | the PL011 at the board's early address |
+| `EarlyConsole.stealForPanic()` | `Drivers` | the same port, a second owner, for `panic` only |
+| `Machine.maskInterrupts()` | `Arch` | masks every interrupt class |
+| `Fault`, `Fault.writeDetails(to:)` | `Arch` | a decoded CPU exception, printed by `panic` |
 | `Machine.verifyStartState()` | `Arch` | checks for EL1 |
 | `Machine.writeDescription(to:)` | `Arch` | architecture, level, image, stack |
 | `Machine.powerOff()` | `Arch` | PSCI `SYSTEM_OFF` |
 | `Machine.halt()` | `Arch` | masks interrupts and waits |
 
-The bottom layer calls one symbol: `kernelMain`, C calling convention, no arguments, never
-returns.
+The bottom layer calls two symbols, C calling convention, never returning: `kernelMain`, with no
+arguments, and `kernelFault`, with the vector's number.
 
 - `Core` names no bottom-layer type and holds no machine concept: no exception level, no linker
   address, no register. It holds the console as an inferred type and uses it only as a
   `ByteSink`. `make lint` checks this.
 - An error the bottom layer reports to `Core` has `reason: StaticString`, so `Core` can pass it
   to `panic` without knowing its type.
-- This is six functions and not a protocol on purpose. The protocol is designed when the hosted
+- This is a handful of functions and not a protocol on purpose. The protocol is designed when the hosted
   track starts and the interface covers memory, time and threads.
 
 ## Modules and the build
 
-- **Each layer is one Swift module:** `Support` imports nothing, `Arch` and `Drivers` import
-  `Support`, `Core` imports all three. Each is compiled with only its dependencies on its search
+- **Each layer is one Swift module, five in all:** `Support` imports nothing from the kernel
+  (only the standard library's `Synchronization`), `Platform` imports `Support`, `Arch` and
+  `Drivers` import `Support` and `Platform`, and `Core` imports `Support`, `Arch` and `Drivers`,
+  never `Platform`. Each is compiled with only its dependencies on its search
   path.
 - **Embedded Swift generates all code in the last step.** `Support`, `Arch` and `Drivers` are
   emitted as module files only. `Core` is compiled last into the one Swift object, which then
-  holds the code of all four modules and of the standard library parts they use.
-- **The link** takes that object and the three assembly objects, with no C library and no
+  holds the code of all five modules and of the standard library parts they use.
+- **The link** takes that object and the four assembly objects, with no C library and no
   tolerance for an undefined symbol.
 - **Each build step also depends on a list of its tool, flags and inputs** in
   `build/input-lists/`, rewritten only when the list changes. A deleted source or a changed flag
@@ -140,18 +203,22 @@ returns.
   `MMIORegion` makes a register, after checking that it lies inside the region and is aligned.
 - **`RegisterValue`** gives a register's bits their meaning. Each register of a driver has its
   own type, so storing one register's bits into another does not compile.
-- **A driver holds offsets and bits, never an address.** `EarlyConsole.swift` is the only file
-  with a device address.
+- **A driver holds offsets and bits, never an address.** The early console's address is in
+  `Kernel/Platforms/QEMUVirt/Platform.swift`, and `EarlyConsole.swift` is the only file that makes
+  a register window from it.
 
 ## What is assumed before the device tree is read
 
-Three facts are constants instead of discovered values, each cited where it is defined:
+Everything the kernel believes about the board before it can ask is in
+`Kernel/Platforms/QEMUVirt`, each fact cited where it is defined:
 
-- where RAM starts (`kernel.ld`), because the kernel must be linked somewhere;
-- the early console's address (`EarlyConsole.swift`);
-- that PSCI is called through `hvc` (`PSCI.swift`).
+- where RAM starts, where the loader leaves the device tree and where the kernel is linked
+  (`memory-map.ld`), because the kernel must be linked somewhere;
+- the early console's registers (`Platform.swift`);
+- that PSCI is called through `hvc` (`Platform.FirmwareConduit` in `Platform.swift`).
 
-The last two exist because `panic` must work before and while the device tree is parsed.
+The last two exist because `panic` must work before and while the device tree is read. A second
+board is a second directory; `boot.S` and `kernel.ld` are the same on every AArch64 board.
 
 ## How a boot is judged
 
@@ -165,12 +232,14 @@ The last two exist because `panic` must work before and while the device tree is
 | `qemu-error` | QEMU exited by itself with a failure status. |
 | `no-marker` | QEMU exited by itself with neither line. |
 
-`make test` also builds a kernel that panics on purpose and one that halts on purpose, to show
-that the harness tells each from a pass, and accepts each only for its deliberate cause:
+`make test` also builds kernels that panic, halt, trap and fault on purpose, to show that the
+harness tells each from a pass, and accepts each only for its deliberate cause:
 
 - the panic must give the reason `deliberate panic for the boot test`, whatever line it is on;
 - the hang must print the banner line, then neither the pass marker nor the panic prefix, and take
-  no exception at all, so a fault that hangs for want of exception vectors does not count.
+  no exception at all;
+- the trap and the fault must print their fault line and take exactly that exception, then the
+  power-off call.
 
 `check-exception-log.sh` reads QEMU's log: after a pass or the deliberate panic the only exception
 must be the power-off call, and after the deliberate hang the log must be empty.
@@ -184,21 +253,24 @@ apart.
 
 | What | When it starts to matter |
 | --- | --- |
-| No exception vectors: a fault or a Swift trap hangs, and only the timeout and QEMU's log show it. | The next milestone; it is its first item. |
-| `panic` assumes one CPU with interrupts masked. | When interrupts are unmasked, or a second CPU starts. |
+| A fault prints one line: no register dump, no backtrace. | The first bug `llvm-symbolizer` on the pc cannot explain. |
+| A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault (M2), a system call (M4). |
+| `takeOnce` is a load then a store; no read-modify-write atomics anywhere. | The MMU (M2), or a second CPU. |
+| `panic` assumes one CPU. | A second CPU. |
 | The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence. | On real hardware, and when the driver is discovered from the device tree. |
 | A register's direction is not in its type, and all registers are 32 bits wide. | The interrupt controller's write-one-to-clear registers; the first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
 | No stack guard, and the stack does not start on a page. | When the MMU is on. |
 | One build configuration, `-Osize -g`. | When stepping through optimized code becomes painful. |
-| `memset`, `memcpy`, `memmove` and the `.bss` loop have never run with real work. | The first global variable or large value copy; it lands with a boot self-test of them. |
 
 ## Where is X
 
 | Concern | Folder | Entry file |
 | --- | --- | --- |
 | Build and every entry point | repository root | `Makefile` |
-| Memory map | `Kernel/Arch/aarch64/Boot`, `Machine` | `kernel.ld`, `MemoryMap.swift` |
+| Memory map | `Kernel/Platforms/QEMUVirt`, `Kernel/Arch/aarch64/Boot`, `Machine` | `memory-map.ld`, `kernel.ld`, `MemoryMap.swift` |
+| What is assumed about the board | `Kernel/Platforms/QEMUVirt` | `Platform.swift` |
+| Exception vectors, faults | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |
 | The machine as `Core` sees it | `Kernel/Arch/aarch64/Machine` | `Machine.swift` |
 | CPU operations in assembly | `Kernel/Arch/aarch64/Machine`, `include` | `cpu.S`, `ArchAssembly.h` |
@@ -206,11 +278,13 @@ apart.
 | Symbols the compiler expects | `Kernel/Arch/aarch64/Runtime` | `CompilerRuntime.S` |
 | Device registers | `Kernel/Drivers/MMIO` | `MMIORegion.swift` |
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `PL011.swift` |
-| First Swift code | `Kernel/Core/Boot` | `KernelMain.swift` |
+| First Swift code, fault entry | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift` |
+| The root of hardware rights | `Kernel/Support/Authority` | `BootAuthority.swift` |
+| Device tree reader | `Kernel/Support/DeviceTree` | `DeviceTree.swift` |
 | Stopping the kernel | `Kernel/Core/Panic` | `Panic.swift` |
 | Text and number output | `Kernel/Support/Formatting` | `ByteSink.swift` |
 | Physical addresses | `Kernel/Support/Memory` | `PhysicalAddress.swift` |
 | Host tests | `Tests/SupportTests` | `Package.swift` |
 | Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh`, `harness-self-test.sh` |
-| Sources that must not compile, the build's own test | `Tests/Build` | `AllocatesOnHeap.swift`, `build-system-test.sh` |
+| Sources that must not compile, the build's own test | `Tests/Build` | `Rejected/`, `build-system-test.sh` |
 | Mechanical checks | `Tests/Lint` | `source-checks.sh` |
