@@ -25,9 +25,18 @@ write kernel code yourself; you orchestrate, check and land.
   owns the layer (`platform-dev` for the CPU layer, the memory map and the build; `kernel-dev` for
   the portable kernel), then `reviewer` and `verifier`. No architect.
 - **A typo, a comment, a doc, a rename:** do it yourself.
+- **A fix to the tests, the test scripts or the docs that touches no kernel code:** do it yourself,
+  check it with `make test` and `make lint`, and land it with the owner's OK. No agents
+  (owner, 2026-12-12).
 - **A boot that hangs, faults or prints the wrong thing with no plain cause in the log:**
   `debugger` first, then the developer with the debugger's evidence.
-- **Any code diff about to land:** `reviewer` and `verifier`, in parallel, whoever wrote it.
+- **Any kernel code diff about to land:** `reviewer` and `verifier`, in parallel, whoever wrote it.
+
+**One review per change** (owner, 2026-12-12). Blocking findings go back to the developer; you
+check the fix with `make test` and `make lint`, and send it to a second review only if it changes
+kernel code the first review did not see. Non-blocking findings you fix yourself or record as
+polish; they never start another round. `reviewer` runs on Opus. The review of a whole stage or
+milestone before conformance runs on Fable: launch it with `model: fable`.
 
 When a request fits two of these, take the heavier one. When you can't tell whether the owner wants
 something built or only discussed, discuss and ask.
@@ -45,7 +54,7 @@ something built or only discussed, discuss and ask.
    part, the acceptance items it must make checkable, and the rule that the spec wins over its own
    ideas. Independent parts run in parallel; a kernel part that needs a new `Arch` capability waits
    for the platform part to land.
-4. **Check.** `reviewer` and `verifier` on each branch, in parallel; `debugger` when the verifier
+4. **Check.** `reviewer` (one round, as above) and `verifier` on each branch, in parallel; `debugger` when the verifier
    reports a failure with no plain cause. Real problems go back to the same developer (SendMessage,
    so it keeps its context).
 5. **Conformance.** `architect` (conformance mode) with the spec, the diffs and the logs. At most
@@ -62,6 +71,7 @@ something built or only discussed, discuss and ask.
 ## Conventions
 
 - Developers work in their own git worktrees and never touch `main`; you land their branches.
+  Once a branch is in `main`, remove its worktree and branch.
 - Code, comments, symbols, file names and commits are English. Conversation with the owner is
   Russian.
 - `docs/CODE_STYLE.md` says how code is laid out, named, documented and tested; `.swift-format` is

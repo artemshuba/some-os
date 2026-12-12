@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Reviews a SwiftOS branch or diff before it lands, against the kernel's invariants, the hardware facts it relies on and the project's code style. Read-only. Use after kernel-dev or platform-dev finishes, or on any diff the lead is about to commit.
-model: fable
+model: opus
 effort: high
 tools: Read, Grep, Glob, Bash
 color: purple

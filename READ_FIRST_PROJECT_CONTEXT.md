@@ -292,7 +292,9 @@ context switch, exception entry and return, or any `Support` logic. A change to 
 executes before Swift starts, or to the linker script, needs a headless boot run, not only a build.
 
 Preserve unrelated working-tree changes. Build output goes to `build/` and `.build/`; design specs,
-logs and scratch files go under `artifacts/` or the system temp directory.
+logs and scratch files go under `artifacts/` or the system temp directory. Delete the scratch
+copies of the repository, builds and logs you made when your task ends; keep only what your report
+points to.
 
 Code, comments, symbols, file names and commits are English. Conversation with the owner may be
 Russian. `docs/CODE_STYLE.md` applies to all code here, with a section for assembly, linker scripts
