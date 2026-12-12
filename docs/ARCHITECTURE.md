@@ -27,7 +27,9 @@ failed Swift run-time check prints its cause through `panic` and powers off. Eve
 hardware comes from one value that exists once per boot. The kernel reads the device tree QEMU
 leaves in RAM: it takes the firmware's conduit, the size of memory and the console from it, and
 each device in it can be claimed once. The interrupt controller (a GICv2) and the timer's
-interrupt come from the device tree too. There is no MMU, no heap and no threads.
+interrupt come from the device tree too. Translation is on before any Swift runs: the kernel is
+mapped at its own addresses with the protection each part needs, and a device's registers are
+mapped when its driver claims them. There is no heap and there are no threads.
 
 ## The boot path
 
@@ -39,31 +41,42 @@ interrupt come from the device tree too. There is no MMU, no heap and no threads
 2. **The state the CPU starts in.** AArch64 at EL1, because `virt` has no EL2 and no EL3 by
    default (`target/arm/cpu.c`, `arm_cpu_reset_hold`); the MMU off; interrupts masked; floating
    point and SIMD instructions trapping (`target/arm/helper.c`, `cpacr_reset`); no stack.
-3. **`_start`, in `Kernel/Arch/aarch64/Boot/boot.S`,** does the six things Swift code assumes
+3. **`_start`, in `Kernel/Arch/aarch64/Boot/boot.S`,** does the things Swift code assumes
    already hold:
    1. masks every interrupt class;
    2. lets floating point and SIMD instructions run, because compiled Swift uses SIMD registers
       in ordinary code;
    3. points the stack pointer at the top of the boot stack;
-   4. zeroes `.bss`;
+   4. zeroes `.bss` and the boot table pool after it;
    5. installs the exception vectors (`VBAR_EL1`), after step 4 because the fault path keeps a
       flag in `.bss`;
-   6. clears the frame pointer and the link register, and calls `kernelMain`.
-4. **`kernelMain`, in `Kernel/Core/Boot/KernelMain.swift`,** is the first Swift code. It takes the
-   boot authority (`BootAuthority.takeOnce()`), opens the early console with the authority's
-   console grant, and asks `Machine` to verify the start state: EL1, `.bss` really cleared (two
-   probe words the boot test fills with ones), and the compiler's memory routines working. Then it
-   prints the banner, whose machine part `Machine` writes, and discovers the machine
-   (`discoverMachine`):
+   6. halts if the CPU lacks the 4 KiB translation granule;
+   7. builds the boot tables in the first four pool pages, one per level (see "Translation");
+   8. writes `MAIR_EL1`, `TCR_EL1` and `TTBR0_EL1`;
+   9. empties the TLB and the instruction cache;
+   10. writes `SCTLR_EL1` whole: translation, both caches and WXN on. The next instruction is
+       fetched through the tables at the same address;
+   11. clears the frame pointer and the link register, and calls `kernelMain`.
+4. **`kernelMain`, in `Kernel/Core/Boot/KernelMain.swift`,** is the first Swift code. It first
+   maps the early console's page (`Machine.prepareEarlyConsole()`), takes the boot authority
+   (`BootAuthority.takeOnce()`), opens the early console with the authority's console grant, and
+   asks `Machine` to verify the start state: EL1, `.bss` really cleared (two probe words the boot
+   test fills with ones), the compiler's memory routines working, translation, the caches and WXN
+   on, and the image mapped as it was linked. Then it prints the banner and the translation line,
+   whose machine parts `Machine` writes, and discovers the machine (`discoverMachine`):
    1. reads the device tree through `Machine.deviceTreeBlob()`, a window over the memory
       `memory-map.ld` reserves for it, and checks the whole blob once (`DeviceTree` in
       `Support`);
    2. has `Machine.adoptFirmware` take the PSCI conduit from the tree's `/psci` node;
-   3. makes the `DeviceInventory` from the authority's device grant;
-   4. claims the node compatible with "arm,pl011", takes its `reg` and hands the console over
-      from the early port to the discovered one (`Console(discoveredIn:replacing:)`);
-   5. prints the memory line from the tree's first memory node;
-   6. starts interrupts (`startInterrupts`): claims the GICv2 and brings it up, takes the timer
+   3. adopts memory with the authority's memory grant (`Machine.adoptMemory`): checks that the RAM
+      the tree describes holds the kernel, and returns `KernelMemory`, in which drivers map their
+      registers;
+   4. makes the `DeviceInventory` from the authority's device grant;
+   5. claims the node compatible with "arm,pl011", takes its `reg`, mapping it, and hands the
+      console over from the early port to the discovered one
+      (`Console(discoveredIn:mappingInto:replacing:)`);
+   6. prints the memory line from the tree's first memory node;
+   7. starts interrupts (`startInterrupts`): claims the GICv2, mapping its registers, and brings it up, takes the timer
       node's third interrupt, enables it, starts the timer at 100 Hz, prints the timer line, and
       hands the controller, the timer and the line to `InterruptPath`, which unmasks interrupts.
 
@@ -94,12 +107,17 @@ interrupt come from the device tree too. There is no MMU, no heap and no threads
 3. **`Machine.fault(vector:)`** reads `ESR_EL1`, `ELR_EL1` and, when the syndrome says it is valid,
    `FAR_EL1`, and returns a `Fault`. `Core` treats it as an opaque value and hands it to
    `panic(_ fault:)`, which prints, for example,
-   `SwiftOS: PANIC: data abort reading: address 0x…, pc 0x…, syndrome 0x…` and powers off.
+   `SwiftOS: PANIC: read of unmapped memory: address 0x…, pc 0x…, syndrome 0x…` and powers off.
+   An abort is named by its fault status and direction: `read of unmapped memory`, `write to
+   unmapped memory`, `write to read-only memory`, `execution of unmapped memory`, `execution of
+   memory that is not code`; one whose address lies in a stack's guard page is an `overflow of the
+   boot stack` or `of the fault stack`. The five fault tests take each on purpose and require its
+   exact syndrome.
 4. **A Swift trap is a fault too.** A failed `precondition` or an overflow compiles to `brk #1`,
    which arrives as a Breakpoint exception: `a run-time check failed: pc 0x…`.
    `llvm-symbolizer --obj=<absolute path to kernel.elf> <pc>` names the source line.
 5. **A fault never returns.** Nothing resumes after an exception until there is one that must be
-   handled and resumed: a page fault (M2), a system call (M4).
+   handled and resumed: a page fault or a system call (M4).
 
 ## Who owns a device
 
@@ -118,7 +136,9 @@ interrupt come from the device tree too. There is no MMU, no heap and no threads
   sets its bit; a second claim of the only console finds nothing: `make test-second-owner` panics
   with "the device tree has no such device". `Device.takeRegisters` hands out each `reg` entry
   once, as an `MMIORegion`, after checking that the window is aligned, not empty, does not wrap,
-  and does not overlap the early console's registers while the early console lives.
+  and does not overlap the early console's registers while the early console lives, and after
+  mapping its pages as device memory through the `DeviceMemoryMapper` it is given, so no window
+  exists unmapped. A device nobody claimed stays unmapped.
   `Device.takeInterrupt` hands out each `interrupts` entry once, as an `InterruptLine`. `Device`,
   `claim`, `takeRegisters` and `takeInterrupt` are internal to `Drivers`, so no code outside the
   drivers holds a device, a register window or an interrupt it did not get from a driver.
@@ -128,10 +148,10 @@ interrupt come from the device tree too. There is no MMU, no heap and no threads
   -> Never) -> Never` gives `panic` its own owner of the port only inside a body that cannot
   return. Before the handover it uses the platform's address; after it, the window the device tree
   gave, which the handover stores as start then size (size 0 means not yet discovered).
-- **The flag behind `takeOnce` is loaded and then stored,** not compared and exchanged: exclusive
-  accesses are not guaranteed while the MMU is off (Arm ARM B2.12.2), and `takeOnce` runs on one
-  CPU before interrupts are unmasked, so it needs none. `make test-no-exclusives` checks the
-  disassembly.
+- **The flag behind `takeOnce` is compared and exchanged** in one step, so exactly one caller
+  gets the authority on any number of CPUs. Exclusive accesses work because the kernel's data is
+  Normal, Write-Back memory before Swift runs; `make test-boot-stub-exclusives` checks that
+  `_start`, which runs untranslated, holds none.
 - **What the compiler does not enforce,** and what guards it instead:
 
   | Gap | Guard |
@@ -188,38 +208,71 @@ interrupt come from the device tree too. There is no MMU, no heap and no threads
 `Kernel/Arch/aarch64/Boot/kernel.ld` lays out the sections and includes the board's
 `Kernel/Platforms/QEMUVirt/memory-map.ld`, which says where RAM starts and where the kernel is
 linked. Together they decide every address. `Machine/MemoryMap.swift` is the only
-Swift file that reads them, through four 64-bit words that `Machine/cpu.S` stores as data. The
-MMU is off, so every address below is a physical address and nothing is relocated.
+Swift file that reads them, through the 64-bit words that `Machine/cpu.S` stores as data. The
+kernel maps everything at its own address, so every address below is both physical and virtual,
+and nothing is relocated.
 
 ```
-0x0000_0000  flash, unused                                   QEMU docs/system/arm/virt.rst
-0x0900_0000  PL011 serial port, 4 KiB: the early console     QEMU hw/arm/virt.c, base_memmap
-                                                             (Platform.swift)
-0x4000_0000  RAM_BASE (memory-map.ld); QEMU writes the device tree blob here, 1 MiB at most
+0x0000_0000  flash, unused; unmapped, so a null pointer faults QEMU docs/system/arm/virt.rst
+0x0800_0000  GICv2 distributor and CPU interface: device     QEMU hw/arm/virt.c, base_memmap
+             pages mapped when the driver claims them
+0x0900_0000  PL011 serial port, 4 KiB: the early console,    QEMU hw/arm/virt.c, base_memmap
+             mapped first in kernelMain                      (Platform.swift)
+0x4000_0000  RAM_BASE (memory-map.ld); QEMU writes the device tree blob here, 1 MiB at most.
+             The whole 2 MiB window is one read-only block
 0x4010_0000  unused: room for a larger blob
 0x4020_0000  KERNEL_BASE (memory-map.ld) = __kernel_start = _start
                .text    the entry stub first, the vector table on a 2 KiB boundary,
-                        the compiler's C routines, then Swift
-               .rodata  constants, the four linker addresses, .swift_modhash   (new page)
-               .data    initialized data; empty today                          (new page)
-               .got     the addresses of the C globals Swift reads
+                        the compiler's C routines, then Swift          read-execute
+               .rodata  constants, the linker addresses, .swift_modhash  read-only
+               .data    initialized data                               read-write, from here
+               .got     the addresses of the C globals Swift reads       to __data_end
                .bss     __bss_start ..< __bss_end; a probe word first and last
-               .stack   __stack_bottom ..< __stack_top, 64 KiB, grows down
-               .fault_stack  8 KiB, where a fault is reported
+               .boot_tables  12 pages: the boot tables, then spares for early mappings
+             __data_end
+               guard    one page, never mapped
+               .stack   __stack_bottom ..< __stack_top, 64 KiB, grows down    read-write
+               guard    one page, never mapped
+               .fault_stack  8 KiB, where a fault is reported                 read-write
              __kernel_end
-0x4800_0000  end of RAM with -m 128M
+0x4800_0000  end of RAM with -m 128M; RAM above the image is not mapped yet
 ```
 
 - **Why 2 MiB above the start of RAM.** QEMU's device tree blob is 1 MiB, and QEMU silently
   leaves it out when the kernel starts less than that above the start of RAM. The comment in
   `kernel.ld` cites the code. The second MiB is slack, and puts the kernel on a 2 MiB boundary
   that one page-table block can map.
-- **Code, read-only data and data each start on a page,** so they can get different permissions
-  when the MMU is turned on. Until then nothing enforces a permission.
+- **Code, read-only data, data and each stack start and end on a page,** because a page is the
+  smallest stretch with its own permissions. `kernel.ld` asserts every bound.
 - **`.got` sits with the writable data** because the linker marks it writable. Nothing writes it
   at run time.
-- **Nothing guards the stack.** It lies above `.bss`, and an overflow overwrites `.bss` without a
-  fault.
+- **Each stack has an unmapped guard page below it.** An overflow faults there instead of
+  overwriting what lies below, and the fault path, already on the fault stack, names it.
+
+## Translation
+
+- **Layout.** The kernel runs in the lower half of the address space (`TTBR0_EL1`, 48-bit
+  addresses, the 4 KiB granule) at virtual = physical, inside the first 512 GiB, the reach of
+  level 0 entry 0. The upper half is closed (`TCR_EL1.EPD1`): any access there faults at level 0.
+  The lower half was chosen because Embedded Swift 6.4.3 treats an object whose address has bit
+  63 set as immortal, so retain and release would do nothing (owner, 2026-12-12).
+- **Kinds of memory.** `MemoryUse` in `Kernel/Support/Translation` names four: code (read-only,
+  executable), constants (read-only), data (read-write) and device (Device-nGnRE, read-write).
+  Nothing is both writable and executable, and `SCTLR_EL1.WXN` enforces it even if a table bit
+  were wrong. `TranslationDescriptor` encodes each as a VMSAv8-64 descriptor and decodes any
+  descriptor back exactly; its host tests pin the raw values `boot.S` writes too.
+- **The boot tables.** `boot.S` fills four pages of the pool `kernel.ld` reserves: a table per
+  level along the image's walk, one 2 MiB block for the device tree's window, and a level 3 page
+  per page of the image, each mapped as what its section is. The pages below the stacks stay
+  invalid.
+- **Later mappings** go through `TranslationTables.map` in `Support`, over the live tables read in
+  place (`IdentityTableMemory`), with new tables from the pool (`BootTablePool`). A new table is
+  filled before it is linked, the writes end with `dsb ish; isb` (`arch_synchronize_tables`), and
+  a valid entry is never changed, so no TLB maintenance is ever needed after boot.
+- **The audit.** `Machine.verifyStartState` reads `SCTLR_EL1` and `TCR_EL1`, then walks the live
+  tables with the host-tested decoder: both ends of each part of the image must translate to
+  themselves as what they are, the window as a level 2 block of constants, and both guards must
+  be unmapped. A bit `boot.S` and `Support` disagree about stops the boot with a named panic.
 
 ## The seam under `Core`
 
@@ -233,14 +286,16 @@ it uses from below:
 | `EarlyConsole.stealForPanic(_:)` | `Drivers` | a second owner of the port, for `panic` only, in a body that cannot return |
 | `DeviceTree`, `Machine.deviceTreeBlob()` | `Support`, `Arch` | the blob QEMU leaves in RAM, read through a checked window |
 | `Machine.adoptFirmware(describedBy:)` | `Arch` | takes the PSCI conduit from the tree |
-| `DeviceInventory`, `Console(discoveredIn:replacing:)` | `Drivers` | claims the console's node and hands the port over |
-| `InterruptController(discoveredIn:)`, `enable(_:)` | `Drivers` | claims and brings up the GICv2, enables one line |
+| `Machine.prepareEarlyConsole()` | `Arch` | maps the early console's page |
+| `Machine.adoptMemory(_:ram:)`, giving `KernelMemory` | `Arch` | checks RAM holds the kernel; the address space drivers map registers in |
+| `DeviceInventory`, `Console(discoveredIn:mappingInto:replacing:)` | `Drivers` | claims the console's node, maps it and hands the port over |
+| `InterruptController(discoveredIn:mappingInto:)`, `enable(_:)` | `Drivers` | claims, maps and brings up the GICv2, enables one line |
 | `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)` | `Drivers` | a device's interrupt, taken once |
 | `Timer`, given the timer grant | `Arch` | the EL1 virtual timer |
 | `Machine.maskInterrupts()`, `unmaskInterrupts()`, `waitForInterrupt()` | `Arch` | `DAIF` and `wfi` |
 | `Fault`, `Fault.writeDetails(to:)` | `Arch` | a decoded CPU exception, printed by `panic` |
-| `Machine.verifyStartState()` | `Arch` | checks for EL1 |
-| `Machine.writeDescription(to:)` | `Arch` | architecture, level, image, stack |
+| `Machine.verifyStartState()` | `Arch` | checks for EL1, cleared `.bss`, working memory routines, translation and the image's protection |
+| `Machine.writeDescription(to:)`, `writeTranslation(to:)` | `Arch` | architecture, level, image, stack; how code, constants and data are mapped |
 | `Machine.powerOff()` | `Arch` | PSCI `SYSTEM_OFF` |
 | `Machine.halt()` | `Arch` | masks interrupts and waits |
 
@@ -348,8 +403,10 @@ apart.
 | What | When it starts to matter |
 | --- | --- |
 | A fault prints one line: no register dump, no backtrace. | The first bug `llvm-symbolizer` on the pc cannot explain. |
-| A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault (M2), a system call (M4). |
-| `takeOnce` and the tick counter are a load then a store; no read-modify-write atomics anywhere. | The MMU (M2), or a second CPU. |
+| A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault or a system call (M4). |
+| RAM beyond the image is not mapped, and tables after boot come only from the 12-page pool. | Page frames (M2 stage 2). |
+| No mapping is ever removed or changed, so there is no TLB maintenance after boot. | The first unmap: a domain torn down (M4). |
+| Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
 | No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt. | Threads with small stacks (M3); measured interrupt latency. |
 | One interrupt source, no dispatch table: the handler compares with the timer's line. The handler's devices are one hand-exempted variable. | The second interrupt source; a second CPU. |
 | GICv2 only, private interrupts only, one priority, no trigger written. | The console's receive interrupt, virtio (M6), a GICv3 board. |
@@ -360,7 +417,7 @@ apart.
 | Device tree: the root's children only, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
 | All registers are 32 bits wide, and a register with no read or write side effect has both `load` and `store`. | The first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
-| No stack guard, and the stack does not start on a page. | When the MMU is on. |
+| `MMIORegion(identityMapped:)` trusts its caller to have mapped the addresses; two files may call it. | A driver whose registers are mapped elsewhere than at their own address. |
 | One build configuration, `-Osize -g`. | When stepping through optimized code becomes painful. |
 
 ## Where is X
@@ -369,6 +426,9 @@ apart.
 | --- | --- | --- |
 | Build and every entry point | repository root | `Makefile` |
 | Memory map | `Kernel/Platforms/QEMUVirt`, `Kernel/Arch/aarch64/Boot`, `Machine` | `memory-map.ld`, `kernel.ld`, `MemoryMap.swift` |
+| Turning translation on, the boot tables | `Kernel/Arch/aarch64/Boot` | `boot.S` |
+| Descriptors and tables as pure logic | `Kernel/Support/Translation` | `TranslationDescriptor.swift`, `TranslationTables.swift` |
+| The kernel's address space, mapping devices, the audit | `Kernel/Arch/aarch64/Memory` | `KernelMemory.swift`, `LiveTranslation.swift`, `TranslationAudit.swift` |
 | What is assumed about the board | `Kernel/Platforms/QEMUVirt` | `Platform.swift` |
 | Exception vectors, faults, interrupt entry | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
 | The CPU's timer | `Kernel/Arch/aarch64/Timer` | `Timer.swift` |
@@ -388,7 +448,7 @@ apart.
 | Device tree reader | `Kernel/Support/DeviceTree` | `DeviceTree.swift` |
 | Stopping the kernel | `Kernel/Core/Panic` | `Panic.swift` |
 | Text and number output | `Kernel/Support/Formatting` | `ByteSink.swift` |
-| Physical addresses | `Kernel/Support/Memory` | `PhysicalAddress.swift` |
+| Physical and virtual addresses, pages | `Kernel/Support/Memory` | `PhysicalAddress.swift`, `VirtualAddress.swift`, `PageGeometry.swift` |
 | Host tests | `Tests/SupportTests` | `Package.swift` |
 | Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh`, `harness-self-test.sh` |
 | Sources that must not compile, the build's own test | `Tests/Build` | `Rejected/`, `build-system-test.sh` |
