@@ -109,8 +109,8 @@ Traps:
   `String` and escaping closures with "cannot use allocating type". An option-set array literal
   such as `[.portEnabled, .transmitEnabled]` builds an array too: combine options with `union`.
 - **Unsafe code must be marked.** `-strict-memory-safety` is an error. An unsafe operation needs
-  the `unsafe` keyword and a comment saying what makes it valid; today that is three files,
-  `Register.swift`, `ByteSink.swift` and `CompilerRuntimeCheck.swift`, and `make lint` refuses the
+  the `unsafe` keyword and a comment saying what makes it valid; today that is four files,
+  `Register.swift`, `ByteSink.swift`, `CompilerRuntimeCheck.swift` and `DeviceTreeBlob.swift`, and `make lint` refuses the
   word in code anywhere else (`UNSAFE_FILES` in `Tests/Lint/source-checks.sh`).
 - **An import across the layers does not build.** Each module is compiled with only the modules
   it may import on its search path, so the error is "no such module".
@@ -206,6 +206,8 @@ Built:
 - `Tests/Build` — `Rejected/`, sources that must fail to compile with the kernel's flags, each
   for the reason its first line names; and the test of the build itself.
 - `Tests/Lint` — the source checks `make lint` runs.
+- `Tools` — `build-step.sh`, which runs one build step only when its command or the contents of
+  its inputs changed.
 - `Makefile` — the build, and every entry point above.
 - `Package.swift` — the host tests only. The kernel is not a package product.
 - `build/`, `.build/` — build output and boot-test logs; git-ignored.

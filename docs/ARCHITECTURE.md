@@ -99,7 +99,7 @@ threads.
   | `EarlyConsole.stealForPanic()` is public and makes a second owner of the console. | `make lint`: only `Panic.swift` may call it. |
   | A second `takeOnce()` compiles; it returns `nil` at run time. | `make lint`: only `KernelMain.swift` may call it. |
   | Any file of `Drivers` could make an `MMIORegion` or a `PL011` from an address. | `make lint`: only `EarlyConsole.swift` may. |
-  | Code that says `unsafe` can forge a grant. | `make lint`: three named files may say `unsafe`. |
+  | Code that says `unsafe` can forge a grant. | `make lint`: four named files may say `unsafe`. |
   | A `Register` outlives its window, so a right cannot be revoked. | Nothing yet. |
 
   The M1 spec (section 4.2) lists every gap. The device-tree stage turns the rest of the hardware
