@@ -30,7 +30,8 @@ each device in it can be claimed once. The interrupt controller (a GICv2) and th
 interrupt come from the device tree too. Translation is on before any Swift runs: the kernel is
 mapped at its own addresses with the protection each part needs, and a device's registers are
 mapped when its driver claims them. Free RAM is mapped too, and a bitmap allocator hands out its
-page frames. There is no heap and there are no threads.
+page frames. A first-fit heap over those frames gives Swift its classes and collections once the
+devices are claimed. There are no threads.
 
 ## The boot path
 
@@ -80,13 +81,17 @@ page frames. There is no heap and there are no threads.
       (`Console(discoveredIn:mappingInto:replacing:)`);
    6. prints the memory line from the tree's first memory node, then the page line: how many page
       frames the RAM holds and how many are free;
-   7. starts interrupts (`BootTicks.start`, in `BootTicks.swift`): claims the GICv2, mapping its
-      registers with a table taken from the page frames, and brings it up, takes the timer
-      node's third interrupt, enables it, starts the timer at 100 Hz, prints the timer line, and
-      hands the controller, the timer and the line to `InterruptPath`, which unmasks interrupts.
+   7. prepares the ticks (`BootTicks.prepare`, in `BootTicks.swift`): claims the GICv2, mapping
+      its registers with a table taken from the page frames, and brings it up, takes the timer
+      node's third interrupt, enables it, starts the timer at 100 Hz and prints the timer line;
+   8. starts the kernel heap (`KernelHeap.start`), which takes `KernelMemory` for good and adds its
+      first region; allocation is legal from here, in thread context;
+   9. hands the controller, the timer and the line to `InterruptPath` (`BootTicks.start`), which
+      unmasks interrupts.
 
    Then `BootTicks.wait` sleeps in `wfi` and prints a line for each tick the handler counts, until
-   three. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
+   three, and `HeapDemonstration.run` builds a linked list of objects, an array and a dictionary,
+   copies an array, and checks that every byte came back, in four lines. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
    is a `panic` with the error's reason.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
    calls `PL011.write`, which puts a carriage return before a line feed, then `PL011.transmit`,
@@ -300,6 +305,7 @@ it uses from below:
 | `Machine.prepareEarlyConsole()` | `Arch` | maps the early console's page |
 | `Machine.adoptMemory(_:ram:)`, giving `KernelMemory` | `Arch` | checks RAM holds the kernel, maps free RAM, makes the frame allocator |
 | `KernelMemory.pageCount`, `freePageCount`, `takePages(_:)`, `returnPages(_:)`, `memory(of:)` | `Arch` | page frames from a bitmap, as `PageFrameRun`s that cannot be copied or dropped |
+| `Heap`, `HeapStatistics` | `Support` | the kernel's heap, over regions of page frames |
 | `DeviceInventory`, `Console(discoveredIn:mappingInto:replacing:)` | `Drivers` | claims the console's node, maps it and hands the port over |
 | `InterruptController(discoveredIn:mappingInto:)`, `enable(_:)` | `Drivers` | claims, maps and brings up the GICv2, enables one line |
 | `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)` | `Drivers` | a device's interrupt, taken once |
@@ -343,8 +349,42 @@ arguments, which returns to the interrupted code.
   `make test-build-system` exercises incremental builds and refuses clean paths through symlinks.
 - **The compiler expects three C functions:** `memset`, `memcpy` and `memmove`. They are in
   `Runtime/CompilerRuntime.S`, in assembly, a byte at a time, because a loop written in Swift
-  would be compiled into a call to the function being written. The allocation functions are
-  absent on purpose: an allocation neither compiles nor links.
+  would be compiled into a call to the function being written. The runtime's allocation
+  functions are Swift, in `KernelHeap.swift` (see "The heap").
+
+## The heap
+
+Swift allocates through three C functions, and the kernel defines them, in
+`Kernel/Core/Memory/KernelHeap.swift` and nowhere else: `posix_memalign`, which the runtime calls
+for every object and every array, dictionary or set storage; `free`, called with no size when the
+last reference goes; and `arc4random_buf`, the hash seed, which writes constant bytes so iteration
+order is the same on every boot. Kernel code never calls them: it writes Swift.
+
+- **`Heap`, in `Support`,** is a first-fit heap over regions it is given, and is tested on the host.
+  Because `free` gets no size, every block carries a 16-byte header: its size, with bit 0 for "in
+  use", and a check word, the header's own address exclusive-or a constant. Blocks are multiples of
+  16 bytes, at least 32. One free list, in address order, runs through the free blocks' first
+  payload word. Allocation takes the first block that fits, places an aligned payload so that the
+  gap in front is zero or a whole free block, and splits off a tail of 32 bytes or more. Freeing
+  checks the header, so a double free or a foreign pointer traps instead of corrupting the list,
+  and merges with the free blocks it touches. Each region starts with a 32-byte header that records
+  its page frames, so blocks of two regions never touch.
+- **`KernelHeap`, in `Core`,** owns the heap and `KernelMemory` together, in one
+  `nonisolated(unsafe)` optional: the second hand-made exemption after the interrupt path's
+  devices. `start(with:)` moves the memory in and adds a first region of 64 pages. When no block
+  fits, the hook takes `max(64, what the request needs)` pages more; when the frames are gone it
+  panics. Pages are never given back.
+- **Who may allocate.** Thread context after `KernelHeap.start`. Before it, the hook panics with
+  `allocation before the kernel heap exists`. While `ExceptionContext` is set, by
+  `kernelInterrupt` for the interrupt's duration and by `kernelFault` and `panic` for good, it
+  panics with `allocation in exception context` (`memory freed in exception context` from
+  `free`). `make test-exception-paths` proves the second at build time:
+  `Tests/Build/exception-paths.sh` walks the direct branches of the disassembly from
+  `fault_entry` and `interrupt_entry`, and fails, printing the chain of callers, if it reaches
+  `posix_memalign`, `free`, or a function that calls through a register.
+- **Why the boot claims every device before the heap starts.** The heap's state takes
+  `KernelMemory` whole, the mapper with it, and getting it back out safely needs the lock M3
+  brings.
 
 ## Device registers
 
@@ -418,6 +458,12 @@ apart.
 | A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault or a system call (M4). |
 | All free RAM is mapped at once, so a wild pointer into a free frame does not fault. | When mapping frames only while they are allocated is worth table changes, and TLB maintenance, on every allocation. |
 | The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
+| The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
+| The heap never shrinks and cannot be torn down, though each region records its frames. | Typed domains with heaps of their own (M4). |
+| The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | The first preemption (M3). |
+| Out of memory is a panic, for Swift's implicit allocations and every other. | A subsystem that wants an allocation that can fail. |
+| The hash seed is constant. | Untrusted keys in a kernel dictionary. |
+| The call-graph check allows `br`, which jump tables use; an indirect tail call would escape it, and the run-time check catches it instead. | An indirect tail call in a handler. |
 | Only the first memory node is used, and the window and the image are carved out of it as one stretch with anything between them. | A board with several memory banks or reserved regions. |
 | No mapping is ever removed or changed, so there is no TLB maintenance after boot. | The first unmap: a domain torn down (M4). |
 | Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
@@ -457,7 +503,9 @@ apart.
 | Claiming devices from the device tree | `Kernel/Drivers/Discovery` | `DeviceInventory.swift`, `Device.swift` |
 | Reading the device tree from RAM, the firmware conduit | `Kernel/Arch/aarch64/Machine` | `DeviceTreeBlob.swift`, `PSCI.swift` |
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
-| First Swift code, fault entry, the boot's ticks | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift` |
+| First Swift code, fault entry, the boot's ticks, the heap's demonstration | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift` |
+| The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |
+| Whether an exception is being handled | `Kernel/Core/Interrupts` | `ExceptionContext.swift` |
 | The root of hardware rights | `Kernel/Support/Authority` | `BootAuthority.swift` |
 | Device tree reader | `Kernel/Support/DeviceTree` | `DeviceTree.swift` |
 | Stopping the kernel | `Kernel/Core/Panic` | `Panic.swift` |
@@ -466,5 +514,5 @@ apart.
 | Page frames | `Kernel/Support/Memory`, `Kernel/Arch/aarch64/Memory` | `PageFrameAllocator.swift`, `PageFrameRun.swift`, `Machine+Memory.swift` |
 | Host tests | `Tests/SupportTests` | `Package.swift` |
 | Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh`, `harness-self-test.sh` |
-| Sources that must not compile, the build's own test | `Tests/Build` | `Rejected/`, `build-system-test.sh` |
+| Sources that must not compile, the exception paths' check, the build's own test | `Tests/Build` | `Rejected/`, `exception-paths.sh`, `build-system-test.sh` |
 | Mechanical checks | `Tests/Lint` | `source-checks.sh` |
