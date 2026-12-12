@@ -20,9 +20,9 @@
 # A run whose outcome is the expected one must also meet these requirements:
 #
 #   --expect hang               neither the pass marker nor the panic prefix appears anywhere;
-#   --expect-reason <reason>    (only with --expect panic) the first panic's reason, the text
-#                               between the panic prefix and its " (<file>:<line>)", is exactly
-#                               <reason>;
+#   --expect-reason <reason>    (only with --expect panic; not empty) the first panic line ends
+#                               in " (<file>:<line>)", and its reason, the text between the panic
+#                               prefix and that suffix, is exactly <reason>;
 #   --expect-line-start <text>  a line starts with <text>.
 #
 # The script prints one result line, "BOOT TEST: <outcome> (expected <expected>) in <seconds>s",
@@ -36,8 +36,15 @@
 #
 # QEMU and QEMU_MACHINE_FLAGS come from the environment; `make` exports its own values. The
 # defaults below are the Makefile's, so the script also runs on its own.
+#
+# The serial output is handled as bytes, whatever the caller's locale: under a UTF-8 locale, macOS
+# `tr` stops at the first byte that is not UTF-8, which would cut the log there and hide a panic
+# behind it. A log that cannot be converted fails the run.
 
 set -u
+
+LC_ALL=C
+export LC_ALL
 
 # MARK: - Constants
 
@@ -82,13 +89,19 @@ usage() {
 
 expected=''
 expected_reason=''
+expected_reason_given=false
 expected_line_start=''
 timeout_seconds=''
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --expect) [ $# -ge 2 ] || usage; expected="$2"; shift 2 ;;
-        --expect-reason) [ $# -ge 2 ] || usage; expected_reason="$2"; shift 2 ;;
+        --expect-reason)
+            [ $# -ge 2 ] || usage
+            expected_reason="$2"
+            expected_reason_given=true
+            shift 2
+            ;;
         --expect-line-start) [ $# -ge 2 ] || usage; expected_line_start="$2"; shift 2 ;;
         --timeout) [ $# -ge 2 ] || usage; timeout_seconds="$2"; shift 2 ;;
         --*) usage ;;
@@ -105,9 +118,15 @@ case "$expected" in
     *) usage ;;
 esac
 
-if [ -n "$expected_reason" ] && [ "$expected" != panic ]; then
-    echo "error: --expect-reason needs --expect panic" >&2
-    exit 2
+if [ "$expected_reason_given" = true ]; then
+    if [ -z "$expected_reason" ]; then
+        echo "error: --expect-reason must not be empty" >&2
+        exit 2
+    fi
+    if [ "$expected" != panic ]; then
+        echo "error: --expect-reason needs --expect panic" >&2
+        exit 2
+    fi
 fi
 
 case "$timeout_seconds" in
@@ -165,7 +184,10 @@ elapsed_seconds=$(($(date +%s) - started_at))
 
 # The kernel writes a carriage return before every line feed; the checks compare plain lines.
 touch "$raw_serial_log"
-tr -d '\r' < "$raw_serial_log" > "$serial_log"
+if ! tr -d '\r' < "$raw_serial_log" > "$serial_log"; then
+    echo "BOOT TEST: error: could not convert $raw_serial_log to $serial_log; run not classified"
+    exit 1
+fi
 
 if [ "$qemu_status" -eq "$TIMEOUT_STATUS" ] || [ "$qemu_status" -eq "$KILLED_STATUS" ]; then
     outcome=hang
@@ -184,16 +206,21 @@ fi
 # The two helpers below hand their text to awk through the environment, which awk reads as it is;
 # `awk -v` would interpret backslashes in it.
 
-# Prints the reason of the first panic in the serial log: the text after the panic prefix, wherever
-# the prefix starts, without the " (<file>:<line>)" that `panic` appends. Prints nothing when no
-# panic was printed.
-first_panic_reason() {
+# Prints the rest of the first panic line in the serial log: the text after the panic prefix,
+# wherever the prefix starts. Prints nothing when no panic was printed.
+first_panic_text() {
     BOOT_TEST_TEXT="$PANIC_PREFIX" awk '
         !found && (start = index($0, ENVIRON["BOOT_TEST_TEXT"])) > 0 {
             print substr($0, start + length(ENVIRON["BOOT_TEST_TEXT"]))
             found = 1
         }
-    ' "$serial_log" | sed 's/ ([^()]*:[0-9][0-9]*)$//'
+    ' "$serial_log"
+}
+
+# Prints the text $1 without the " (<file>:<line>)" that `panic` appends to its reason; prints it
+# unchanged when it does not end that way.
+without_panic_location() {
+    printf '%s\n' "$1" | sed 's/ ([^()]*:[0-9][0-9]*)$//'
 }
 
 # Succeeds when some line of the serial log starts with the text $1, compared as plain text.
@@ -210,7 +237,7 @@ echo "BOOT TEST: $outcome (expected $expected) in ${elapsed_seconds}s"
 requirements_met=true
 
 requirement_failed() {
-    echo "BOOT TEST: requirement failed: $1"
+    printf 'BOOT TEST: requirement failed: %s\n' "$1"
     requirements_met=false
 }
 
@@ -226,9 +253,12 @@ if [ "$outcome" = "$expected" ]; then
         fi
     fi
 
-    if [ -n "$expected_reason" ]; then
-        reason=$(first_panic_reason)
-        if [ "$reason" != "$expected_reason" ]; then
+    if [ "$expected_reason_given" = true ]; then
+        panic_text=$(first_panic_text)
+        reason=$(without_panic_location "$panic_text")
+        if [ "$reason" = "$panic_text" ]; then
+            requirement_failed "the panic line has no \" (<file>:<line>)\" after its reason: \"$panic_text\""
+        elif [ "$reason" != "$expected_reason" ]; then
             requirement_failed "the panic reason is \"$reason\", expected \"$expected_reason\""
         fi
     fi

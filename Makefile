@@ -6,6 +6,13 @@
 # with Kernel/Arch/aarch64/Boot/kernel.ld into build/kernel.elf, which QEMU's `virt` machine loads
 # directly. Every tool is addressed by its full path; nothing relies on PATH except QEMU.
 
+# MARK: - Location
+
+# The directory this Makefile is in, as an absolute path. Read before anything else is included,
+# while the last name in MAKEFILE_LIST is this file's. `clean` deletes paths below it, so a make
+# started elsewhere with `-f` still cleans this tree and nothing beside it.
+override MAKEFILE_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+
 # MARK: - Tools
 
 # The pinned Swift release. The kernel, the host tests and the formatter all use this toolchain.
@@ -50,10 +57,11 @@ GDB_PORT ?= 1234
 
 # MARK: - Sources and output
 
-# Where build output goes. The self-test kernels are built into their own directories below it.
-# Assigned here rather than taken from the environment, because `make clean` deletes it: only a
-# value given on the command line replaces it, as the self-test builds do, and `clean` checks that
-# value before it deletes anything (CLEANABLE_BUILD_DIR below).
+# Where build output goes, relative to the repository root. The self-test kernels are built into
+# their own directories below it. Assigned here rather than taken from the environment, because
+# `make clean` deletes it: only a value given on the command line replaces it (or one in MAKEFLAGS,
+# which make reads as the command line), as the self-test builds do, and `clean` checks that value
+# before it deletes anything (CLEANABLE_BUILD_DIR below).
 BUILD_DIR := build
 
 # `make -e` would let the environment replace BUILD_DIR after all.
@@ -86,37 +94,40 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
 
-# One file per build step that lists the step's inputs, one per line. A step depends on its list,
-# and the list is rewritten only when it changes, so a source that is deleted or added rebuilds the
-# step. The sources alone cannot do that: a deleted file simply stops being a prerequisite, and the
-# old output looks up to date. Core's list names the modules it compiles against, and the kernel's
-# names the objects it links.
+# One file per build step that lists what the step is made from: its tool, its flags and its
+# inputs, one word per line. A step depends on its list, and the list is rewritten only when it
+# changes, so a source that is deleted or added, or a changed flag, rebuilds the step. The sources
+# alone cannot do that: a deleted file simply stops being a prerequisite, and the old output looks
+# up to date. Core's list names the modules it compiles against, and the kernel's names the objects
+# it links. The lists are brought up to date while make reads this file (MARK: - Input lists).
 INPUT_LISTS_DIR := $(BUILD_DIR)/input-lists
 SUPPORT_INPUT_LIST := $(INPUT_LISTS_DIR)/Support.list
 ARCH_INPUT_LIST := $(INPUT_LISTS_DIR)/Arch.list
 DRIVERS_INPUT_LIST := $(INPUT_LISTS_DIR)/Drivers.list
 CORE_INPUT_LIST := $(INPUT_LISTS_DIR)/Core.list
+ASSEMBLY_INPUT_LIST := $(INPUT_LISTS_DIR)/assembly.list
 KERNEL_INPUT_LIST := $(INPUT_LISTS_DIR)/kernel.list
+INPUT_LISTS := $(SUPPORT_INPUT_LIST) $(ARCH_INPUT_LIST) $(DRIVERS_INPUT_LIST) $(CORE_INPUT_LIST) \
+	$(ASSEMBLY_INPUT_LIST) $(KERNEL_INPUT_LIST)
 
-# write-input-list: the recipe of an input list. Writes the words of $(1) to the target, one per
-# line, and replaces the target only when that differs from what it holds, so the list's time
-# changes exactly when its contents do.
-define write-input-list
-	@mkdir -p $(dir $@)
-	@printf '%s\n' $(1) > $@.new
-	@if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
-endef
+# The goals that build nothing, so need no input lists: make updates the lists for any other goal.
+GOALS_WITHOUT_BUILD := clean lint tools test-host test-fixture test-harness test-build-system
 
-# The build directory as `clean` may delete it: `build` itself or a relative path below it, one
-# word, with no `.` or `..` component and no single quote (the recipe quotes it). Any other value
-# stops make with an error when `clean`'s recipe is expanded, which make does before it runs or
-# prints a command, so `make -n clean` refuses too.
-BUILD_DIR_IS_CLEANABLE = $(and \
+# The build directory as `clean` may delete it, as an absolute path below this Makefile's
+# directory. BUILD_DIR must be `build` itself or a relative path below it, one word, with no `.` or
+# `..` component and no single quote (the recipe quotes it), and the Makefile's directory must be
+# one absolute word with no single quote. Anything else stops make with an error when `clean`'s
+# recipe is expanded, which make does before it runs or prints a command, so `make -n clean`
+# refuses too. `override` keeps the command line from replacing the check itself.
+override BUILD_DIR_IS_CLEANABLE = $(and \
 	$(filter 1,$(words $(BUILD_DIR))), \
 	$(filter build build/%,$(BUILD_DIR)), \
 	$(if $(filter . ..,$(subst /, ,$(BUILD_DIR))),,yes), \
-	$(if $(findstring ',$(BUILD_DIR)),,yes))
-CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(BUILD_DIR),$(error \
+	$(if $(findstring ',$(BUILD_DIR)),,yes), \
+	$(filter 1,$(words $(MAKEFILE_DIR))), \
+	$(filter /%,$(MAKEFILE_DIR)), \
+	$(if $(findstring ',$(MAKEFILE_DIR)),,yes))
+override CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(MAKEFILE_DIR)/$(BUILD_DIR),$(error \
 	refusing to clean BUILD_DIR='$(BUILD_DIR)': it must be build or a relative path below build))
 
 # MARK: - Flags
@@ -181,6 +192,8 @@ HANG_TIMEOUT_SECONDS := 3
 
 BOOT_TEST := Tests/Boot/boot-test.sh
 EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh
+HARNESS_SELF_TEST := Tests/Boot/harness-self-test.sh
+BUILD_SYSTEM_TEST := Tests/Build/build-system-test.sh
 SOURCE_CHECKS := Tests/Lint/source-checks.sh
 ALLOCATION_FIXTURE := Tests/Build/AllocatesOnHeap.swift
 
@@ -199,11 +212,61 @@ BANNER_LINE_START := SwiftOS: running on
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
 
+# MARK: - Tool check
+
+# Every goal but `clean` needs the toolchain and QEMU. The check runs while make reads this file,
+# not as a target, so an up-to-date `make -n build` prints nothing and `make -q build` succeeds.
+ifneq ($(filter-out clean,$(or $(MAKECMDGOALS),build)),)
+MISSING_TOOLS := $(strip $(foreach tool,$(SWIFTC) $(SWIFT) $(SWIFT_FORMAT) $(CLANG) $(LINKER),$(if $(wildcard $(tool)),,$(tool))))
+ifneq ($(MISSING_TOOLS),)
+$(info error: $(firstword $(MISSING_TOOLS)) not found. Install the Swift $(SWIFT_VERSION) release toolchain)
+$(info        from swift.org, or point TOOLCHAIN at it:)
+$(info        make TOOLCHAIN=/path/to/swift-$(SWIFT_VERSION)-RELEASE.xctoolchain)
+$(error the Swift toolchain is missing)
+endif
+ifeq ($(shell command -v $(QEMU)),)
+$(info error: $(QEMU) not found. Install QEMU, or point QEMU at its binary:)
+$(info        make QEMU=/path/to/qemu-system-aarch64)
+$(error QEMU is missing)
+endif
+endif
+
+# MARK: - Input lists
+
+# The input lists are brought up to date here, while make reads this file, rather than by rules:
+# a rule would have to run on every build, and then `make -n` would print it and `make -q` would
+# call the tree out of date. Only goals that build update them.
+#
+# First each list's new contents go to `<list>.new`. Then, if any list that already existed
+# changed, make waits one second before it replaces the changed lists and touches them: make 3.81
+# compares times to the whole second, and a list rewritten in the same second as its step's last
+# output would not count as newer, leaving that output stale for good. A list that did not exist
+# needs no wait, so a first build does not pay for it.
+ifneq ($(filter-out $(GOALS_WITHOUT_BUILD),$(or $(MAKECMDGOALS),build)),)
+write-new-input-list = $(shell mkdir -p $(dir $(1)) && printf '%s\n' $(2) > $(1).new)
+WRITTEN_INPUT_LISTS := \
+	$(call write-new-input-list,$(SUPPORT_INPUT_LIST),$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) $(SUPPORT_SOURCES)) \
+	$(call write-new-input-list,$(ARCH_INPUT_LIST),$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) $(ARCH_SOURCES)) \
+	$(call write-new-input-list,$(DRIVERS_INPUT_LIST),$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) $(DRIVERS_SOURCES)) \
+	$(call write-new-input-list,$(CORE_INPUT_LIST),$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(CORE_SOURCES) $(LIBRARY_MODULES)) \
+	$(call write-new-input-list,$(ASSEMBLY_INPUT_LIST),$(CLANG) $(ASSEMBLY_FLAGS)) \
+	$(call write-new-input-list,$(KERNEL_INPUT_LIST),$(LINKER) $(LINKER_FLAGS) $(ASSEMBLY_OBJECTS) $(CORE_OBJECT))
+REPLACED_INPUT_LISTS := $(shell \
+	changed=''; wait=no; \
+	for list in $(INPUT_LISTS); do \
+		if cmp -s "$$list.new" "$$list"; then rm -f "$$list.new"; continue; fi; \
+		if [ -e "$$list" ]; then wait=yes; fi; \
+		changed="$$changed $$list"; \
+	done; \
+	if [ "$$wait" = yes ]; then sleep 1; fi; \
+	for list in $$changed; do mv "$$list.new" "$$list" && touch "$$list"; done)
+endif
+
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: build run test debug lint tools clean check-tools
-.PHONY: test-host test-fixture test-boot test-panic test-hang FORCE
+.PHONY: build run test debug lint tools clean
+.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-build-system
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -212,8 +275,10 @@ build: $(KERNEL)
 run: $(KERNEL)
 	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -kernel $(KERNEL)
 
-# test: runs the host tests, the allocation fixture and the three boot tests, stopping at the first failure.
+# test: runs the harness self-test, the host tests, the allocation fixture and the three boot
+# tests, stopping at the first failure.
 test:
+	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
 	@$(MAKE) --no-print-directory test-fixture
 	@$(MAKE) --no-print-directory test-boot
@@ -224,21 +289,22 @@ test:
 # The attach command tells lldb that the image sits at its link addresses (`--slide 0`); without
 # that, a breakpoint by name resolves but never stops. `-K false` puts the breakpoint on the
 # function's first instruction, before the prologue, so `sp` still equals `__stack_top` there.
-# lldb wants the module as an absolute path or a bare file name, not a relative path.
+# lldb wants the module as an absolute path or a bare file name, not a relative path. The path is
+# quoted for the shell, and for lldb inside the `-o` command.
 debug: $(KERNEL)
 	@echo "QEMU is halted at reset. Attach with:"
-	@echo "    $(LLDB) $(abspath $(KERNEL)) -o 'gdb-remote localhost:$(GDB_PORT)' \\"
-	@echo "        -o 'target modules load --file $(abspath $(KERNEL)) --slide 0' \\"
+	@echo "    $(LLDB) '$(abspath $(KERNEL))' -o 'gdb-remote localhost:$(GDB_PORT)' \\"
+	@echo "        -o 'target modules load --file \"$(abspath $(KERNEL))\" --slide 0' \\"
 	@echo "        -o 'breakpoint set -n kernelMain -K false' -o 'continue'"
 	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -S -gdb tcp:localhost:$(GDB_PORT) -kernel $(KERNEL)
 
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules.
-lint: check-tools
+lint:
 	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Tests Package.swift
 	sh $(SOURCE_CHECKS)
 
 # tools: prints the path and version of every tool the build uses. Installs nothing.
-tools: check-tools
+tools:
 	@printf '%-20s %s\n    %s\n' swiftc "$(SWIFTC)" "$$($(SWIFTC) --version 2>&1 | head -n 1)"
 	@printf '%-20s %s\n    %s\n' swift-format "$(SWIFT_FORMAT)" "$$($(SWIFT_FORMAT) --version 2>&1 | head -n 1)"
 	@printf '%-20s %s\n    %s\n' clang "$(CLANG)" "$$($(CLANG) --version 2>&1 | head -n 1)"
@@ -247,16 +313,21 @@ tools: check-tools
 
 # clean: removes all build output, the kernel's and the host tests', after checking BUILD_DIR.
 clean:
-	rm -rf '$(CLEANABLE_BUILD_DIR)' .build
+	rm -rf '$(CLEANABLE_BUILD_DIR)' '$(MAKEFILE_DIR)/.build'
 
 # MARK: - Test steps
 
+# test-harness: runs the boot test and the exception-log check against a fake QEMU, to show that
+# they tell every outcome apart.
+test-harness:
+	sh $(HARNESS_SELF_TEST) $(BUILD_DIR)/harness-self-test
+
 # test-host: runs the Support module's unit tests on macOS with the pinned toolchain.
-test-host: check-tools
+test-host:
 	$(SWIFT) test
 
 # test-fixture: checks that a heap allocation does not compile with the kernel's flags.
-test-fixture: check-tools
+test-fixture:
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if $(SWIFTC) $(SWIFT_FLAGS) -module-name AllocatesOnHeap -c -o $(BUILD_DIR)/fixture/AllocatesOnHeap.o \
 		$(ALLOCATION_FIXTURE) > $(BUILD_DIR)/fixture/build.log 2>&1; then \
@@ -289,63 +360,37 @@ test-hang:
 		$(BUILD_DIR)/selftest-hang/kernel.elf $(BUILD_DIR)/boot-test/hang
 	sh $(EXCEPTION_LOG_CHECK) --expect none $(BUILD_DIR)/boot-test/hang/qemu.log
 
+# test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
+# deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.
+# Not part of `test`: it builds the kernel several times.
+test-build-system:
+	sh $(BUILD_SYSTEM_TEST)
+
 # MARK: - Build steps
 
-# check-tools: fails with a clear message when a tool the build needs is missing.
-check-tools:
-	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)"; do \
-		if [ ! -x "$$tool" ]; then \
-			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
-			echo "       or point TOOLCHAIN at it:"; \
-			echo "       make TOOLCHAIN=/path/to/swift-$(SWIFT_VERSION)-RELEASE.xctoolchain"; \
-			exit 1; \
-		fi; \
-	done
-	@if ! command -v $(QEMU) > /dev/null; then \
-		echo "error: $(QEMU) not found. Install QEMU, or point QEMU at its binary:"; \
-		echo "       make QEMU=/path/to/qemu-system-aarch64"; \
-		exit 1; \
-	fi
-
-# FORCE: a prerequisite that is always out of date, so every input list is checked on every run.
-FORCE:
-
-# The input lists. Each recipe runs every time and replaces its list only when the list changed.
-$(SUPPORT_INPUT_LIST): FORCE
-	$(call write-input-list,$(SUPPORT_SOURCES))
-
-$(ARCH_INPUT_LIST): FORCE
-	$(call write-input-list,$(ARCH_SOURCES))
-
-$(DRIVERS_INPUT_LIST): FORCE
-	$(call write-input-list,$(DRIVERS_SOURCES))
-
-$(CORE_INPUT_LIST): FORCE
-	$(call write-input-list,$(CORE_SOURCES) $(LIBRARY_MODULES))
-
-$(KERNEL_INPUT_LIST): FORCE
-	$(call write-input-list,$(ASSEMBLY_OBJECTS) $(CORE_OBJECT))
+# A list with no file yet counts as changed, so the steps that depend on it build.
+$(INPUT_LISTS):
 
 # The Swift steps below end with `touch`. swiftc leaves an output file as it is when the new one
 # would be identical, and an output older than its prerequisites makes its step run again on every
 # later build.
 
 # The Support module: pure logic, compiled with no other kernel module on its search path.
-$(SUPPORT_MODULE): $(SUPPORT_SOURCES) $(SUPPORT_INPUT_LIST) Makefile | check-tools
+$(SUPPORT_MODULE): $(SUPPORT_SOURCES) $(SUPPORT_INPUT_LIST) Makefile
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) -module-name Support \
 		-emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
 	@touch $@
 
 # The Arch module: the CPU layer, calling its assembly through the ArchAssembly Clang module.
-$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(ARCH_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
+$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(ARCH_INPUT_LIST) $(SUPPORT_MODULE) Makefile
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
 		-emit-module -emit-module-path $@ $(ARCH_SOURCES)
 	@touch $@
 
 # The Drivers module: device drivers and the fenced MMIO access.
-$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
+$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) Makefile
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
@@ -353,13 +398,13 @@ $(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) Ma
 
 # The Core module, compiled to the kernel's one Swift object: Embedded Swift generates the code of
 # every module it imports, and of the standard library, in this step.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CORE_INPUT_LIST) Makefile | check-tools
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CORE_INPUT_LIST) Makefile
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
 	@touch $@
 
 # One object per assembly file, in a tree that mirrors the sources.
-$(BUILD_DIR)/objects/%.o: %.S Makefile | check-tools
+$(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_INPUT_LIST) Makefile
 	@mkdir -p $(dir $@)
 	$(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 

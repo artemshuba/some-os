@@ -1,0 +1,197 @@
+#!/bin/sh
+# Checks the build's own rules in a scratch copy of the tree:
+#
+#   - a tree that is up to date builds nothing, and `make -n` and `make -q` agree;
+#   - a source deleted in the same second as the last build still rebuilds its step, which
+#     succeeds when nothing needed the file and fails when something did;
+#   - a source restored in the same second rebuilds again and succeeds;
+#   - a changed flag rebuilds;
+#   - `make clean` refuses a build directory that is not `build` or below it, from the command
+#     line, from MAKEFLAGS or from the environment, cannot have its check replaced, and cleans
+#     the Makefile's own tree when started from another directory.
+#
+# Usage: sh Tests/Build/build-system-test.sh   (from the repository root; `make test-build-system`
+#        runs it)
+#
+# make 3.81 compares file times to the whole second. To make "the same second" certain rather than
+# likely, a same-second case waits for a new second to begin, touches the step's outputs as if the
+# last build had just written them, changes the source and builds, all well within that second.
+#
+# Prints one line per check, "BUILD SYSTEM TEST: ok <check>" or "BUILD SYSTEM TEST: FAIL <check>"
+# followed by make's output, then a summary line, and exits 0 only when every check is ok. Only the
+# scratch copy is built or cleaned; it is removed at the end.
+
+set -u
+
+# MARK: - Constants
+
+# What the scratch copy holds: everything `make build` reads.
+COPIED_PATHS='Makefile Kernel'
+
+# A source nothing needs, added and deleted again, and a source the kernel needs.
+UNNEEDED_SOURCE=Kernel/Core/BuildSystemTestScratch.swift
+NEEDED_SOURCE=Kernel/Core/Panic/Panic.swift
+
+# What the compiler says when the needed source is gone: KernelMain.swift calls `panic`.
+MISSING_SOURCE_ERROR="cannot find 'panic' in scope"
+
+# The outputs a same-second case touches: Core's object and the kernel, the last two steps.
+TOUCHED_OUTPUTS='build/objects/Core.o build/kernel.elf'
+
+# What make prints for Core's compile step and for the link. A tree that is up to date prints only
+# make's own "Nothing to be done" line.
+CORE_STEP='-module-name Core'
+LINK_STEP='ld.lld'
+
+# Build directories `clean` must refuse.
+REFUSED_BUILD_DIRS='. / Kernel .. ../build /build ./build build/.. build/../Kernel buildx'
+
+# MARK: - Setup
+
+[ -f Makefile ] && [ -d Kernel ] || { echo "run from the repository root" >&2; exit 2; }
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/swiftos-build-system-test.XXXXXX") || exit 1
+trap 'rm -rf "$scratch"' EXIT
+
+# The scratch directory as make sees it from inside: its real path, without symbolic links, which
+# is what `clean` prints.
+scratch=$(cd "$scratch" && pwd -P) || exit 1
+# shellcheck disable=SC2086
+cp -R $COPIED_PATHS "$scratch/"
+output="$scratch/make.out"
+
+failures=0
+checks=0
+
+# Records one check: ok when the command `$2...` succeeded, FAIL with make's output otherwise.
+check() {
+    name="$1"
+    shift
+    checks=$((checks + 1))
+    if "$@"; then
+        echo "BUILD SYSTEM TEST: ok $name"
+    else
+        failures=$((failures + 1))
+        echo "BUILD SYSTEM TEST: FAIL $name"
+        sed 's/^/    /' "$output"
+    fi
+}
+
+# Runs make in the scratch copy with the arguments given, its output in $output; returns its status.
+scratch_make() {
+    make -C "$scratch" --no-print-directory "$@" > "$output" 2>&1
+}
+
+# Succeeds when make's last output contains the text $1.
+printed() {
+    grep -qF -e "$1" "$output"
+}
+
+# Succeeds when make's last output is empty but for make's own "Nothing to be done" line.
+printed_nothing() {
+    ! grep -v "^make: Nothing to be done for" "$output" | grep -q .
+}
+
+# Waits for a new second to begin, then touches the outputs, so that what follows happens in the
+# same second as the outputs' times.
+start_same_second() {
+    second=$(date +%s)
+    while [ "$(date +%s)" = "$second" ]; do
+        sleep 0.01
+    done
+    for path in $TOUCHED_OUTPUTS; do
+        touch "$scratch/$path"
+    done
+}
+
+# MARK: - Checks: up to date
+
+build_succeeds() { scratch_make build; }
+build_does_nothing() { scratch_make build && printed_nothing; }
+dry_run_prints_nothing() { scratch_make -n build && printed_nothing; }
+question_says_up_to_date() { scratch_make -q build; }
+
+check "the first build succeeds" build_succeeds
+check "a build with nothing changed runs nothing" build_does_nothing
+check "make -n on an up-to-date tree prints nothing" dry_run_prints_nothing
+check "make -q on an up-to-date tree says up to date" question_says_up_to_date
+
+# MARK: - Checks: deleted and restored sources
+
+printf '/// Scratch source for the build-system test.\nenum BuildSystemTestScratch {}\n' \
+    > "$scratch/$UNNEEDED_SOURCE"
+check "a build after a source is added succeeds" build_succeeds
+
+deleted_unneeded_rebuilds() {
+    start_same_second
+    rm "$scratch/$UNNEEDED_SOURCE"
+    scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
+}
+check "deleting an unneeded source in the same second rebuilds Core and links" deleted_unneeded_rebuilds
+check "then a build runs nothing" build_does_nothing
+
+deleted_needed_fails() {
+    start_same_second
+    mv "$scratch/$NEEDED_SOURCE" "$scratch/needed-source.swift"
+    ! scratch_make build && printed "$MISSING_SOURCE_ERROR"
+}
+check "deleting a needed source in the same second fails the build" deleted_needed_fails
+
+restored_rebuilds() {
+    start_same_second
+    mv "$scratch/needed-source.swift" "$scratch/$NEEDED_SOURCE"
+    scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
+}
+check "restoring it in the same second rebuilds and succeeds" restored_rebuilds
+check "then a build runs nothing" build_does_nothing
+
+# MARK: - Checks: flags
+
+changed_flag_rebuilds() { scratch_make build SELFTEST_DEFINES=-DSELFTEST_PANIC && printed "$CORE_STEP"; }
+restored_flag_rebuilds() { scratch_make build && printed "$CORE_STEP"; }
+check "a changed flag rebuilds Core" changed_flag_rebuilds
+check "the flag changed back rebuilds Core" restored_flag_rebuilds
+
+# MARK: - Checks: clean
+
+refuses_unsafe_build_dirs() {
+    for dir in $REFUSED_BUILD_DIRS ''; do
+        if scratch_make -n clean BUILD_DIR="$dir" || ! printed 'refusing to clean'; then
+            echo "BUILD_DIR='$dir' was not refused" >> "$output"
+            return 1
+        fi
+    done
+}
+accepts_build_dirs() {
+    scratch_make -n clean BUILD_DIR=build/selftest-panic \
+        && printed "rm -rf '$scratch/build/selftest-panic' '$scratch/.build'"
+}
+ignores_environment() { BUILD_DIR=. scratch_make -n clean && printed "rm -rf '$scratch/build' '$scratch/.build'"; }
+refuses_environment_override() { ! BUILD_DIR=. scratch_make -e -n clean; }
+refuses_makeflags() { ! MAKEFLAGS='BUILD_DIR=.' scratch_make -n clean && printed 'refusing to clean'; }
+keeps_its_check() {
+    scratch_make -n clean CLEANABLE_BUILD_DIR=/nonexistent BUILD_DIR_IS_CLEANABLE=yes \
+        && printed "rm -rf '$scratch/build' '$scratch/.build'" && ! printed /nonexistent \
+        && ! scratch_make -n clean BUILD_DIR=. BUILD_DIR_IS_CLEANABLE=yes
+}
+cleans_from_elsewhere() {
+    (cd "$scratch/Kernel" && make -n -f ../Makefile clean) > "$output" 2>&1 \
+        && printed "rm -rf '$scratch/build' '$scratch/.build'"
+}
+
+check "make -n clean refuses BUILD_DIR outside build" refuses_unsafe_build_dirs
+check "make -n clean accepts a directory below build" accepts_build_dirs
+check "BUILD_DIR in the environment is ignored" ignores_environment
+check "BUILD_DIR in the environment under make -e is refused" refuses_environment_override
+check "BUILD_DIR=. in MAKEFLAGS is refused" refuses_makeflags
+check "the command line cannot replace clean's check" keeps_its_check
+check "clean started from another directory cleans the Makefile's tree" cleans_from_elsewhere
+
+# MARK: - Report
+
+if [ "$failures" -eq 0 ]; then
+    echo "BUILD SYSTEM TEST: passed, $checks checks"
+else
+    echo "BUILD SYSTEM TEST: $failures of $checks checks failed"
+    exit 1
+fi

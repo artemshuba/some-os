@@ -1,0 +1,198 @@
+#!/bin/sh
+# Checks that the boot test and the exception-log check tell every outcome apart, by running them
+# against a fake QEMU (`fake-qemu.sh`) that prints chosen bytes and exits or hangs as told. Each
+# case is a bug the harness once had or could have: a panic hidden after the pass marker, in the
+# middle of a line or behind a byte that is not UTF-8; a marker that is not a whole line; the wrong
+# panic reason; a hang caused by a fault; a timeout of zero.
+#
+# Usage: harness-self-test.sh <work dir>
+#
+# Every boot runs under a UTF-8 locale, where macOS `tr` and `grep` stop at an invalid byte, so the
+# harness must not depend on the caller's locale. The boots run at the same time, so the cases that
+# hang overlap and the whole test takes about as long as one timeout.
+#
+# Prints one line per case, "HARNESS SELF-TEST: ok <case>" or "HARNESS SELF-TEST: FAIL <case>: ..."
+# followed by that run's output, then a summary line, and exits 0 only when every case is ok.
+
+set -u
+
+# MARK: - Constants
+
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+BOOT_TEST="$SELF_DIR/boot-test.sh"
+EXCEPTION_LOG_CHECK="$SELF_DIR/check-exception-log.sh"
+FAKE_QEMU="$SELF_DIR/fake-qemu.sh"
+
+# A locale whose character set is UTF-8; macOS ships it.
+UTF8_LOCALE=en_US.UTF-8
+
+# Seconds a hanging case runs before the boot test's timeout ends it, and the timeout of the cases
+# that exit by themselves.
+HANG_TIMEOUT_SECONDS=1
+EXIT_TIMEOUT_SECONDS=10
+
+# What the kernel prints, as printf formats with the kernel's \r\n line ends. The texts the boot
+# test matches (the pass marker, the panic prefix, the banner's start, the deliberate reason) are
+# the ones the Makefile and boot-test.sh use.
+BANNER='SwiftOS: running on aarch64 at EL1\r\n'
+BANNER_START='SwiftOS: running on'
+PASS='SwiftOS: BOOT PASS\r\n'
+REASON='deliberate panic for the boot test'
+DELIBERATE_PANIC="\r\nSwiftOS: PANIC: $REASON (Core/KernelMain.swift:38)\r\n"
+LATE_PANIC='SwiftOS: PANIC: late panic (Core/KernelMain.swift:42)\r\n'
+
+# Exception logs as QEMU writes them with `-d int,guest_errors`: the power-off call, a fault, and a
+# guest error with no exception.
+PSCI_LOG='Taking exception 11 [Hypervisor Call] on CPU 0\n...from EL1 to EL2\n...with ESR 0x16/0x5a000000\n...handled as PSCI call\n'
+FAULT_LOG='Taking exception 7 [Breakpoint] on CPU 0\n...from EL1 to EL1\n...with ESR 0x3c/0xf2000001\n'
+GUEST_ERROR_LOG='Invalid access at addr 0x9001000, size 4, region (null), reason: rejected\n'
+
+# MARK: - Arguments
+
+[ $# -eq 1 ] || { echo "usage: $0 <work dir>" >&2; exit 2; }
+work="$1"
+
+rm -rf "$work"
+mkdir -p "$work"
+kernel="$work/kernel.elf"
+: > "$kernel"
+expectations="$work/expectations"
+: > "$expectations"
+
+# MARK: - Cases
+
+# Starts one boot test in the background against the fake QEMU, and records what it must give.
+#
+# boot_case <case> <expected status> <expected text> <serial> <log> <end> [boot-test options...]
+boot_case() {
+    name="$1"
+    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$expectations"
+    serial="$4"
+    log="$5"
+    end="$6"
+    shift 6
+
+    (
+        FAKE_QEMU_SERIAL="$serial" FAKE_QEMU_LOG="$log" FAKE_QEMU_END="$end"
+        QEMU="$FAKE_QEMU" LC_ALL="$UTF8_LOCALE"
+        export FAKE_QEMU_SERIAL FAKE_QEMU_LOG FAKE_QEMU_END QEMU LC_ALL
+        sh "$BOOT_TEST" "$@" "$kernel" "$work/$name"
+        echo "$?" > "$work/$name.status"
+    ) > "$work/$name.out" 2>&1 &
+}
+
+# Runs the exception-log check on a log, and records what it must give.
+#
+# log_case <case> <expected status> <expected text> <log file> <mode>
+log_case() {
+    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$expectations"
+    LC_ALL="$UTF8_LOCALE" sh "$EXCEPTION_LOG_CHECK" --expect "$5" "$4" > "$work/$1.out" 2>&1
+    echo "$?" > "$work/$1.status"
+}
+
+# Writes the printf format $2 to the file $1, for the exception-log cases.
+write_log() {
+    # shellcheck disable=SC2059
+    printf "$2" > "$1"
+}
+
+# The boot outcomes. Status 1 is a run whose outcome or requirement is wrong, 2 a usage error.
+boot_case pass-is-pass 0 'BOOT TEST: pass (expected pass)' \
+    "$BANNER$PASS" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-after-the-pass-marker-is-panic 1 'BOOT TEST: panic (expected pass)' \
+    "$BANNER$PASS$LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-in-the-middle-of-a-line-is-panic 1 'BOOT TEST: panic (expected pass)' \
+    "$BANNER${PASS}late output $LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-on-the-marker-line-is-panic 1 'BOOT TEST: panic (expected pass)' \
+    "${BANNER}SwiftOS: BOOT PASS$LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-after-a-high-byte-is-panic 1 'BOOT TEST: panic (expected pass)' \
+    "$BANNER$PASS\377$LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-after-a-nul-byte-is-panic 1 'BOOT TEST: panic (expected pass)' \
+    "$BANNER$PASS\000$LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case marker-inside-a-line-is-no-marker 1 'BOOT TEST: no-marker (expected pass)' \
+    "${BANNER}booted: $PASS" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case marker-with-more-text-is-no-marker 1 'BOOT TEST: no-marker (expected pass)' \
+    "${BANNER}SwiftOS: BOOT PASSED\r\n" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case qemu-failure-is-qemu-error 1 'BOOT TEST: qemu-error (expected pass)' \
+    "$BANNER" '' 'exit 1' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+
+# The panic reason.
+boot_case deliberate-panic-passes 0 'BOOT TEST: panic (expected panic)' \
+    "$BANNER$DELIBERATE_PANIC" "$PSCI_LOG" 'exit 0' \
+    --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case wrong-panic-reason-fails 1 'requirement failed: the panic reason is "late panic"' \
+    "$BANNER\r\n$LATE_PANIC" '' 'exit 0' \
+    --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-reason-without-location-fails 1 'requirement failed: the panic line has no' \
+    "$BANNER\r\nSwiftOS: PANIC: $REASON\r\n" '' 'exit 0' \
+    --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-reason-with-more-text-fails 1 'requirement failed: the panic reason is' \
+    "$BANNER\r\nSwiftOS: PANIC: $REASON, and more (Core/KernelMain.swift:38)\r\n" '' 'exit 0' \
+    --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+
+# The deliberate hang and the hangs that only look like it.
+boot_case deliberate-hang-passes 0 'BOOT TEST: hang (expected hang)' \
+    "$BANNER" '' hang --expect hang --expect-line-start "$BANNER_START" --timeout "$HANG_TIMEOUT_SECONDS"
+boot_case hang-after-a-fault-boots-as-hang 0 'BOOT TEST: hang (expected hang)' \
+    "$BANNER" "$FAULT_LOG" hang \
+    --expect hang --expect-line-start "$BANNER_START" --timeout "$HANG_TIMEOUT_SECONDS"
+boot_case hang-after-the-pass-marker-fails 1 'requirement failed: a hang must not print the pass marker' \
+    "$BANNER$PASS" '' hang --expect hang --expect-line-start "$BANNER_START" --timeout "$HANG_TIMEOUT_SECONDS"
+boot_case hang-after-a-hidden-panic-fails 1 'requirement failed: a hang must not print the panic prefix' \
+    "$BANNER\377$LATE_PANIC" '' hang \
+    --expect hang --expect-line-start "$BANNER_START" --timeout "$HANG_TIMEOUT_SECONDS"
+boot_case hang-before-the-banner-fails 1 "requirement failed: no line starts with \"$BANNER_START\"" \
+    '' '' hang --expect hang --expect-line-start "$BANNER_START" --timeout "$HANG_TIMEOUT_SECONDS"
+
+# Arguments the boot test refuses.
+boot_case timeout-zero-is-refused 2 'error: --timeout must be at least 1 second' \
+    "$BANNER$PASS" '' 'exit 0' --expect pass --timeout 0
+boot_case empty-panic-reason-is-refused 2 'error: --expect-reason must not be empty' \
+    "$BANNER$DELIBERATE_PANIC" '' 'exit 0' --expect panic --expect-reason '' --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case panic-reason-without-expect-panic-is-refused 2 'error: --expect-reason needs --expect panic' \
+    "$BANNER$PASS" '' 'exit 0' --expect pass --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+
+wait
+
+# The exception logs: two of the runs above, and logs written here.
+log_case deliberate-panic-log-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/deliberate-panic-passes/qemu.log" power-off
+log_case deliberate-hang-log-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/deliberate-hang-passes/qemu.log" none
+log_case hang-after-a-fault-log-fails 1 'EXCEPTION LOG: expected no exception, found 1' \
+    "$work/hang-after-a-fault-boots-as-hang/qemu.log" none
+
+write_log "$work/guest-error.log" "$GUEST_ERROR_LOG"
+log_case quiet-log-with-a-guest-error-fails 1 'EXCEPTION LOG: expected an empty log' \
+    "$work/guest-error.log" none
+
+write_log "$work/power-off-and-fault.log" "$FAULT_LOG$PSCI_LOG"
+log_case power-off-after-a-fault-fails 1 'EXCEPTION LOG: expected exactly one exception, found 2' \
+    "$work/power-off-and-fault.log" power-off
+
+# MARK: - Report
+
+failures=0
+cases=0
+tab=$(printf '\t')
+
+while IFS="$tab" read -r name expected_status expected_text; do
+    cases=$((cases + 1))
+    status=$(cat "$work/$name.status" 2> /dev/null || echo none)
+
+    if [ "$status" = "$expected_status" ] && grep -qF -e "$expected_text" "$work/$name.out"; then
+        echo "HARNESS SELF-TEST: ok $name"
+    else
+        failures=$((failures + 1))
+        printf 'HARNESS SELF-TEST: FAIL %s: expected exit %s and "%s", got exit %s:\n' \
+            "$name" "$expected_status" "$expected_text" "$status"
+        sed 's/^/    /' "$work/$name.out"
+    fi
+done < "$expectations"
+
+if [ "$failures" -eq 0 ]; then
+    echo "HARNESS SELF-TEST: passed, $cases cases"
+else
+    echo "HARNESS SELF-TEST: $failures of $cases cases failed"
+    exit 1
+fi

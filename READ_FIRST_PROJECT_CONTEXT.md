@@ -81,18 +81,19 @@ Traps:
 ## Build, run and test
 
 Everything goes through the Makefile in the repository root. `build`, `run`, `test`, `debug`,
-`lint` and `host` are the contract every agent uses **(default)**; `tools` and `clean` were added
-when the build was written.
+`lint` and `host` are the contract every agent uses **(default)**; `tools`, `clean` and
+`test-build-system` were added with the build.
 
 | Command | What it does |
 |---|---|
 | `make build` | Builds `build/kernel.elf`: four Embedded Swift modules and three assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal. The kernel prints its banner and the pass marker and powers the machine off, so the command returns. |
-| `make test` | Five steps, stopping at the first failure: the host tests of `Support`; a fixture that must fail to compile because it allocates; a headless boot that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception. |
+| `make test` | Six steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; a fixture that must fail to compile because it allocates; a headless boot that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception. |
 | `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches, loads the image at its link addresses and stops at `kernelMain`. |
 | `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may make MMIO registers, the single owners of the two hard-coded addresses, banned words, file length. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
-| `make clean` | Removes `build/` and `.build/`. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
+| `make clean` | Removes `build/` and `.build/` beside the Makefile, wherever make was started. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
+| `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a source deleted or restored in the same second and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
 | `make host` | Not defined until the hosted track. |
 
 A boot test leaves its logs in `build/boot-test/<pass|panic|hang>/`: `serial.log` (what the
@@ -136,13 +137,20 @@ Traps:
   reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
   Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`).
 - **`make` here is GNU Make 3.81, and it compares file times to the whole second.** A source
-  changed in the same second as the last build wrote its output is not seen as newer. A person
-  never notices; a script that edits a source and rebuilds must wait a second first.
-- **A deleted source rebuilds its step** through the input lists in `build/input-lists/`. Each
-  Swift step ends with `touch`, because swiftc keeps an output file whose contents would not
-  change, and an output older than its inputs would rebuild on every run.
-- **`BUILD_DIR` comes only from the make command line,** never from the environment, because
-  `make clean` deletes it. The self-test builds set it to `build/selftest-*`.
+  edited in the same second as the last build wrote its output is not seen as newer. A person
+  never notices; a script that edits a source and rebuilds must wait a second first. A source
+  deleted, added or restored, or a changed flag, is handled even within the second (next item).
+- **Each build step depends on a list of its tool, flags and inputs** in `build/input-lists/`.
+  make brings the lists up to date while it reads the Makefile, not through rules, so an
+  up-to-date `make -n build` prints nothing and `make -q build` succeeds. When an existing list
+  changes, make waits one second before replacing it, so the list is newer than every earlier
+  output under whole-second times. Each Swift step ends with `touch`, because swiftc keeps an
+  output file whose contents would not change, and an output older than its inputs would rebuild
+  on every run.
+- **`BUILD_DIR` comes only from the make command line,** or from `MAKEFLAGS`, which make reads as
+  the command line; never from the environment, because `make clean` deletes it. The self-test
+  builds set it to `build/selftest-*`. `clean` checks it whichever way it came, and the check is
+  `override`, so the command line cannot replace it.
 - **The panic and hang kernels are compile-time variants** (`-DSELFTEST_PANIC`,
   `-DSELFTEST_HANG`), built into `build/selftest-panic` and `build/selftest-hang`. Nothing can be
   passed to the kernel at run time until it reads the device tree.
@@ -170,8 +178,10 @@ Built:
 - `Kernel/Support` — module `Support`, imports nothing. Pure logic with no hardware in it, also
   built and tested on the host: today `Formatting/` and `Memory/`.
 - `Tests/SupportTests` — host unit tests, in folders that mirror `Kernel/Support`.
-- `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome.
-- `Tests/Build` — sources that must fail to compile with the kernel's flags.
+- `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome; its
+  self-test and the fake QEMU it runs against.
+- `Tests/Build` — sources that must fail to compile with the kernel's flags, and the test of the
+  build itself.
 - `Tests/Lint` — the source checks `make lint` runs.
 - `Makefile` — the build, and every entry point above.
 - `Package.swift` — the host tests only. The kernel is not a package product.

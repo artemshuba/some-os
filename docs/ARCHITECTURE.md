@@ -120,9 +120,11 @@ returns.
   holds the code of all four modules and of the standard library parts they use.
 - **The link** takes that object and the three assembly objects, with no C library and no
   tolerance for an undefined symbol.
-- **Each build step also depends on a list of its inputs** in `build/input-lists/`, rewritten only
-  when a file joins or leaves the list. A deleted source therefore rebuilds the step, which fails
-  if the file was needed, instead of leaving the old output looking up to date.
+- **Each build step also depends on a list of its tool, flags and inputs** in
+  `build/input-lists/`, rewritten only when the list changes. A deleted source or a changed flag
+  therefore rebuilds the step, which fails if a deleted file was needed, instead of leaving the
+  old output looking up to date. make 3.81 compares times to the whole second, so a changed list
+  is written a second later than any earlier output. `make test-build-system` checks this.
 - **The compiler expects three C functions:** `memset`, `memcpy` and `memmove`. They are in
   `Runtime/CompilerRuntime.S`, in assembly, a byte at a time, because a loop written in Swift
   would be compiled into a call to the function being written. The allocation functions are
@@ -170,14 +172,19 @@ that the harness tells each from a pass, and accepts each only for its deliberat
   no exception at all, so a fault that hangs for want of exception vectors does not count.
 
 `check-exception-log.sh` reads QEMU's log: after a pass or the deliberate panic the only exception
-must be the power-off call, and after the deliberate hang there must be none.
+must be the power-off call, and after the deliberate hang the log must be empty.
+
+The serial output is judged as bytes, whatever the locale, so a byte that is not UTF-8 cannot hide
+a panic behind it. `make test` first runs `harness-self-test.sh`, which feeds the boot test chosen
+output through a fake QEMU and checks that every outcome above, and every requirement, is told
+apart.
 
 ## Left simple on purpose
 
 | What | When it starts to matter |
 | --- | --- |
 | No exception vectors: a fault or a Swift trap hangs, and only the timeout and QEMU's log show it. | The next milestone; it is its first item. |
-| `panic` assumes it starts at the beginning of a line, and assumes one CPU with interrupts masked. | When a fault can interrupt a write, and when interrupts are unmasked. |
+| `panic` assumes one CPU with interrupts masked. | When interrupts are unmasked, or a second CPU starts. |
 | The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence. | On real hardware, and when the driver is discovered from the device tree. |
 | A register's direction is not in its type, and all registers are 32 bits wide. | The interrupt controller's write-one-to-clear registers; the first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
@@ -203,6 +210,6 @@ must be the power-off call, and after the deliberate hang there must be none.
 | Text and number output | `Kernel/Support/Formatting` | `ByteSink.swift` |
 | Physical addresses | `Kernel/Support/Memory` | `PhysicalAddress.swift` |
 | Host tests | `Tests/SupportTests` | `Package.swift` |
-| Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh` |
-| Sources that must not compile | `Tests/Build` | `AllocatesOnHeap.swift` |
+| Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh`, `harness-self-test.sh` |
+| Sources that must not compile, the build's own test | `Tests/Build` | `AllocatesOnHeap.swift`, `build-system-test.sh` |
 | Mechanical checks | `Tests/Lint` | `source-checks.sh` |

@@ -7,16 +7,20 @@
 #
 #   power-off  exactly one "Taking exception" line, naming a hypervisor call that QEMU handled as
 #              PSCI: the power-off call of a kernel that passed or panicked;
-#   none       no "Taking exception" line at all: a kernel that halted on purpose, and did not hang
-#              because it faulted.
+#   none       an empty log, so no "Taking exception" line and no guest error at all: a kernel that
+#              halted on purpose, and did not hang because it faulted.
 #
-# Either way no line may report a PL011 guest error, a data abort or an undefined instruction.
+# With power-off, no line may report a PL011 guest error, a data abort or an undefined instruction.
 # Until the kernel has exception vectors, any other exception means it is lost.
 #
 # Prints one result line, "EXCEPTION LOG: clean" or "EXCEPTION LOG: <what is wrong>", and exits 0
 # only when the log is clean.
 
 set -u
+
+# The log is read as bytes, whatever the caller's locale.
+LC_ALL=C
+export LC_ALL
 
 # MARK: - Constants
 
@@ -73,6 +77,7 @@ exception_count=$(grep -c "$EXCEPTION_LINE" "$log")
 
 if [ "$expected" = none ]; then
     [ "$exception_count" -eq 0 ] || fail "expected no exception, found $exception_count"
+    [ ! -s "$log" ] || fail "expected an empty log"
 else
     [ "$exception_count" -eq 1 ] || fail "expected exactly one exception, found $exception_count"
     grep "$EXCEPTION_LINE" "$log" | grep -qF "$HYPERVISOR_CALL" || fail "the one exception is not a hypervisor call"
