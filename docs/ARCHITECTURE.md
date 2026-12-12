@@ -8,19 +8,21 @@ Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the
 
 ## What exists
 
-The kernel boots on QEMU's `virt` machine, prints two lines from Swift on the serial port and
+The kernel boots on QEMU's `virt` machine, prints three lines from Swift on the serial port and
 powers the machine off:
 
 ```
 SwiftOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
+SwiftOS: memory 0x0000000040000000..<0x0000000048000000
 SwiftOS: BOOT PASS
 ```
 
 One CPU runs with interrupts masked from the first instruction to the last. A CPU fault or a
 failed Swift run-time check prints its cause through `panic` and powers off. Every right to touch
-hardware comes from one value that exists once per boot. `Support` can read the device tree, but
-nothing calls the reader yet. There is no interrupt controller, no timer, no MMU, no heap and no
-threads.
+hardware comes from one value that exists once per boot. The kernel reads the device tree QEMU
+leaves in RAM: it takes the firmware's conduit, the size of memory and the console from it, and
+each device in it can be claimed once. There is no interrupt controller, no timer, no MMU, no
+heap and no threads.
 
 ## The boot path
 
@@ -46,8 +48,19 @@ threads.
    boot authority (`BootAuthority.takeOnce()`), opens the early console with the authority's
    console grant, and asks `Machine` to verify the start state: EL1, `.bss` really cleared (two
    probe words the boot test fills with ones), and the compiler's memory routines working. Then it
-   prints the banner, whose machine part `Machine` writes, prints the pass marker, and asks
-   `Machine` to power off.
+   prints the banner, whose machine part `Machine` writes, and discovers the machine
+   (`discoverMachine`):
+   1. reads the device tree through `Machine.deviceTreeBlob()`, a window over the memory
+      `memory-map.ld` reserves for it, and checks the whole blob once (`DeviceTree` in
+      `Support`);
+   2. has `Machine.adoptFirmware` take the PSCI conduit from the tree's `/psci` node;
+   3. makes the `DeviceInventory` from the authority's device grant;
+   4. claims the node compatible with "arm,pl011", takes its `reg` and hands the console over
+      from the early port to the discovered one (`Console(discoveredIn:replacing:)`);
+   5. prints the memory line from the tree's first memory node.
+
+   Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
+   is a `panic` with the error's reason.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
    calls `PL011.write`, which puts a carriage return before a line feed, then `PL011.transmit`,
    which waits while the flag register says the transmit queue is full. The byte goes through
@@ -57,7 +70,7 @@ threads.
    `0x8400_0008` in `x0`, then `hvc #0`. QEMU serves the call itself (`target/arm/tcg/psci.c`,
    `arm_handle_psci_call`) and exits with status 0. If the call returns, the CPU halts.
 7. **`panic`, in `Kernel/Core/Panic/Panic.swift`,** is the one way the kernel stops on an error.
-   It masks interrupts, takes the console over without a grant, prints
+   It masks interrupts, takes the console over through `EarlyConsole.stealForPanic`, prints
    `SwiftOS: PANIC: <reason> (<file>:<line>)`, and powers off.
 
 ## Faults
@@ -83,12 +96,25 @@ threads.
 
 - **One root.** `BootAuthority.takeOnce()` (`Kernel/Support/Authority/BootAuthority.swift`)
   returns a value the first time it is called in a boot and `nil` after. The authority holds the
-  grants, `~Copyable` values that only that file can make. Today there is one grant: the early
-  console's.
+  grants, `~Copyable` values that only that file can make: the early console's, and the
+  devices'.
 - **A grant is used up.** `EarlyConsole.open(_:)` consumes the console grant, so a second `open`
   does not compile: "'authority' consumed more than once". `Tests/Build/Rejected/` holds that
-  attempt, a forged grant and a register window made by hand, and `make test` requires each to
-  fail to compile.
+  attempt, a forged grant, a register window or a register made by hand, a device's registers
+  taken from outside `Drivers`, and a panic console whose body returns; `make test` requires each
+  to fail to compile.
+- **Devices are claimed once.** `DeviceInventory` (`Kernel/Drivers/Discovery/`) consumes the
+  device grant and keeps one bit per child of the root. `claim(compatibleWith:)` returns the first
+  enabled, compatible, unclaimed node as a `Device` and sets its bit; a second claim of the only
+  console finds nothing: `make test-second-owner` panics with "the device tree has no such
+  device". `Device.takeRegisters` hands out each `reg` entry once, as an `MMIORegion`, after
+  checking that the window is aligned, not empty, does not wrap, and does not overlap the early
+  console's registers while the early console lives. It is internal to `Drivers`, so no code
+  outside the drivers holds a register window.
+- **The panic console cannot be kept.** `EarlyConsole.stealForPanic(_ body: (consuming Console)
+  -> Never) -> Never` gives `panic` its own owner of the port only inside a body that cannot
+  return. Before the handover it uses the platform's address; after it, the window the device tree
+  gave, which the handover stores as start then size (size 0 means not yet discovered).
 - **The flag behind `takeOnce` is loaded and then stored,** not compared and exchanged: exclusive
   accesses are not guaranteed while the MMU is off (Arm ARM B2.12.2), and one CPU with interrupts
   masked needs none. `make test-no-exclusives` checks the disassembly.
@@ -96,14 +122,15 @@ threads.
 
   | Gap | Guard |
   | --- | --- |
-  | `EarlyConsole.stealForPanic()` is public and makes a second owner of the console. | `make lint`: only `Panic.swift` may call it. |
+  | `stealForPanic`'s body could loop for ever instead of powering off. | `make lint`: only `Panic.swift` may call it. |
   | A second `takeOnce()` compiles; it returns `nil` at run time. | `make lint`: only `KernelMain.swift` may call it. |
-  | Any file of `Drivers` could make an `MMIORegion` or a `PL011` from an address. | `make lint`: only `EarlyConsole.swift` may. |
+  | Any file of `Drivers` could make an `MMIORegion` from an address. | `make lint`: only `EarlyConsole.swift` and `Device.swift` may. |
+  | Code holding the inventory could build a second `PL011` from another serial node and hand it to the console's handover, lifting the early console's reservation. | Nothing; only with a second `-serial` port and deliberately written code. |
+  | Two device tree nodes may describe overlapping registers. | Nothing; the tree is trusted. |
   | Code that says `unsafe` can forge a grant. | `make lint`: four named files may say `unsafe`. |
   | A `Register` outlives its window, so a right cannot be revoked. | Nothing yet. |
 
-  The M1 spec (section 4.2) lists every gap. The device-tree stage turns the rest of the hardware
-  into grants: devices claimed once from an inventory.
+  The M1 spec (section 4.2) lists every gap.
 
 ## The memory map
 
@@ -151,8 +178,11 @@ it uses from below:
 | `Core` uses | Module | On the machine |
 | --- | --- | --- |
 | `BootAuthority.takeOnce()` | `Support` | the root of every right to touch hardware |
-| `EarlyConsole.open(_:)`, given the console grant, giving a `ByteSink` | `Drivers` | the PL011 at the board's early address |
-| `EarlyConsole.stealForPanic()` | `Drivers` | the same port, a second owner, for `panic` only |
+| `EarlyConsole.open(_:)`, given the console grant, giving a `Console` | `Drivers` | the PL011 at the board's early address |
+| `EarlyConsole.stealForPanic(_:)` | `Drivers` | a second owner of the port, for `panic` only, in a body that cannot return |
+| `DeviceTree`, `Machine.deviceTreeBlob()` | `Support`, `Arch` | the blob QEMU leaves in RAM, read through a checked window |
+| `Machine.adoptFirmware(describedBy:)` | `Arch` | takes the PSCI conduit from the tree |
+| `DeviceInventory`, `Console(discoveredIn:replacing:)` | `Drivers` | claims the console's node and hands the port over |
 | `Machine.maskInterrupts()` | `Arch` | masks every interrupt class |
 | `Fault`, `Fault.writeDetails(to:)` | `Arch` | a decoded CPU exception, printed by `panic` |
 | `Machine.verifyStartState()` | `Arch` | checks for EL1 |
@@ -261,7 +291,8 @@ apart.
 | A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault (M2), a system call (M4). |
 | `takeOnce` is a load then a store; no read-modify-write atomics anywhere. | The MMU (M2), or a second CPU. |
 | `panic` assumes one CPU. | A second CPU. |
-| The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence. | On real hardware, and when the driver is discovered from the device tree. |
+| The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence; the discovered port is not reprogrammed. | On a real UART: QEMU's model cannot tell a right sequence from a wrong one. |
+| Device tree: the root's children only, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
 | A register's direction is not in its type, and all registers are 32 bits wide. | The interrupt controller's write-one-to-clear registers; the first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
 | No stack guard, and the stack does not start on a page. | When the MMU is on. |
@@ -280,8 +311,10 @@ apart.
 | CPU operations in assembly | `Kernel/Arch/aarch64/Machine`, `include` | `cpu.S`, `ArchAssembly.h` |
 | Power off, firmware calls | `Kernel/Arch/aarch64/Machine` | `PSCI.swift` |
 | Symbols the compiler expects | `Kernel/Arch/aarch64/Runtime` | `CompilerRuntime.S` |
-| Device registers | `Kernel/Drivers/MMIO` | `MMIORegion.swift` |
-| Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `PL011.swift` |
+| Device registers | `Kernel/Drivers/MMIO` | `MMIORegion.swift`, `Register.swift` |
+| Claiming devices from the device tree | `Kernel/Drivers/Discovery` | `DeviceInventory.swift`, `Device.swift` |
+| Reading the device tree from RAM, the firmware conduit | `Kernel/Arch/aarch64/Machine` | `DeviceTreeBlob.swift`, `PSCI.swift` |
+| Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
 | First Swift code, fault entry | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift` |
 | The root of hardware rights | `Kernel/Support/Authority` | `BootAuthority.swift` |
 | Device tree reader | `Kernel/Support/DeviceTree` | `DeviceTree.swift` |
