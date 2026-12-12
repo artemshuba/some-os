@@ -251,7 +251,7 @@ SOURCE_CHECKS := Tests/Lint/source-checks.sh
 # Sources that must not compile with the kernel's flags against the kernel's modules. Each starts
 # with a line `// expect-error: <text>`, and test-fixture requires the compiler to fail with <text>.
 REJECTED_SOURCES_DIR := Tests/Build/Rejected
-REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift))
+REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift $(REJECTED_SOURCES_DIR)/Drivers/*.swift))
 
 # The start of a rejected source's first line, before the error it must fail with.
 EXPECTED_ERROR_PREFIX := // expect-error:
@@ -381,7 +381,8 @@ test-host: check-tools
 
 # test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
 # the kernel's modules, and requires each to fail with the error its first line names. Each is
-# compiled as far as SIL, since ownership errors are found after type checking.
+# compiled as far as SIL, since ownership errors are found after type checking. Drivers fixtures
+# are compiled inside that module so they see the same internal declarations as a real driver.
 test-fixture: $(LIBRARY_MODULES) | check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
@@ -392,11 +393,15 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 		if [ -z "$$expected" ]; then \
 			echo "REJECTED SOURCE: $$source must start with \"$(EXPECTED_ERROR_PREFIX) <text>\""; exit 1; \
 		fi; \
-		if $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name "$$name" -emit-sil -o /dev/null \
+		case "$$source" in \
+			*/Drivers/*) set -- $(DRIVERS_SEARCH_PATHS) -module-name Drivers $(DRIVERS_SOURCES) ;; \
+			*) set -- $(CORE_SEARCH_PATHS) -module-name "$$name" ;; \
+		esac; \
+		if $(SWIFTC) $(SWIFT_FLAGS) "$$@" -emit-sil -o /dev/null \
 			"$$source" > "$$log" 2>&1; then \
 			echo "REJECTED SOURCE: $$source compiled, but the kernel's flags must reject it"; exit 1; \
 		fi; \
-		if ! grep -qF -e "$$expected" "$$log"; then \
+		if ! grep -F ": error: " "$$log" | grep -qF -e "$$expected"; then \
 			cat "$$log"; \
 			echo "REJECTED SOURCE: $$source failed to compile, but not with \"$$expected\""; exit 1; \
 		fi; \

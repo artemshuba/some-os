@@ -201,6 +201,8 @@ arguments, and `kernelFault`, with the vector's number.
 - **`Register<Value>`** is one 32-bit register that can only be loaded and stored. Its two
   methods are the only code in the kernel that turns a number into a memory access. Only an
   `MMIORegion` makes a register, after checking that it lies inside the region and is aligned.
+  Its factory shares `Register.swift` with the file-private initializer. Even a driver in the
+  same module cannot call that initializer from another file.
 - **`RegisterValue`** gives a register's bits their meaning. Each register of a driver has its
   own type, so storing one register's bits into another does not compile.
 - **A driver holds offsets and bits, never an address.** The early console's address is in

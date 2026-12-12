@@ -172,7 +172,8 @@ Traps:
   passed to the kernel at run time until it reads the device tree.
 - **`make test-fixture` compiles a rejected source only as far as SIL** (`-emit-sil`), against
   the kernel's modules, which it builds first. Ownership errors such as "consumed more than once"
-  are found there and not by `-typecheck`.
+  are found there and not by `-typecheck`. The fixtures under `Rejected/Drivers/` compile inside
+  the Drivers module to exercise its file-level access controls.
 - **`.gitignore` anchors `/build/` to the root.** Git matches names without regard to case on
   macOS, and an unanchored `build/` hides the sources in `Tests/Build`.
 

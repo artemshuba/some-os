@@ -1,3 +1,4 @@
+import Support
 import _Volatile
 
 /// One 32-bit device register. Loading and storing it are the only things it can do, and the
@@ -16,7 +17,7 @@ public struct Register<Value: RegisterValue> {
 
     /// Makes the register at `address`, which ``MMIORegion/register(at:as:)`` has checked to lie
     /// inside its region and to be aligned to the register's size.
-    init(address: UInt) {
+    fileprivate init(address: UInt) {
         self.address = address
     }
 
@@ -32,5 +33,33 @@ public struct Register<Value: RegisterValue> {
     public func store(_ value: Value) {
         // Valid for the same reason as `load()`: an aligned address inside a register window.
         unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: address).store(value.rawValue)
+    }
+}
+
+// Keep the checked factory in the only file that can construct a register from an address.
+extension MMIORegion {
+    /// The size of every register in bytes, and the alignment each one needs.
+    private static let registerByteCount = UInt64(MemoryLayout<UInt32>.size)
+
+    /// The register `byteOffset` bytes into the region.
+    ///
+    /// - Important: Traps when the register lies outside the region or its address is not aligned
+    ///   to its size. A driver checks the region's size once, when it takes the region, and then
+    ///   asks only for its own fixed offsets.
+    public borrowing func register<Value: RegisterValue>(
+        at byteOffset: UInt64,
+        as type: Value.Type = Value.self
+    ) -> Register<Value> {
+        precondition(
+            byteOffset < byteCount && byteCount - byteOffset >= Self.registerByteCount,
+            "a register must lie inside its region"
+        )
+
+        // The access must be aligned, not only the offset: a 32-bit access to Device memory at an
+        // unaligned address faults, and with the MMU off all memory is Device memory.
+        let address = addresses.lowerBound.advanced(by: byteOffset)
+        precondition(address.rawValue % Self.registerByteCount == 0, "a register must be aligned to its size")
+
+        return Register(address: UInt(address.rawValue))
     }
 }
