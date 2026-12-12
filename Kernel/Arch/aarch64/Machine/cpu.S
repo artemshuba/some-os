@@ -17,6 +17,11 @@
 // immediates are reserved (Arm DEN 0028 1.7, 2.10).
     .equ    SMCCC_SMC_IMMEDIATE, 0
 
+// The DAIFClr immediate that unmasks IRQs and nothing else: bit 1 of the immediate clears PSTATE.I
+// (Arm DDI 0487 M.d, C6.2.288, MSR (immediate), the PSTATEField_DAIFClr case; C5.2.3). D, A and F
+// stay masked.
+    .equ    DAIF_IRQ, 0x2
+
 // arch_current_el: returns the current exception level, 0 to 3.
 //
 // Exception level: EL1 or higher; CurrentEL cannot be read at EL0.
@@ -99,6 +104,104 @@ arch_mask_interrupts:
     msr     daifset, #DAIF_ALL_MASKED
     ret
     .size   arch_mask_interrupts, . - arch_mask_interrupts
+
+// arch_unmask_interrupts: lets this CPU take IRQs.
+//
+// Exception level: EL1.
+// Reads: nothing. Clobbers: DAIF.I. A write to PSTATE takes effect in program order, with no barrier
+//   (Arm DDI 0487 M.d, C5.1.3), so an IRQ already pending is taken right after this instruction.
+// Stack: none.
+    .section .text.arch_unmask_interrupts, "ax"
+    .global arch_unmask_interrupts
+    .type   arch_unmask_interrupts, %function
+arch_unmask_interrupts:
+    msr     daifclr, #DAIF_IRQ
+    ret
+    .size   arch_unmask_interrupts, . - arch_unmask_interrupts
+
+// arch_wait_for_interrupt: waits until an interrupt is pending, or for no reason at all.
+//
+// A pending interrupt wakes WFI even while it is masked, and is then not taken; the CPU may also
+// leave the wait for any reason, or treat WFI as doing nothing (Arm DDI 0487 M.d, D1.7.2, R_VRLPB,
+// R_NLVGY and I_MFLXH). The caller checks why it woke.
+//
+// Exception level: EL1. WFI at EL1 is not trapped while no EL2 or EL3 traps it (D1.7.2, I_CHMWP).
+// Reads: nothing. Clobbers: nothing.
+// Stack: none.
+    .section .text.arch_wait_for_interrupt, "ax"
+    .global arch_wait_for_interrupt
+    .type   arch_wait_for_interrupt, %function
+arch_wait_for_interrupt:
+    wfi
+    ret
+    .size   arch_wait_for_interrupt, . - arch_wait_for_interrupt
+
+// arch_counter_frequency: returns CNTFRQ_EL0, how many times a second the system counter advances.
+// Its bits 31:0 hold the frequency in Hz; bits 63:32 are RES0 (Arm DDI 0487 M.d, D24.10.1).
+//
+// Exception level: EL1.
+// Reads: CNTFRQ_EL0. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_counter_frequency, "ax"
+    .global arch_counter_frequency
+    .type   arch_counter_frequency, %function
+arch_counter_frequency:
+    mrs     x0, cntfrq_el0
+    ret
+    .size   arch_counter_frequency, . - arch_counter_frequency
+
+// arch_virtual_count: returns CNTVCT_EL0, the virtual count (Arm DDI 0487 M.d, D24.10.26).
+//
+// The read may happen out of order with earlier instructions, though not before the last context
+// synchronization event (D24.1.2.2). The timer reads it only to place its first deadline a whole
+// period ahead, which tolerates that.
+//
+// Exception level: EL1.
+// Reads: CNTVCT_EL0. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_virtual_count, "ax"
+    .global arch_virtual_count
+    .type   arch_virtual_count, %function
+arch_virtual_count:
+    mrs     x0, cntvct_el0
+    ret
+    .size   arch_virtual_count, . - arch_virtual_count
+
+// arch_set_virtual_timer_deadline: writes CNTV_CVAL_EL0, the count at which the EL1 virtual timer's
+// condition is met (Arm DDI 0487 M.d, D24.10.29; D12.2.4.1).
+//
+// The ISB makes the write take effect before anything after it (D24.1.2.2): the interrupt handler
+// moves the deadline to withdraw the timer's interrupt, and that must be done before it ends the
+// interrupt at the controller.
+//
+// Exception level: EL1.
+// Reads: x0, the deadline. Clobbers: CNTV_CVAL_EL0.
+// Stack: none.
+    .section .text.arch_set_virtual_timer_deadline, "ax"
+    .global arch_set_virtual_timer_deadline
+    .type   arch_set_virtual_timer_deadline, %function
+arch_set_virtual_timer_deadline:
+    msr     cntv_cval_el0, x0
+    isb
+    ret
+    .size   arch_set_virtual_timer_deadline, . - arch_set_virtual_timer_deadline
+
+// arch_set_virtual_timer_control: writes CNTV_CTL_EL0, which enables the EL1 virtual timer (bit 0,
+// ENABLE) and masks its interrupt (bit 1, IMASK) (Arm DDI 0487 M.d, D24.10.28).
+//
+// The ISB makes the write take effect before anything after it (D24.1.2.2).
+//
+// Exception level: EL1.
+// Reads: x0, the control value. Clobbers: CNTV_CTL_EL0.
+// Stack: none.
+    .section .text.arch_set_virtual_timer_control, "ax"
+    .global arch_set_virtual_timer_control
+    .type   arch_set_virtual_timer_control, %function
+arch_set_virtual_timer_control:
+    msr     cntv_ctl_el0, x0
+    isb
+    ret
+    .size   arch_set_virtual_timer_control, . - arch_set_virtual_timer_control
 
 // arch_fault_syndrome: returns ESR_EL1, which says why the last synchronous exception or SError
 // taken to EL1 was taken (Arm DDI 0487 M.d, D24.2.44).

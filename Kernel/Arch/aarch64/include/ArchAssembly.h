@@ -27,6 +27,24 @@ _Noreturn void arch_halt(void);
 /// Masks D, A, I and F. Uses no stack.
 void arch_mask_interrupts(void);
 
+/// Unmasks I, so the CPU takes IRQs; D, A and F stay as they are. Uses no stack.
+void arch_unmask_interrupts(void);
+
+/// Executes WFI: returns once an interrupt is pending, masked or not, or earlier. Uses no stack.
+void arch_wait_for_interrupt(void);
+
+/// Returns CNTFRQ_EL0: the system counter's frequency in Hz in bits 31:0. Bits 63:32 are RES0.
+uint64_t arch_counter_frequency(void);
+
+/// Returns CNTVCT_EL0, the virtual count.
+uint64_t arch_virtual_count(void);
+
+/// Writes CNTV_CVAL_EL0, the EL1 virtual timer's deadline, then synchronizes with ISB.
+void arch_set_virtual_timer_deadline(uint64_t count);
+
+/// Writes CNTV_CTL_EL0, the EL1 virtual timer's control, then synchronizes with ISB.
+void arch_set_virtual_timer_control(uint64_t value);
+
 /// Returns ESR_EL1: why the last synchronous exception or SError taken to EL1 was taken.
 uint64_t arch_fault_syndrome(void);
 

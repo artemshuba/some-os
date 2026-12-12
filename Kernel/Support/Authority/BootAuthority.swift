@@ -27,9 +27,13 @@ public struct BootAuthority: ~Copyable {
     /// The right to hand out the devices the device tree describes.
     public var devices: DeviceGrant
 
+    /// The right to run the CPU's timer.
+    public var timer: TimerGrant
+
     private init() {
         earlyConsole = EarlyConsoleGrant()
         devices = DeviceGrant()
+        timer = TimerGrant()
     }
 
     /// The boot authority, the first time this is called; nil every time after.
@@ -76,5 +80,14 @@ public struct EarlyConsoleGrant: ~Copyable {
 /// every device a second time. Making it consumes this grant, and the authority holds one. It lives
 /// in this file for the same reason as ``EarlyConsoleGrant``: its initializer is file-private.
 public struct DeviceGrant: ~Copyable {
+    fileprivate init() {}
+}
+
+/// The right to run the CPU's own timer, once. See ``BootAuthority``.
+///
+/// The timer is part of the CPU, not a node the inventory hands out, so its right comes straight
+/// from the authority: taking the timer consumes this grant, and the authority holds one. It lives
+/// in this file for the same reason as ``EarlyConsoleGrant``: its initializer is file-private.
+public struct TimerGrant: ~Copyable {
     fileprivate init() {}
 }

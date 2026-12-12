@@ -90,6 +90,25 @@ public enum Machine {
         arch_mask_interrupts()
     }
 
+    /// Lets this CPU take interrupts. FIQs, SErrors and debug exceptions stay masked.
+    ///
+    /// An interrupt that is already pending is taken at once, so the handler must have its devices
+    /// before this is called.
+    ///
+    /// - Context: Thread, once, after the interrupt handler has its devices.
+    public static func unmaskInterrupts() {
+        arch_unmask_interrupts()
+    }
+
+    /// Waits until an interrupt is pending. May return early; the caller checks why it woke.
+    ///
+    /// A pending interrupt ends the wait even while interrupts are masked, and is then not taken.
+    ///
+    /// - Context: Thread.
+    public static func waitForInterrupt() {
+        arch_wait_for_interrupt()
+    }
+
     #if SELFTEST_FAULT
         /// Sets SP to an unmapped address and reads a byte there to test the fault stack.
         /// Only the kernel built with `-DSELFTEST_FAULT` does this.

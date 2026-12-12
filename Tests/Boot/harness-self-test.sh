@@ -4,8 +4,9 @@
 # case is a way the harness could misjudge a run: a panic hidden after the pass marker, in the
 # middle of a line or behind a byte that is not UTF-8; a marker that is not a whole line; the wrong
 # panic reason; a missing line among several required; a hang caused by a fault; a fault other
-# than the expected one; a timeout of zero. One case shows that extra QEMU arguments reach QEMU as
-# whole words, after the machine flags.
+# than the expected one; too few interrupts before the power-off, another exception among them,
+# or one taken from a lower level; a timeout of zero. One case shows that extra QEMU arguments
+# reach QEMU as whole words, after the machine flags.
 #
 # Usage: harness-self-test.sh <work dir>
 #
@@ -66,6 +67,17 @@ QEMU_ARGS_IN_PLACE="|none|$QEMU_ARG_DEVICE|$QEMU_ARG_LOADER|-serial|"
 PSCI_LOG='Taking exception 11 [Hypervisor Call] on CPU 0\n...from EL1 to EL2\n'
 PSCI_LOG="$PSCI_LOG"'...with ESR 0x16/0x5a000000\n...handled as PSCI call\n'
 FAULT_LOG='Taking exception 7 [Breakpoint] on CPU 0\n...from EL1 to EL1\n...with ESR 0x3c/0xf2000001\n'
+
+# An IRQ the kernel takes from its own code and returns from, as QEMU 11.1.4 logs it, and the same
+# IRQ taken from EL0, which the kernel never runs.
+IRQ_LOG='Taking exception 5 [IRQ] on CPU 0\n...from EL1 to EL1\n...with ESR 0x0/0x38a0000\n'
+IRQ_LOG="$IRQ_LOG"'...with SPSR 0x60000345\n...with ELR 0x402049c0\n...to EL1 PC 0x40204280 PSTATE 0x3c5\n'
+IRQ_LOG="$IRQ_LOG"'Exception return from AArch64 EL1 to AArch64 EL1 PC 0x402049c0\n'
+IRQ_FROM_EL0_LOG='Taking exception 5 [IRQ] on CPU 0\n...from EL0 to EL1\n...with ESR 0x0/0x38a0000\n'
+
+# How many IRQs the interrupt cases require before the power-off.
+REQUIRED_INTERRUPTS=3
+
 GUEST_ERROR_LOG='Invalid access at addr 0x9001000, size 4, region (null), reason: rejected\n'
 
 # MARK: - Arguments
@@ -107,13 +119,19 @@ boot_case() {
     ) > "$work/$name.out" 2>&1 &
 }
 
-# Runs the exception-log check on a log, and records what it must give.
+# Runs the exception-log check on a log, and records what it must give. Options after the mode,
+# such as `--interrupts <n>`, go to the check between the mode and the log.
 #
-# log_case <case> <expected status> <expected text> <log file> <mode, as --expect takes it>
+# log_case <case> <expected status> <expected text> <log file> <mode, as --expect takes it> [options...]
 log_case() {
     printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$expectations"
-    LC_ALL="$UTF8_LOCALE" sh "$EXCEPTION_LOG_CHECK" --expect "$5" "$4" > "$work/$1.out" 2>&1
-    echo "$?" > "$work/$1.status"
+    name="$1"
+    log="$4"
+    mode="$5"
+    shift 5
+
+    LC_ALL="$UTF8_LOCALE" sh "$EXCEPTION_LOG_CHECK" --expect "$mode" "$@" "$log" > "$work/$name.out" 2>&1
+    echo "$?" > "$work/$name.status"
 }
 
 # Writes the printf format $2 to the file $1, for the exception-log cases.
@@ -223,6 +241,34 @@ log_case fault-without-power-off-fails 1 'EXCEPTION LOG: expected exactly two ex
 write_log "$work/power-off-only.log" "$PSCI_LOG"
 log_case power-off-without-the-fault-fails 1 'EXCEPTION LOG: expected exactly two exceptions, found 1' \
     "$work/power-off-only.log" fault:Breakpoint
+
+# Timer interrupts on the way to the power-off: enough IRQs from EL1 and nothing else, then the call.
+write_log "$work/interrupts.log" "$IRQ_LOG$IRQ_LOG$IRQ_LOG$IRQ_LOG$PSCI_LOG"
+log_case interrupts-then-power-off-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/interrupts.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+log_case interrupts-without-the-option-fail 1 'EXCEPTION LOG: expected exactly one exception, found 5' \
+    "$work/interrupts.log" power-off
+
+write_log "$work/too-few-interrupts.log" "$IRQ_LOG$IRQ_LOG$PSCI_LOG"
+log_case too-few-interrupts-fail 1 'EXCEPTION LOG: expected at least 3 IRQs before the power-off, found 2' \
+    "$work/too-few-interrupts.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+
+write_log "$work/fault-among-interrupts.log" "$IRQ_LOG$FAULT_LOG$IRQ_LOG$IRQ_LOG$PSCI_LOG"
+log_case fault-among-interrupts-fails 1 'EXCEPTION LOG: found 1 exception(s) other than IRQs before the power-off' \
+    "$work/fault-among-interrupts.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+
+write_log "$work/interrupt-from-el0.log" "$IRQ_LOG$IRQ_FROM_EL0_LOG$IRQ_LOG$PSCI_LOG"
+log_case interrupt-from-el0-fails 1 'EXCEPTION LOG: 1 IRQ(s) were not taken from EL1 to EL1' \
+    "$work/interrupt-from-el0.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+
+write_log "$work/interrupts-only.log" "$IRQ_LOG$IRQ_LOG$IRQ_LOG"
+log_case interrupts-without-power-off-fail 1 'EXCEPTION LOG: the last exception is not a hypervisor call' \
+    "$work/interrupts-only.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+
+log_case interrupts-with-a-fault-mode-are-refused 2 'usage:' \
+    "$work/interrupts.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS"
+log_case zero-interrupts-are-refused 2 'usage:' \
+    "$work/interrupts.log" power-off --interrupts 0
 
 # MARK: - Report
 

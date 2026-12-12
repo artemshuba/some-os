@@ -1,16 +1,20 @@
-// The exception vector table of EL1, and the fault path every one of its entries leads to.
+// The exception vector table of EL1, and the two paths out of it: the fault path and the interrupt
+// path.
 //
 // When the CPU takes an exception to EL1 it records the interrupted state in SPSR_EL1, the address
 // to return to in ELR_EL1 and, for a synchronous exception, the cause in ESR_EL1; it masks every
 // interrupt class and selects SP_EL1 (Arm DDI 0487 M.d, D1.4.2, R_DQXFW and R_WTXBY). Then it jumps
 // to VBAR_EL1 plus an offset that depends on where the exception came from and of which kind it is
 // (D1.4.1.6, R_RYXCL): 16 entries of 0x80 bytes each. The kernel runs at EL1 on SP_EL1, so it takes
-// its own faults and Swift's traps through entry 4, at 0x200.
+// its own faults and Swift's traps through entry 4, at 0x200, and its interrupts through entry 5,
+// at 0x280.
 //
-// Every entry is a fault for now: none of them is returned from. The entry puts its own index in
-// x0 and branches to `fault_entry`, which reports the fault through `kernelFault` on a stack of its
-// own. Nothing is saved, because nothing is resumed: the registers that say what happened are still
-// in the CPU when `Machine.fault(vector:)` reads them.
+// - Entry 5 branches to `interrupt_entry`, which saves the interrupted code's registers on its own
+//   stack, calls `kernelInterrupt`, restores them and returns to the interrupted instruction.
+// - Every other entry is a fault, never returned from. It puts its own index in x0 and branches to
+//   `fault_entry`, which reports the fault through `kernelFault` on a stack of its own. Nothing is
+//   saved, because nothing is resumed: the registers that say what happened are still in the CPU
+//   when `Machine.fault(vector:)` reads them.
 //
 // `Boot/boot.S` installs the table in VBAR_EL1 before it enters Swift.
 
@@ -27,11 +31,80 @@
 // The value of `arch_fault_in_progress` once a fault is being reported.
     .equ    FAULT_IN_PROGRESS, 1
 
+// The interrupt frame: what `interrupt_entry` saves of the interrupted code, on that code's stack.
+// Its layout is private to this file; no Swift code reads it. Offsets are from SP after the frame
+// is made. Every pair starts on a 16-byte boundary.
+//
+//   0    x0 ... x29, in pairs                 240 bytes
+//   240  x30                                    8 bytes, then 8 bytes unused
+//   256  ELR_EL1, SPSR_EL1                     16 bytes
+//   272  FPCR, FPSR                            16 bytes
+//   288  q0 ... q31, in pairs                 512 bytes
+//   800  the end
+    .equ    GENERAL_REGISTER_BYTES, 8
+    .equ    VECTOR_REGISTER_BYTES, 16
+    .equ    FRAME_GENERAL, 0
+    .equ    FRAME_LINK_REGISTER, FRAME_GENERAL + 30 * GENERAL_REGISTER_BYTES
+    .equ    FRAME_EXCEPTION_STATE, FRAME_LINK_REGISTER + 2 * GENERAL_REGISTER_BYTES
+    .equ    FRAME_FLOATING_POINT_STATE, FRAME_EXCEPTION_STATE + 2 * GENERAL_REGISTER_BYTES
+    .equ    FRAME_VECTORS, FRAME_FLOATING_POINT_STATE + 2 * GENERAL_REGISTER_BYTES
+    .equ    FRAME_SIZE, FRAME_VECTORS + 32 * VECTOR_REGISTER_BYTES
+
+// The stack pointer's alignment. With SP alignment checking on, a load or store through an SP whose
+// bits 3:0 are not zero faults (Arm DDI 0487 M.d, D1.4.10.2, R_RRDMXG and R_TFVSM); compiled code
+// keeps SP aligned to it, and the frame keeps it so by being a multiple of it.
+    .equ    STACK_ALIGNMENT, 16
+
+    .if     FRAME_SIZE % STACK_ALIGNMENT
+    .error  "the interrupt frame must be a multiple of 16 bytes"
+    .endif
+    .if     (FRAME_EXCEPTION_STATE | FRAME_FLOATING_POINT_STATE | FRAME_VECTORS) % STACK_ALIGNMENT
+    .error  "the interrupt frame's saved state and SIMD registers must be 16-byte aligned"
+    .endif
+
 // fault_vector: one entry of the table that hands its index to the fault path.
     .macro  fault_vector index
     .balign VECTOR_SIZE
     mov     x0, #\index
     b       fault_entry
+    .endm
+
+// frame_registers: every general-purpose and SIMD register of the interrupt frame, each at its
+// offset. `interrupt_entry` expands it with `stp, str` to save them and with `ldp, ldr` to restore
+// them, so the two lists cannot disagree. `pair` takes two registers, `single` one.
+    .macro  frame_registers pair, single
+    \pair   x0, x1, [sp, #(FRAME_GENERAL + 0 * GENERAL_REGISTER_BYTES)]
+    \pair   x2, x3, [sp, #(FRAME_GENERAL + 2 * GENERAL_REGISTER_BYTES)]
+    \pair   x4, x5, [sp, #(FRAME_GENERAL + 4 * GENERAL_REGISTER_BYTES)]
+    \pair   x6, x7, [sp, #(FRAME_GENERAL + 6 * GENERAL_REGISTER_BYTES)]
+    \pair   x8, x9, [sp, #(FRAME_GENERAL + 8 * GENERAL_REGISTER_BYTES)]
+    \pair   x10, x11, [sp, #(FRAME_GENERAL + 10 * GENERAL_REGISTER_BYTES)]
+    \pair   x12, x13, [sp, #(FRAME_GENERAL + 12 * GENERAL_REGISTER_BYTES)]
+    \pair   x14, x15, [sp, #(FRAME_GENERAL + 14 * GENERAL_REGISTER_BYTES)]
+    \pair   x16, x17, [sp, #(FRAME_GENERAL + 16 * GENERAL_REGISTER_BYTES)]
+    \pair   x18, x19, [sp, #(FRAME_GENERAL + 18 * GENERAL_REGISTER_BYTES)]
+    \pair   x20, x21, [sp, #(FRAME_GENERAL + 20 * GENERAL_REGISTER_BYTES)]
+    \pair   x22, x23, [sp, #(FRAME_GENERAL + 22 * GENERAL_REGISTER_BYTES)]
+    \pair   x24, x25, [sp, #(FRAME_GENERAL + 24 * GENERAL_REGISTER_BYTES)]
+    \pair   x26, x27, [sp, #(FRAME_GENERAL + 26 * GENERAL_REGISTER_BYTES)]
+    \pair   x28, x29, [sp, #(FRAME_GENERAL + 28 * GENERAL_REGISTER_BYTES)]
+    \single x30, [sp, #FRAME_LINK_REGISTER]
+    \pair   q0, q1, [sp, #(FRAME_VECTORS + 0 * VECTOR_REGISTER_BYTES)]
+    \pair   q2, q3, [sp, #(FRAME_VECTORS + 2 * VECTOR_REGISTER_BYTES)]
+    \pair   q4, q5, [sp, #(FRAME_VECTORS + 4 * VECTOR_REGISTER_BYTES)]
+    \pair   q6, q7, [sp, #(FRAME_VECTORS + 6 * VECTOR_REGISTER_BYTES)]
+    \pair   q8, q9, [sp, #(FRAME_VECTORS + 8 * VECTOR_REGISTER_BYTES)]
+    \pair   q10, q11, [sp, #(FRAME_VECTORS + 10 * VECTOR_REGISTER_BYTES)]
+    \pair   q12, q13, [sp, #(FRAME_VECTORS + 12 * VECTOR_REGISTER_BYTES)]
+    \pair   q14, q15, [sp, #(FRAME_VECTORS + 14 * VECTOR_REGISTER_BYTES)]
+    \pair   q16, q17, [sp, #(FRAME_VECTORS + 16 * VECTOR_REGISTER_BYTES)]
+    \pair   q18, q19, [sp, #(FRAME_VECTORS + 18 * VECTOR_REGISTER_BYTES)]
+    \pair   q20, q21, [sp, #(FRAME_VECTORS + 20 * VECTOR_REGISTER_BYTES)]
+    \pair   q22, q23, [sp, #(FRAME_VECTORS + 22 * VECTOR_REGISTER_BYTES)]
+    \pair   q24, q25, [sp, #(FRAME_VECTORS + 24 * VECTOR_REGISTER_BYTES)]
+    \pair   q26, q27, [sp, #(FRAME_VECTORS + 26 * VECTOR_REGISTER_BYTES)]
+    \pair   q28, q29, [sp, #(FRAME_VECTORS + 28 * VECTOR_REGISTER_BYTES)]
+    \pair   q30, q31, [sp, #(FRAME_VECTORS + 30 * VECTOR_REGISTER_BYTES)]
     .endm
 
     .section .text.vectors, "ax"
@@ -49,10 +122,11 @@ arch_vectors:
     fault_vector 2
     fault_vector 3
 
-    // Taken from the current level on SP_EL1: the kernel's own faults and traps, and its
-    // interrupts, of which there are none while every interrupt stays masked.
+    // Taken from the current level on SP_EL1: the kernel's own faults and traps, its interrupts,
+    // and the FIQs and SErrors it keeps masked.
     fault_vector 4
-    fault_vector 5
+    .balign VECTOR_SIZE
+    b       interrupt_entry
     fault_vector 6
     fault_vector 7
 
@@ -103,6 +177,55 @@ fault_entry:
     bl      kernelFault
     b       arch_halt
     .size   fault_entry, . - fault_entry
+
+// interrupt_entry: serves an IRQ taken from the kernel's own code and returns to it.
+//
+// Exception level: EL1, with every interrupt class masked by the exception entry, which also left
+//   the interrupted code's return address in ELR_EL1 and its PSTATE in SPSR_EL1.
+// Reads: every general-purpose and SIMD register, ELR_EL1, SPSR_EL1, FPCR and FPSR, all as the
+//   interrupted code left them.
+// Clobbers: nothing the interrupted code can see. Every register above is saved at entry and
+//   restored at exit from the same offset of the frame, `kernelInterrupt` may change any of them in
+//   between, and the exception return restores PSTATE, interrupt masks included, from SPSR_EL1.
+// Stack: SP_EL1, the interrupted code's stack, 16-byte aligned. Uses FRAME_SIZE bytes below the
+//   interrupted SP, and leaves SP as it found it. A fault while the frame is written, from an
+//   overflowed stack, goes through the fault path, which does not use this stack.
+// Returns to the interrupted instruction through ERET (Arm DDI 0487 M.d, D1.4.4.1, R_BWCFK).
+    .type   interrupt_entry, %function
+interrupt_entry:
+    // Save everything, not only the registers a C function may change: the compiler uses SIMD
+    // registers in any Swift function, and one rule leaves no table to get wrong.
+    sub     sp, sp, #FRAME_SIZE
+    frame_registers stp, str
+
+    // Save the state the exception entry recorded, and the floating-point control and status,
+    // through x0 and x1, which are saved already. A second exception would overwrite ELR_EL1 and
+    // SPSR_EL1; none can be taken while every class stays masked, but a fault in the handler ends
+    // in `kernelFault`, which does not return here.
+    mrs     x0, elr_el1
+    mrs     x1, spsr_el1
+    stp     x0, x1, [sp, #FRAME_EXCEPTION_STATE]
+    mrs     x0, fpcr
+    mrs     x1, fpsr
+    stp     x0, x1, [sp, #FRAME_FLOATING_POINT_STATE]
+
+    // Serve the interrupt in Swift, with interrupts still masked.
+    bl      kernelInterrupt
+
+    // Restore the same state from the same offsets, the system registers first, while x0 and x1
+    // are still free to carry them.
+    ldp     x0, x1, [sp, #FRAME_FLOATING_POINT_STATE]
+    msr     fpcr, x0
+    msr     fpsr, x1
+    ldp     x0, x1, [sp, #FRAME_EXCEPTION_STATE]
+    msr     elr_el1, x0
+    msr     spsr_el1, x1
+    frame_registers ldp, ldr
+    add     sp, sp, #FRAME_SIZE
+
+    // Return to the interrupted instruction with its PSTATE, which unmasks interrupts again.
+    eret
+    .size   interrupt_entry, . - interrupt_entry
 
 // Whether a fault is being reported: zero until the first fault, FAULT_IN_PROGRESS after. In `.bss`,
 // so `_start` clears it before the table is installed.
