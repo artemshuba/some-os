@@ -29,9 +29,10 @@ private let memoryNotDescribed: StaticString = "not described"
 /// The start of the timer line, before the timer's interrupt ID, the counter's frequency and the
 /// rate the timer ticks at.
 ///
-/// Part of the boot-test interface: the boot test requires a line that starts with this text and
-/// the ID of the timer's interrupt on the test machine, `TIMER_LINE_START` in the Makefile. Change
-/// both together.
+/// Part of the boot-test interface: the boot test requires a line that starts with this text, the
+/// ID of the timer's interrupt on the test machine and the words after it, `, counter at`:
+/// `TIMER_LINE_START` in the Makefile, which holds all three. Change it with this text and with
+/// ``writeTimerLine(interrupt:countsPerSecond:to:)``.
 private let timerLineStart: StaticString = "SwiftOS: timer interrupt "
 
 /// The start of a tick line, before the number of the tick.
@@ -161,28 +162,6 @@ private func discoverMachine(
     return console
 }
 
-/// Waits until the timer has ticked ``ticksBeforeEnd`` times, and writes a line for each tick, in
-/// order.
-///
-/// It reads the handler's count and, while nothing new has arrived, waits for an interrupt. A tick
-/// that arrives between the read and the wait is served at once; only its line waits for the next
-/// interrupt.
-///
-/// - Important: Hangs when the timer never fires. The boot test's timeout catches that.
-/// - Context: Thread.
-private func waitForTicks(writingTo console: inout Console) {
-    var ticksWritten: UInt64 = 0
-
-    while ticksWritten < ticksBeforeEnd {
-        if InterruptPath.tickCount > ticksWritten {
-            ticksWritten += 1
-            writeTickLine(ticksWritten, to: &console)
-        } else {
-            Machine.waitForInterrupt()
-        }
-    }
-}
-
 /// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The
 /// kernel built with `-D SELFTEST_PANIC` panics here instead.
 ///
@@ -279,6 +258,28 @@ private func startInterrupts(
     startTimer(&timer)
 
     InterruptPath.start(controller: controller, timer: timer, timerLine: timerLine)
+}
+
+/// Waits until the timer has ticked ``ticksBeforeEnd`` times, and writes a line for each tick, in
+/// order.
+///
+/// It reads the handler's count and, while nothing new has arrived, waits for an interrupt. A tick
+/// that arrives between the read and the wait is served at once; only its line waits for the next
+/// interrupt.
+///
+/// - Important: Hangs when the timer never fires. The boot test's timeout catches that.
+/// - Context: Thread.
+private func waitForTicks(writingTo console: inout Console) {
+    var ticksWritten: UInt64 = 0
+
+    while ticksWritten < ticksBeforeEnd {
+        if InterruptPath.tickCount > ticksWritten {
+            ticksWritten += 1
+            writeTickLine(ticksWritten, to: &console)
+        } else {
+            Machine.waitForInterrupt()
+        }
+    }
 }
 
 /// The interrupt controller claimed from `devices`; panics when the tree has none the kernel can

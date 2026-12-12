@@ -36,6 +36,13 @@ enum InterruptPath {
         let timerLine: InterruptLine
     }
 
+    /// How many ticks the timer has delivered since the path started.
+    ///
+    /// - Context: Thread.
+    static var tickCount: UInt64 {
+        ticks.load(ordering: .relaxed)
+    }
+
     /// The handler's devices; nil until the path has started.
     ///
     /// The one variable the compiler cannot see is safe, exempted by hand. Its discipline:
@@ -58,12 +65,15 @@ enum InterruptPath {
     /// enough because the handler is the only writer and cannot be interrupted.
     private static let ticks = Atomic<UInt64>(0)
 
-    /// How many ticks the timer has delivered since the path started.
-    ///
-    /// - Context: Thread.
-    static var tickCount: UInt64 {
-        ticks.load(ordering: .relaxed)
-    }
+    /// Why the handler stops the kernel when an interrupt arrives before the path has its devices.
+    /// Nothing unmasks interrupts before that, so it means the kernel's own wiring is wrong; were
+    /// the handler to return, the interrupt would stay pending and be taken again at once, for
+    /// ever.
+    private static let notStartedReason: StaticString = "an interrupt arrived before the interrupt path started"
+
+    /// Why the handler stops the kernel when an interrupt arrives that it has no line for. Only the
+    /// timer's line is enabled, so another interrupt means the controller was left with one on.
+    private static let unexpectedInterruptReason: StaticString = "an interrupt arrived that nothing enabled"
 
     /// Hands the devices to the interrupt handler and lets the CPU take interrupts.
     ///
@@ -88,10 +98,18 @@ enum InterruptPath {
     /// The timer moves its deadline before the interrupt is completed, because its interrupt is
     /// level-sensitive: completed first, it would still be asserted and be taken again at once.
     ///
+    /// File-private, so that only ``kernelInterrupt()`` calls it, and so only the CPU taking an
+    /// interrupt: called from thread context, it would race the handler for `devices`.
+    ///
     /// - Context: Interrupt.
-    static func handle() {
+    fileprivate static func handle() {
         // Valid by the second half of the discipline on `devices`: this is the handler, the only
         // code that touches it once the path has started, and it cannot interrupt itself.
+        guard unsafe devices != nil else {
+            panic(notStartedReason)
+        }
+
+        // Valid for the same reason. Nil here is a withdrawn interrupt, which needs no completion.
         guard let interrupt = unsafe devices?.controller.acknowledge() else {
             return
         }
@@ -101,7 +119,7 @@ enum InterruptPath {
             unsafe devices?.timer.acknowledgeTick()
             ticks.store(ticks.load(ordering: .relaxed) &+ 1, ordering: .relaxed)
         } else {
-            panic("an interrupt arrived that nothing enabled")
+            panic(unexpectedInterruptReason)
         }
 
         // Valid for the same reason: still inside the handler.

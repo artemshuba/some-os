@@ -28,6 +28,10 @@ struct Device<Source: ByteSource>: ~Copyable {
 
     // MARK: - Interrupt specifiers
 
+    /// The name of the list of interrupt specifiers of the interrupts the device generates, whose
+    /// format the interrupt controller's binding defines (DTSpec v0.4, section 2.4.1).
+    private static var interruptsName: StaticString { "interrupts" }
+
     /// How many cells one entry of `interrupts` holds: type, number and flags, as the binding of
     /// the Arm GIC, the only interrupt controller the kernel drives, gives them (Linux v6.12
     /// `Documentation/devicetree/bindings/interrupt-controller/arm,gic.yaml`, `#interrupt-cells`).
@@ -43,20 +47,12 @@ struct Device<Source: ByteSource>: ~Copyable {
     private static var privatePeripheralType: UInt32 { 1 }
 
     /// The highest number a shared peripheral interrupt's second cell may hold: they are numbered
-    /// 0 to 987 (Linux v6.12 `arm,gic.yaml`, `#interrupt-cells`), which are IDs 32 to 1019.
+    /// 0 to 987 (Linux v6.12 `arm,gic.yaml`, `#interrupt-cells`).
     private static var lastSharedPeripheralNumber: UInt32 { 987 }
 
     /// How many private peripheral interrupts there are: they are numbered 0 to 15 (Linux v6.12
     /// `arm,gic.yaml`, `#interrupt-cells`).
     private static var privatePeripheralCount: UInt32 { 16 }
-
-    /// The GIC's ID of shared peripheral interrupt number 0 (Arm IHI 0048B.b, 2.2.1: IDs 32 to 1019
-    /// are shared peripheral interrupts).
-    private static var firstSharedPeripheralID: UInt32 { 32 }
-
-    /// The GIC's ID of private peripheral interrupt number 0 (Arm IHI 0048B.b, 2.2.1: IDs 16 to 31
-    /// are private peripheral interrupts).
-    private static var firstPrivatePeripheralID: UInt32 { 16 }
 
     // MARK: - State
 
@@ -134,7 +130,7 @@ struct Device<Source: ByteSource>: ~Copyable {
     ///   number is out of that type's range. The entry is not marked taken then.
     /// - Context: Early boot.
     mutating func takeInterrupt(_ index: Int) throws(DiscoveryError) -> InterruptLine {
-        guard index >= 0, index < Self.entryCapacity, let interrupts = node.property("interrupts") else {
+        guard index >= 0, index < Self.entryCapacity, let interrupts = node.property(Self.interruptsName) else {
             throw .missingResource
         }
 
@@ -164,9 +160,9 @@ struct Device<Source: ByteSource>: ~Copyable {
     private static func interruptID(type: UInt32, number: UInt32) throws(DiscoveryError) -> InterruptID {
         switch type {
         case sharedPeripheralType where number <= lastSharedPeripheralNumber:
-            InterruptID(firstSharedPeripheralID + number)
+            InterruptID(GICv2.firstSharedPeripheralID + number)
         case privatePeripheralType where number < privatePeripheralCount:
-            InterruptID(firstPrivatePeripheralID + number)
+            InterruptID(GICv2.firstPrivatePeripheralID + number)
         default:
             throw .unsupportedInterruptSpecifier
         }

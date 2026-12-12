@@ -119,6 +119,17 @@ public struct GICv2: ~Copyable {
         let rawValue: UInt32
     }
 
+    // MARK: - Interrupt numbers
+
+    /// The ID of private peripheral interrupt number 0: IDs 16 to 31 are private peripheral
+    /// interrupts (Arm IHI 0048B.b, 2.2.1). ``Device`` turns an entry of `interrupts` into an ID
+    /// with it.
+    static let firstPrivatePeripheralID: UInt32 = 16
+
+    /// The ID of shared peripheral interrupt number 0: IDs 32 to 1019 are shared peripheral
+    /// interrupts, and the IDs below are private to a CPU (Arm IHI 0048B.b, 2.2.1).
+    static let firstSharedPeripheralID: UInt32 = 32
+
     // MARK: - Device tree
 
     /// The `compatible` name of the controller's device tree node: the GIC of the Cortex-A15, the
@@ -138,8 +149,9 @@ public struct GICv2: ~Copyable {
 
     // MARK: - Register layout
 
-    /// The size of every register in bytes (Arm IHI 0048B.b, 4.1.3: all GIC registers are 32 bits
-    /// wide).
+    /// The size of every register in bytes, and of the access the driver makes to each: all GIC
+    /// registers are 32 bits wide (Arm IHI 0048B.b, 4.1.3), and all support 32-bit word accesses
+    /// (4.1.4).
     private static let registerByteCount: UInt64 = 4
 
     /// The offset of `GICD_CTLR` in the Distributor's window (Arm IHI 0048B.b, Table 4-1).
@@ -180,11 +192,7 @@ public struct GICv2: ~Copyable {
     /// How many interrupts one `GICD_IPRIORITYRn` covers, one per byte (Arm IHI 0048B.b, 4.3.11).
     private static let prioritiesPerRegister: UInt32 = 4
 
-    // MARK: - Interrupt numbers
-
-    /// The first shared peripheral interrupt's ID; the IDs below are private to a CPU (Arm IHI
-    /// 0048B.b, 2.2.1).
-    private static let firstSharedPeripheralID: UInt32 = 32
+    // MARK: - Special interrupt numbers
 
     /// The first of the IDs reserved for special purposes, 1020 to 1023: `GICC_IAR` returns one of
     /// them when no interrupt was acknowledged, 1023 when none is pending with enough priority

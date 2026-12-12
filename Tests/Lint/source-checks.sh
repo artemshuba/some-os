@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks the rules of the source tree that the formatter cannot: which layer imports what, what the
 # portable kernel may name, who may make MMIO registers and interrupt lines, who may take the boot
-# authority, who may exempt state with `nonisolated(unsafe)` and unmask interrupts, where
+# authority, who may exempt state with `nonisolated(unsafe)`, unmask interrupts or call the
+# interrupt handler, where
 # single-owner facts live, who may name the platform's assumptions, who may say `unsafe`, that the
 # two copies of QEMU's machine flags agree, banned words, and file length.
 #
@@ -98,6 +99,12 @@ NONISOLATED_UNSAFE_FILES='Kernel/Core/Interrupts/InterruptPath.swift'
 UNMASK_INTERRUPTS='(^|[^A-Za-z0-9_])unmaskInterrupts([^A-Za-z0-9_]|$)'
 UNMASK_INTERRUPTS_FILES='Kernel/Arch/aarch64/Machine/Machine.swift Kernel/Core/Interrupts/InterruptPath.swift'
 
+# The interrupt handler's entry point runs only when the CPU takes an interrupt: the vector table
+# calls it, and no Swift code but its definition names it. Called from thread context, the handler
+# would race itself for its devices. Checked in Swift files; the assembly that calls it is not.
+KERNEL_INTERRUPT='(^|[^A-Za-z0-9_])kernelInterrupt([^A-Za-z0-9_]|$)'
+KERNEL_INTERRUPT_FILES='Kernel/Core/Interrupts/InterruptPath.swift'
+
 # The platform's assumptions are named only where they are used: by the early console, the firmware
 # call, and the device inventory, which keeps the early console's registers from being handed out.
 # Checked in the kernel's Swift files outside the platform's own directory.
@@ -163,6 +170,11 @@ swift_files_in() {
 # The source files a confinement or single-owner check reads: all of them but the rejected sources.
 confined_files() {
     source_files | grep -v "^$REJECTED_SOURCES_DIR/"
+}
+
+# The Swift files a confinement check reads: all of them but the rejected sources.
+confined_swift_files() {
+    confined_files | grep '\.swift$'
 }
 
 # The kernel's Swift files outside the platform's directory.
@@ -324,6 +336,8 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
     "only the interrupt path's devices are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
+check_confined "$KERNEL_INTERRUPT" "$KERNEL_INTERRUPT_FILES" \
+    "only the vector table calls kernelInterrupt; Swift code does not" confined_swift_files
 
 # MARK: - The platform's assumptions
 
