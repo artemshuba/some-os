@@ -89,7 +89,7 @@ printed() {
 
 # Succeeds when make's last output is empty but for make's own "Nothing to be done" line.
 printed_nothing() {
-    ! grep -v "^make: Nothing to be done for" "$output" | grep -q .
+    ! grep -vE "^make(\[[0-9]+\])?: Nothing to be done for" "$output" | grep -q .
 }
 
 # Waits for a new second to begin, then touches the outputs, so that what follows happens in the
