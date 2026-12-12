@@ -8,21 +8,26 @@ Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the
 
 ## What exists
 
-The kernel boots on QEMU's `virt` machine, prints three lines from Swift on the serial port and
-powers the machine off:
+The kernel boots on QEMU's `virt` machine, prints from Swift on the serial port, takes three
+timer interrupts and powers the machine off:
 
 ```
 SwiftOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
 SwiftOS: memory 0x0000000040000000..<0x0000000048000000
+SwiftOS: timer interrupt 27, counter at 62500000 Hz, ticking at 100 Hz
+SwiftOS: tick 1
+SwiftOS: tick 2
+SwiftOS: tick 3
 SwiftOS: BOOT PASS
 ```
 
-One CPU runs with interrupts masked from the first instruction to the last. A CPU fault or a
+One CPU runs. Interrupts are masked until the interrupt controller and the timer are set up, and
+then the timer interrupts the kernel 100 times a second. A CPU fault or a
 failed Swift run-time check prints its cause through `panic` and powers off. Every right to touch
 hardware comes from one value that exists once per boot. The kernel reads the device tree QEMU
 leaves in RAM: it takes the firmware's conduit, the size of memory and the console from it, and
-each device in it can be claimed once. There is no interrupt controller, no timer, no MMU, no
-heap and no threads.
+each device in it can be claimed once. The interrupt controller (a GICv2) and the timer's
+interrupt come from the device tree too. There is no MMU, no heap and no threads.
 
 ## The boot path
 
@@ -57,9 +62,13 @@ heap and no threads.
    3. makes the `DeviceInventory` from the authority's device grant;
    4. claims the node compatible with "arm,pl011", takes its `reg` and hands the console over
       from the early port to the discovered one (`Console(discoveredIn:replacing:)`);
-   5. prints the memory line from the tree's first memory node.
+   5. prints the memory line from the tree's first memory node;
+   6. starts interrupts (`startInterrupts`): claims the GICv2 and brings it up, takes the timer
+      node's third interrupt, enables it, starts the timer at 100 Hz, prints the timer line, and
+      hands the controller, the timer and the line to `InterruptPath`, which unmasks interrupts.
 
-   Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
+   Then `waitForTicks` sleeps in `wfi` and prints a line for each tick the handler counts, until
+   three. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
    is a `panic` with the error's reason.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
    calls `PL011.write`, which puts a carriage return before a line feed, then `PL011.transmit`,
@@ -77,8 +86,8 @@ heap and no threads.
 
 1. **The vector table,** `arch_vectors` in `Kernel/Arch/aarch64/Exceptions/Vectors.S`, is 2 KiB
    aligned with sixteen 128-byte entries (Arm ARM D1.4.1.6). Each entry puts its own number in
-   `x0` and branches to one fault path; interrupts get no handler until the interrupt controller
-   exists.
+   `x0` and branches to one fault path, except the entry for an interrupt from the current level
+   (offset `0x280`), which branches to the interrupt path (see "Interrupts and the tick").
 2. **The fault path** switches to the fault stack (8 KiB, `.fault_stack` in `kernel.ld`), so a
    fault caused by a bad stack is still reported, and calls `kernelFault` in
    `Kernel/Core/Boot/KernelFault.swift`. A second fault while one is being reported halts.
@@ -103,21 +112,26 @@ heap and no threads.
   attempt, a forged grant, a register window or a register made by hand, a device's registers
   taken from outside `Drivers`, and a panic console whose body returns; `make test` requires each
   to fail to compile.
-- **Devices are claimed once.** `DeviceInventory` (`Kernel/Drivers/Discovery/`) consumes the
-  device grant and keeps one bit per child of the root. `claim(compatibleWith:)` returns the first
-  enabled, compatible, unclaimed node as a `Device` and sets its bit; a second claim of the only
-  console finds nothing: `make test-second-owner` panics with "the device tree has no such
-  device". `Device.takeRegisters` hands out each `reg` entry once, as an `MMIORegion`, after
-  checking that the window is aligned, not empty, does not wrap, and does not overlap the early
-  console's registers while the early console lives. It is internal to `Drivers`, so no code
-  outside the drivers holds a register window.
+- **Devices are claimed once, and only by drivers.** `DeviceInventory`
+  (`Kernel/Drivers/Discovery/`) consumes the device grant and keeps one bit per child of the root.
+  `claim(compatibleWith:)` returns the first enabled, compatible, unclaimed node as a `Device` and
+  sets its bit; a second claim of the only console finds nothing: `make test-second-owner` panics
+  with "the device tree has no such device". `Device.takeRegisters` hands out each `reg` entry
+  once, as an `MMIORegion`, after checking that the window is aligned, not empty, does not wrap,
+  and does not overlap the early console's registers while the early console lives.
+  `Device.takeInterrupt` hands out each `interrupts` entry once, as an `InterruptLine`. `Device`,
+  `claim`, `takeRegisters` and `takeInterrupt` are internal to `Drivers`, so no code outside the
+  drivers holds a device, a register window or an interrupt it did not get from a driver.
+  `Core` gets the timer's line through one public initializer,
+  `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)`.
 - **The panic console cannot be kept.** `EarlyConsole.stealForPanic(_ body: (consuming Console)
   -> Never) -> Never` gives `panic` its own owner of the port only inside a body that cannot
   return. Before the handover it uses the platform's address; after it, the window the device tree
   gave, which the handover stores as start then size (size 0 means not yet discovered).
 - **The flag behind `takeOnce` is loaded and then stored,** not compared and exchanged: exclusive
-  accesses are not guaranteed while the MMU is off (Arm ARM B2.12.2), and one CPU with interrupts
-  masked needs none. `make test-no-exclusives` checks the disassembly.
+  accesses are not guaranteed while the MMU is off (Arm ARM B2.12.2), and `takeOnce` runs on one
+  CPU before interrupts are unmasked, so it needs none. `make test-no-exclusives` checks the
+  disassembly.
 - **What the compiler does not enforce,** and what guards it instead:
 
   | Gap | Guard |
@@ -127,10 +141,47 @@ heap and no threads.
   | Any file of `Drivers` could make an `MMIORegion` from an address. | `make lint`: only `EarlyConsole.swift` and `Device.swift` may. |
   | Code holding the inventory could build a second `PL011` from another serial node and hand it to the console's handover, lifting the early console's reservation. | Nothing; only with a second `-serial` port and deliberately written code. |
   | Two device tree nodes may describe overlapping registers. | Nothing; the tree is trusted. |
-  | Code that says `unsafe` can forge a grant. | `make lint`: four named files may say `unsafe`. |
+  | `Core` can claim any unclaimed node by name through `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)`, and so take a device away from its driver. It reaches no register; the driver then panics. | Nothing; one caller today. Closed before a typed domain holds an inventory. |
+  | Any file of `Drivers` could make an `InterruptLine` from a number. | `make lint`: only `Device.swift` and `InterruptLine.swift` may. |
+  | Thread code could call the interrupt handler. | `make lint`: only the vector table calls `kernelInterrupt`. |
+  | Code that says `unsafe` can forge a grant. | `make lint`: five named files may say `unsafe`. |
   | A `Register` outlives its window, so a right cannot be revoked. | Nothing yet. |
 
   The M1 spec (section 4.2) lists every gap.
+
+## Interrupts and the tick
+
+1. **The controller.** `GICv2` (`Kernel/Drivers/Interrupts/GICv2.swift`) claims the node
+   compatible with "arm,cortex-a15-gic", takes its two windows (the distributor and the CPU
+   interface), unmasks every priority and turns on Group 0 at both. On `gic-version=3` there is
+   no such node and the boot panics: `make test-other-controller`. It enables no interrupt
+   itself and leaves the enable and group bits as reset left them (IHI 0048B.b Table 4-1, 4.3.4);
+   QEMU resets them disabled and into Group 0.
+2. **The line.** The timer node's third `interrupts` entry is `<1 11 0x104>`: a private
+   peripheral interrupt, number 11, so ID 16 + 11 = 27. `Device.takeInterrupt` turns the
+   binding's cells into an `InterruptID`; anything but a private or shared interrupt in range is
+   refused with a typed error. `enable` refuses a shared interrupt the same way, since the driver
+   writes no target and no trigger.
+3. **The timer.** `Timer` (`Kernel/Arch/aarch64/Timer/`) is the EL1 virtual timer: it reads the
+   counter's frequency (62.5 MHz in QEMU), sets the compare value one tick ahead and enables the
+   timer, with an `isb` after each write. The interrupt is level-sensitive: it stays asserted
+   while the count is past the compare value.
+4. **Unmasking.** `InterruptPath.start` stores the controller, the timer and the line in the one
+   variable exempted with `nonisolated(unsafe)`, then unmasks interrupts. After that only the
+   handler touches it, and the handler cannot interrupt itself.
+5. **The entry,** `interrupt_entry` in `Vectors.S`, makes an 800-byte frame on the interrupted
+   stack, saves `x0`–`x30`, `ELR_EL1`, `SPSR_EL1`, `FPCR`, `FPSR` and `q0`–`q31` (one macro
+   lists them for both save and restore), calls `kernelInterrupt`, restores everything and
+   returns with `eret`.
+6. **The handler,** `InterruptPath.handle`: reads `GICC_IAR` (a spurious ID ends here), checks
+   it is the timer's line, moves the compare value forward by one tick from the previous
+   deadline (so the tick does not drift, and the line drops before the interrupt ends), counts
+   the tick with a load, an add and a store, and writes the same value to `GICC_EOIR`. Any other
+   interrupt panics. `AcknowledgedInterrupt` is `~Copyable` and `complete` consumes it, so ending
+   one interrupt twice does not compile.
+7. **The proof.** `make test` requires the timer line and `tick 3`, and
+   `check-exception-log.sh --interrupts 3` requires at least three `[IRQ]` exceptions from EL1,
+   one return from EL1 for each, and then the power-off call as the last exception.
 
 ## The memory map
 
@@ -183,15 +234,19 @@ it uses from below:
 | `DeviceTree`, `Machine.deviceTreeBlob()` | `Support`, `Arch` | the blob QEMU leaves in RAM, read through a checked window |
 | `Machine.adoptFirmware(describedBy:)` | `Arch` | takes the PSCI conduit from the tree |
 | `DeviceInventory`, `Console(discoveredIn:replacing:)` | `Drivers` | claims the console's node and hands the port over |
-| `Machine.maskInterrupts()` | `Arch` | masks every interrupt class |
+| `InterruptController(discoveredIn:)`, `enable(_:)` | `Drivers` | claims and brings up the GICv2, enables one line |
+| `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)` | `Drivers` | a device's interrupt, taken once |
+| `Timer`, given the timer grant | `Arch` | the EL1 virtual timer |
+| `Machine.maskInterrupts()`, `unmaskInterrupts()`, `waitForInterrupt()` | `Arch` | `DAIF` and `wfi` |
 | `Fault`, `Fault.writeDetails(to:)` | `Arch` | a decoded CPU exception, printed by `panic` |
 | `Machine.verifyStartState()` | `Arch` | checks for EL1 |
 | `Machine.writeDescription(to:)` | `Arch` | architecture, level, image, stack |
 | `Machine.powerOff()` | `Arch` | PSCI `SYSTEM_OFF` |
 | `Machine.halt()` | `Arch` | masks interrupts and waits |
 
-The bottom layer calls two symbols, C calling convention, never returning: `kernelMain`, with no
-arguments, and `kernelFault`, with the vector's number.
+The bottom layer calls three symbols, C calling convention: `kernelMain`, with no arguments, and
+`kernelFault`, with the vector's number, which never return; and `kernelInterrupt`, with no
+arguments, which returns to the interrupted code.
 
 - `Core` names no bottom-layer type and holds no machine concept: no exception level, no linker
   address, no register. It holds the console as an inferred type and uses it only as a
@@ -233,6 +288,9 @@ arguments, and `kernelFault`, with the vector's number.
   `MMIORegion` makes a register, after checking that it lies inside the region and is aligned.
   Its factory shares `Register.swift` with the file-private initializer. Even a driver in the
   same module cannot call that initializer from another file.
+- **`ReadOnlyRegister` and `WriteOnlyRegister`** wrap a `Register` and offer only `load` or only
+  `store`, for registers whose reads or writes have side effects (the GIC's `GICC_IAR` and
+  `GICC_EOIR`). Storing to a read-only register does not compile.
 - **`RegisterValue`** gives a register's bits their meaning. Each register of a driver has its
   own type, so storing one register's bits into another does not compile.
 - **A driver holds offsets and bits, never an address.** The early console's address is in
@@ -276,7 +334,9 @@ harness tells each from a pass, and accepts each only for its deliberate cause:
   The deliberate load runs with SP pointing outside RAM so the handler must switch stacks.
 
 `check-exception-log.sh` reads QEMU's log: after a pass or the deliberate panic the only exception
-must be the power-off call, and after the deliberate hang the log must be empty.
+must be the power-off call, and after the deliberate hang the log must be empty. With
+`--interrupts <n>`, used for the boots that tick, the timer's interrupts may come first: at least
+`n` of them, each from EL1 and each returned from.
 
 The serial output is judged as bytes, whatever the locale, so a byte that is not UTF-8 cannot hide
 a panic behind it. `make test` first runs `harness-self-test.sh`, which feeds the boot test chosen
@@ -289,11 +349,16 @@ apart.
 | --- | --- |
 | A fault prints one line: no register dump, no backtrace. | The first bug `llvm-symbolizer` on the pc cannot explain. |
 | A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault (M2), a system call (M4). |
-| `takeOnce` is a load then a store; no read-modify-write atomics anywhere. | The MMU (M2), or a second CPU. |
+| `takeOnce` and the tick counter are a load then a store; no read-modify-write atomics anywhere. | The MMU (M2), or a second CPU. |
+| No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt. | Threads with small stacks (M3); measured interrupt latency. |
+| One interrupt source, no dispatch table: the handler compares with the timer's line. The handler's devices are one hand-exempted variable. | The second interrupt source; a second CPU. |
+| GICv2 only, private interrupts only, one priority, no trigger written. | The console's receive interrupt, virtio (M6), a GICv3 board. |
+| The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
+| The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping (M3). |
 | `panic` assumes one CPU. | A second CPU. |
 | The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence; the discovered port is not reprogrammed. | On a real UART: QEMU's model cannot tell a right sequence from a wrong one. |
 | Device tree: the root's children only, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
-| A register's direction is not in its type, and all registers are 32 bits wide. | The interrupt controller's write-one-to-clear registers; the first 64-bit register. |
+| All registers are 32 bits wide, and a register with no read or write side effect has both `load` and `store`. | The first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
 | No stack guard, and the stack does not start on a page. | When the MMU is on. |
 | One build configuration, `-Osize -g`. | When stepping through optimized code becomes painful. |
@@ -305,7 +370,10 @@ apart.
 | Build and every entry point | repository root | `Makefile` |
 | Memory map | `Kernel/Platforms/QEMUVirt`, `Kernel/Arch/aarch64/Boot`, `Machine` | `memory-map.ld`, `kernel.ld`, `MemoryMap.swift` |
 | What is assumed about the board | `Kernel/Platforms/QEMUVirt` | `Platform.swift` |
-| Exception vectors, faults | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
+| Exception vectors, faults, interrupt entry | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
+| The CPU's timer | `Kernel/Arch/aarch64/Timer` | `Timer.swift` |
+| Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `InterruptLine.swift` |
+| The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |
 | The machine as `Core` sees it | `Kernel/Arch/aarch64/Machine` | `Machine.swift` |
 | CPU operations in assembly | `Kernel/Arch/aarch64/Machine`, `include` | `cpu.S`, `ArchAssembly.h` |

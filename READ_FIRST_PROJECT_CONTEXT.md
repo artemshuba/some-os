@@ -89,7 +89,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 |---|---|
 | `make build` | Builds `build/kernel.elf`: five Embedded Swift modules and four assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`, which includes the platform's `Kernel/Platforms/QEMUVirt/memory-map.ld`. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal. The kernel prints its banner and the pass marker and powers the machine off, so the command returns. |
-| `make test` | Eleven steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; the sources in `Tests/Build/Rejected/`, each of which must fail to compile with the error its first line names (`make test-fixture`); a headless boot, with the first and last words of `.bss` filled with ones before the CPU starts, that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception; a kernel built to fail a run-time check and one built to read memory that does not exist, which must each print the panic line of that fault, take that one exception and power off (`make test-trap`, `make test-fault`); the normal kernel booted with 256 MiB, which must print the larger memory range the device tree gives (`make test-memory`); a kernel built to claim the console's node twice, which must panic with `the device tree has no such device` (`make test-second-owner`); last, a check of the kernel's disassembly that it holds no exclusive access and no atomic memory instruction (`make test-no-exclusives`). |
+| `make test` | Twelve steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; the sources in `Tests/Build/Rejected/`, each of which must fail to compile with the error its first line names (`make test-fixture`); a headless boot, with the first and last words of `.bss` filled with ones before the CPU starts, that must print the timer line, `SwiftOS: tick 3` and `SwiftOS: BOOT PASS`, print no panic, and take no exception but at least three timer interrupts, each returned from, and then its power-off call; a kernel built to panic, which must tick three times, then panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception; a kernel built to fail a run-time check and one built to read memory that does not exist, which must each print the panic line of that fault, take that one exception and power off (`make test-trap`, `make test-fault`); the normal kernel booted with 256 MiB, which must print the larger memory range the device tree gives (`make test-memory`); a kernel built to claim the console's node twice, which must panic with `the device tree has no such device` (`make test-second-owner`); the normal kernel on a machine with a GICv3, which must print its memory line and then panic with the same reason, since it has no driver for that controller (`make test-other-controller`); last, a check of the kernel's disassembly that it holds no exclusive access and no atomic memory instruction (`make test-no-exclusives`). |
 | `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches, loads the image at its link addresses and stops at `kernelMain`. |
 | `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may take the boot authority, who may make MMIO registers, the single owners of the two hard-coded addresses, who may name `Platform.`, which files may say `unsafe`, that the two copies of QEMU's machine flags agree, banned words, file length. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
@@ -97,7 +97,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a deleted, added or restored source and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
 | `make host` | Not defined until the hosted track. |
 
-A boot test leaves its logs in `build/boot-test/<pass|panic|hang|trap|fault|memory|second-owner>/`: `serial.log`
+A boot test leaves its logs in `build/boot-test/<pass|panic|hang|trap|fault|memory|second-owner|other-controller>/`: `serial.log`
 (what the kernel printed), `qemu.log` (every exception the CPU took) and `qemu-stderr.log`. To run
 one by hand: `sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>`.
 The script's header lists its other options, `--expect-reason`, `--expect-line-start` (repeatable)
@@ -149,7 +149,9 @@ Traps:
   reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
   Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`), and so do the memory lines and the
   second owner's reason (`BOOT_MEMORY_LINE`, `LARGER_MEMORY_LINE` against `KernelMain.swift`;
-  `SECOND_OWNER_PANIC_REASON` against `DiscoveryError.swift`). So do the fault lines the trap and fault
+  `SECOND_OWNER_PANIC_REASON` against `DiscoveryError.swift`), and the tick lines
+  (`TICK_INTERRUPTS`, `TIMER_LINE_START`, `LAST_TICK_LINE` against `KernelMain.swift`; the timer
+  line also holds the timer's interrupt ID, 27, from QEMU's device tree). So do the fault lines the trap and fault
   tests require: the reasons in `Exceptions/Fault.swift`, the half line in `KernelMain.swift` and
   the deliberate fault's address in `Machine.swift` must match `Tests/Boot/check-fault.sh`.
   It compares both diagnoses with QEMU and the ELF. The data abort starts with an unusable SP.
@@ -189,17 +191,21 @@ Built:
 - `Kernel/Arch/aarch64` — module `Arch`, imports `Support` and `Platform`. Everything that knows
   the CPU.
   - `Boot/`: the linker script's section layout and the entry stub.
-  - `Exceptions/`: the vector table, the fault path and the decoding of a fault for `panic`.
+  - `Exceptions/`: the vector table, the fault path, the decoding of a fault for `panic`, and
+    the interrupt entry that saves and restores the interrupted code's registers.
+  - `Timer/`: the EL1 virtual timer, given the boot authority's timer grant.
   - `Machine/`: the public `Machine`, which is all `Core` sees of the CPU, with the exception
     level, the firmware call and the memory map internal to the module, and their assembly.
   - `Runtime/`: the C symbols the compiler expects.
   - `include/`: the Clang module `ArchAssembly`, which declares the assembly to Swift.
 - `Kernel/Drivers` — module `Drivers`, imports `Support` and `Platform`. The only code that knows MMIO addresses
-  and register layouts. `MMIO/` is the fenced register access; `Discovery/` claims devices
-  from the device tree, each once; `Serial/` is the PL011, the early console and the console
+  and register layouts. `MMIO/` is the fenced register access, with read-only and write-only
+  registers; `Discovery/` claims devices from the device tree, each once, and hands out their
+  registers and interrupts; `Interrupts/` is the GICv2 driver and the interrupt line; `Serial/` is the PL011, the early console and the console
   handed over to the discovered port.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers` and `Support`. The portable kernel:
-  today `Boot/` (the first Swift code) and `Panic/`.
+  today `Boot/` (the first Swift code), `Interrupts/` (the interrupt handler and the tick) and
+  `Panic/`.
 - `Kernel/Support` — module `Support`, imports nothing from the kernel (only the standard
   library's `Synchronization`). Pure logic with no hardware in it, also built and tested on the
   host: `Authority/` (the boot authority, the one root of every right to touch hardware),
