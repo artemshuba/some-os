@@ -1,6 +1,7 @@
 import Support
 
-/// Builds small device tree blobs, well-formed or deliberately broken, for ``DeviceTreeTests``.
+/// Builds small device tree blobs, well-formed or deliberately broken, for ``DeviceTreeTests`` and
+/// ``DeviceTreeRefusalTests``.
 ///
 /// It emits the structure block token by token, collects property names into a strings block, and
 /// lays the blob out the way `dtc` does: the header, an empty memory reservation block, the
@@ -12,10 +13,13 @@ struct DeviceTreeBlobBuilder {
         /// The blob's bytes, header first.
         var bytes: [UInt8]
 
+        /// How many bytes the blob has, the header included.
         var byteCount: Int {
             bytes.count
         }
 
+        /// The byte at `offset`. Traps outside the blob, as the protocol says, so a reader that
+        /// reads past its checks crashes the test.
         func byte(at offset: Int) -> UInt8 {
             bytes[offset]
         }
@@ -65,9 +69,12 @@ struct DeviceTreeBlobBuilder {
     /// The size of the header in bytes (DTSpec v0.4, section 5.2).
     static let headerByteCount = 40
 
-    /// The version every built blob says it has, and the oldest it says it is compatible with: what
-    /// QEMU and `dtc` write (DTSpec v0.4, section 5.2).
+    /// The version every built blob says it has: what QEMU and `dtc` write (DTSpec v0.4, section
+    /// 5.2).
     static let version: UInt32 = 17
+
+    /// The oldest version every built blob says it is compatible with: 16, as the specification
+    /// requires of a version 17 blob (DTSpec v0.4, section 5.2, `last_comp_version`).
     static let lastCompatibleVersion: UInt32 = 16
 
     /// The size of the memory reservation block: one entry of two zero 64-bit numbers, which ends the
@@ -93,6 +100,23 @@ struct DeviceTreeBlobBuilder {
     static func tree(_ body: (inout Self) -> Void = { _ in }) -> Blob {
         var builder = Self()
         builder.node("", body)
+        builder.token(.end)
+
+        return builder.build()
+    }
+
+    /// A blob of `depth` nested nodes, the root counted, each with one child but the last.
+    static func nested(depth: Int) -> Blob {
+        var builder = Self()
+        builder.beginNode("")
+        for _ in 1..<depth {
+            builder.beginNode("n")
+        }
+
+        for _ in 0..<depth {
+            builder.token(.endNode)
+        }
+
         builder.token(.end)
 
         return builder.build()
@@ -141,6 +165,19 @@ struct DeviceTreeBlobBuilder {
         word(nameOffset)
         structure += value
         pad()
+    }
+
+    /// Appends `name` to the strings block without a NUL, and returns where it starts there.
+    mutating func unterminatedName(_ name: String) -> UInt32 {
+        let nameOffset = UInt32(strings.count)
+        strings += Array(name.utf8)
+
+        return nameOffset
+    }
+
+    /// Writes `bytes` into the structure block as they are, with no NUL and no padding.
+    mutating func bytes(_ bytes: [UInt8]) {
+        structure += bytes
     }
 
     /// Writes one token with no data.

@@ -3,7 +3,7 @@ import Support
 import Testing
 
 /// The device tree reader: QEMU's own blob read as the kernel will read it, and small built blobs
-/// that each break one rule of the format.
+/// that each show one way of reading a valid tree. ``DeviceTreeRefusalTests`` has the broken ones.
 struct DeviceTreeTests {
     private typealias Blob = DeviceTreeBlobBuilder.Blob
     private typealias Tree = DeviceTree<Blob>
@@ -89,130 +89,10 @@ struct DeviceTreeTests {
         #expect(interrupts.cell(12) == nil, "there is no thirteenth cell")
     }
 
-    // MARK: - Refused blobs
-
-    @Test func aSourceShorterThanTheHeaderIsRefused() {
-        let blob = Blob(bytes: Array(DeviceTreeBlobBuilder.tree().bytes.prefix(39)))
-
-        #expect(throws: DeviceTreeError.truncatedHeader(byteCount: 39)) { try Tree(blob) }
-    }
-
-    @Test func aBlobWithAnotherMagicNumberIsRefused() {
-        var blob = DeviceTreeBlobBuilder.tree()
-        blob.setHeader(.magic, to: 0xfeed_d00d)
-
-        #expect(throws: DeviceTreeError.wrongMagic(found: 0xfeed_d00d)) { try Tree(blob) }
-    }
-
-    @Test func aBlobNotCompatibleWithVersion17IsRefused() {
-        var blob = DeviceTreeBlobBuilder.tree()
-        blob.setHeader(.lastCompatibleVersion, to: 18)
-
-        #expect(throws: DeviceTreeError.unsupportedVersion(lastCompatibleVersion: 18)) { try Tree(blob) }
-    }
-
-    @Test func aBlobLargerThanItsSourceIsRefused() {
-        var blob = DeviceTreeBlobBuilder.tree()
-        let available = blob.byteCount
-        blob.setHeader(.totalSize, to: UInt32(available + 1))
-
-        let expected = DeviceTreeError.sizeBeyondSource(totalByteCount: available + 1, availableByteCount: available)
-        #expect(throws: expected) { try Tree(blob) }
-    }
-
-    @Test func aStructureBlockPastTheBlobsEndIsRefused() {
-        var blob = DeviceTreeBlobBuilder.tree()
-        blob.setHeader(.structureByteCount, to: blob.header(.structureByteCount) + blob.header(.totalSize))
-
-        #expect(throws: DeviceTreeError.blockOutsideBlob) { try Tree(blob) }
-    }
-
-    @Test func aStructureBlockOffTheFourByteGridIsRefused() {
-        var blob = DeviceTreeBlobBuilder.tree()
-        blob.setHeader(.structureOffset, to: blob.header(.structureOffset) + 2)
-
-        #expect(throws: DeviceTreeError.blockOutsideBlob) { try Tree(blob) }
-    }
-
-    @Test func aStringsBlockInsideTheHeaderIsRefused() {
-        var blob = DeviceTreeBlobBuilder.tree()
-        blob.setHeader(.stringsOffset, to: UInt32(DeviceTreeBlobBuilder.HeaderField.structureOffset.rawValue))
-
-        #expect(throws: DeviceTreeError.blockOutsideBlob) { try Tree(blob) }
-    }
-
-    @Test func anUnknownTokenIsRefusedAtItsOffset() {
-        var builder = DeviceTreeBlobBuilder()
-        builder.beginNode("")
-        let offset = builder.nextTokenOffset
-        let tokenBetweenNoOperationAndEnd: UInt32 = 5
-        builder.word(tokenBetweenNoOperationAndEnd)
-        builder.token(.endNode)
-        builder.token(.end)
-
-        #expect(throws: DeviceTreeError.malformedStructure(byteOffset: offset)) { try Tree(builder.build()) }
-    }
-
-    @Test func aPropertyNamedOutsideTheStringsBlockIsRefused() {
-        var builder = DeviceTreeBlobBuilder()
-        builder.beginNode("")
-        let offset = builder.nextTokenOffset
-        let offsetPastTheStringsBlock: UInt32 = 64
-        builder.property(nameOffset: offsetPastTheStringsBlock, value: [])
-        builder.token(.endNode)
-        builder.token(.end)
-
-        #expect(throws: DeviceTreeError.malformedStructure(byteOffset: offset)) { try Tree(builder.build()) }
-    }
-
-    @Test func aPropertyOutsideEveryNodeIsRefused() {
-        var builder = DeviceTreeBlobBuilder()
-        let offset = builder.nextTokenOffset
-        builder.property("model", strings: "board")
-        builder.node("")
-        builder.token(.end)
-
-        #expect(throws: DeviceTreeError.malformedStructure(byteOffset: offset)) { try Tree(builder.build()) }
-    }
-
-    @Test func aNodeLeftOpenIsRefusedAtTheEndToken() {
-        var builder = DeviceTreeBlobBuilder()
-        builder.beginNode("")
-        builder.node("cpus")
-        let offset = builder.nextTokenOffset
-        builder.token(.end)
-
-        #expect(throws: DeviceTreeError.malformedStructure(byteOffset: offset)) { try Tree(builder.build()) }
-    }
-
-    @Test func aSecondRootIsRefused() {
-        var builder = DeviceTreeBlobBuilder()
-        builder.node("")
-        let offset = builder.nextTokenOffset
-        builder.node("")
-        builder.token(.end)
-
-        #expect(throws: DeviceTreeError.malformedStructure(byteOffset: offset)) { try Tree(builder.build()) }
-    }
-
-    @Test func aStructureBlockWithoutItsEndTokenIsRefusedAtItsEnd() {
-        var builder = DeviceTreeBlobBuilder()
-        builder.node("")
-        let offset = builder.nextTokenOffset
-
-        #expect(throws: DeviceTreeError.malformedStructure(byteOffset: offset)) { try Tree(builder.build()) }
-    }
-
-    @Test func aNodeNestedSeventeenDeepIsRefused() {
-        let blob = Self.nested(depth: 17)
-
-        #expect(throws: DeviceTreeError.nestingTooDeep) { try Tree(blob) }
-    }
-
     // MARK: - Built trees
 
     @Test func aNodeNestedSixteenDeepIsRead() throws {
-        var node = try Tree(Self.nested(depth: 16)).root
+        var node = try Tree(DeviceTreeBlobBuilder.nested(depth: 16)).root
 
         for _ in 1..<16 {
             var children = node.children
@@ -370,23 +250,6 @@ struct DeviceTreeTests {
         text.write(to: &recorder)
 
         return String(decoding: recorder.bytes, as: UTF8.self)
-    }
-
-    /// A tree of `depth` levels, the root counted, each with one child but the last.
-    private static func nested(depth: Int) -> Blob {
-        var builder = DeviceTreeBlobBuilder()
-        builder.beginNode("")
-        for _ in 1..<depth {
-            builder.beginNode("n")
-        }
-
-        for _ in 0..<depth {
-            builder.token(.endNode)
-        }
-
-        builder.token(.end)
-
-        return builder.build()
     }
 
     /// A tree whose root has one child with the `status` given.

@@ -89,9 +89,10 @@ public struct DeviceTree<Source: ByteSource> {
 
     /// How deep nodes may nest, the root counted as the first level.
     ///
-    /// QEMU's `virt` tree is three levels deep, so nesting far beyond that is taken as a corrupt
-    /// blob and gets its own error. The limit also bounds what any later code that recurses into
-    /// the tree, or keeps state per level, must be ready for.
+    /// QEMU's `virt` tree is six levels deep (`/cpus/cpu-map/socket0/cluster0/core0`), so nesting
+    /// far beyond that is taken as a corrupt blob and gets its own error. The limit also bounds
+    /// what any later code that recurses into the tree, or keeps state per level, must be ready
+    /// for.
     private static var maximumDepth: Int { 16 }
 
     // MARK: - State
@@ -299,12 +300,18 @@ public struct DeviceTree<Source: ByteSource> {
     /// Walks every token of the structure block once: step 6 of ``init(_:)``.
     ///
     /// Each token must be one of the five; names, values and property names must end inside their
-    /// blocks; nodes must nest and close; there must be exactly one root, and `FDT_END` must follow
-    /// it (DTSpec v0.4, sections 5.4.1 and 5.4.2).
+    /// blocks; nodes must nest and close; a node's properties must come before its children; there
+    /// must be exactly one root, and `FDT_END` must follow it (DTSpec v0.4, sections 5.4.1 and
+    /// 5.4.2). A property after a child would otherwise be invisible to ``Node/property(_:)``, and
+    /// a late `status = "disabled"` would read as enabled.
     private func checkStructure() throws(DeviceTreeError) {
         var cursor = structure.lowerBound
         var depth = 0
         var hasRoot = false
+
+        // Whether a child of the open node has closed, after which the node may have no more
+        // properties: cleared when a node opens, set when one closes.
+        var followsChild = false
 
         while true {
             guard cursor <= structure.upperBound - Self.wordByteCount, let token = Token(rawValue: word(at: cursor))
@@ -324,6 +331,7 @@ public struct DeviceTree<Source: ByteSource> {
                 cursor = try offsetAfterCheckedNodeName(at: cursor)
                 depth += 1
                 hasRoot = true
+                followsChild = false
             case .endNode:
                 guard depth > 0 else {
                     throw .malformedStructure(byteOffset: cursor)
@@ -331,8 +339,9 @@ public struct DeviceTree<Source: ByteSource> {
 
                 cursor += Self.wordByteCount
                 depth -= 1
+                followsChild = true
             case .property:
-                guard depth > 0 else {
+                guard depth > 0, !followsChild else {
                     throw .malformedStructure(byteOffset: cursor)
                 }
 

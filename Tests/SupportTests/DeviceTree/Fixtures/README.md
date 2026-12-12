@@ -14,3 +14,7 @@ dtc -I dtb -O dtb -o qemu-virt.dtb qemu-virt-full.dtb
 It is committed and not rebuilt by `make`, so the host tests need neither QEMU nor `dtc`. Make it
 again when the QEMU version or the machine flags change, and update the values `DeviceTreeTests`
 expects. `dtc -I dtb -O dts qemu-virt.dtb` prints it as text.
+
+QEMU fills `rng-seed` and `kaslr-seed` under `/chosen` with random numbers on every run, so a fresh
+dump never matches this file byte for byte. The tests must not depend on the values of those two
+properties.

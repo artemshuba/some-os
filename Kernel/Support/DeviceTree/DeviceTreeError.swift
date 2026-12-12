@@ -26,8 +26,9 @@ public enum DeviceTreeError: Error, Equatable {
     case blockOutsideBlob
 
     /// The token at `byteOffset` from the start of the blob breaks the structure block's rules: an
-    /// unknown token, a name or a value that runs out of its block, a node that is not closed or
-    /// closed twice, a second root, or a missing end token (DTSpec v0.4, section 5.4).
+    /// unknown token, a name or a value that runs out of its block, a property outside every node
+    /// or after a child of its node, a node that is not closed or closed twice, a second root, or a
+    /// missing end token (DTSpec v0.4, section 5.4).
     case malformedStructure(byteOffset: Int)
 
     /// Nodes nest deeper than the reader accepts: the root and fifteen levels below it.
