@@ -7,9 +7,10 @@
 #
 #   power-off     exactly one "Taking exception" line, naming a hypervisor call that QEMU handled
 #                 as PSCI: the power-off call of a kernel that passed or panicked. With
-#                 `--interrupts <n>` (n at least 1, only with power-off), that call is the last of
-#                 the lines, and the lines before it are at least <n> IRQs, each taken from EL1 to
-#                 EL1, and nothing else: a kernel that took its timer's interrupts on the way;
+#                 `--interrupts <n>` (n from 1 to 9999, only with power-off), that call is the last
+#                 of the lines, and the lines before it are at least <n> IRQs, each taken from EL1
+#                 to EL1, and nothing else, with one return to EL1 for each IRQ: a kernel that
+#                 took its timer's interrupts on the way;
 #   fault:<name>  exactly two "Taking exception" lines: the first names the exception <name> in
 #                 QEMU's words ("Breakpoint", "Data Abort"), the second is that power-off call: a
 #                 kernel that faulted on purpose and reported the fault through `panic`;
@@ -42,6 +43,15 @@ INTERRUPT='[IRQ]'
 # level (QEMU 11.1.4 target/arm/helper.c, arm_cpu_do_interrupt_aarch64; observed after every IRQ
 # the kernel takes).
 FROM_KERNEL_TO_KERNEL='...from EL1 to EL1'
+
+# The start of the line QEMU writes when the kernel returns from an exception to its own level,
+# followed by the address it returns to (QEMU 11.1.4 target/arm/tcg/helper-a64.c,
+# HELPER(exception_return); observed as "Exception return from AArch64 EL1 to AArch64 EL1 PC
+# 0x402049c0" after every IRQ the kernel serves).
+RETURN_TO_KERNEL='Exception return from AArch64 EL1 to AArch64 EL1 PC '
+
+# The most digits `--interrupts` may have, so the count stays far inside the shell's arithmetic.
+MAX_INTERRUPT_DIGITS=4
 
 # The name QEMU gives an HVC exception (QEMU 11.1.4 target/arm/helper.c, arm_log_exception,
 # excnames[EXCP_HVC]).
@@ -84,6 +94,7 @@ if [ $# -eq 5 ]; then
     case "$minimum_interrupts" in
         '' | *[!0-9]* | 0*) usage ;;
     esac
+    [ "${#minimum_interrupts}" -le "$MAX_INTERRUPT_DIGITS" ] || usage
     [ "$expected" = power-off ] || usage
 fi
 
@@ -138,6 +149,14 @@ check_interrupts() {
     ' "$log")
     [ "$from_kernel_count" -eq "$interrupt_count" ] ||
         fail "$((interrupt_count - from_kernel_count)) IRQ(s) were not taken from EL1 to EL1"
+
+    # Every IRQ must end in a return to the kernel's own level; the power-off's call has none.
+    return_count=$(awk -v prefix="$RETURN_TO_KERNEL" '
+        index($0, prefix) == 1 { count++ }
+        END { print count + 0 }
+    ' "$log")
+    [ "$return_count" -eq "$interrupt_count" ] ||
+        fail "expected $interrupt_count returns from EL1 to EL1, one per IRQ, found $return_count"
 }
 
 if [ "$expected" = none ]; then
