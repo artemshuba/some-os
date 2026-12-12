@@ -37,7 +37,7 @@ public func kernelMain() -> Never {
     // Nothing else may take the authority, so finding it gone means the kernel's own wiring is
     // wrong. The panic still prints: it takes the console over without a grant.
     guard let authority = BootAuthority.takeOnce() else {
-        panic("the boot authority was taken before kernelMain")
+        panic("the boot authority was already taken")
     }
 
     var console = EarlyConsole.open(authority.earlyConsole)

@@ -35,6 +35,9 @@ LINKER := $(TOOLCHAIN_BIN)/ld.lld
 # The symbol lister, which the boot test uses to find the zeroed data's probe words in the image.
 LLVM_NM := $(TOOLCHAIN_BIN)/llvm-nm
 
+# The disassembler, which test-no-exclusives reads the kernel's instructions with.
+LLVM_OBJDUMP := $(TOOLCHAIN_BIN)/llvm-objdump
+
 # The emulator. Found on PATH; override with a full path to use another build.
 QEMU ?= qemu-system-aarch64
 
@@ -290,6 +293,19 @@ ZEROED_DATA_PROBES := arch_zeroed_data_first_probe arch_zeroed_data_last_probe
 PROBE_POISON := 0xffffffffffffffff
 PROBE_POISON_BYTES := 8
 
+# The mnemonics of every exclusive access and atomic memory instruction, as an extended regular
+# expression over llvm-objdump's lower-case mnemonic, which test-no-exclusives refuses in the
+# kernel (Arm DDI 0487 M.d):
+# - Load-Exclusive and Store-Exclusive in every size and as pairs, privileged or not: LDXR, LDAXR,
+#   STXR, STLXR and their B and H forms, LDXP, LDAXP, STXP, STLXP, LDTXR, STTXR (C3.2.9, C3.2.10);
+# - the atomic instructions (C3.2.17): compare-and-swap (CAS…), swap (SWP…), read-check-write
+#   (RCW…), and the atomic operations LDADD…, LDCLR…, LDEOR…, LDSET…, LDSMAX…, LDSMIN…, LDUMAX…,
+#   LDUMIN…, their floating-point and unprivileged forms, and their ST… aliases.
+# With the MMU off every data access is to Device memory (D8.2.12.1), where the architecture does
+# not guarantee an exclusive access works (B2.12.2). QEMU performs them on any memory, so only the
+# disassembly can show the kernel holds none.
+EXCLUSIVE_MNEMONICS := ^((ld|st)(a|l)?t?x(r[bh]?|p)|cas[a-z]*|swp[a-z]*|rcw[a-z]*|(ld|st)t?(add|clr|eor|set|smax|smin|umax|umin|fadd|fmax|fmin|bfadd|bfmax|bfmin)[a-z]*)$$
+
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
 
@@ -297,7 +313,7 @@ export QEMU QEMU_MACHINE_FLAGS
 
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint tools clean check-tools FORCE
-.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-trap test-fault
+.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-trap test-fault test-no-exclusives
 .PHONY: test-build-system
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
@@ -307,8 +323,8 @@ build: $(KERNEL)
 run: $(KERNEL)
 	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -kernel $(KERNEL)
 
-# test: runs the harness self-test, the host tests, the rejected sources and the boot tests,
-# stopping at the first failure.
+# test: runs the harness self-test, the host tests, the rejected sources, the boot tests and the
+# check of the kernel's instructions, stopping at the first failure.
 test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
@@ -318,6 +334,7 @@ test:
 	@$(MAKE) --no-print-directory test-hang
 	@$(MAKE) --no-print-directory test-trap
 	@$(MAKE) --no-print-directory test-fault
+	@$(MAKE) --no-print-directory test-no-exclusives
 
 # debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
 # The attach command tells lldb that the image sits at its link addresses (`--slide 0`); without
@@ -344,6 +361,7 @@ tools: check-tools
 	@printf '%-20s %s\n    %s\n' clang "$(CLANG)" "$$($(CLANG) --version 2>&1 | head -n 1)"
 	@printf '%-20s %s\n    %s\n' ld.lld "$(LINKER)" "$$($(LINKER) --version 2>&1 | head -n 1)"
 	@printf '%-20s %s\n    %s\n' llvm-nm "$(LLVM_NM)" "$$($(LLVM_NM) --version 2>&1 | sed -n 2p)"
+	@printf '%-20s %s\n    %s\n' llvm-objdump "$(LLVM_OBJDUMP)" "$$($(LLVM_OBJDUMP) --version 2>&1 | sed -n 2p)"
 	@printf '%-20s %s\n    %s\n' qemu-system-aarch64 "$$(command -v $(QEMU))" "$$($(QEMU) --version 2>&1 | head -n 1)"
 
 # clean: removes all build output, the kernel's and the host tests', after checking BUILD_DIR.
@@ -430,6 +448,21 @@ test-fault:
 		$(BUILD_DIR)/selftest-fault/kernel.elf $(BUILD_DIR)/boot-test/fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
 
+# test-no-exclusives: disassembles the normal kernel and fails on any exclusive access or atomic
+# memory instruction ($(EXCLUSIVE_MNEMONICS)), printing the function that holds it and the
+# instruction's line. Nothing is booted.
+test-no-exclusives: $(KERNEL) | check-tools
+	@$(LLVM_OBJDUMP) -d --no-show-raw-insn $(KERNEL) > $(BUILD_DIR)/kernel.disassembly
+	@if ! awk -F '\t' -v pattern='$(EXCLUSIVE_MNEMONICS)' ' \
+		/^[0-9a-f]+ <.*>:$$/ { function_name = $$0; sub(/^[0-9a-f]+ </, "", function_name); sub(/>:$$/, "", function_name) } \
+		/^ *[0-9a-f]+:/ && $$2 ~ pattern { print "EXCLUSIVE ACCESS: in " function_name ": " $$0; found = 1 } \
+		END { exit found } \
+		' $(BUILD_DIR)/kernel.disassembly; then \
+		echo "NO EXCLUSIVES: the kernel holds exclusive accesses or atomic memory instructions, which need the MMU"; \
+		exit 1; \
+	fi
+	@echo "NO EXCLUSIVES: the kernel holds no exclusive access and no atomic memory instruction"
+
 # test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
 # deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.
 # Not part of `test`: it builds the kernel several times.
@@ -440,7 +473,7 @@ test-build-system:
 
 # check-tools: fails with a clear message when a tool the build needs is missing.
 check-tools:
-	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)"; do \
+	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)" "$(LLVM_OBJDUMP)"; do \
 		if [ ! -x "$$tool" ]; then \
 			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
 			echo "       or point TOOLCHAIN at it:"; \

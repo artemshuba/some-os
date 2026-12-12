@@ -2,6 +2,9 @@ import Synchronization
 
 /// Whether the one ``BootAuthority`` of this boot has been taken. Set once, by the first
 /// ``BootAuthority/takeOnce()``, and never cleared.
+///
+/// An `Atomic` because that is Swift 6's safe way to hold a mutable global, with no `unsafe`. It is
+/// used through `load` and `store` only, which compile to plain loads and stores.
 private let wasTaken = Atomic<Bool>(false)
 
 /// The right to everything the machine has, as it exists once, when the kernel starts.
@@ -27,22 +30,29 @@ public struct BootAuthority: ~Copyable {
 
     /// The boot authority, the first time this is called; nil every time after.
     ///
-    /// The flag is compared and exchanged in one atomic step, so two callers can never both get a
-    /// value. A nil means some other code took the authority first: the kernel's own wiring is
-    /// wrong, and the caller panics.
+    /// A nil means some other code took the authority first: the kernel's own wiring is wrong, and
+    /// the caller panics.
+    ///
+    /// The flag is loaded and then stored, two plain accesses, not compared and exchanged in one
+    /// step. That is valid because `kernelMain` calls this once, on the one CPU that runs, before
+    /// interrupts are first unmasked: nothing can run between the load and the store. A
+    /// compare-and-exchange would compile to a Load-Exclusive/Store-Exclusive pair, which the
+    /// architecture guarantees only on Normal, Write-Back, Shareable memory (Arm DDI 0487 M.d,
+    /// B2.12.2); with the MMU off every data access is to Device memory (D8.2.12.1), where the pair
+    /// may abort, fault or do nothing. `make test-no-exclusives` checks the kernel holds none. Once
+    /// there is an MMU and a second CPU, this becomes a compare-and-exchange.
     ///
     /// - Important: Whoever calls this first holds every right to the machine. Inside the kernel
     ///   that is `kernelMain`: `make lint` allows the call in its file only, besides this file and
     ///   the host test.
-    /// - Context: Early boot. Called by `kernelMain` and by nothing else.
+    /// - Context: Early boot, with interrupts masked. Called by `kernelMain` and by nothing else.
     public static func takeOnce() -> BootAuthority? {
-        let (wasFirst, _) = wasTaken.compareExchange(
-            expected: false,
-            desired: true,
-            ordering: .sequentiallyConsistent
-        )
+        guard !wasTaken.load(ordering: .relaxed) else {
+            return nil
+        }
 
-        return wasFirst ? BootAuthority() : nil
+        wasTaken.store(true, ordering: .relaxed)
+        return BootAuthority()
     }
 }
 
