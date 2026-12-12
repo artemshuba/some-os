@@ -3,21 +3,14 @@
 // Every routine here follows the C calling convention (Arm AAPCS64) and is declared in
 // `include/ArchAssembly.h`, through which only the `Arch` module calls it.
 
-// The DAIFSet immediate that masks all four interrupt classes: D (8), A (4), I (2) and F (1).
-// The immediate's bits 3:0 land on PSTATE bits 9:6, D A I F (QEMU 11.1.4
-// target/arm/tcg/helper-a64.c, HELPER(msr_i_daifset); target/arm/cpu.h, PSTATE_D..PSTATE_F).
-// Arm ARM (DDI 0487) not opened. `boot.S` defines the same value for its first step.
-    .equ    DAIF_ALL_MASKED, 0xf
+#include "CPUState.h"
 
-// CurrentEL.EL, bits 3:2: the exception level the CPU executes at (QEMU 11.1.4
-// target/arm/tcg/translate-a64.c, ARM_CP_CURRENTEL reads as `el << 2`). Arm ARM (DDI 0487) not
-// opened.
+// CurrentEL.EL, bits 3:2: the exception level the CPU executes at (Arm DDI 0487 M.d, C5.2.2).
     .equ    CURRENTEL_EL_SHIFT, 2
     .equ    CURRENTEL_EL_WIDTH, 2
 
-// The immediate of an HVC that follows the SMC Calling Convention: zero (Linux
-// include/linux/arm-smccc.h, SMCCC_HVC_INST is "hvc #0"; QEMU 11.1.4 ignores it when it handles
-// the call as PSCI). SMCCC (Arm DEN 0028) not opened.
+// The immediate of an HVC that follows the SMC Calling Convention: every compliant call uses zero
+// (Arm DEN 0028 1.7, 2.10).
     .equ    SMCCC_HVC_IMMEDIATE, 0
 
 // arch_current_el: returns the current exception level, 0 to 3.
@@ -39,9 +32,11 @@ arch_current_el:
 // Exception level: EL1. On QEMU's `virt` machine without EL2, QEMU handles the call itself as
 //   PSCI.
 // Reads: x0, the function identifier; x1-x3, its arguments. Returns: x0, the result.
-// Clobbers: x0-x17, the range the SMC Calling Convention lets the callee change (Arm DEN 0028;
-//   not opened, so the range is unverified here). All of them are caller-saved or temporaries
-//   under AAPCS64 (release 2026Q3, Table 2), so a C or Swift caller loses nothing.
+// Clobbers: x0-x17. The SMC Calling Convention lets a call change x0-x3, and x4-x17 too under
+//   SMCCC 1.0, which made them scratch registers; later versions preserve them unless they carry
+//   results (Arm DEN 0028 1.7, 3.1, Table 3-1). x0-x17 covers every version. All of them are
+//   caller-saved or temporaries under AAPCS64 (release 2026Q3, Table 2), so a C or Swift caller
+//   loses nothing.
 // Stack: none of its own.
     .section .text.arch_hvc, "ax"
     .global arch_hvc
@@ -68,6 +63,77 @@ arch_halt:
 1:  wfi
     b       1b
     .size   arch_halt, . - arch_halt
+
+// arch_mask_interrupts: masks every interrupt class on this CPU.
+//
+// Exception level: EL1.
+// Reads: nothing. Clobbers: DAIF.
+// Stack: none.
+    .section .text.arch_mask_interrupts, "ax"
+    .global arch_mask_interrupts
+    .type   arch_mask_interrupts, %function
+arch_mask_interrupts:
+    msr     daifset, #DAIF_ALL_MASKED
+    ret
+    .size   arch_mask_interrupts, . - arch_mask_interrupts
+
+// arch_fault_syndrome: returns ESR_EL1, which says why the last synchronous exception or SError
+// taken to EL1 was taken (Arm DDI 0487 M.d, D24.2.44).
+//
+// Exception level: EL1.
+// Reads: ESR_EL1. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_fault_syndrome, "ax"
+    .global arch_fault_syndrome
+    .type   arch_fault_syndrome, %function
+arch_fault_syndrome:
+    mrs     x0, esr_el1
+    ret
+    .size   arch_fault_syndrome, . - arch_fault_syndrome
+
+// arch_fault_address: returns FAR_EL1, the address whose access caused the last abort taken to EL1,
+// valid only when the syndrome says so (Arm DDI 0487 M.d, D24.2.47).
+//
+// Exception level: EL1.
+// Reads: FAR_EL1. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_fault_address, "ax"
+    .global arch_fault_address
+    .type   arch_fault_address, %function
+arch_fault_address:
+    mrs     x0, far_el1
+    ret
+    .size   arch_fault_address, . - arch_fault_address
+
+// arch_fault_return_address: returns ELR_EL1, the address the last exception taken to EL1 would
+// return to: for a synchronous exception, the instruction that caused it (Arm DDI 0487 M.d, C5.2.5;
+// D1.4.2, R_DQXFW).
+//
+// Exception level: EL1.
+// Reads: ELR_EL1. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_fault_return_address, "ax"
+    .global arch_fault_return_address
+    .type   arch_fault_return_address, %function
+arch_fault_return_address:
+    mrs     x0, elr_el1
+    ret
+    .size   arch_fault_return_address, . - arch_fault_return_address
+
+// arch_selftest_load: loads one byte from an address and returns it. The kernel built to fault on
+// purpose calls it with an address no memory answers, so the load itself is the faulting
+// instruction and the fault's pc is this routine's first instruction.
+//
+// Exception level: any.
+// Reads: x0, the address; one byte of memory there. Returns: w0, the byte. Clobbers: x0.
+// Stack: none.
+    .section .text.arch_selftest_load, "ax"
+    .global arch_selftest_load
+    .type   arch_selftest_load, %function
+arch_selftest_load:
+    ldrb    w0, [x0]
+    ret
+    .size   arch_selftest_load, . - arch_selftest_load
 
 // The bounds of the kernel's image and boot stack as the linker placed them, stored as 64-bit
 // words so Swift can read them as ordinary constants. `Machine/MemoryMap.swift` is their only
@@ -98,3 +164,23 @@ arch_boot_stack_bottom:
 arch_boot_stack_top:
     .quad   __stack_top
     .size   arch_boot_stack_top, . - arch_boot_stack_top
+
+// One 64-bit word at each end of the zeroed data. `Boot/kernel.ld` places the first section
+// before every other part of `.bss` and the second after it. Nothing writes them, so they read
+// zero only if `_start` cleared the whole of `.bss`; `Machine.verifyStartState` checks both. The
+// boot test fills them with ones before the CPU starts, so a pass proves the clearing loop ran.
+    .section .bss_first_probe, "aw", %nobits
+    .balign 8
+    .global arch_zeroed_data_first_probe
+    .type   arch_zeroed_data_first_probe, %object
+arch_zeroed_data_first_probe:
+    .skip   8
+    .size   arch_zeroed_data_first_probe, . - arch_zeroed_data_first_probe
+
+    .section .bss_last_probe, "aw", %nobits
+    .balign 8
+    .global arch_zeroed_data_last_probe
+    .type   arch_zeroed_data_last_probe, %object
+arch_zeroed_data_last_probe:
+    .skip   8
+    .size   arch_zeroed_data_last_probe, . - arch_zeroed_data_last_probe

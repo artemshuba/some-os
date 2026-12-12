@@ -1,22 +1,14 @@
+import Platform
 import Support
 
 /// The console the kernel writes to before it knows what devices the machine has.
 ///
-/// It is the PL011 port at the address QEMU's `virt` machine puts its first serial port at. This is
-/// the one device address written into the kernel: every other device will be found in the device
-/// tree, and this one will be too once the kernel reads it. QEMU's documentation warns that device
-/// locations other than flash and RAM may change between QEMU versions (QEMU 11.1.4
-/// docs/system/arm/virt.rst, "Hardware configuration information for bare-metal programming").
+/// It is a PL011 port at the registers the platform names, `Platform.earlyConsoleRegisters`: the
+/// one device the kernel assumes instead of finding it in the device tree, because it must print
+/// before and while it reads the tree.
 ///
 /// - Context: Early boot, and inside `panic`, whenever that is called.
 public enum EarlyConsole {
-    /// Where the port's registers start: `base_memmap[VIRT_UART0]` in QEMU 11.1.4 hw/arm/virt.c,
-    /// and `reg` of the device tree node `/pl011@9000000` that QEMU 11.1.4 generates.
-    private static let baseAddress: UInt64 = 0x0900_0000
-
-    /// The size of the port's register window in bytes: the same two sources as the base address.
-    private static let windowByteCount: UInt64 = 0x1000
-
     /// Opens the console.
     ///
     /// - Context: Early boot. Called once, by `kernelMain`.
@@ -41,10 +33,9 @@ public enum EarlyConsole {
 
     /// Makes the port's region and hands it to the driver.
     private static func makePort() -> PL011 {
-        let base = PhysicalAddress(baseAddress)
-        let region = MMIORegion(identityMapped: base..<base.advanced(by: windowByteCount))
+        let region = MMIORegion(identityMapped: Platform.earlyConsoleRegisters)
 
-        // The window is the kernel's own constant, so a driver that refuses it means the kernel
+        // The window is the platform's constant, so a driver that refuses it means the kernel
         // itself is wrong, not the machine.
         do {
             return try PL011(registers: region)

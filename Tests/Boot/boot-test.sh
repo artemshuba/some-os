@@ -2,7 +2,8 @@
 # Boots a kernel headless in QEMU under a timeout and says how the boot ended.
 #
 # Usage: boot-test.sh --expect pass|panic|hang [--expect-reason <reason>]
-#                     [--expect-line-start <text>] --timeout <seconds> <kernel.elf> <output dir>
+#                     [--expect-line-start <text>]... [--qemu-arg <argument>]...
+#                     --timeout <seconds> <kernel.elf> <output dir>
 #
 # The kernel's serial port goes to <output dir>/serial-raw.log, and the same text without carriage
 # returns to <output dir>/serial.log. QEMU's log of exceptions and guest errors goes to
@@ -23,7 +24,13 @@
 #   --expect-reason <reason>    (only with --expect panic; not empty) the first panic line ends
 #                               in " (<file>:<line>)", and its reason, the text between the panic
 #                               prefix and that suffix, is exactly <reason>;
-#   --expect-line-start <text>  a line starts with <text>.
+#   --expect-line-start <text>  a line starts with <text>. May be given more than once; every one
+#                               must match.
+#
+# Each --qemu-arg <argument> is appended to QEMU's command line, in order, after the machine flags,
+# as one word. A later `-m` or `-machine` option replaces an earlier one, so this also changes the
+# machine; `-device loader,...` writes memory before the CPU starts. An empty value of either
+# option is ignored, and neither may contain a line break.
 #
 # The script prints one result line, "BOOT TEST: <outcome> (expected <expected>) in <seconds>s",
 # then a "BOOT TEST: requirement failed: <what>" line for each requirement the run missed, then the
@@ -78,8 +85,9 @@ INTERRUPTED_STATUS=130
 # own, outside the terminal's, so a Ctrl-C reaches only this script, which then ends the timeout.
 TIMEOUT_PROGRAM=/usr/bin/timeout
 
-# The Makefile's QEMU_MACHINE_FLAGS, repeated for runs outside `make`; keep the two the same.
-DEFAULT_MACHINE_FLAGS='-machine virt -accel tcg -cpu cortex-a72 -smp 1 -m 128M -display none -monitor none'
+# The Makefile's QEMU_MACHINE_FLAGS, repeated for runs outside `make`; `make lint` checks that the
+# two are the same text.
+DEFAULT_MACHINE_FLAGS='-machine virt,gic-version=2 -accel tcg -cpu cortex-a72 -smp 1 -m 128M -display none -monitor none'
 
 QEMU="${QEMU:-qemu-system-aarch64}"
 QEMU_MACHINE_FLAGS="${QEMU_MACHINE_FLAGS:-$DEFAULT_MACHINE_FLAGS}"
@@ -88,15 +96,24 @@ QEMU_MACHINE_FLAGS="${QEMU_MACHINE_FLAGS:-$DEFAULT_MACHINE_FLAGS}"
 
 usage() {
     echo "usage: $0 --expect pass|panic|hang [--expect-reason <reason>]" >&2
-    echo "       [--expect-line-start <text>] --timeout <seconds> <kernel.elf> <output dir>" >&2
+    echo "       [--expect-line-start <text>]... [--qemu-arg <argument>]..." >&2
+    echo "       --timeout <seconds> <kernel.elf> <output dir>" >&2
     exit 2
 }
+
+# A line break, which ends each entry of the two lists below.
+newline='
+'
 
 expected=''
 expected_reason=''
 expected_reason_given=false
-expected_line_start=''
 timeout_seconds=''
+
+# The texts lines must start with, and QEMU's extra arguments: each entry followed by a line
+# break, empty when there are none.
+expected_line_starts=''
+qemu_args=''
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -107,7 +124,12 @@ while [ $# -gt 0 ]; do
             expected_reason_given=true
             shift 2
             ;;
-        --expect-line-start) [ $# -ge 2 ] || usage; expected_line_start="$2"; shift 2 ;;
+        --expect-line-start)
+            [ $# -ge 2 ] || usage
+            expected_line_starts="$expected_line_starts$2$newline"
+            shift 2
+            ;;
+        --qemu-arg) [ $# -ge 2 ] || usage; qemu_args="$qemu_args$2$newline"; shift 2 ;;
         --timeout) [ $# -ge 2 ] || usage; timeout_seconds="$2"; shift 2 ;;
         --*) usage ;;
         *) break ;;
@@ -168,13 +190,21 @@ stop_on_interrupt() {
     exit "$INTERRUPTED_STATUS"
 }
 
+# The extra QEMU arguments become the positional parameters, one word each, whatever they hold.
+set --
+while IFS= read -r argument; do
+    [ -z "$argument" ] || set -- "$@" "$argument"
+done << EOF
+$qemu_args
+EOF
+
 # Boot under the timeout, in the background so the script can still take a signal while it waits.
 # QEMU's own messages, such as the note it prints when the timeout ends it, go to a file. The
-# machine flags are split into words on purpose.
+# machine flags are split into words on purpose; the extra arguments follow them.
 started_at=$(date +%s)
 # shellcheck disable=SC2086
 "$TIMEOUT_PROGRAM" -k "$KILL_GRACE_SECONDS" "$timeout_seconds" \
-    "$QEMU" $QEMU_MACHINE_FLAGS \
+    "$QEMU" $QEMU_MACHINE_FLAGS "$@" \
     -serial "file:$raw_serial_log" \
     -d int,guest_errors -D "$qemu_log" \
     -kernel "$kernel" < /dev/null 2> "$qemu_stderr_log" &
@@ -268,9 +298,13 @@ if [ "$outcome" = "$expected" ]; then
         fi
     fi
 
-    if [ -n "$expected_line_start" ] && ! has_line_starting_with "$expected_line_start"; then
-        requirement_failed "no line starts with \"$expected_line_start\""
-    fi
+    while IFS= read -r line_start; do
+        if [ -n "$line_start" ] && ! has_line_starting_with "$line_start"; then
+            requirement_failed "no line starts with \"$line_start\""
+        fi
+    done << EOF
+$expected_line_starts
+EOF
 fi
 
 # MARK: - Report

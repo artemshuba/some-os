@@ -3,7 +3,9 @@
 # against a fake QEMU (`fake-qemu.sh`) that prints chosen bytes and exits or hangs as told. Each
 # case is a way the harness could misjudge a run: a panic hidden after the pass marker, in the
 # middle of a line or behind a byte that is not UTF-8; a marker that is not a whole line; the wrong
-# panic reason; a hang caused by a fault; a timeout of zero.
+# panic reason; a missing line among several required; a hang caused by a fault; a fault other
+# than the expected one; a timeout of zero. One case shows that extra QEMU arguments reach QEMU as
+# whole words, after the machine flags.
 #
 # Usage: harness-self-test.sh <work dir>
 #
@@ -46,6 +48,18 @@ PASS='SwiftOS: BOOT PASS\r\n'
 REASON='deliberate panic for the boot test'
 DELIBERATE_PANIC="\r\nSwiftOS: PANIC: $REASON (Core/KernelMain.swift:38)\r\n"
 LATE_PANIC='SwiftOS: PANIC: late panic (Core/KernelMain.swift:42)\r\n'
+
+# A second line the deliberately faulting kernel prints, and its start, for the cases that require
+# more than one line.
+HALF_LINE='SwiftOS: about to read \r\n'
+HALF_LINE_START='SwiftOS: about to read'
+
+# Extra QEMU arguments, one with a space and commas in it, and the stretch of QEMU's command line
+# they must form, as the fake QEMU reports it: after the last machine flag (`-monitor none`), each
+# a whole word, before the serial port's option.
+QEMU_ARG_DEVICE='-device'
+QEMU_ARG_LOADER='loader,addr=0x40000000,data=1 2'
+QEMU_ARGS_IN_PLACE="|none|$QEMU_ARG_DEVICE|$QEMU_ARG_LOADER|-serial|"
 
 # Exception logs as QEMU writes them with `-d int,guest_errors`: the power-off call, a fault, and a
 # guest error with no exception.
@@ -95,7 +109,7 @@ boot_case() {
 
 # Runs the exception-log check on a log, and records what it must give.
 #
-# log_case <case> <expected status> <expected text> <log file> <mode>
+# log_case <case> <expected status> <expected text> <log file> <mode, as --expect takes it>
 log_case() {
     printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$expectations"
     LC_ALL="$UTF8_LOCALE" sh "$EXCEPTION_LOG_CHECK" --expect "$5" "$4" > "$work/$1.out" 2>&1
@@ -128,6 +142,12 @@ boot_case marker-with-more-text-is-no-marker 1 'BOOT TEST: no-marker (expected p
 boot_case qemu-failure-is-qemu-error 1 'BOOT TEST: qemu-error (expected pass)' \
     "$BANNER" '' 'exit 1' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
 
+# Extra QEMU arguments. The fake QEMU fails, so the boot test prints QEMU's messages, which list the
+# arguments it was given.
+boot_case qemu-args-follow-the-machine-flags-as-words 1 "$QEMU_ARGS_IN_PLACE" \
+    "$BANNER$PASS" '' 'exit 1' --expect pass --qemu-arg "$QEMU_ARG_DEVICE" --qemu-arg "$QEMU_ARG_LOADER" \
+    --timeout "$EXIT_TIMEOUT_SECONDS"
+
 # The panic reason.
 boot_case deliberate-panic-passes 0 'BOOT TEST: panic (expected panic)' \
     "$BANNER$DELIBERATE_PANIC" "$PSCI_LOG" 'exit 0' \
@@ -141,6 +161,14 @@ boot_case panic-reason-without-location-fails 1 'requirement failed: the panic l
 boot_case panic-reason-with-more-text-fails 1 'requirement failed: the panic reason is' \
     "$BANNER\r\nSwiftOS: PANIC: $REASON, and more (Core/KernelMain.swift:38)\r\n" '' 'exit 0' \
     --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+
+# More than one required line start: every one must match.
+boot_case two-line-starts-both-present-pass 0 'BOOT TEST: pass (expected pass)' \
+    "$BANNER$HALF_LINE$PASS" '' 'exit 0' --expect pass --expect-line-start "$BANNER_START" \
+    --expect-line-start "$HALF_LINE_START" --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case second-line-start-missing-fails 1 "requirement failed: no line starts with \"$HALF_LINE_START\"" \
+    "$BANNER$PASS" '' 'exit 0' --expect pass --expect-line-start "$BANNER_START" \
+    --expect-line-start "$HALF_LINE_START" --timeout "$EXIT_TIMEOUT_SECONDS"
 
 # The deliberate hang and the hangs that only look like it.
 boot_case deliberate-hang-passes 0 'BOOT TEST: hang (expected hang)' \
@@ -181,6 +209,20 @@ log_case quiet-log-with-a-guest-error-fails 1 'EXCEPTION LOG: expected an empty 
 write_log "$work/power-off-and-fault.log" "$FAULT_LOG$PSCI_LOG"
 log_case power-off-after-a-fault-fails 1 'EXCEPTION LOG: expected exactly one exception, found 2' \
     "$work/power-off-and-fault.log" power-off
+
+# A fault reported through `panic`: the expected fault, then the power-off.
+log_case expected-fault-then-power-off-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/power-off-and-fault.log" fault:Breakpoint
+log_case other-fault-than-expected-fails 1 'EXCEPTION LOG: the first exception is not [Data Abort]' \
+    "$work/power-off-and-fault.log" 'fault:Data Abort'
+
+write_log "$work/fault-only.log" "$FAULT_LOG"
+log_case fault-without-power-off-fails 1 'EXCEPTION LOG: expected exactly two exceptions, found 1' \
+    "$work/fault-only.log" fault:Breakpoint
+
+write_log "$work/power-off-only.log" "$PSCI_LOG"
+log_case power-off-without-the-fault-fails 1 'EXCEPTION LOG: expected exactly two exceptions, found 1' \
+    "$work/power-off-only.log" fault:Breakpoint
 
 # MARK: - Report
 

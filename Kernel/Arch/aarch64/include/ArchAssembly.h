@@ -21,6 +21,35 @@ uint64_t arch_hvc(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3
 /// Masks D, A, I and F, then loops on WFI. Uses no stack. Never returns.
 _Noreturn void arch_halt(void);
 
+/// Masks D, A, I and F. Uses no stack.
+void arch_mask_interrupts(void);
+
+/// Returns ESR_EL1: why the last synchronous exception or SError taken to EL1 was taken.
+uint64_t arch_fault_syndrome(void);
+
+/// Returns FAR_EL1: the address of the last faulting access, when the syndrome says it is valid.
+uint64_t arch_fault_address(void);
+
+/// Returns ELR_EL1: the address the last exception taken to EL1 would return to.
+uint64_t arch_fault_return_address(void);
+
+/// Loads one byte from `address` and returns it. Only the kernel built to fault on purpose calls
+/// it.
+uint8_t arch_selftest_load(uint64_t address);
+
+// Defined in Runtime/CompilerRuntime.S: `memset`, `memcpy` and `memmove` under second names. The
+// compiler knows the standard names and may fold or replace a call to them; a call to these is
+// made as written. Called only by Machine/CompilerRuntimeCheck.swift.
+
+/// `memset`: fills `count` bytes at `destination` with the low byte of `value`.
+void *arch_runtime_fill(void *destination, int value, unsigned long count);
+
+/// `memcpy`: copies `count` bytes from `source` to `destination`, which must not overlap.
+void *arch_runtime_copy(void *destination, const void *source, unsigned long count);
+
+/// `memmove`: copies `count` bytes from `source` to `destination`, which may overlap.
+void *arch_runtime_move(void *destination, const void *source, unsigned long count);
+
 // Addresses the linker assigned, stored as data by Machine/cpu.S from the symbols of
 // Boot/kernel.ld. Read only by Machine/MemoryMap.swift.
 
@@ -35,5 +64,14 @@ extern const uint64_t arch_boot_stack_bottom;
 
 /// One byte past the boot stack's highest byte, `__stack_top`: the initial stack pointer.
 extern const uint64_t arch_boot_stack_top;
+
+// Two words of the zeroed data, defined in Machine/cpu.S and placed first and last in `.bss` by
+// Boot/kernel.ld. Nothing writes them. Read only by Machine/Machine.swift.
+
+/// The first word of `.bss`.
+extern const uint64_t arch_zeroed_data_first_probe;
+
+/// The last word of `.bss`.
+extern const uint64_t arch_zeroed_data_last_probe;
 
 #endif

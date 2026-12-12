@@ -12,12 +12,34 @@ public enum Machine {
     /// yet know how to step down from a higher level.
     private static let supportedExceptionLevel = ExceptionLevel.el1
 
-    /// Checks that the CPU entered the kernel in a state the kernel supports.
+    #if SELFTEST_FAULT
+        /// The address the kernel built to fault on purpose reads: `0xFFFF_0000_0000_0000`, above
+        /// the physical address size of every AArch64 CPU, which is at most 56 bits
+        /// (`ID_AA64MMFR0_EL1.PARange`, Arm DDI 0487 M.d, D24.2.87). With the MMU off an address is
+        /// used as it is, and one beyond the physical address size gives an address size fault
+        /// (Arm DDI 0487 M.d, D8.2.12.1, R_PPDBS; QEMU 11.1.4 target/arm/ptw.c,
+        /// `get_phys_addr_disabled`). Observed: syndrome `0x96000000`, a data abort whose fault
+        /// status is an address size fault at level 0.
+        private static let deliberateFaultAddress: UInt64 = 0xffff_0000_0000_0000
+    #endif
+
+    /// Checks that the CPU entered the kernel in a state the kernel supports: at EL1, with the
+    /// zeroed data cleared, and with memory routines that work.
     ///
     /// - Context: Early boot, before anything else is asked of the machine.
     public static func verifyStartState() throws(StartStateError) {
         guard CPU.currentExceptionLevel == supportedExceptionLevel else {
             throw .unsupportedExceptionLevel
+        }
+
+        // The two probes are the first and last words of `.bss` and nothing writes them, so both
+        // read zero only if the boot stub cleared the whole range.
+        guard arch_zeroed_data_first_probe == 0, arch_zeroed_data_last_probe == 0 else {
+            throw .zeroedDataNotCleared
+        }
+
+        guard CompilerRuntimeCheck.passes() else {
+            throw .compilerRuntimeBroken
         }
     }
 
@@ -48,6 +70,40 @@ public enum Machine {
     public static func halt() -> Never {
         arch_halt()
     }
+
+    // MARK: - Faults and interrupts
+
+    /// The fault the CPU has just taken through `vector`, read from its exception registers.
+    ///
+    /// `vector` is the index of the vector table entry that was taken, as the bottom layer passes
+    /// it to `kernelFault`.
+    ///
+    /// - Context: Only inside `kernelFault`, before anything else can take an exception.
+    public static func fault(vector: UInt64) -> Fault {
+        Fault(vector: vector)
+    }
+
+    /// Masks every interrupt class on this CPU. Masking twice is harmless.
+    ///
+    /// - Context: Any.
+    public static func maskInterrupts() {
+        arch_mask_interrupts()
+    }
+
+    #if SELFTEST_FAULT
+        /// Reads a byte at an address no memory answers, so the CPU takes a data abort. Exists only
+        /// in the kernel built with `-DSELFTEST_FAULT`, so the boot test can show a CPU fault being
+        /// reported.
+        ///
+        /// - Context: Any. Never returns: if the read does not fault, the CPU halts, and the boot
+        ///   test reports a hang.
+        public static func faultOnPurpose() -> Never {
+            _ = arch_selftest_load(deliberateFaultAddress)
+            halt()
+        }
+    #endif
+
+    // MARK: - Formatting
 
     /// Writes a stretch of memory as two full-width hexadecimal addresses, "0x…..<0x…".
     private static func write<Sink: ByteSink & ~Copyable>(_ range: Range<PhysicalAddress>, to sink: inout Sink) {

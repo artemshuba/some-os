@@ -1,7 +1,7 @@
 /// One of the four privilege levels of an AArch64 CPU, from the least privileged up.
 ///
-/// The raw value is the level's number as `CurrentEL.EL` reports it (QEMU 11.1.4
-/// target/arm/tcg/translate-a64.c, `ARM_CP_CURRENTEL`; Arm ARM, DDI 0487, not opened).
+/// The raw value is the level's number as `CurrentEL.EL`, bits 3:2, reports it: `0b00` for EL0 up
+/// to `0b11` for EL3 (Arm DDI 0487 M.d, C5.2.2).
 enum ExceptionLevel: UInt64 {
     /// EL0, where applications run.
     case el0 = 0

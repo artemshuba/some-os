@@ -1,10 +1,11 @@
 # Builds the SwiftOS kernel, boots it in QEMU, and runs its tests and lint.
 #
-# The kernel is four Swift modules compiled with Embedded Swift for bare-metal aarch64: Support,
-# Arch and Drivers are compiled to module files only, and Core, compiled last, generates the code
-# of all four into one object. The assembly files are assembled beside it, and ld.lld links the lot
-# with Kernel/Arch/aarch64/Boot/kernel.ld into build/kernel.elf, which QEMU's `virt` machine loads
-# directly. Every tool is addressed by its full path; nothing relies on PATH except QEMU.
+# The kernel is five Swift modules compiled with Embedded Swift for bare-metal aarch64: Support,
+# Platform, Arch and Drivers are compiled to module files only, and Core, compiled last, generates
+# the code of all five into one object. The assembly files are assembled beside it, and ld.lld
+# links the lot with Kernel/Arch/aarch64/Boot/kernel.ld, which includes the platform's
+# memory-map.ld, into build/kernel.elf, which QEMU's `virt` machine loads directly. Every tool is
+# addressed by its full path; nothing relies on PATH except QEMU.
 
 # MARK: - Location
 
@@ -31,6 +32,9 @@ SWIFT_FORMAT := $(TOOLCHAIN_BIN)/swift-format
 CLANG := $(TOOLCHAIN_BIN)/clang
 LINKER := $(TOOLCHAIN_BIN)/ld.lld
 
+# The symbol lister, which the boot test uses to find the zeroed data's probe words in the image.
+LLVM_NM := $(TOOLCHAIN_BIN)/llvm-nm
+
 # The emulator. Found on PATH; override with a full path to use another build.
 QEMU ?= qemu-system-aarch64
 
@@ -44,13 +48,27 @@ LLDB ?= lldb
 # Swift documentation's Raspberry Pi 5 guide builds for the same triple.
 TARGET := aarch64-none-none-elf
 
-# The machine QEMU emulates.
+# MARK: - Platform
+
+# The board the kernel is built for: the directory under Kernel/Platforms that holds what the
+# kernel assumes about it before it reads the device tree (the Swift module `Platform`) and the
+# board's part of the linker script (`memory-map.ld`). Only one board exists; the variable keeps
+# the path in one place.
+PLATFORM := QEMUVirt
+PLATFORM_DIR := Kernel/Platforms/$(PLATFORM)
+MEMORY_MAP_SCRIPT := $(PLATFORM_DIR)/memory-map.ld
+
+# The machine QEMU emulates. `Tests/Boot/boot-test.sh` keeps a copy as its DEFAULT_MACHINE_FLAGS,
+# and `make lint` checks that the two are the same text.
+# - `-machine virt,gic-version=2`: QEMU picks a GICv2 by default under TCG with up to 8 CPUs
+#   (QEMU 11.1.4 hw/arm/virt.c, finalize_gic_version_do); saying so keeps a later QEMU from
+#   changing the machine under the tests.
 # - `-cpu cortex-a72`: under TCG the default CPU of `virt` is a 32-bit cortex-a15 (QEMU 11.1.4
 #   hw/arm/virt.c, virt_get_default_cpu_type).
 # - `-accel tcg`: the same emulated machine on any host.
 # - `virt` defaults to secure=off and virtualization=off, so the CPU has no EL3 or EL2 and the
 #   kernel starts at EL1 (QEMU 11.1.4 docs/system/arm/virt.rst, "Machine-specific options").
-QEMU_MACHINE_FLAGS := -machine virt -accel tcg -cpu cortex-a72 -smp 1 -m 128M -display none -monitor none
+QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg -cpu cortex-a72 -smp 1 -m 128M -display none -monitor none
 
 # The port QEMU's debugger stub listens on, on localhost only, for `make debug`.
 GDB_PORT ?= 1234
@@ -74,25 +92,29 @@ LINKER_SCRIPT := Kernel/Arch/aarch64/Boot/kernel.ld
 ARCH_INCLUDE_DIR := Kernel/Arch/aarch64/include
 
 SUPPORT_SOURCES := $(shell find Kernel/Support -name '*.swift' 2>/dev/null | sort)
+PLATFORM_SOURCES := $(shell find $(PLATFORM_DIR) -name '*.swift' 2>/dev/null | sort)
 ARCH_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.swift' 2>/dev/null | sort)
 DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sort)
 CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort)
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/module.modulemap
+ASSEMBLY_HEADERS := $(ARCH_INCLUDE_DIR)/CPUState.h
 
 # Each module file goes into a directory of its own, so a module's search path can hold exactly the
 # modules it may import and no others.
 SUPPORT_MODULE_DIR := $(BUILD_DIR)/modules/Support
+PLATFORM_MODULE_DIR := $(BUILD_DIR)/modules/Platform
 ARCH_MODULE_DIR := $(BUILD_DIR)/modules/Arch
 DRIVERS_MODULE_DIR := $(BUILD_DIR)/modules/Drivers
 SUPPORT_MODULE := $(SUPPORT_MODULE_DIR)/Support.swiftmodule
+PLATFORM_MODULE := $(PLATFORM_MODULE_DIR)/Platform.swiftmodule
 ARCH_MODULE := $(ARCH_MODULE_DIR)/Arch.swiftmodule
 DRIVERS_MODULE := $(DRIVERS_MODULE_DIR)/Drivers.swiftmodule
 CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
 ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
-LIBRARY_MODULES := $(SUPPORT_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
+LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
 
 # One file per build step that lists what the step is made from: its tool, its flags and its
 # inputs, one word per line. A step depends on its list, and the list is rewritten only when it
@@ -103,6 +125,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DR
 # the last build is not seen; a script waits one second after a build before it changes anything.
 INPUT_LISTS_DIR := $(BUILD_DIR)/input-lists
 SUPPORT_INPUT_LIST := $(INPUT_LISTS_DIR)/Support.list
+PLATFORM_INPUT_LIST := $(INPUT_LISTS_DIR)/Platform.list
 ARCH_INPUT_LIST := $(INPUT_LISTS_DIR)/Arch.list
 DRIVERS_INPUT_LIST := $(INPUT_LISTS_DIR)/Drivers.list
 CORE_INPUT_LIST := $(INPUT_LISTS_DIR)/Core.list
@@ -117,6 +140,22 @@ define write-input-list
 	@printf '%s\n' $(1) > $@.new
 	@if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
 endef
+
+# A comma and a space, for function arguments and values that must contain one.
+comma := ,
+empty :=
+space := $(empty) $(empty)
+
+# probe-address: the address of the symbol $(2) in the image $(1), as "0x" and 16 hexadecimal
+# digits, read with llvm-nm when the recipe that uses it runs; empty when there is no such symbol.
+probe-address = $(shell $(LLVM_NM) $(1) 2>/dev/null | awk '$$3 == "$(2)" { print "0x" $$1 }')
+
+# poison-probe: the boot test's options that have QEMU's loader device fill the 8-byte word at the
+# symbol $(2) of the image $(1) with ones before the CPU starts. Stops make when the image has no
+# such symbol.
+poison-probe = $(if $(call probe-address,$(1),$(2)),--qemu-arg -device --qemu-arg \
+	loader$(comma)addr=$(call probe-address,$(1),$(2))$(comma)data=$(PROBE_POISON)$(comma)data-len=$(PROBE_POISON_BYTES), \
+	$(error no symbol $(2) in $(1)))
 
 # The build directory as `clean` may delete it, as an absolute path below this Makefile's
 # directory. BUILD_DIR must be `build` itself or a relative path below it, one word, with no `.` or
@@ -141,7 +180,7 @@ override CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(MAKEFILE_DIR)/$(
 # normal kernel; the test targets set it for the kernels they build.
 SELFTEST_DEFINES ?=
 
-# The Swift flags every kernel module is compiled with, the same for all four. Search paths are
+# The Swift flags every kernel module is compiled with, the same for all five. Search paths are
 # not among them: each module gets its own, below.
 # - Embedded Swift and the Volatile module for MMIO (Embedded Swift documentation, "Learning the
 #   basics of Embedded Swift" and "Using Embedded Swift in baremetal mode").
@@ -166,25 +205,30 @@ SWIFT_FLAGS := \
 	$(SELFTEST_DEFINES)
 
 # Where each module finds the modules it imports: only its own dependencies, so an import across
-# the layering fails to build instead of relying on lint.
+# the layering fails to build instead of relying on lint. `Synchronization` comes with the
+# toolchain and is visible to every module.
 # - Support imports nothing from the kernel.
-# - Arch sees Support and its own assembly's Clang module, ArchAssembly.
-# - Drivers sees Support. `_Volatile` comes with the toolchain.
-# - Core sees Support, Arch and Drivers. It also needs ArchAssembly's directory: Embedded Swift
-#   compiles Arch's code inside Core's build, and that code calls the assembly. Lint keeps Core from
-#   importing ArchAssembly itself.
+# - Platform sees Support.
+# - Arch sees Support, Platform and its own assembly's Clang module, ArchAssembly.
+# - Drivers sees Support and Platform. `_Volatile` comes with the toolchain.
+# - Core sees Support, Arch and Drivers. It also needs the directories of Platform and of
+#   ArchAssembly: Embedded Swift compiles the code of Arch and Drivers inside Core's build, and that
+#   code uses both. Lint keeps Core from importing either itself.
 SUPPORT_SEARCH_PATHS :=
-ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
-DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
-CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
+PLATFORM_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
+ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
+DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR)
+CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
 	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR))
 
-# The assembler's flags: the same target, with debug line information for the debugger.
-ASSEMBLY_FLAGS := -target $(TARGET) -g
+# The assembler's flags: the same target, with debug line information for the debugger, and the
+# directory of CPUState.h, the constants the assembly files share.
+ASSEMBLY_FLAGS := -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR)
 
 # The linker's flags: a static image with no C library, unused sections dropped, laid out by the
-# linker script. No option tolerates an undefined symbol.
-LINKER_FLAGS := -static -nostdlib --gc-sections -T $(LINKER_SCRIPT) -Map=$(BUILD_DIR)/kernel.map
+# linker script. `-L` is where the script's `INCLUDE memory-map.ld` finds the platform's part. No
+# option tolerates an undefined symbol.
+LINKER_FLAGS := -static -nostdlib --gc-sections -L $(PLATFORM_DIR) -T $(LINKER_SCRIPT) -Map=$(BUILD_DIR)/kernel.map
 
 # MARK: - Tests
 
@@ -200,10 +244,14 @@ EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh
 HARNESS_SELF_TEST := Tests/Boot/harness-self-test.sh
 BUILD_SYSTEM_TEST := Tests/Build/build-system-test.sh
 SOURCE_CHECKS := Tests/Lint/source-checks.sh
-ALLOCATION_FIXTURE := Tests/Build/AllocatesOnHeap.swift
 
-# The message the compiler gives when -no-allocations rejects the fixture.
-ALLOCATION_ERROR := cannot use allocating type
+# Sources that must not compile with the kernel's flags against the kernel's modules. Each starts
+# with a line `// expect-error: <text>`, and test-fixture requires the compiler to fail with <text>.
+REJECTED_SOURCES_DIR := Tests/Build/Rejected
+REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift))
+
+# The start of a rejected source's first line, before the error it must fail with.
+EXPECTED_ERROR_PREFIX := // expect-error:
 
 # The reason the deliberately panicking kernel gives: the text of its `panic` call in
 # Kernel/Core/Boot/KernelMain.swift. test-panic accepts this panic and no other.
@@ -214,6 +262,30 @@ SELFTEST_PANIC_REASON := deliberate panic for the boot test
 # before it reaches Swift does not pass for the deliberate halt.
 BANNER_LINE_START := SwiftOS: running on
 
+# The start of the panic line of the deliberate trap: `Fault.reason` for a failed run-time check, in
+# Kernel/Arch/aarch64/Exceptions/Fault.swift, then the start of its details. test-trap requires it.
+TRAP_PANIC_LINE_START := SwiftOS: PANIC: a run-time check failed: pc 0x
+
+# The half line the deliberately faulting kernel prints before it faults (`kernelMain`), ending in
+# a space, and the start of the panic line of its fault: `Fault.reason` for a data abort on a read,
+# then the address `Machine.deliberateFaultAddress`. test-fault requires both.
+FAULT_HALF_LINE := SwiftOS: about to read$(space)
+FAULT_PANIC_LINE_START := SwiftOS: PANIC: data abort reading: address 0xffff000000000000, pc 0x
+
+# The names QEMU's exception log gives the two deliberate faults: a BRK and a data abort (QEMU
+# 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT] and excnames[EXCP_DATA_ABORT]).
+TRAP_EXCEPTION_NAME := Breakpoint
+FAULT_EXCEPTION_NAME := Data Abort
+
+# The words of the zeroed data that the normal boot fills with ones before the CPU starts, so that
+# its pass proves `_start` cleared them: `arch_zeroed_data_first_probe` and
+# `arch_zeroed_data_last_probe` in Kernel/Arch/aarch64/Machine/cpu.S.
+ZEROED_DATA_PROBES := arch_zeroed_data_first_probe arch_zeroed_data_last_probe
+
+# What QEMU's loader device writes over each probe: eight bytes of ones.
+PROBE_POISON := 0xffffffffffffffff
+PROBE_POISON_BYTES := 8
+
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
 
@@ -221,7 +293,8 @@ export QEMU QEMU_MACHINE_FLAGS
 
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint tools clean check-tools FORCE
-.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-build-system
+.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-trap test-fault
+.PHONY: test-build-system
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -230,8 +303,8 @@ build: $(KERNEL)
 run: $(KERNEL)
 	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -kernel $(KERNEL)
 
-# test: runs the harness self-test, the host tests, the allocation fixture and the three boot
-# tests, stopping at the first failure.
+# test: runs the harness self-test, the host tests, the rejected sources and the boot tests,
+# stopping at the first failure.
 test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
@@ -239,6 +312,8 @@ test:
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-panic
 	@$(MAKE) --no-print-directory test-hang
+	@$(MAKE) --no-print-directory test-trap
+	@$(MAKE) --no-print-directory test-fault
 
 # debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
 # The attach command tells lldb that the image sits at its link addresses (`--slide 0`); without
@@ -264,6 +339,7 @@ tools: check-tools
 	@printf '%-20s %s\n    %s\n' swift-format "$(SWIFT_FORMAT)" "$$($(SWIFT_FORMAT) --version 2>&1 | head -n 1)"
 	@printf '%-20s %s\n    %s\n' clang "$(CLANG)" "$$($(CLANG) --version 2>&1 | head -n 1)"
 	@printf '%-20s %s\n    %s\n' ld.lld "$(LINKER)" "$$($(LINKER) --version 2>&1 | head -n 1)"
+	@printf '%-20s %s\n    %s\n' llvm-nm "$(LLVM_NM)" "$$($(LLVM_NM) --version 2>&1 | sed -n 2p)"
 	@printf '%-20s %s\n    %s\n' qemu-system-aarch64 "$$(command -v $(QEMU))" "$$($(QEMU) --version 2>&1 | head -n 1)"
 
 # clean: removes all build output, the kernel's and the host tests', after checking BUILD_DIR.
@@ -281,23 +357,37 @@ test-harness:
 test-host: check-tools
 	$(SWIFT) test
 
-# test-fixture: checks that a heap allocation does not compile with the kernel's flags.
-test-fixture: check-tools
+# test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
+# the kernel's modules, and requires each to fail with the error its first line names. Each is
+# compiled as far as SIL, since ownership errors are found after type checking.
+test-fixture: $(LIBRARY_MODULES) | check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
-	@if $(SWIFTC) $(SWIFT_FLAGS) -module-name AllocatesOnHeap -c -o $(BUILD_DIR)/fixture/AllocatesOnHeap.o \
-		$(ALLOCATION_FIXTURE) > $(BUILD_DIR)/fixture/build.log 2>&1; then \
-		echo "ALLOCATION FIXTURE: compiled, but the kernel's flags must reject it"; exit 1; \
-	fi
-	@if ! grep -q "$(ALLOCATION_ERROR)" $(BUILD_DIR)/fixture/build.log; then \
-		cat $(BUILD_DIR)/fixture/build.log; \
-		echo "ALLOCATION FIXTURE: failed to compile, but not with \"$(ALLOCATION_ERROR)\""; exit 1; \
-	fi
-	@grep "$(ALLOCATION_ERROR)" $(BUILD_DIR)/fixture/build.log
-	@echo "ALLOCATION FIXTURE: rejected as expected"
+	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
+	@for source in $(REJECTED_SOURCES); do \
+		name=$$(basename "$$source" .swift); \
+		log="$(BUILD_DIR)/fixture/$$name.log"; \
+		expected=$$(sed -n '1s|^$(EXPECTED_ERROR_PREFIX) ||p' "$$source"); \
+		if [ -z "$$expected" ]; then \
+			echo "REJECTED SOURCE: $$source must start with \"$(EXPECTED_ERROR_PREFIX) <text>\""; exit 1; \
+		fi; \
+		if $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name "$$name" -emit-sil -o /dev/null \
+			"$$source" > "$$log" 2>&1; then \
+			echo "REJECTED SOURCE: $$source compiled, but the kernel's flags must reject it"; exit 1; \
+		fi; \
+		if ! grep -qF -e "$$expected" "$$log"; then \
+			cat "$$log"; \
+			echo "REJECTED SOURCE: $$source failed to compile, but not with \"$$expected\""; exit 1; \
+		fi; \
+		grep -F -e "$$expected" "$$log" | head -n 1; \
+		echo "REJECTED SOURCE: $$source rejected with \"$$expected\""; \
+	done
 
-# test-boot: boots the normal kernel, expects the pass marker, then checks the exception log.
+# test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
+# pass marker, then checks the exception log.
 test-boot: $(KERNEL)
-	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(KERNEL) $(BUILD_DIR)/boot-test/pass
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
+		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/pass/qemu.log
 
 # test-panic: boots a kernel built to panic on purpose, and expects that panic and its power-off.
@@ -315,6 +405,23 @@ test-hang:
 		$(BUILD_DIR)/selftest-hang/kernel.elf $(BUILD_DIR)/boot-test/hang
 	sh $(EXCEPTION_LOG_CHECK) --expect none $(BUILD_DIR)/boot-test/hang/qemu.log
 
+# test-trap: boots a kernel built to fail a run-time check on purpose, and expects the panic line
+# of that trap, then the power-off.
+test-trap:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-trap SELFTEST_DEFINES=-DSELFTEST_TRAP
+	sh $(BOOT_TEST) --expect panic --expect-line-start '$(TRAP_PANIC_LINE_START)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-trap/kernel.elf $(BUILD_DIR)/boot-test/trap
+	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/trap/qemu.log
+
+# test-fault: boots a kernel built to read memory that does not exist, and expects its half line,
+# the panic line of the data abort, then the power-off.
+test-fault:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-fault SELFTEST_DEFINES=-DSELFTEST_FAULT
+	sh $(BOOT_TEST) --expect panic --expect-line-start '$(FAULT_HALF_LINE)' \
+		--expect-line-start '$(FAULT_PANIC_LINE_START)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-fault/kernel.elf $(BUILD_DIR)/boot-test/fault
+	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
+
 # test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
 # deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.
 # Not part of `test`: it builds the kernel several times.
@@ -325,7 +432,7 @@ test-build-system:
 
 # check-tools: fails with a clear message when a tool the build needs is missing.
 check-tools:
-	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)"; do \
+	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)"; do \
 		if [ ! -x "$$tool" ]; then \
 			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
 			echo "       or point TOOLCHAIN at it:"; \
@@ -346,6 +453,9 @@ FORCE:
 $(SUPPORT_INPUT_LIST): FORCE
 	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) $(SUPPORT_SOURCES))
 
+$(PLATFORM_INPUT_LIST): FORCE
+	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) $(PLATFORM_SOURCES))
+
 $(ARCH_INPUT_LIST): FORCE
 	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) $(ARCH_SOURCES))
 
@@ -356,10 +466,10 @@ $(CORE_INPUT_LIST): FORCE
 	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(CORE_SOURCES) $(LIBRARY_MODULES))
 
 $(ASSEMBLY_INPUT_LIST): FORCE
-	$(call write-input-list,$(CLANG) $(ASSEMBLY_FLAGS))
+	$(call write-input-list,$(CLANG) $(ASSEMBLY_FLAGS) $(ASSEMBLY_HEADERS))
 
 $(KERNEL_INPUT_LIST): FORCE
-	$(call write-input-list,$(LINKER) $(LINKER_FLAGS) $(ASSEMBLY_OBJECTS) $(CORE_OBJECT))
+	$(call write-input-list,$(LINKER) $(LINKER_FLAGS) $(MEMORY_MAP_SCRIPT) $(ASSEMBLY_OBJECTS) $(CORE_OBJECT))
 
 # The Swift steps below end with `touch`. swiftc leaves an output file as it is when the new one
 # would be identical, and an output older than its prerequisites makes its step run again on every
@@ -372,15 +482,24 @@ $(SUPPORT_MODULE): $(SUPPORT_SOURCES) $(SUPPORT_INPUT_LIST) Makefile | check-too
 		-emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
 	@touch $@
 
+# The Platform module: what the kernel assumes about the board before it reads the device tree.
+$(PLATFORM_MODULE): $(PLATFORM_SOURCES) $(PLATFORM_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
+	@mkdir -p $(dir $@)
+	$(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) -module-name Platform \
+		-emit-module -emit-module-path $@ $(PLATFORM_SOURCES)
+	@touch $@
+
 # The Arch module: the CPU layer, calling its assembly through the ArchAssembly Clang module.
-$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(ARCH_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
+$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(ARCH_INPUT_LIST) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile \
+		| check-tools
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
 		-emit-module -emit-module-path $@ $(ARCH_SOURCES)
 	@touch $@
 
 # The Drivers module: device drivers and the fenced MMIO access.
-$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
+$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile \
+		| check-tools
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
@@ -394,10 +513,10 @@ $(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CORE_INPUT_LIST) Makefile |
 	@touch $@
 
 # One object per assembly file, in a tree that mirrors the sources.
-$(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_INPUT_LIST) Makefile | check-tools
+$(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) $(ASSEMBLY_INPUT_LIST) Makefile | check-tools
 	@mkdir -p $(dir $@)
 	$(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 
 # The kernel image.
-$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(KERNEL_INPUT_LIST)
+$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) $(KERNEL_INPUT_LIST)
 	$(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)

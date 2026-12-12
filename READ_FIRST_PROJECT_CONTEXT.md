@@ -86,20 +86,21 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 
 | Command | What it does |
 |---|---|
-| `make build` | Builds `build/kernel.elf`: four Embedded Swift modules and three assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`. |
+| `make build` | Builds `build/kernel.elf`: five Embedded Swift modules and four assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`, which includes the platform's `Kernel/Platforms/QEMUVirt/memory-map.ld`. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal. The kernel prints its banner and the pass marker and powers the machine off, so the command returns. |
-| `make test` | Six steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; a fixture that must fail to compile because it allocates; a headless boot that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception. |
+| `make test` | Eight steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; the sources in `Tests/Build/Rejected/`, each of which must fail to compile with the error its first line names (`make test-fixture`); a headless boot, with the first and last words of `.bss` filled with ones before the CPU starts, that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception; a kernel built to fail a run-time check and one built to read memory that does not exist, which must each print the panic line of that fault, take that one exception and power off (`make test-trap`, `make test-fault`). |
 | `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches, loads the image at its link addresses and stops at `kernelMain`. |
-| `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may make MMIO registers, the single owners of the two hard-coded addresses, banned words, file length. |
+| `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may make MMIO registers, the single owners of the two hard-coded addresses, who may name `Platform.`, which files may say `unsafe`, that the two copies of QEMU's machine flags agree, banned words, file length. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/` beside the Makefile, wherever make was started. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a deleted, added or restored source and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
 | `make host` | Not defined until the hosted track. |
 
-A boot test leaves its logs in `build/boot-test/<pass|panic|hang>/`: `serial.log` (what the
-kernel printed), `qemu.log` (every exception the CPU took) and `qemu-stderr.log`. To run one by
-hand: `sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>`. The
-script's header lists its other options, `--expect-reason` and `--expect-line-start`.
+A boot test leaves its logs in `build/boot-test/<pass|panic|hang|trap|fault>/`: `serial.log`
+(what the kernel printed), `qemu.log` (every exception the CPU took) and `qemu-stderr.log`. To run
+one by hand: `sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>`.
+The script's header lists its other options, `--expect-reason`, `--expect-line-start` (repeatable)
+and `--qemu-arg` (repeatable, appended to QEMU's command line).
 
 Traps:
 
@@ -107,8 +108,9 @@ Traps:
   `String` and escaping closures with "cannot use allocating type". An option-set array literal
   such as `[.portEnabled, .transmitEnabled]` builds an array too: combine options with `union`.
 - **Unsafe code must be marked.** `-strict-memory-safety` is an error. An unsafe operation needs
-  the `unsafe` keyword and a comment saying what makes it valid; today that is two places,
-  `Register.swift` and `ByteSink.swift`.
+  the `unsafe` keyword and a comment saying what makes it valid; today that is three files,
+  `Register.swift`, `ByteSink.swift` and `CompilerRuntimeCheck.swift`, and `make lint` refuses the
+  word in code anywhere else (`UNSAFE_FILES` in `Tests/Lint/source-checks.sh`).
 - **An import across the layers does not build.** Each module is compiled with only the modules
   it may import on its search path, so the error is "no such module".
 - **All Swift code is generated in `Core`'s compile step.** `Support`, `Arch` and `Drivers` are
@@ -119,14 +121,16 @@ Traps:
   prototype did; the flag protects the code not yet written.
 - **The kernel is linked at `0x4020_0000`, 2 MiB above the start of RAM.** QEMU writes a 1 MiB
   device tree at the start of RAM and silently leaves it out when the kernel starts lower. The
-  linker script asserts the distance.
+  platform's `memory-map.ld` asserts the distance.
 - **Every allocated input section needs a rule in `kernel.ld`.** The linker puts an unplaced one
   where its own heuristics choose, which can be before `.text`, moving the entry point. The script
   asserts that `_start` is the first byte.
-- **There are no exception vectors yet.** A CPU fault or a Swift trap (a failed `precondition`, an
-  integer overflow) does not print: the CPU jumps to an unset vector and the boot test reports
-  `hang` at its timeout. The first `Taking exception` line in `qemu.log` names the cause. Only an
-  explicit `panic` prints.
+- **A fault prints an address, not a source line.** A CPU fault or a Swift trap (a failed
+  `precondition`, an integer overflow) prints `SwiftOS: PANIC: <reason>: ... pc 0x…, syndrome
+  0x…` and powers off. `llvm-symbolizer --obj=<absolute path to kernel.elf> <pc>`, in the
+  toolchain's `usr/bin`, names the function and the line. A fault before `_start` installs the
+  vector table, or a second fault while one is reported, still ends as `hang`; the first `Taking
+  exception` line in `qemu.log` names the cause.
 - **lldb must be told where the image sits.** After `gdb-remote`, run
   `target modules load --file <absolute path to kernel.elf> --slide 0`; without it a breakpoint by
   name resolves and never stops. `breakpoint set -n kernelMain -K false` then stops on the first
@@ -135,7 +139,10 @@ Traps:
 - **The pass marker and the panic prefix exist twice:** as constants in `KernelMain.swift` and
   `Panic.swift`, and in `Tests/Boot/boot-test.sh`. Change both together. The deliberate panic's
   reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
-  Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`).
+  Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`). So do the fault lines the trap and fault
+  tests require: the reasons in `Exceptions/Fault.swift`, the half line in `KernelMain.swift` and
+  the deliberate fault's address in `Machine.swift`, against `TRAP_PANIC_LINE_START`,
+  `FAULT_HALF_LINE` and `FAULT_PANIC_LINE_START` in the Makefile.
 - **A script must wait one second after a build before it changes sources or flags.** `make`
   here is GNU Make 3.81, and it compares file times to the whole second: a change made in the
   same second as the last build is not seen, even if the script waits before rebuilding, and an
@@ -152,9 +159,12 @@ Traps:
   the command line; never from the environment, because `make clean` deletes it. The self-test
   builds set it to `build/selftest-*`. `clean` checks it whichever way it came, and the check is
   `override`, so the command line cannot replace it.
-- **The panic and hang kernels are compile-time variants** (`-DSELFTEST_PANIC`,
-  `-DSELFTEST_HANG`), built into `build/selftest-panic` and `build/selftest-hang`. Nothing can be
+- **The self-test kernels are compile-time variants** (`-DSELFTEST_PANIC`, `-DSELFTEST_HANG`,
+  `-DSELFTEST_TRAP`, `-DSELFTEST_FAULT`), each built into `build/selftest-<name>`. Nothing can be
   passed to the kernel at run time until it reads the device tree.
+- **`make test-fixture` compiles a rejected source only as far as SIL** (`-emit-sil`), against
+  the kernel's modules, which it builds first. Ownership errors such as "consumed more than once"
+  are found there and not by `-typecheck`.
 - **`.gitignore` anchors `/build/` to the root.** Git matches names without regard to case on
   macOS, and an unanchored `build/` hides the sources in `Tests/Build`.
 

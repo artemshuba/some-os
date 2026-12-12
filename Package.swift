@@ -6,9 +6,11 @@ import PackageDescription
 ///
 /// The kernel itself is built by the Makefile for bare metal and is not a product of this package.
 /// `Support` is compiled here from the same sources, with strict memory safety as an error, as in
-/// the kernel build.
+/// the kernel build. macOS 15 is the first to have the `Synchronization` module the kernel's
+/// atomics come from.
 let package = Package(
     name: "SwiftOS",
+    platforms: [.macOS(.v15)],
     targets: [
         .target(
             name: "Support",

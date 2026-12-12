@@ -1,38 +1,20 @@
 /*
- * The kernel's memory map: where QEMU loads each part of the image and where the boot stack lies.
+ * The kernel's image layout: how its sections are ordered, aligned and exported, and where its
+ * stacks lie. Nothing here depends on the board.
  *
- * This script and `Machine/MemoryMap.swift` are the only owners of the memory map. The MMU is off
- * while the kernel runs from this map, so every load address equals its virtual address and
- * nothing is relocated. The symbols this script exports are read by `boot.S` (the stack and the
- * zeroed data) and by `cpu.S`, which stores the image and stack bounds as data for
- * `MemoryMap.swift`; no other file reads them.
+ * Where the image starts is the board's fact and comes from the platform's `memory-map.ld`, which
+ * defines RAM_BASE, DEVICE_TREE_BASE, DEVICE_TREE_MAX_SIZE, DEVICE_TREE_RESERVE and KERNEL_BASE.
+ * The Makefile puts `Kernel/Platforms/<board>` on the linker's search path, so the INCLUDE below
+ * finds the board's copy. These two scripts and `Machine/MemoryMap.swift` are the only owners of
+ * the memory map.
+ *
+ * The MMU is off while the kernel runs from this map, so every load address equals its virtual
+ * address and nothing is relocated. The symbols this script exports are read by `boot.S` (the
+ * stack and the zeroed data), by `Exceptions/Vectors.S` (the fault stack) and by `cpu.S`, which
+ * stores the image and stack bounds as data for `MemoryMap.swift`; no other file reads them.
  */
 
-/*
- * RAM starts here on QEMU's `virt` machine. QEMU documents it as fixed across versions
- * (QEMU 11.1.4 docs/system/arm/virt.rst, "Hardware configuration information for bare-metal
- * programming"), and the installed QEMU's device tree agrees (node `memory@40000000`).
- */
-RAM_BASE = 0x40000000;
-
-/*
- * The largest device tree blob QEMU writes at RAM_BASE for a bare-metal ELF: 1 MiB
- * (QEMU 11.1.4 system/device_tree.c, FDT_MAX_SIZE; the installed QEMU's dumped blob is exactly
- * 1048576 bytes). QEMU silently skips the blob when the image starts less than this above
- * RAM_BASE: in QEMU 11.1.4 hw/arm/boot.c, arm_setup_direct_kernel_boot stores the image's lowest
- * address as info->dtb_limit, and arm_load_kernel passes that limit to arm_load_dtb.
- */
-DEVICE_TREE_MAX_SIZE = 0x100000;
-
-/*
- * The room left for the device tree below the kernel: 2 MiB. Twice the blob's current size, so
- * a larger blob in a later QEMU still fits, and the kernel starts on a 2 MiB block boundary that
- * the page tables can map with a single block descriptor.
- */
-DEVICE_TREE_RESERVE = 0x200000;
-
-/* The kernel's first byte, and the ELF entry point `_start`. */
-KERNEL_BASE = RAM_BASE + DEVICE_TREE_RESERVE;
+INCLUDE memory-map.ld
 
 /*
  * The 4 KiB translation granule the kernel's page tables will use. Code, read-only data and data
@@ -50,8 +32,12 @@ STACK_ALIGNMENT = 16;
 /* The boot stack's size: 64 KiB, the only stack until the kernel has threads. */
 BOOT_STACK_SIZE = 0x10000;
 
-ASSERT(KERNEL_BASE - RAM_BASE >= DEVICE_TREE_MAX_SIZE,
-       "the kernel must start at least 1 MiB above RAM_BASE, or QEMU leaves out the device tree")
+/*
+ * The fault stack's size: 8 KiB. A fault the kernel does not return from is reported on it, so the
+ * report does not depend on the stack that may have caused the fault. `panic` and the console's
+ * driver need far less.
+ */
+FAULT_STACK_SIZE = 0x2000;
 
 /*
  * The entry point must be the image's first byte, at KERNEL_BASE: QEMU jumps to the ELF entry, and
@@ -70,6 +56,8 @@ SECTIONS
 
     /*
      * Code. `boot.S`'s `.text.boot` comes first, so the entry point is the image's first byte.
+     * The exception vector table, `.text.vectors`, falls under the general rule: its section is
+     * aligned to 0x800 bytes by `Vectors.S` itself, and `boot.S` refers to it, so it is kept.
      * The routines the compiler may call on its own (memset, memcpy, memmove, from
      * `CompilerRuntime.S`) are kept whole whether or not today's code calls them; their rule must
      * precede the general one, which would otherwise claim them for garbage collection.
@@ -82,7 +70,7 @@ SECTIONS
 
     /*
      * Read-only data. The Swift object's allocated `.swift_modhash` must be placed here: left
-     * unplaced, the linker puts it before `.text` and moves the entry point.
+     * unplaced, the linker can put it before `.text` and move the entry point.
      */
     .rodata : ALIGN(PAGE_SIZE) {
         *(.rodata .rodata.*)
@@ -107,12 +95,18 @@ SECTIONS
 
     /*
      * Zeroed data. Takes no file space; `boot.S` clears it from `__bss_start` up to `__bss_end`,
-     * both 16-byte aligned.
+     * both 16-byte aligned. The two probe words of `cpu.S`, `arch_zeroed_data_first_probe` and
+     * `arch_zeroed_data_last_probe`, are its first and last words: their sections have names the
+     * `.bss.*` pattern does not match, so they are placed exactly here and nowhere in the middle.
+     * `Machine.verifyStartState` requires both to read zero, which proves the loop covered the
+     * whole range.
      */
     .bss (NOLOAD) : ALIGN(STACK_ALIGNMENT) {
         __bss_start = .;
+        KEEP(*(.bss_first_probe))
         *(.bss .bss.*)
         *(COMMON)
+        KEEP(*(.bss_last_probe))
         . = ALIGN(STACK_ALIGNMENT);
         __bss_end = .;
     }
@@ -126,6 +120,18 @@ SECTIONS
         __stack_bottom = .;
         . += BOOT_STACK_SIZE;
         __stack_top = .;
+    }
+
+    /*
+     * The fault stack. Takes no file space and grows down from `__fault_stack_top`, which
+     * `Exceptions/Vectors.S` loads into SP before it reports a fault. No code reads
+     * `__fault_stack_bottom`; it is exported so the stack's size can be read from the linked image
+     * with `llvm-nm`.
+     */
+    .fault_stack (NOLOAD) : ALIGN(STACK_ALIGNMENT) {
+        __fault_stack_bottom = .;
+        . += FAULT_STACK_SIZE;
+        __fault_stack_top = .;
     }
 
     /* One byte past the image. Exported to `cpu.S` as `arch_kernel_image_end`. */

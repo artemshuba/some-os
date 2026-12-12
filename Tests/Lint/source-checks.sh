@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks the rules of the source tree that the formatter cannot: which layer imports what, what the
-# portable kernel may name, who may make MMIO registers, where single-owner facts live, banned
-# words, and file length.
+# portable kernel may name, who may make MMIO registers, where single-owner facts live, who may name
+# the platform's assumptions, who may say `unsafe`, that the two copies of QEMU's machine flags
+# agree, banned words, and file length.
 #
 # Usage: sh Tests/Lint/source-checks.sh   (from the repository root; `make lint` runs it)
 #
@@ -14,12 +15,16 @@ set -u
 # MARK: - Rules
 
 # The modules each layer may import. A layer is a folder under Kernel/; its module is named after
-# it, and the dependencies point down. The build enforces the same through each module's search
-# paths; this check names the offending line.
-SUPPORT_IMPORTS=''
-ARCH_IMPORTS='Support ArchAssembly'
-DRIVERS_IMPORTS='Support _Volatile'
-CORE_IMPORTS='Arch Drivers Support'
+# it (the folder Platforms holds the module Platform), and the dependencies point down. The build
+# enforces the same through each module's search paths; this check names the offending line.
+# `Synchronization` is the toolchain's module of atomics. Core does not import Platform: the
+# compiler cannot stop it, since Embedded Swift compiles every module's code in Core's step, so
+# Platform's module is on Core's search path.
+SUPPORT_IMPORTS='Synchronization'
+PLATFORM_IMPORTS='Support'
+ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
+DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
+CORE_IMPORTS='Arch Drivers Support Synchronization'
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
 # modifiers (`public`, `internal`, `package`) before the keyword.
@@ -29,9 +34,9 @@ IMPORT_DECLARATION='^[[:space:]]*((@[A-Za-z_]+(\([^)]*\))?|[a-z]+)[[:space:]]+)*
 IMPORT_KIND='(typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+'
 
 # Bottom-layer names that must not appear under Kernel/Core: `Core` reaches the machine only
-# through `Machine` and the console only as a `ByteSink`, so a second bottom layer can stand under
-# it unchanged.
-CORE_FORBIDDEN_WORDS='PL011 MMIORegion Register PSCI ExceptionLevel'
+# through `Machine` and the console only as a `ByteSink`, and never reads the platform's
+# assumptions, so a second bottom layer can stand under it unchanged.
+CORE_FORBIDDEN_WORDS='PL011 MMIORegion Register PSCI ExceptionLevel Platform FirmwareConduit'
 
 # The prefix every assembly routine and linker address carries, as the start of a word; none of
 # them may appear in Core.
@@ -50,13 +55,13 @@ REGION_FROM_ADDRESSES='(^|[^A-Za-z0-9_])MMIORegion[[:space:]]*\([[:space:]]*iden
 REGION_FROM_ADDRESSES_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/MMIO/MMIORegion.swift'
 
 # The file that owns the early console's address. The address itself is read from that file's
-# `baseAddress` constant, so this check never holds a copy that could drift from it.
-CONSOLE_ADDRESS_OWNER=Kernel/Drivers/Serial/EarlyConsole.swift
-CONSOLE_ADDRESS_CONSTANT=baseAddress
+# `earlyConsoleBase` constant, so this check never holds a copy that could drift from it.
+CONSOLE_ADDRESS_OWNER=Kernel/Platforms/QEMUVirt/Platform.swift
+CONSOLE_ADDRESS_CONSTANT=earlyConsoleBase
 
 # The file that owns the kernel's load address. The address is computed from that file's
 # `RAM_BASE` and `DEVICE_TREE_RESERVE`, the way the file itself computes `KERNEL_BASE`.
-KERNEL_BASE_OWNER=Kernel/Arch/aarch64/Boot/kernel.ld
+KERNEL_BASE_OWNER=Kernel/Platforms/QEMUVirt/memory-map.ld
 KERNEL_BASE_DEFINITION='KERNEL_BASE = RAM_BASE + DEVICE_TREE_RESERVE;'
 
 # Where the two addresses may appear anyway: the host tests use the same numbers as sample values,
@@ -65,6 +70,28 @@ ADDRESS_SAMPLE_DIR=Tests/SupportTests
 
 # The panic path's second owner of the console: defined by the console, used only by `panic`.
 STEAL_FOR_PANIC_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Core/Panic/Panic.swift'
+
+# The platform's assumptions are named only where they are used: by the early console and the
+# firmware call. Checked in the kernel's Swift files outside the platform's own directory.
+PLATFORM_MEMBER='(^|[^A-Za-z0-9_])Platform\.'
+PLATFORM_DIR=Kernel/Platforms
+PLATFORM_MEMBER_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Arch/aarch64/Machine/PSCI.swift'
+
+# The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
+# (invariant 5). Comments are not code; the tests are not the kernel.
+UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteSink.swift \
+Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift"
+
+# The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
+# outside make. Each is read from its assignment.
+MACHINE_FLAGS_FILE=Makefile
+MACHINE_FLAGS_ASSIGNMENT='QEMU_MACHINE_FLAGS := '
+MACHINE_FLAGS_COPY_FILE=Tests/Boot/boot-test.sh
+MACHINE_FLAGS_COPY_ASSIGNMENT='DEFAULT_MACHINE_FLAGS='
+
+# Sources that exist to break the rules and must fail to compile (`make test-fixture`). The
+# confinement and single-owner checks leave them out.
+REJECTED_SOURCES_DIR=Tests/Build/Rejected
 
 # Words that never land: unfinished work, and a stop that bypasses the kernel's panic.
 BANNED_WORDS_PATTERN='fatalError|TODO|FIXME'
@@ -101,6 +128,16 @@ source_files() {
 
 swift_files_in() {
     find "$1" -type f -name '*.swift' 2>/dev/null | sort
+}
+
+# The source files a confinement or single-owner check reads: all of them but the rejected sources.
+confined_files() {
+    source_files | grep -v "^$REJECTED_SOURCES_DIR/"
+}
+
+# The kernel's Swift files outside the platform's directory.
+platform_user_files() {
+    swift_files_in Kernel | grep -v "^$PLATFORM_DIR/"
 }
 
 # Whether a word is in a space-separated list.
@@ -181,7 +218,7 @@ check_single_owner() {
     owner="$2"
     description="$3"
 
-    for file in $(source_files | grep -v "^$ADDRESS_SAMPLE_DIR/"); do
+    for file in $(confined_files | grep -v "^$ADDRESS_SAMPLE_DIR/"); do
         if [ "$file" != "$owner" ]; then
             for location in $(find_hex_value "$file" "$value"); do
                 report "$location" "$description belongs to $owner"
@@ -190,13 +227,15 @@ check_single_owner() {
     done
 }
 
-# Reports every line matching a pattern in a file that is not on the list.
+# Reports every line matching a pattern in a file that is not on the list. The files searched are
+# those the command named by the fourth argument prints, by default `confined_files`.
 check_confined() {
     pattern="$1"
     allowed_files="$2"
     description="$3"
+    files_command="${4:-confined_files}"
 
-    for file in $(source_files); do
+    for file in $($files_command); do
         if ! is_listed "$file" "$allowed_files"; then
             for line in $(grep -nE "$pattern" "$file" | cut -d: -f1); do
                 report "$file:$line" "$description"
@@ -209,6 +248,7 @@ check_confined() {
 
 import_violations=$(
     check_imports Kernel/Support "$SUPPORT_IMPORTS"
+    check_imports Kernel/Platforms "$PLATFORM_IMPORTS"
     check_imports Kernel/Arch "$ARCH_IMPORTS"
     check_imports Kernel/Drivers "$DRIVERS_IMPORTS"
     check_imports Kernel/Core "$CORE_IMPORTS"
@@ -243,6 +283,36 @@ check_confined "$REGISTER_FROM_ADDRESS" "$REGISTER_FROM_ADDRESS_FILES" \
 check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
     "only EarlyConsole makes an MMIORegion from a constant"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
+
+# MARK: - The platform's assumptions
+
+check_confined "$PLATFORM_MEMBER" "$PLATFORM_MEMBER_FILES" \
+    "only the early console and the firmware call name the platform's assumptions (Platform.)" \
+    platform_user_files
+
+# MARK: - Unsafe code
+
+for file in $(swift_files_in Kernel); do
+    if ! is_listed "$file" "$UNSAFE_FILES"; then
+        for line in $(sed 's|//.*||' "$file" | grep -nw 'unsafe' | cut -d: -f1); do
+            report "$file:$line" "unsafe code outside the files listed in UNSAFE_FILES of $THIS_FILE"
+        done
+    fi
+done
+
+# MARK: - The machine flags
+
+machine_flags=$(sed -n "s/^$MACHINE_FLAGS_ASSIGNMENT//p" "$MACHINE_FLAGS_FILE")
+machine_flags_copy=$(sed -n "s/^$MACHINE_FLAGS_COPY_ASSIGNMENT'\(.*\)'\$/\1/p" "$MACHINE_FLAGS_COPY_FILE")
+machine_flags_copy_line=$(grep -n "^$MACHINE_FLAGS_COPY_ASSIGNMENT" "$MACHINE_FLAGS_COPY_FILE" | cut -d: -f1)
+
+if [ -z "$machine_flags" ] || [ -z "$machine_flags_copy" ]; then
+    report "$MACHINE_FLAGS_COPY_FILE" "cannot find \"$MACHINE_FLAGS_ASSIGNMENT\" in $MACHINE_FLAGS_FILE or \
+\"$MACHINE_FLAGS_COPY_ASSIGNMENT'...'\" here; update $THIS_FILE to match"
+elif [ "$machine_flags" != "$machine_flags_copy" ]; then
+    report "$MACHINE_FLAGS_COPY_FILE:$machine_flags_copy_line" "the machine flags differ from QEMU_MACHINE_FLAGS in \
+$MACHINE_FLAGS_FILE"
+fi
 
 # MARK: - Single owners
 

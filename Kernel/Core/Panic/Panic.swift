@@ -37,3 +37,25 @@ public func panic(_ reason: StaticString, file: StaticString = #fileID, line: UI
 
     Machine.powerOff()
 }
+
+/// Stops the kernel on a fault the CPU reported: prints what happened and where, then powers the
+/// machine off.
+///
+/// It prints one line, `SwiftOS: PANIC: <reason>: [address 0x…, ][vector <n>, ]pc 0x…, syndrome
+/// 0x…`, on a second owner of the early console, after a line break for the same reason as the
+/// other `panic`. A fault line has no `file:line`: the CPU knows the address of the instruction,
+/// and `llvm-symbolizer --obj=<kernel.elf> <pc>` turns it into a source line.
+///
+/// - Context: Any. Never returns.
+func panic(_ fault: Fault) -> Never {
+    Machine.maskInterrupts()
+    var console = EarlyConsole.stealForPanic()
+
+    console.write("\n")
+    console.write(panicPrefix)
+    console.write(fault.reason)
+    fault.writeDetails(to: &console)
+    console.write("\n")
+
+    Machine.powerOff()
+}

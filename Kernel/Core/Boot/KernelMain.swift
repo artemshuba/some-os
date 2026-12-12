@@ -12,8 +12,9 @@ private let bootPassMarker: StaticString = "SwiftOS: BOOT PASS"
 ///
 /// It opens the console, checks that the machine started the kernel in a state it supports, and
 /// says where it runs. The normal kernel then prints the boot test's pass marker and powers the
-/// machine off. Two self-test variants, built with `-D SELFTEST_PANIC` or `-D SELFTEST_HANG`, end
-/// in a panic or a hang instead, so the boot test can show that it tells those apart from a pass.
+/// machine off. Self-test variants, built with `-D SELFTEST_PANIC`, `-D SELFTEST_HANG`,
+/// `-D SELFTEST_TRAP` or `-D SELFTEST_FAULT`, end in a panic, a hang, a failed run-time check or a
+/// CPU fault instead, so the boot tests can show that each is told apart from a pass.
 ///
 /// - Context: Early boot. Never returns.
 @c(kernelMain)
@@ -38,6 +39,15 @@ public func kernelMain() -> Never {
         panic("deliberate panic for the boot test")
     #elseif SELFTEST_HANG
         Machine.halt()
+    #elseif SELFTEST_TRAP
+        // A failed run-time check, which the compiler turns into a trap instruction: the trap test
+        // requires the fault line of a failed run-time check, whose pc is this line.
+        preconditionFailure("deliberate trap for the boot test")
+    #elseif SELFTEST_FAULT
+        // Half a line, then a CPU fault: the fault test requires this exact text as a line of its
+        // own, then the fault line of a data abort.
+        console.write("SwiftOS: about to read ")
+        Machine.faultOnPurpose()
     #else
         console.write(bootPassMarker)
         console.write("\n")

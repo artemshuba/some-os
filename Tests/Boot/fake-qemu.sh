@@ -12,7 +12,9 @@
 #   FAKE_QEMU_END     `exit <status>` to exit with that status, or `hang` to wait until the boot
 #                     test's timeout ends it.
 #
-# Of the arguments boot-test.sh gives QEMU it reads only `-serial file:<path>` and `-D <path>`.
+# Of the arguments boot-test.sh gives QEMU it reads only `-serial file:<path>` and `-D <path>`. It
+# writes all of them to standard error as one line, "fake-qemu: arguments |<first>|<second>|...|",
+# so a test can see which words QEMU was given and in which order.
 
 set -u
 
@@ -25,6 +27,13 @@ HANG_LIMIT_SECONDS=60
 
 serial_path=''
 log_path=''
+
+# Every argument between bars, before the loop below consumes them.
+arguments='|'
+for argument in "$@"; do
+    arguments="$arguments$argument|"
+done
+echo "fake-qemu: arguments $arguments" >&2
 
 while [ $# -gt 0 ]; do
     case "$1" in
