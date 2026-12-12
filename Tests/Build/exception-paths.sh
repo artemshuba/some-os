@@ -1,0 +1,123 @@
+#!/bin/sh
+# Proves at build time that no exception handler can allocate: walks the kernel's call graph from
+# the two routines the vector table branches to, `fault_entry` and `interrupt_entry`, and fails if
+# it reaches `posix_memalign` or `free`, the heap's hooks, or a function that calls through a
+# register (`blr`), whose target the walk cannot know. Prints the chain of callers on a failure.
+#
+# A node is a function symbol (`F` in the symbol table); a label inside a function belongs to it.
+# An edge is a direct branch from one function to another: b, bl, b.<cond>, cbz, cbnz, tbz, tbnz.
+# `br` is allowed: the compiler's jump tables use it. An indirect tail call is the limit this
+# leaves, and the heap's run-time check covers it.
+#
+# The hooks must be branched to somewhere in the image, or the walk could not reach them and would
+# pass for the wrong reason: a hook folded into its callers, or a toolchain that calls other names.
+#
+# Usage: exception-paths.sh kernel.elf llvm-objdump swift-demangle scratch-directory
+set -eu
+export LC_ALL=C
+
+elf=$1
+objdump=$2
+demangle=$3
+scratch=$4
+
+ROOTS="fault_entry interrupt_entry"
+FORBIDDEN="posix_memalign free"
+
+mkdir -p "$scratch"
+"$objdump" -t "$elf" > "$scratch/symbols"
+"$objdump" -d --no-show-raw-insn "$elf" > "$scratch/disassembly"
+
+# The symbol table first, then the disassembly; the walk runs at the end.
+if ! awk -F '\t' -v roots="$ROOTS" -v forbidden="$FORBIDDEN" '
+    FILENAME == ARGV[1] {
+        if ($0 ~ / F \.text/) { name = $NF; sub(/^.* /, "", name); function_symbol[name] = 1 }
+        next
+    }
+
+    # A symbol starts: a function becomes the current one; a label is recorded as part of it.
+    /^[0-9a-f]+ <.*>:$/ {
+        name = $0; sub(/^[0-9a-f]+ </, "", name); sub(/>:$/, "", name)
+        if (name in function_symbol) current = name
+        owner[name] = current
+        next
+    }
+
+    /^ *[0-9a-f]+:/ && current != "" {
+        mnemonic = $2
+        if (mnemonic == "blr" && !(current in indirect)) indirect[current] = $0
+        if (mnemonic ~ /^(b|bl|b\.[a-z]+|cbz|cbnz|tbz|tbnz)$/ && match($0, /<[^>]+>/)) {
+            target = substr($0, RSTART + 1, RLENGTH - 2)
+            sub(/\+0x[0-9a-f]+$/, "", target)
+            edges++; edge_from[edges] = current; edge_to[edges] = target
+        }
+    }
+
+    END {
+        split(forbidden, forbidden_names, " ")
+        for (i in forbidden_names) is_forbidden[forbidden_names[i]] = 1
+
+        # Edges to labels are edges to the function that holds them; branches inside a function
+        # are not edges.
+        for (e = 1; e <= edges; e++) {
+            to = (edge_to[e] in owner) ? owner[edge_to[e]] : edge_to[e]
+            if (to == edge_from[e] || !(to in function_symbol)) continue
+            key = edge_from[e] SUBSEP to
+            if (key in seen_edge) continue
+            seen_edge[key] = 1
+            callee_count[edge_from[e]]++
+            callee[edge_from[e], callee_count[edge_from[e]]] = to
+            called[to] = 1
+        }
+
+        # Each hook must be a symbol that something branches to: a hook the compiler inlined into
+        # its callers is not a node the walk can reach, so the check would pass for the wrong reason.
+        for (i in forbidden_names) {
+            if (!(forbidden_names[i] in called)) {
+                print "EXCEPTION PATHS: nothing in the image branches to " forbidden_names[i] ", so the check would pass for the wrong reason"
+                exit 1
+            }
+        }
+
+        # Breadth first, so each chain printed is a shortest one.
+        split(roots, root_names, " ")
+        head = 1; tail = 0
+        for (i in root_names) {
+            if (!(root_names[i] in function_symbol)) {
+                print "EXCEPTION PATHS: the image has no " root_names[i] " symbol"
+                exit 1
+            }
+            queue[++tail] = root_names[i]; reached[root_names[i]] = 1
+        }
+
+        while (head <= tail) {
+            node = queue[head++]
+            for (c = 1; c <= callee_count[node]; c++) {
+                next_node = callee[node, c]
+                if (next_node in reached) continue
+                reached[next_node] = 1; parent[next_node] = node; queue[++tail] = next_node
+            }
+        }
+
+        failed = 0
+        for (node in reached) {
+            reason = ""
+            if (node in is_forbidden) reason = "reaches the heap"
+            else if (node in indirect) reason = "calls through a register:" indirect[node]
+            if (reason == "") continue
+            chain = node
+            for (n = node; n in parent; n = parent[n]) chain = chain " <- " parent[n]
+            print "EXCEPTION PATH " reason ": " chain
+            failed = 1
+        }
+
+        if (failed) exit 1
+        print "EXCEPTION PATHS: " tail " functions reached from " roots "; none reaches posix_memalign or free, none calls through a register"
+    }
+' "$scratch/symbols" "$scratch/disassembly" > "$scratch/result"; then
+    "$demangle" --simplified < "$scratch/result" >&2
+    echo "EXCEPTION PATHS: failed" >&2
+    exit 1
+fi
+
+cat "$scratch/result"

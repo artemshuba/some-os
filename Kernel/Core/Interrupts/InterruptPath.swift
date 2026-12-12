@@ -11,7 +11,9 @@ import Synchronization
 /// - Context: Interrupt, with interrupts masked, on the interrupted code's stack. Returns.
 @c(kernelInterrupt)
 public func kernelInterrupt() {
+    ExceptionContext.enter()
     InterruptPath.handle()
+    ExceptionContext.leave()
 }
 
 /// What the interrupt handler owns, and what it tells the rest of the kernel.
@@ -61,6 +63,14 @@ enum InterruptPath {
     /// 6's safe way to share a global between the two, with no exemption. Advanced in one atomic
     /// add, so it stays right however many writers there come to be.
     private static let ticks = Atomic<UInt64>(0)
+
+    #if SELFTEST_INTERRUPT_ALLOCATION
+        /// Every tick the handler served, kept in a growing array, so the handler allocates: the
+        /// interrupt-allocation test requires the heap's panic in exception context.
+        ///
+        /// Valid as `devices` is: only the handler touches it.
+        nonisolated(unsafe) private static var history: [UInt64] = []
+    #endif
 
     /// Why the handler stops the kernel when an interrupt arrives before the path has its devices.
     /// Nothing unmasks interrupts before that, so it means the kernel's own wiring is wrong; were
@@ -115,6 +125,11 @@ enum InterruptPath {
             // Valid for the same reason: still inside the handler.
             unsafe devices?.timer.acknowledgeTick()
             ticks.wrappingAdd(1, ordering: .relaxed)
+
+            #if SELFTEST_INTERRUPT_ALLOCATION
+                // Valid as `devices` is, in the handler: an allocation the heap must refuse.
+                unsafe history.append(tickCount)
+            #endif
         } else {
             panic(unexpectedInterruptReason)
         }

@@ -27,6 +27,7 @@ private let panicPrefix: StaticString = "SwiftOS: PANIC: "
 /// - Context: Any. Never returns.
 public func panic(_ reason: StaticString, file: StaticString = #fileID, line: UInt = #line) -> Never {
     Machine.maskInterrupts()
+    ExceptionContext.enter()
 
     EarlyConsole.stealForPanic { port in
         var console = port
@@ -56,6 +57,7 @@ public func panic(_ reason: StaticString, file: StaticString = #fileID, line: UI
 /// - Context: Any. Never returns.
 func panic(_ fault: Fault) -> Never {
     Machine.maskInterrupts()
+    ExceptionContext.enter()
 
     EarlyConsole.stealForPanic { port in
         var console = port

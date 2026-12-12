@@ -8,5 +8,6 @@ import Arch
 /// - Context: Any, with interrupts masked, on the fault stack. Never returns.
 @c(kernelFault)
 public func kernelFault(_ vector: UInt64) -> Never {
+    ExceptionContext.enter()
     panic(Machine.fault(vector: vector))
 }

@@ -292,7 +292,7 @@ extension DeviceTree {
     /// A node's children, one at a time, in the blob's order: `while let child = children.next()`.
     ///
     /// An iterator and not a `Sequence`: Embedded Swift's `Sequence` brings in an allocating array
-    /// type, which the kernel's `-no-allocations` rejects.
+    /// type, and the device tree is read in early boot, before the kernel heap exists.
     public struct Children: IteratorProtocol {
         /// The tree the children are in.
         let tree: DeviceTree

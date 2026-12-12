@@ -40,7 +40,8 @@ IMPORT_KIND='(typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+'
 # assumptions, so a second bottom layer can stand under it unchanged: it names `Console` and
 # `InterruptController`, not the drivers behind them. `Platform` also covers the types nested in it,
 # such as `Platform.FirmwareConduit`.
-CORE_FORBIDDEN_WORDS='PL011 GICv2 MMIORegion Register PSCI ExceptionLevel Platform'
+CORE_FORBIDDEN_WORDS='PL011 GICv2 MMIORegion Register PSCI ExceptionLevel Platform TranslationTables \
+TranslationDescriptor VirtualAddress PageFrameAllocator'
 
 # The prefix every assembly routine and linker address carries, as the start of a word; none of
 # them may appear in Core.
@@ -96,10 +97,15 @@ TAKE_ONCE='(^|[^A-Za-z0-9_])takeOnce([^A-Za-z0-9_]|$)'
 TAKE_ONCE_FILES="Kernel/Support/Authority/BootAuthority.swift Kernel/Core/Boot/KernelMain.swift \
 Tests/SupportTests/Authority/BootAuthorityTests.swift"
 
-# The interrupt path's one exemption from the compiler's checks of shared state: the handler's
-# devices, written once before interrupts are unmasked and touched only by the handler after.
+# The two exemptions from the compiler's checks of shared state: the interrupt handler's devices,
+# written once before interrupts are unmasked and touched only by the handler after; and the kernel
+# heap's state, written once and touched after only by the allocation hooks in thread context.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
-NONISOLATED_UNSAFE_FILES='Kernel/Core/Interrupts/InterruptPath.swift'
+NONISOLATED_UNSAFE_FILES='Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift'
+
+# The C names Swift's runtime allocates through: defined once, by the kernel heap.
+RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
+RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap.swift'
 
 # Interrupts are unmasked in one place, after the handler has its devices: defined by `Machine`,
 # called by the interrupt path.
@@ -126,7 +132,8 @@ Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machin
 UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteSink.swift \
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
-Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift"
+Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
+Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -334,6 +341,7 @@ check_confined "$REGISTER_FROM_ADDRESS" "$REGISTER_FROM_ADDRESS_FILES" \
 check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
     "only the early console and a claimed device make an MMIORegion"
 check_confined "$LINE_FROM_ID" "$LINE_FROM_ID_FILES" "only a claimed device makes an InterruptLine"
+check_confined "$RUNTIME_HOOK" "$RUNTIME_HOOK_FILES" "only the kernel heap defines the runtime's allocation hooks"
 check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
     "only the table memory, the kernel's memory and the device tree's window make a pointer from an address"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
@@ -345,7 +353,7 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices are exempted with nonisolated(unsafe)"
+    "only the interrupt path's devices and the kernel heap's state are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
 check_confined "$KERNEL_INTERRUPT" "$KERNEL_INTERRUPT_FILES" \
     "only the vector table calls kernelInterrupt; Swift code does not" confined_swift_files

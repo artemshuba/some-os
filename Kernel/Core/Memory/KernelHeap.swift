@@ -1,0 +1,227 @@
+import Arch
+import Support
+
+/// The kernel's heap and the memory it grows from. From ``start(with:)`` on it owns the machine's
+/// memory: the page frames, and the address space drivers map their registers in.
+///
+/// Swift allocates through three C functions, the whole of the runtime's demand on the kernel for
+/// classes, arrays, dictionaries and sets. They are defined here and nowhere else:
+/// `posix_memalign` (``kernelAllocate(_:_:_:)``), `free` (``kernelDeallocate(_:)``) and
+/// `arc4random_buf` (``kernelHashSeed(_:_:)``). Kernel code never calls them: it allocates by
+/// writing Swift.
+///
+/// Who may allocate: thread context after ``start(with:)``, and nobody else. Before it, and in an
+/// exception's handling, the two hooks panic; `make test-exception-paths` checks the second at
+/// build time too.
+enum KernelHeap {
+    /// What the heap owns: the heap and the memory it grows from.
+    private struct State: ~Copyable {
+        /// The heap Swift's objects live in.
+        var heap: Heap
+
+        /// The page frames the heap grows from, and the address space.
+        var memory: KernelMemory
+
+        /// Adds a region of `pageCount` pages, taken from the page frames, to the heap.
+        mutating func grow(pageCount: Int) {
+            let run: PageFrameRun
+
+            do {
+                run = try memory.takePages(pageCount)
+            } catch {
+                panic(KernelHeap.outOfMemoryReason)
+            }
+
+            guard run.first.rawValue & KernelHeap.upperHalfBit == 0 else {
+                panic(KernelHeap.upperHalfReason)
+            }
+
+            let bytes = unsafe memory.memory(of: run)
+            unsafe heap.addRegion(bytes, backedBy: run)
+        }
+    }
+
+    /// How many pages the heap grows by at least: 256 KiB, enough for the boot's demonstration in
+    /// one region, and few enough regions that the free list stays short.
+    private static let pagesPerGrowth = 64
+
+    /// The smallest alignment the heap is asked for. Its payloads are 16-byte aligned anyway, and
+    /// the runtime may ask for less than the heap accepts.
+    private static let smallestAlignment = 16
+
+    /// The bytes a region spends besides a payload: the region's header, the block's header, and the
+    /// largest gap an alignment can leave in front of it, which the alignment itself adds to.
+    private static let regionOverheadBytes = 32 + 16 + 32
+
+    /// Bit 63 of an address, set in the upper half of the address space.
+    ///
+    /// Swift's runtime treats an object there as immortal and never frees it (spec 2.1, observed on
+    /// 6.4.3), so the heap's memory must lie in the lower half, where the kernel's identity map puts
+    /// it.
+    private static let upperHalfBit: UInt64 = 1 << 63
+
+    private static let earlyAllocationReason: StaticString = "allocation before the kernel heap exists"
+    private static let earlyFreeReason: StaticString = "memory freed before the kernel heap exists"
+    private static let exceptionAllocationReason: StaticString = "allocation in exception context"
+    private static let exceptionFreeReason: StaticString = "memory freed in exception context"
+    private static let outOfMemoryReason: StaticString = "the kernel heap is out of memory"
+    private static let upperHalfReason: StaticString = "Swift heap objects must lie in the lower half"
+    private static let startedTwiceReason: StaticString = "the kernel heap was started twice"
+
+    /// The heap's state; nil until ``start(with:)``.
+    ///
+    /// The second variable the compiler cannot see is safe, exempted by hand. Its discipline:
+    ///
+    /// - it is written once, by ``start(with:)``, in thread context;
+    /// - after that only the two hooks touch it, through ``allocate(byteCount:alignment:)`` and
+    ///   ``deallocate(_:)``, and the readers of the statistics, all in thread context;
+    /// - the hooks run only in thread context, which their first step makes a checked fact;
+    /// - there is one CPU and no preemption, so thread context never overlaps itself.
+    ///
+    /// M3 replaces the last clause with a lock. Each use says which part makes it valid.
+    nonisolated(unsafe) private static var state: State? = nil
+
+    /// How much memory the heap has and uses; all zero before ``start(with:)``.
+    ///
+    /// - Context: Thread.
+    static var statistics: HeapStatistics {
+        // Valid by the discipline on `state`: a read in thread context.
+        switch unsafe state {
+        case .some(let current): current.heap.statistics
+        case .none: HeapStatistics(regionCount: 0, byteCount: 0, bytesInUse: 0)
+        }
+    }
+
+    /// How many page frames are still free for the heap to grow into; zero before
+    /// ``start(with:)``.
+    ///
+    /// - Context: Thread.
+    static var freePageCount: Int {
+        // Valid by the discipline on `state`: a read in thread context.
+        switch unsafe state {
+        case .some(let current): current.memory.freePageCount
+        case .none: 0
+        }
+    }
+
+    /// Moves `memory` in, adds the first region, and makes allocation legal.
+    ///
+    /// - Context: Thread, once, after the devices are claimed and before interrupts are unmasked.
+    static func start(with memory: consuming KernelMemory) {
+        // Valid by the discipline on `state`: this is its one write, in thread context.
+        guard unsafe state == nil else {
+            panic(startedTwiceReason)
+        }
+
+        var fresh = State(heap: Heap(), memory: memory)
+        fresh.grow(pageCount: pagesPerGrowth)
+        unsafe state = consume fresh
+    }
+
+    /// A payload of `byteCount` bytes at a multiple of `alignment`, growing the heap when no free
+    /// block fits. Panics instead of failing: before ``start(with:)``, in an exception's handling,
+    /// and when the memory is gone.
+    ///
+    /// - Context: Thread; panics in any other.
+    fileprivate static func allocate(byteCount: Int, alignment: Int) -> UnsafeMutableRawPointer {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionAllocationReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context.
+        guard unsafe state != nil else {
+            panic(earlyAllocationReason)
+        }
+
+        let alignment = max(alignment, smallestAlignment)
+
+        // Valid for the same reason.
+        if let pointer = unsafe state?.heap.allocate(byteCount: byteCount, alignment: alignment) {
+            return unsafe pointer
+        }
+
+        let pageCount = max(pagesPerGrowth, pages(holding: byteCount + alignment + regionOverheadBytes))
+
+        // Valid for the same reason.
+        unsafe state?.grow(pageCount: pageCount)
+
+        guard let pointer = unsafe state?.heap.allocate(byteCount: byteCount, alignment: alignment) else {
+            panic(outOfMemoryReason)
+        }
+
+        return unsafe pointer
+    }
+
+    /// Gives the block at `pointer` back to the heap. Panics in an exception's handling and before
+    /// ``start(with:)``; the heap traps on a pointer it did not give out.
+    ///
+    /// - Context: Thread; panics in any other.
+    fileprivate static func deallocate(_ pointer: UnsafeMutableRawPointer) {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionFreeReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context.
+        guard unsafe state != nil else {
+            panic(earlyFreeReason)
+        }
+
+        // Valid for the same reason.
+        unsafe state?.heap.deallocate(pointer)
+    }
+
+    /// How many pages `byteCount` bytes take.
+    private static func pages(holding byteCount: Int) -> Int {
+        let pageBytes = Int(PageGeometry.pageByteCount)
+        return (byteCount + pageBytes - 1) / pageBytes
+    }
+}
+
+/// Swift's allocation hook: the runtime calls it as `posix_memalign` for every object, array and
+/// dictionary storage it makes.
+///
+/// It never fails: the runtime's only answer to a failure is a trap, and a panic with a reason says
+/// more. The runtime calls it by its C name from code compiled apart, so it is a node of the call
+/// graph `make test-exception-paths` walks; `@inline(never)` keeps any caller in the kernel's own
+/// modules from folding it away too.
+///
+/// - Context: Thread; panics in any other.
+@c(posix_memalign) @inline(never)
+public func kernelAllocate(
+    _ result: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
+    _ alignment: Int,
+    _ byteCount: Int
+) -> Int32 {
+    unsafe result.pointee = KernelHeap.allocate(byteCount: byteCount, alignment: alignment)
+    return 0
+}
+
+/// Swift's release hook: the runtime calls it as `free` when the last reference to an object, or
+/// to an array's or a dictionary's storage, goes. Nil is ignored, as `free` does.
+///
+/// `@inline(never)` for the same reason as ``kernelAllocate(_:_:_:)``.
+///
+/// - Context: Thread; panics in any other.
+@c(free) @inline(never)
+public func kernelDeallocate(_ pointer: UnsafeMutableRawPointer?) {
+    guard let pointer = unsafe pointer else {
+        return
+    }
+
+    unsafe KernelHeap.deallocate(pointer)
+}
+
+/// Swift's hash seed: the runtime calls it as `arc4random_buf` once, for the seed of every
+/// `Dictionary` and `Set`.
+///
+/// The bytes are constant, so iteration order is the same on every boot, which the boot tests want.
+/// There is no defence against chosen keys, which nothing needs yet.
+///
+/// - Context: Thread.
+@c(arc4random_buf)
+public func kernelHashSeed(_ buffer: UnsafeMutableRawPointer, _ byteCount: Int) {
+    unsafe buffer.initializeMemory(as: UInt8.self, repeating: hashSeedByte, count: byteCount)
+}
+
+/// The byte the hash seed is made of: any constant works.
+private let hashSeedByte: UInt8 = 0x5a

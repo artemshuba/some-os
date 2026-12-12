@@ -7,6 +7,19 @@ import Support
 ///
 /// - Context: Early boot, then thread context; called only by `kernelMain`'s steps.
 enum BootTicks {
+    /// What the timer's ticks need, taken by ``prepare(in:mappingInto:timer:writingTo:)`` and handed
+    /// to the interrupt handler by ``start(_:)``.
+    struct Devices: ~Copyable {
+        /// The interrupt controller, with the timer's line enabled.
+        var controller: InterruptController
+
+        /// The timer, started.
+        var timer: Timer
+
+        /// The timer's interrupt line.
+        let timerLine: InterruptLine
+    }
+
     /// The start of the timer line, before the timer's interrupt ID, the counter's frequency and the
     /// rate the timer ticks at.
     ///
@@ -36,21 +49,21 @@ enum BootTicks {
     /// Change them together.
     private static let ticksBeforeEnd: UInt64 = 3
 
-    /// Has the timer tick, its interrupts served by the handler: takes the interrupt controller and
-    /// the timer's line from `devices`, enables the line, takes the timer with `timerGrant`, writes the
-    /// timer line, starts the timer, and hands the three to the interrupt handler, which unmasks
-    /// interrupts. Panics with what is missing or refused otherwise.
+    /// Takes what the timer's ticks need: the interrupt controller and the timer's line from
+    /// `devices`, mapping the controller's registers into `memory`, and the timer with
+    /// `timerGrant`. Enables the line, writes the timer line and starts the timer; interrupts stay
+    /// masked until ``start(_:)``. Panics with what is missing or refused otherwise.
     ///
     /// The timer's `compatible` name and the index of its interrupt are the CPU layer's facts, which
     /// this carries to the inventory unread.
     ///
-    /// - Context: Early boot, with interrupts masked; they are unmasked when it returns.
-    static func start(
+    /// - Context: Early boot, with interrupts masked.
+    static func prepare(
         in devices: inout DeviceInventory<DeviceTreeBlob>,
         mappingInto memory: inout KernelMemory,
         timer timerGrant: consuming TimerGrant,
         writingTo console: inout Console
-    ) {
+    ) -> Devices {
         var controller = discoverInterruptController(in: &devices, mappingInto: &memory)
         let timerLine = discoverTimerLine(in: &devices)
         enable(timerLine, at: &controller)
@@ -58,8 +71,14 @@ enum BootTicks {
         var timer = Timer(timerGrant)
         writeTimerLine(interrupt: timerLine.id, countsPerSecond: timer.countsPerSecond, to: &console)
         startTimer(&timer)
+        return Devices(controller: controller, timer: timer, timerLine: timerLine)
+    }
 
-        InterruptPath.start(controller: controller, timer: timer, timerLine: timerLine)
+    /// Has the timer tick: hands its devices to the interrupt handler, which unmasks interrupts.
+    ///
+    /// - Context: Early boot, with interrupts masked; they are unmasked when it returns.
+    static func start(_ devices: consuming Devices) {
+        InterruptPath.start(controller: devices.controller, timer: devices.timer, timerLine: devices.timerLine)
     }
 
     /// Waits until the timer has ticked ``ticksBeforeEnd`` times, and writes a line for each tick, in

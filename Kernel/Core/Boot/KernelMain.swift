@@ -52,8 +52,8 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// authority's grant for it, checks that the machine started the kernel in a state it supports,
 /// and says where it runs. Then it reads the device tree and takes from it what the machine has,
 /// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), waits for a few
-/// ticks (`BootTicks.wait`), and ends the boot (`endBoot`): the normal kernel prints the boot test's
-/// pass marker and powers the machine off.
+/// ticks (`BootTicks.wait`), shows the heap at work (`HeapDemonstration.run`), and ends the boot
+/// (`endBoot`): the normal kernel prints the boot test's pass marker and powers the machine off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
@@ -89,6 +89,12 @@ public func kernelMain() -> Never {
         // own, then the fault line of a data abort.
         console.write("SwiftOS: about to read ")
         Machine.faultOnPurpose(.readUnmapped)
+    #elseif SELFTEST_EARLY_ALLOCATION
+        // An array whose size the compiler cannot know, before the heap exists: the early-allocation
+        // test requires the heap's panic.
+        let early = Array(repeating: UInt64(1), count: Int(InterruptPath.tickCount) + 1)
+        console.write(decimal: early.reduce(0, +))
+        Machine.halt()
     #elseif SELFTEST_FAULT_NULL
         Machine.faultOnPurpose(.readNull)
     #elseif SELFTEST_FAULT_WRITE
@@ -101,6 +107,7 @@ public func kernelMain() -> Never {
         console = discoverMachine(
             with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
         BootTicks.wait(writingTo: &console)
+        HeapDemonstration.run(writingTo: &console)
         endBoot(writingTo: console)
     #endif
 }
@@ -137,9 +144,11 @@ private func writeBanner(to console: inout Console) {
 ///
 /// The device tree is checked, the firmware's conduit taken from it, and the inventory of its
 /// devices made with the authority's `grant`. The discovered console then takes the place of
-/// `earlyConsole`, and the memory line says how much RAM the tree describes. Last, the interrupt
-/// controller and the timer's line are taken from the inventory and the timer with `timerGrant`,
-/// and all three are handed to the interrupt handler (`BootTicks.start`), so the timer ticks.
+/// `earlyConsole`, and the memory and page lines say how much RAM the tree describes. The interrupt
+/// controller and the timer's line are taken from the inventory and the timer with `timerGrant`
+/// (`BootTicks.prepare`). Every device is then claimed, so the kernel heap starts, taking the
+/// memory with it; last, the three devices are handed to the interrupt handler (`BootTicks.start`),
+/// so the timer ticks.
 ///
 /// - Context: Early boot; interrupts are unmasked when it returns.
 private func discoverMachine(
@@ -163,7 +172,11 @@ private func discoverMachine(
 
     writeMemoryLine(tree.memory, to: &console)
     writePageLine(of: memory, to: &console)
-    BootTicks.start(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
+    let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
+
+    // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
+    KernelHeap.start(with: memory)
+    BootTicks.start(tickDevices)
     return console
 }
 
@@ -205,11 +218,10 @@ private func adoptFirmware(describedBy tree: DeviceTree<DeviceTreeBlob>) {
     }
 }
 
-/// The console claimed from `devices` in place of `earlyConsole`; panics when the tree has no
-/// console the kernel can drive.
+/// Adopts the machine's memory, which lends its address space to the drivers that map registers;
+/// panics when the RAM the tree describes cannot hold the kernel.
 ///
 /// - Context: Early boot.
-/// Adopts the machine's memory, which lends its address space to the drivers that map registers.
 private func adoptMemory(_ grant: consuming MemoryGrant, ram: Range<PhysicalAddress>?) -> KernelMemory {
     do {
         return try Machine.adoptMemory(grant, ram: ram)
@@ -218,6 +230,10 @@ private func adoptMemory(_ grant: consuming MemoryGrant, ram: Range<PhysicalAddr
     }
 }
 
+/// The console claimed from `devices` in place of `earlyConsole`; panics when the tree has no
+/// console the kernel can drive.
+///
+/// - Context: Early boot.
 private func discoverConsole(
     in devices: inout DeviceInventory<DeviceTreeBlob>,
     mappingInto memory: inout KernelMemory,

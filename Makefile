@@ -36,8 +36,12 @@ LINKER := $(TOOLCHAIN_BIN)/ld.lld
 LLVM_NM := $(TOOLCHAIN_BIN)/llvm-nm
 LLVM_SYMBOLIZER := $(TOOLCHAIN_BIN)/llvm-symbolizer
 
-# The disassembler, which test-boot-stub-exclusives reads the kernel's instructions with.
+# The disassembler, which test-boot-stub-exclusives and test-exception-paths read the kernel's
+# instructions with.
 LLVM_OBJDUMP := $(TOOLCHAIN_BIN)/llvm-objdump
+
+# The demangler, which turns the Swift symbols of a failed test-exception-paths into names.
+SWIFT_DEMANGLE := $(TOOLCHAIN_BIN)/swift-demangle
 
 # The emulator. Found on PATH; override with a full path to use another build.
 QEMU ?= qemu-system-aarch64
@@ -189,7 +193,6 @@ DELIBERATE_FAULT_DEFINE := -DSELFTEST_DELIBERATE_FAULT
 # - Embedded Swift and the Volatile module for MMIO (Embedded Swift documentation, "Learning the
 #   basics of Embedded Swift" and "Using Embedded Swift in baremetal mode").
 # - Whole-module optimization, Swift 6 mode, size optimization with debug information.
-# - -no-allocations: until the kernel has a heap, any allocation is a compile error.
 # - Strict memory safety as an error: every unsafe operation must be marked `unsafe`.
 # - No stack protector: the kernel provides no __stack_chk_guard or __stack_chk_fail.
 # - One section per function, so the linker drops what nothing calls.
@@ -199,7 +202,6 @@ SWIFT_FLAGS := \
 	-enable-experimental-feature Embedded \
 	-enable-experimental-feature Volatile \
 	-wmo -parse-as-library -swift-version 6 -Osize -g \
-	-no-allocations \
 	-strict-memory-safety -Werror StrictMemorySafety \
 	-Xfrontend -disable-stack-protector \
 	-Xfrontend -function-sections \
@@ -245,6 +247,7 @@ BOOT_TEST := Tests/Boot/boot-test.sh
 EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh
 HARNESS_SELF_TEST := Tests/Boot/harness-self-test.sh
 BUILD_SYSTEM_TEST := Tests/Build/build-system-test.sh
+EXCEPTION_PATHS_CHECK := Tests/Build/exception-paths.sh
 SOURCE_CHECKS := Tests/Lint/source-checks.sh
 
 # Sources that must not compile with the kernel's flags against the kernel's modules. Each starts
@@ -317,6 +320,20 @@ TIMER_LINE_START := SwiftOS: timer interrupt 27, counter at
 # `ticksBeforeEnd` in Kernel/Core/Boot/BootTicks.swift. test-boot requires it.
 LAST_TICK_LINE := SwiftOS: tick $(TICK_INTERRUPTS)
 
+# The four lines of the heap's demonstration, which the normal boot prints after its ticks: the text
+# of `lineStart` and the lines' words in Kernel/Core/Boot/HeapDemonstration.swift. The first region
+# is 64 pages, `pagesPerGrowth` in Kernel/Core/Memory/KernelHeap.swift. test-boot requires all four.
+HEAP_REGION_LINE := SwiftOS: heap: 1 region of 262144 bytes
+HEAP_COLLECTIONS_LINE := SwiftOS: heap: list sum 5050, array count 100, squares[12] = 144
+HEAP_COPY_LINE := SwiftOS: heap: a changed copy left its original alone
+HEAP_RETURNED_LINE := SwiftOS: heap: all memory of the demonstration was returned
+
+# The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
+# Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
+# these panics and no other.
+EARLY_ALLOCATION_PANIC_REASON := allocation before the kernel heap exists
+INTERRUPT_ALLOCATION_PANIC_REASON := allocation in exception context
+
 # The other interrupt controller's machine: the same flags with a GICv3, which the kernel has no
 # driver for. A later `-machine` option is merged into the earlier one.
 OTHER_CONTROLLER := gic-version=3
@@ -327,8 +344,10 @@ OTHER_CONTROLLER_PANIC_REASON := $(SECOND_OWNER_PANIC_REASON)
 
 # The names QEMU's exception log gives the deliberate faults: a BRK, a data abort and an
 # instruction abort (QEMU 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT],
-# excnames[EXCP_DATA_ABORT] and excnames[EXCP_PREFETCH_ABORT]).
+# excnames[EXCP_DATA_ABORT] and excnames[EXCP_PREFETCH_ABORT]), and the interrupt the
+# interrupt-allocation test panics in (excnames[EXCP_IRQ]).
 TRAP_EXCEPTION_NAME := Breakpoint
+IRQ_EXCEPTION_NAME := IRQ
 FAULT_EXCEPTION_NAME := Data Abort
 PREFETCH_EXCEPTION_NAME := Prefetch Abort
 
@@ -382,6 +401,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
+.PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
 .PHONY: test-build-system
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
@@ -410,7 +430,10 @@ test:
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
+	@$(MAKE) --no-print-directory test-early-allocation
+	@$(MAKE) --no-print-directory test-interrupt-allocation
 	@$(MAKE) --no-print-directory test-boot-stub-exclusives
+	@$(MAKE) --no-print-directory test-exception-paths
 
 # debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
 # The attach command tells lldb that the image sits at its link addresses (`--slide 0`); without
@@ -486,13 +509,15 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 	done
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
-# pass marker, the memory line, the timer line and the last tick, then checks the exception log for
-# the timer's interrupts.
+# pass marker, the memory, translation and page lines, the timer line, the last tick and the heap's
+# four lines, then checks the exception log for the timer's interrupts.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
 		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
+		--expect-line-start '$(HEAP_REGION_LINE)' --expect-line-start '$(HEAP_COLLECTIONS_LINE)' \
+		--expect-line-start '$(HEAP_COPY_LINE)' --expect-line-start '$(HEAP_RETURNED_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log
@@ -605,6 +630,31 @@ test-boot-stub-exclusives: $(KERNEL) | check-tools
 	fi
 	@echo "BOOT STUB EXCLUSIVES: none in $(BOOT_STUB_SYMBOL), which runs with translation off; the rest of the image has some"
 
+# test-early-allocation: boots a kernel built to allocate before the heap exists, and expects the
+# heap's panic, then the power-off.
+test-early-allocation:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-early-allocation \
+		SELFTEST_DEFINES=-DSELFTEST_EARLY_ALLOCATION
+	sh $(BOOT_TEST) --expect panic --expect-reason '$(EARLY_ALLOCATION_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-early-allocation/kernel.elf $(BUILD_DIR)/boot-test/early-allocation
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/early-allocation/qemu.log
+
+# test-interrupt-allocation: boots a kernel whose interrupt handler allocates, and expects the
+# heap's panic in the first interrupt, which never returns, then the power-off.
+test-interrupt-allocation:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-interrupt-allocation \
+		SELFTEST_DEFINES=-DSELFTEST_INTERRUPT_ALLOCATION
+	sh $(BOOT_TEST) --expect panic --expect-reason '$(INTERRUPT_ALLOCATION_PANIC_REASON)' \
+		--timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-interrupt-allocation/kernel.elf $(BUILD_DIR)/boot-test/interrupt-allocation
+	sh $(EXCEPTION_LOG_CHECK) --expect fault:$(IRQ_EXCEPTION_NAME) $(BUILD_DIR)/boot-test/interrupt-allocation/qemu.log
+
+# test-exception-paths: walks the normal kernel's call graph from the vector table's two routines,
+# and fails, naming the chain, if it reaches the heap's hooks or a call through a register.
+# Nothing is booted.
+test-exception-paths: $(KERNEL) | check-tools
+	sh $(EXCEPTION_PATHS_CHECK) $(KERNEL) $(LLVM_OBJDUMP) $(SWIFT_DEMANGLE) $(BUILD_DIR)/exception-paths
+
 # test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
 # deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.
 # Not part of `test`: it builds the kernel several times.
@@ -615,7 +665,8 @@ test-build-system:
 
 # check-tools: fails with a clear message when a tool the build needs is missing.
 check-tools:
-	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)" "$(LLVM_OBJDUMP)"; do \
+	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)" "$(LLVM_OBJDUMP)" \
+		"$(SWIFT_DEMANGLE)"; do \
 		if [ ! -x "$$tool" ]; then \
 			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
 			echo "       or point TOOLCHAIN at it:"; \
