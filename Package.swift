@@ -23,7 +23,8 @@ let package = Package(
         .testTarget(
             name: "SupportTests",
             dependencies: ["Support"],
-            path: "Tests/SupportTests"
+            path: "Tests/SupportTests",
+            resources: [.copy("DeviceTree/Fixtures")]
         ),
     ]
 )
