@@ -30,10 +30,14 @@ public struct BootAuthority: ~Copyable {
     /// The right to run the CPU's timer.
     public var timer: TimerGrant
 
+    /// The right to adopt the machine's memory.
+    public var memory: MemoryGrant
+
     private init() {
         earlyConsole = EarlyConsoleGrant()
         devices = DeviceGrant()
         timer = TimerGrant()
+        memory = MemoryGrant()
     }
 
     /// The boot authority, the first time this is called; nil every time after.
@@ -89,5 +93,15 @@ public struct DeviceGrant: ~Copyable {
 /// from the authority: taking the timer consumes this grant, and the authority holds one. It lives
 /// in this file for the same reason as ``EarlyConsoleGrant``: its initializer is file-private.
 public struct TimerGrant: ~Copyable {
+    fileprivate init() {}
+}
+
+/// The right to adopt the machine's memory, once. See ``BootAuthority``.
+///
+/// Adopting memory makes the kernel the owner of its address space and of every free page frame,
+/// so a second adoption would hand the same frames out twice. It consumes this grant, and the
+/// authority holds one. It lives in this file for the same reason as ``EarlyConsoleGrant``: its
+/// initializer is file-private.
+public struct MemoryGrant: ~Copyable {
     fileprivate init() {}
 }
