@@ -51,7 +51,15 @@ GDB_PORT ?= 1234
 # MARK: - Sources and output
 
 # Where build output goes. The self-test kernels are built into their own directories below it.
-BUILD_DIR ?= build
+# Assigned here rather than taken from the environment, because `make clean` deletes it: only a
+# value given on the command line replaces it, as the self-test builds do, and `clean` checks that
+# value before it deletes anything (CLEANABLE_BUILD_DIR below).
+BUILD_DIR := build
+
+# `make -e` would let the environment replace BUILD_DIR after all.
+ifeq ($(origin BUILD_DIR),environment override)
+$(error BUILD_DIR may not come from the environment; give it on the command line instead)
+endif
 
 KERNEL := $(BUILD_DIR)/kernel.elf
 LINKER_SCRIPT := Kernel/Arch/aarch64/Boot/kernel.ld
@@ -77,6 +85,39 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
+
+# One file per build step that lists the step's inputs, one per line. A step depends on its list,
+# and the list is rewritten only when it changes, so a source that is deleted or added rebuilds the
+# step. The sources alone cannot do that: a deleted file simply stops being a prerequisite, and the
+# old output looks up to date. Core's list names the modules it compiles against, and the kernel's
+# names the objects it links.
+INPUT_LISTS_DIR := $(BUILD_DIR)/input-lists
+SUPPORT_INPUT_LIST := $(INPUT_LISTS_DIR)/Support.list
+ARCH_INPUT_LIST := $(INPUT_LISTS_DIR)/Arch.list
+DRIVERS_INPUT_LIST := $(INPUT_LISTS_DIR)/Drivers.list
+CORE_INPUT_LIST := $(INPUT_LISTS_DIR)/Core.list
+KERNEL_INPUT_LIST := $(INPUT_LISTS_DIR)/kernel.list
+
+# write-input-list: the recipe of an input list. Writes the words of $(1) to the target, one per
+# line, and replaces the target only when that differs from what it holds, so the list's time
+# changes exactly when its contents do.
+define write-input-list
+	@mkdir -p $(dir $@)
+	@printf '%s\n' $(1) > $@.new
+	@if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
+endef
+
+# The build directory as `clean` may delete it: `build` itself or a relative path below it, one
+# word, with no `.` or `..` component and no single quote (the recipe quotes it). Any other value
+# stops make with an error when `clean`'s recipe is expanded, which make does before it runs or
+# prints a command, so `make -n clean` refuses too.
+BUILD_DIR_IS_CLEANABLE = $(and \
+	$(filter 1,$(words $(BUILD_DIR))), \
+	$(filter build build/%,$(BUILD_DIR)), \
+	$(if $(filter . ..,$(subst /, ,$(BUILD_DIR))),,yes), \
+	$(if $(findstring ',$(BUILD_DIR)),,yes))
+CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(BUILD_DIR),$(error \
+	refusing to clean BUILD_DIR='$(BUILD_DIR)': it must be build or a relative path below build))
 
 # MARK: - Flags
 
@@ -146,6 +187,15 @@ ALLOCATION_FIXTURE := Tests/Build/AllocatesOnHeap.swift
 # The message the compiler gives when -no-allocations rejects the fixture.
 ALLOCATION_ERROR := cannot use allocating type
 
+# The reason the deliberately panicking kernel gives: the text of its `panic` call in
+# Kernel/Core/Boot/KernelMain.swift. test-panic accepts this panic and no other.
+SELFTEST_PANIC_REASON := deliberate panic for the boot test
+
+# The start of the line every kernel prints once Swift runs, before its self-test variant ends it:
+# `kernelMain` in Kernel/Core/Boot/KernelMain.swift. test-hang requires it, so a kernel that hangs
+# before it reaches Swift does not pass for the deliberate halt.
+BANNER_LINE_START := SwiftOS: running on
+
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
 
@@ -153,7 +203,7 @@ export QEMU QEMU_MACHINE_FLAGS
 
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint tools clean check-tools
-.PHONY: test-host test-fixture test-boot test-panic test-hang
+.PHONY: test-host test-fixture test-boot test-panic test-hang FORCE
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -171,9 +221,15 @@ test:
 	@$(MAKE) --no-print-directory test-hang
 
 # debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
+# The attach command tells lldb that the image sits at its link addresses (`--slide 0`); without
+# that, a breakpoint by name resolves but never stops. `-K false` puts the breakpoint on the
+# function's first instruction, before the prologue, so `sp` still equals `__stack_top` there.
+# lldb wants the module as an absolute path or a bare file name, not a relative path.
 debug: $(KERNEL)
 	@echo "QEMU is halted at reset. Attach with:"
-	@echo "    $(LLDB) $(KERNEL) -o 'gdb-remote localhost:$(GDB_PORT)'"
+	@echo "    $(LLDB) $(abspath $(KERNEL)) -o 'gdb-remote localhost:$(GDB_PORT)' \\"
+	@echo "        -o 'target modules load --file $(abspath $(KERNEL)) --slide 0' \\"
+	@echo "        -o 'breakpoint set -n kernelMain -K false' -o 'continue'"
 	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -S -gdb tcp:localhost:$(GDB_PORT) -kernel $(KERNEL)
 
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules.
@@ -189,9 +245,9 @@ tools: check-tools
 	@printf '%-20s %s\n    %s\n' ld.lld "$(LINKER)" "$$($(LINKER) --version 2>&1 | head -n 1)"
 	@printf '%-20s %s\n    %s\n' qemu-system-aarch64 "$$(command -v $(QEMU))" "$$($(QEMU) --version 2>&1 | head -n 1)"
 
-# clean: removes all build output, the kernel's and the host tests'.
+# clean: removes all build output, the kernel's and the host tests', after checking BUILD_DIR.
 clean:
-	rm -rf $(BUILD_DIR) .build
+	rm -rf '$(CLEANABLE_BUILD_DIR)' .build
 
 # MARK: - Test steps
 
@@ -216,19 +272,22 @@ test-fixture: check-tools
 # test-boot: boots the normal kernel, expects the pass marker, then checks the exception log.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(KERNEL) $(BUILD_DIR)/boot-test/pass
-	sh $(EXCEPTION_LOG_CHECK) $(BUILD_DIR)/boot-test/pass/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/pass/qemu.log
 
-# test-panic: boots a kernel built to panic on purpose, and expects the harness to see a panic.
+# test-panic: boots a kernel built to panic on purpose, and expects that panic and its power-off.
 test-panic:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-panic SELFTEST_DEFINES=-DSELFTEST_PANIC
-	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --expect-reason '$(SELFTEST_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-panic/kernel.elf $(BUILD_DIR)/boot-test/panic
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/panic/qemu.log
 
-# test-hang: boots a kernel built to hang on purpose, and expects the harness to see a hang.
+# test-hang: boots a kernel built to halt on purpose, and expects a hang after the banner with no
+# exception taken.
 test-hang:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-hang SELFTEST_DEFINES=-DSELFTEST_HANG
-	sh $(BOOT_TEST) --expect hang --timeout $(HANG_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect hang --expect-line-start '$(BANNER_LINE_START)' --timeout $(HANG_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-hang/kernel.elf $(BUILD_DIR)/boot-test/hang
+	sh $(EXCEPTION_LOG_CHECK) --expect none $(BUILD_DIR)/boot-test/hang/qemu.log
 
 # MARK: - Build steps
 
@@ -248,29 +307,56 @@ check-tools:
 		exit 1; \
 	fi
 
+# FORCE: a prerequisite that is always out of date, so every input list is checked on every run.
+FORCE:
+
+# The input lists. Each recipe runs every time and replaces its list only when the list changed.
+$(SUPPORT_INPUT_LIST): FORCE
+	$(call write-input-list,$(SUPPORT_SOURCES))
+
+$(ARCH_INPUT_LIST): FORCE
+	$(call write-input-list,$(ARCH_SOURCES))
+
+$(DRIVERS_INPUT_LIST): FORCE
+	$(call write-input-list,$(DRIVERS_SOURCES))
+
+$(CORE_INPUT_LIST): FORCE
+	$(call write-input-list,$(CORE_SOURCES) $(LIBRARY_MODULES))
+
+$(KERNEL_INPUT_LIST): FORCE
+	$(call write-input-list,$(ASSEMBLY_OBJECTS) $(CORE_OBJECT))
+
+# The Swift steps below end with `touch`. swiftc leaves an output file as it is when the new one
+# would be identical, and an output older than its prerequisites makes its step run again on every
+# later build.
+
 # The Support module: pure logic, compiled with no other kernel module on its search path.
-$(SUPPORT_MODULE): $(SUPPORT_SOURCES) Makefile | check-tools
+$(SUPPORT_MODULE): $(SUPPORT_SOURCES) $(SUPPORT_INPUT_LIST) Makefile | check-tools
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) -module-name Support \
 		-emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
+	@touch $@
 
 # The Arch module: the CPU layer, calling its assembly through the ArchAssembly Clang module.
-$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(SUPPORT_MODULE) Makefile | check-tools
+$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(ARCH_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
 		-emit-module -emit-module-path $@ $(ARCH_SOURCES)
+	@touch $@
 
 # The Drivers module: device drivers and the fenced MMIO access.
-$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) Makefile | check-tools
+$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
+	@touch $@
 
 # The Core module, compiled to the kernel's one Swift object: Embedded Swift generates the code of
 # every module it imports, and of the standard library, in this step.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) Makefile | check-tools
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CORE_INPUT_LIST) Makefile | check-tools
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
+	@touch $@
 
 # One object per assembly file, in a tree that mirrors the sources.
 $(BUILD_DIR)/objects/%.o: %.S Makefile | check-tools
@@ -278,5 +364,5 @@ $(BUILD_DIR)/objects/%.o: %.S Makefile | check-tools
 	$(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 
 # The kernel image.
-$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT)
+$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(KERNEL_INPUT_LIST)
 	$(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)

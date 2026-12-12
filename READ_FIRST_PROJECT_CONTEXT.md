@@ -1,7 +1,7 @@
 # Read First: SwiftOS Project Context
 
 Read this before changing SwiftOS. It holds guardrails and stable invariants, not history — git is
-the changelog. Last updated: 2026-12-11.
+the changelog. Last updated: 2026-12-12.
 
 ## How to use the documentation
 
@@ -83,16 +83,17 @@ when the build was written.
 |---|---|
 | `make build` | Builds `build/kernel.elf`: four Embedded Swift modules and three assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal. The kernel prints its banner and the pass marker and powers the machine off, so the command returns. |
-| `make test` | Five steps, stopping at the first failure: the host tests of `Support`; a fixture that must fail to compile because it allocates; a headless boot that must print `SwiftOS: BOOT PASS` and take no exception except its power-off call; a kernel built to panic, which the harness must report as `panic`; a kernel built to hang, which it must report as `hang`. |
-| `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches. |
+| `make test` | Five steps, stopping at the first failure: the host tests of `Support`; a fixture that must fail to compile because it allocates; a headless boot that must print `SwiftOS: BOOT PASS`, print no panic, and take no exception except its power-off call; a kernel built to panic, which must panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception. |
+| `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches, loads the image at its link addresses and stops at `kernelMain`. |
 | `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may make MMIO registers, the single owners of the two hard-coded addresses, banned words, file length. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
-| `make clean` | Removes `build/` and `.build/`. |
+| `make clean` | Removes `build/` and `.build/`. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
 | `make host` | Not defined until the hosted track. |
 
 A boot test leaves its logs in `build/boot-test/<pass|panic|hang>/`: `serial.log` (what the
 kernel printed), `qemu.log` (every exception the CPU took) and `qemu-stderr.log`. To run one by
-hand: `sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>`.
+hand: `sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>`. The
+script's header lists its other options, `--expect-reason` and `--expect-line-start`.
 
 Traps:
 
@@ -120,10 +121,23 @@ Traps:
   integer overflow) does not print: the CPU jumps to an unset vector and the boot test reports
   `hang` at its timeout. The first `Taking exception` line in `qemu.log` names the cause. Only an
   explicit `panic` prints.
-- **Set breakpoints by address.** `breakpoint set -n kernelMain` resolves and never stops; the
-  cause is not known. Take the address from the toolchain's `llvm-nm build/kernel.elf`.
+- **lldb must be told where the image sits.** After `gdb-remote`, run
+  `target modules load --file <absolute path to kernel.elf> --slide 0`; without it a breakpoint by
+  name resolves and never stops. `breakpoint set -n kernelMain -K false` then stops on the first
+  instruction, before the prologue, where `sp` still equals `__stack_top`. `--file` takes an
+  absolute path or the bare file name, not a relative path. `make debug` prints all of it.
 - **The pass marker and the panic prefix exist twice:** as constants in `KernelMain.swift` and
-  `Panic.swift`, and in `Tests/Boot/boot-test.sh`. Change both together.
+  `Panic.swift`, and in `Tests/Boot/boot-test.sh`. Change both together. The deliberate panic's
+  reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
+  Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`).
+- **`make` here is GNU Make 3.81, and it compares file times to the whole second.** A source
+  changed in the same second as the last build wrote its output is not seen as newer. A person
+  never notices; a script that edits a source and rebuilds must wait a second first.
+- **A deleted source rebuilds its step** through the input lists in `build/input-lists/`. Each
+  Swift step ends with `touch`, because swiftc keeps an output file whose contents would not
+  change, and an output older than its inputs would rebuild on every run.
+- **`BUILD_DIR` comes only from the make command line,** never from the environment, because
+  `make clean` deletes it. The self-test builds set it to `build/selftest-*`.
 - **The panic and hang kernels are compile-time variants** (`-DSELFTEST_PANIC`,
   `-DSELFTEST_HANG`), built into `build/selftest-panic` and `build/selftest-hang`. Nothing can be
   passed to the kernel at run time until it reads the device tree.

@@ -1,7 +1,7 @@
 # SwiftOS Architecture
 
 The design of what is built, and where to find it. `VISION.md` says where the system is going;
-this file follows the code and changes in the same commit as the code. Last updated: 2026-12-11.
+this file follows the code and changes in the same commit as the code. Last updated: 2026-12-12.
 
 Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, and the PL011 manual
 (Arm DDI 0183G). The code carries the same citation beside each constant.
@@ -120,6 +120,9 @@ returns.
   holds the code of all four modules and of the standard library parts they use.
 - **The link** takes that object and the three assembly objects, with no C library and no
   tolerance for an undefined symbol.
+- **Each build step also depends on a list of its inputs** in `build/input-lists/`, rewritten only
+  when a file joins or leaves the list. A deleted source therefore rebuilds the step, which fails
+  if the file was needed, instead of leaving the old output looking up to date.
 - **The compiler expects three C functions:** `memset`, `memcpy` and `memmove`. They are in
   `Runtime/CompilerRuntime.S`, in assembly, a byte at a time, because a loop written in Swift
   would be compiled into a call to the function being written. The allocation functions are
@@ -153,15 +156,21 @@ The last two exist because `panic` must work before and while the device tree is
 
 | Outcome | Meaning |
 | --- | --- |
-| `pass` | QEMU exited by itself, a line is exactly `SwiftOS: BOOT PASS`, and no line is a panic. |
-| `panic` | QEMU exited by itself and a line starts with `SwiftOS: PANIC: `. |
+| `pass` | QEMU exited by itself, a line is exactly `SwiftOS: BOOT PASS`, and `SwiftOS: PANIC: ` appears nowhere. |
+| `panic` | QEMU exited by itself and `SwiftOS: PANIC: ` appears anywhere, at the start of a line or not. |
 | `hang` | The timeout ended QEMU. |
 | `qemu-error` | QEMU exited by itself with a failure status. |
 | `no-marker` | QEMU exited by itself with neither line. |
 
-`make test` also builds a kernel that panics on purpose and one that hangs on purpose, to show
-that the harness tells each from a pass. After a passing boot, `check-exception-log.sh` requires
-the only exception in QEMU's log to be the power-off call.
+`make test` also builds a kernel that panics on purpose and one that halts on purpose, to show
+that the harness tells each from a pass, and accepts each only for its deliberate cause:
+
+- the panic must give the reason `deliberate panic for the boot test`, whatever line it is on;
+- the hang must print the banner line, then neither the pass marker nor the panic prefix, and take
+  no exception at all, so a fault that hangs for want of exception vectors does not count.
+
+`check-exception-log.sh` reads QEMU's log: after a pass or the deliberate panic the only exception
+must be the power-off call, and after the deliberate hang there must be none.
 
 ## Left simple on purpose
 
