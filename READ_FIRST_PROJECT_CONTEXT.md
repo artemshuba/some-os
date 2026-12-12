@@ -60,6 +60,11 @@ owner first, naming the package, its source and its size.
   Embedded Swift standard library for bare-metal targets, so it cannot build the kernel. Xcode's
   `lldb` is the debugger; it attaches to QEMU's debugger stub.
 - Not installed and not needed: `swiftly`, a separate `lld`, `gdb`.
+- **Arm's documents,** downloaded by the owner, are in `artifacts/reference/` (git-ignored, never
+  committed): the Arm ARM (DDI 0487 M.d), GICv3/v4 (IHI 0069 H.b), GICv2 (IHI 0048 B.b), PSCI
+  (DEN 0022 F.b) and SMCCC 1.7 (DEN 0028). `artifacts/reference/text/` holds their text, made
+  with `pdftotext -layout`, for searching. Cite the document, its revision and the section or
+  table.
 
 `make tools` prints the path and version of every tool in use.
 
@@ -68,10 +73,10 @@ Traps:
 - **A bare `swift-format` on this Mac is Homebrew's 601.0.0,** which cannot parse `unsafe`
   expressions. Use `make lint`, or the toolchain's binary by its full path.
 - **A bare `swift test` uses Xcode's compiler.** It passes today; `make test` is the reference.
-- **QEMU's source is the hardware reference for the `virt` machine,** at tag `v11.1.4`. A comment
-  cites the file and function that was read. It cites an Arm document only when someone opened
-  it; several constants still say "not opened", and they get real citations when the exception
-  work reads those documents.
+- **QEMU's source is the hardware reference for the `virt` machine,** at tag `v11.1.4`: a comment
+  cites the file and function that was read. Architectural facts cite Arm's documents in
+  `artifacts/reference/`. Some constants written before those documents were available still
+  say "not opened"; they get real citations when the exception work reads them.
 
 ## Build, run and test
 

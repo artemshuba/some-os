@@ -4,8 +4,8 @@ import Support
 
 /// The start of the line `panic` prints, before the reason.
 ///
-/// Part of the boot-test interface: `Tests/Boot/boot-test.sh` classifies a run as a panic when a
-/// line starts with this text, its `PANIC_PREFIX`. Change both together.
+/// Part of the boot-test interface: `Tests/Boot/boot-test.sh` classifies a run as a panic when this
+/// text appears anywhere in the serial output, its `PANIC_PREFIX`. Change both together.
 private let panicPrefix: StaticString = "SwiftOS: PANIC: "
 
 /// Stops the kernel: prints what was violated and where, then powers the machine off.

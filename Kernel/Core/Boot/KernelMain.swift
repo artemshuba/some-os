@@ -26,11 +26,15 @@ public func kernelMain() -> Never {
         panic(error.reason)
     }
 
+    // The banner's start is part of the boot-test interface: the hang test requires a line that
+    // starts with it, `BANNER_LINE_START` in the Makefile.
     console.write("SwiftOS: running on ")
     Machine.writeDescription(to: &console)
     console.write("\n")
 
     #if SELFTEST_PANIC
+        // The reason is part of the boot-test interface: the panic test requires exactly this
+        // text, `SELFTEST_PANIC_REASON` in the Makefile.
         panic("deliberate panic for the boot test")
     #elseif SELFTEST_HANG
         Machine.halt()
