@@ -14,6 +14,11 @@ private let panicPrefix: StaticString = "SwiftOS: PANIC: "
 /// second owner of the early console, so it works whoever holds the console and whether or not it
 /// was opened. If the machine does not power off, it halts.
 ///
+/// A line break goes out before the prefix. A panic can stop the kernel in the middle of a line,
+/// so without it the reason and `file:line` would trail whatever was half-printed; with it they
+/// always start a line of their own. A panic that came at the start of a line gets an empty line
+/// before it, which is harmless.
+///
 /// - Important: Taking the console over is valid only while the kernel runs one CPU with
 ///   interrupts masked, as it does throughout early boot. Once interrupts are unmasked, this
 ///   function must mask them before it takes the console.
@@ -21,6 +26,7 @@ private let panicPrefix: StaticString = "SwiftOS: PANIC: "
 public func panic(_ reason: StaticString, file: StaticString = #fileID, line: UInt = #line) -> Never {
     var console = EarlyConsole.stealForPanic()
 
+    console.write("\n")
     console.write(panicPrefix)
     console.write(reason)
     console.write(" (")
