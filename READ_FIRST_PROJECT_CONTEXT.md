@@ -18,7 +18,7 @@ the changelog. Last updated: 2026-12-12.
 | `docs/VISION.md` | The concept and the target architecture |
 | `docs/CODE_STYLE.md` | How code is laid out, named, documented and tested |
 | `docs/ARCHITECTURE.md` | The design of what is built, with a "where is X" table |
-| `CLAUDE.md` | How the agent team works |
+| `CLAUDE.md` | How work is done in a session |
 
 ## What the project is
 
