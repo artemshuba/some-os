@@ -12,8 +12,9 @@ public enum DiscoveryError: Error, Equatable {
     /// device is not reachable until the inventory grows.
     case tooManyDevices
 
-    /// The device has no such entry in `reg`, its entry does not fit 64 bits, or the index is beyond
-    /// what a device tracks. The node does not describe what its driver needs.
+    /// The device has no such entry in `reg` or `interrupts`, its entry does not fit 64 bits or is
+    /// cut short, or the index is beyond what a device tracks. The node does not describe what its
+    /// driver needs.
     case missingResource
 
     /// The entry was taken from this device before. The kernel's own wiring is wrong.
@@ -27,21 +28,28 @@ public enum DiscoveryError: Error, Equatable {
     /// be given up first, through the discovered console's initializer.
     case reservedForEarlyConsole
 
+    /// The entry of `interrupts` is not three cells naming a shared peripheral interrupt (type 0,
+    /// numbered up to 987) or a private one (type 1, numbered below 16), the two kinds the GIC's
+    /// binding gives. The kernel cannot deliver the interrupt it names.
+    case unsupportedInterruptSpecifier
+
     /// The device's registers do not suit its driver.
     case registers(MMIOError)
 
     /// The violated expectation, in words for a panic message.
     ///
     /// Part of the boot-test interface: the reason of ``noSuchDevice`` is the one the second-owner
-    /// test requires, `SECOND_OWNER_PANIC_REASON` in the Makefile. Change both together.
+    /// and other-controller tests require, `SECOND_OWNER_PANIC_REASON` in the Makefile. Change both
+    /// together.
     public var reason: StaticString {
         switch self {
         case .noSuchDevice: "the device tree has no such device"
         case .tooManyDevices: "the device tree has more devices than the kernel can track"
-        case .missingResource: "a device lacks the registers its driver needs"
-        case .alreadyTaken: "a device's registers were taken twice"
+        case .missingResource: "a device lacks the registers or interrupts its driver needs"
+        case .alreadyTaken: "a part of a device was taken twice"
         case .malformedRegisters: "a device's registers are misaligned, empty or out of range"
         case .reservedForEarlyConsole: "a device's registers overlap the early console's"
+        case .unsupportedInterruptSpecifier: "a device names an interrupt the kernel cannot deliver"
         case .registers: "a device's registers do not suit its driver"
         }
     }

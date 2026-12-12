@@ -268,6 +268,30 @@ LARGER_MEMORY_LINE := SwiftOS: memory 0x0000000040000000..<0x0000000050000000
 # Kernel/Drivers/Discovery/DiscoveryError.swift. test-second-owner accepts this panic and no other.
 SECOND_OWNER_PANIC_REASON := the device tree has no such device
 
+# How many timer interrupts a boot that gets past discovery takes before it ends: `ticksBeforeEnd` in
+# Kernel/Core/Boot/KernelMain.swift, which waits for that many ticks. test-boot, test-panic and
+# test-memory require at least this many IRQs in QEMU's log before the power-off.
+TICK_INTERRUPTS := 3
+
+# The start of the timer line the normal boot prints on the machine of QEMU_MACHINE_FLAGS: the text
+# of `timerLineStart` in Kernel/Core/Boot/KernelMain.swift and the ID of the timer's interrupt, 27:
+# entry 2 of the `/timer` node's `interrupts` is private peripheral interrupt 11 (`<1 11 0x104>`,
+# observed in QEMU 11.1.4's device tree), and private peripheral interrupt n is ID 16 + n (Arm IHI
+# 0048B.b, 2.2.1). test-boot requires it.
+TIMER_LINE_START := SwiftOS: timer interrupt 27, counter at
+
+# The line of the last tick the normal boot waits for: the text of `tickLineStart` and
+# `ticksBeforeEnd` in Kernel/Core/Boot/KernelMain.swift. test-boot requires it.
+LAST_TICK_LINE := SwiftOS: tick $(TICK_INTERRUPTS)
+
+# The other interrupt controller's machine: the same flags with a GICv3, which the kernel has no
+# driver for. A later `-machine` option is merged into the earlier one.
+OTHER_CONTROLLER := gic-version=3
+
+# The reason the kernel panics with on that machine: the inventory finds no node the GICv2 driver
+# can claim, so it is the same refusal as the second owner's.
+OTHER_CONTROLLER_PANIC_REASON := $(SECOND_OWNER_PANIC_REASON)
+
 # The names QEMU's exception log gives the two deliberate faults: a BRK and a data abort (QEMU
 # 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT] and excnames[EXCP_DATA_ABORT]).
 TRAP_EXCEPTION_NAME := Breakpoint
@@ -303,7 +327,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-trap test-fault test-memory
-.PHONY: test-second-owner test-no-exclusives
+.PHONY: test-second-owner test-other-controller test-no-exclusives
 .PHONY: test-build-system
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
@@ -326,6 +350,7 @@ test:
 	@$(MAKE) --no-print-directory test-fault
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
+	@$(MAKE) --no-print-directory test-other-controller
 	@$(MAKE) --no-print-directory test-no-exclusives
 
 # debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
@@ -402,19 +427,22 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 	done
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
-# pass marker and the memory line, then checks the exception log.
+# pass marker, the memory line, the timer line and the last tick, then checks the exception log for
+# the timer's interrupts.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/pass/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log
 
-# test-panic: boots a kernel built to panic on purpose, and expects that panic and its power-off.
+# test-panic: boots a kernel built to panic on purpose after its ticks, and expects that panic, the
+# timer's interrupts before it and its power-off.
 test-panic:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-panic SELFTEST_DEFINES=-DSELFTEST_PANIC
 	sh $(BOOT_TEST) --expect panic --expect-reason '$(SELFTEST_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-panic/kernel.elf $(BUILD_DIR)/boot-test/panic
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/panic/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/panic/qemu.log
 
 # test-hang: boots a kernel built to halt on purpose, and expects a hang after the banner with no
 # exception taken.
@@ -445,11 +473,12 @@ test-fault:
 		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
-# the memory line of that machine: the kernel reads its memory from the device tree.
+# the memory line of that machine: the kernel reads its memory from the device tree. It takes the
+# timer's interrupts as the normal boot does.
 test-memory: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(LARGER_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--qemu-arg -m --qemu-arg $(LARGER_MEMORY) $(KERNEL) $(BUILD_DIR)/boot-test/memory
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/memory/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/memory/qemu.log
 
 # test-second-owner: boots a kernel built to claim its console a second time, and expects the
 # inventory's refusal as a panic, then the power-off.
@@ -458,6 +487,15 @@ test-second-owner:
 	sh $(BOOT_TEST) --expect panic --expect-reason '$(SECOND_OWNER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-second-owner/kernel.elf $(BUILD_DIR)/boot-test/second-owner
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/second-owner/qemu.log
+
+# test-other-controller: boots the normal kernel on a machine with a GICv3, and expects the memory
+# line, then the inventory's refusal of the interrupt controller as a panic, then the power-off: the
+# kernel drives only the controller the device tree describes, and refuses one it has no driver for.
+test-other-controller: $(KERNEL)
+	sh $(BOOT_TEST) --expect panic --expect-reason '$(OTHER_CONTROLLER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(BOOT_MEMORY_LINE)' --qemu-arg -machine --qemu-arg $(OTHER_CONTROLLER) \
+		$(KERNEL) $(BUILD_DIR)/boot-test/other-controller
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/other-controller/qemu.log
 
 # test-no-exclusives: disassembles the normal kernel and fails on any exclusive access or atomic
 # memory instruction ($(EXCLUSIVE_MNEMONICS)), printing the function that holds it and the

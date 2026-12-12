@@ -26,6 +26,34 @@ private let memoryLineStart: StaticString = "SwiftOS: memory "
 /// What the memory line says when the device tree describes no memory.
 private let memoryNotDescribed: StaticString = "not described"
 
+/// The start of the timer line, before the timer's interrupt ID, the counter's frequency and the
+/// rate the timer ticks at.
+///
+/// Part of the boot-test interface: the boot test requires a line that starts with this text and
+/// the ID of the timer's interrupt on the test machine, `TIMER_LINE_START` in the Makefile. Change
+/// both together.
+private let timerLineStart: StaticString = "SwiftOS: timer interrupt "
+
+/// The start of a tick line, before the number of the tick.
+///
+/// Part of the boot-test interface: the boot test requires the line of the last tick,
+/// `LAST_TICK_LINE` in the Makefile, which is this text and ``ticksBeforeEnd``. Change them
+/// together.
+private let tickLineStart: StaticString = "SwiftOS: tick "
+
+/// How many times a second the timer interrupts the kernel: a tick every 10 ms, so the boot sees its
+/// ticks in a fraction of a second, and the handler's cost stays negligible. Any rate up to the
+/// counter's frequency works.
+private let ticksPerSecond: UInt64 = 100
+
+/// How many ticks the kernel waits for, printing each, before it ends the boot: enough to show the
+/// interrupt is taken, served and returned from more than once.
+///
+/// Part of the boot-test interface: the boot tests require at least this many interrupts in QEMU's
+/// log, `TICK_INTERRUPTS` in the Makefile, and the line of the last of them, `LAST_TICK_LINE`.
+/// Change them together.
+private let ticksBeforeEnd: UInt64 = 3
+
 /// The reason the kernel built with `-D SELFTEST_PANIC` gives for its deliberate panic.
 ///
 /// Part of the boot-test interface: the panic test accepts a panic with exactly this reason,
@@ -36,8 +64,9 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 ///
 /// It takes the boot's one authority over the machine, opens the early console with the
 /// authority's grant for it, checks that the machine started the kernel in a state it supports,
-/// and says where it runs. Then it reads the device tree and takes from it what the machine has
-/// (`discoverMachine`), and ends the boot (`endBoot`): the normal kernel prints the boot test's
+/// and says where it runs. Then it reads the device tree and takes from it what the machine has,
+/// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), waits for a few
+/// ticks (`waitForTicks`), and ends the boot (`endBoot`): the normal kernel prints the boot test's
 /// pass marker and powers the machine off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
@@ -70,7 +99,9 @@ public func kernelMain() -> Never {
         console.write("SwiftOS: about to read ")
         Machine.faultOnPurpose()
     #else
-        endBoot(writingTo: discoverMachine(with: authority.devices, replacing: console))
+        console = discoverMachine(with: authority.devices, timer: authority.timer, replacing: console)
+        waitForTicks(writingTo: &console)
+        endBoot(writingTo: console)
     #endif
 }
 
@@ -103,10 +134,16 @@ private func writeBanner(to console: inout Console) {
 ///
 /// The device tree is checked, the firmware's conduit taken from it, and the inventory of its
 /// devices made with the authority's `grant`. The discovered console then takes the place of
-/// `earlyConsole`, and the memory line says how much RAM the tree describes.
+/// `earlyConsole`, and the memory line says how much RAM the tree describes. Last, the interrupt
+/// controller and the timer's line are taken from the inventory and the timer with `timerGrant`,
+/// and all three are handed to the interrupt handler (`startInterrupts`), so the timer ticks.
 ///
-/// - Context: Early boot.
-private func discoverMachine(with grant: consuming DeviceGrant, replacing earlyConsole: consuming Console) -> Console {
+/// - Context: Early boot; interrupts are unmasked when it returns.
+private func discoverMachine(
+    with grant: consuming DeviceGrant,
+    timer timerGrant: consuming TimerGrant,
+    replacing earlyConsole: consuming Console
+) -> Console {
     let tree = readDeviceTree()
     adoptFirmware(describedBy: tree)
 
@@ -120,13 +157,36 @@ private func discoverMachine(with grant: consuming DeviceGrant, replacing earlyC
     #endif
 
     writeMemoryLine(tree.memory, to: &console)
+    startInterrupts(in: &devices, timer: timerGrant, writingTo: &console)
     return console
+}
+
+/// Waits until the timer has ticked ``ticksBeforeEnd`` times, and writes a line for each tick, in
+/// order.
+///
+/// It reads the handler's count and, while nothing new has arrived, waits for an interrupt. A tick
+/// that arrives between the read and the wait is served at once; only its line waits for the next
+/// interrupt.
+///
+/// - Important: Hangs when the timer never fires. The boot test's timeout catches that.
+/// - Context: Thread.
+private func waitForTicks(writingTo console: inout Console) {
+    var ticksWritten: UInt64 = 0
+
+    while ticksWritten < ticksBeforeEnd {
+        if InterruptPath.tickCount > ticksWritten {
+            ticksWritten += 1
+            writeTickLine(ticksWritten, to: &console)
+        } else {
+            Machine.waitForInterrupt()
+        }
+    }
 }
 
 /// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The
 /// kernel built with `-D SELFTEST_PANIC` panics here instead.
 ///
-/// - Context: Early boot. Never returns.
+/// - Context: Thread. Never returns.
 private func endBoot(writingTo console: consuming Console) -> Never {
     #if SELFTEST_PANIC
         panic(deliberatePanicReason)
@@ -191,5 +251,94 @@ private func writeMemoryLine(_ memory: Range<PhysicalAddress>?, to console: inou
         console.write(memoryNotDescribed)
     }
 
+    console.write("\n")
+}
+
+// MARK: - Interrupts and the tick
+
+/// Has the timer tick, its interrupts served by the handler: takes the interrupt controller and
+/// the timer's line from `devices`, enables the line, takes the timer with `timerGrant`, writes the
+/// timer line, starts the timer, and hands the three to the interrupt handler, which unmasks
+/// interrupts. Panics with what is missing otherwise.
+///
+/// The timer's `compatible` name and the index of its interrupt are the CPU layer's facts, which
+/// this carries to the inventory unread.
+///
+/// - Context: Early boot, with interrupts masked; they are unmasked when it returns.
+private func startInterrupts(
+    in devices: inout DeviceInventory<DeviceTreeBlob>,
+    timer timerGrant: consuming TimerGrant,
+    writingTo console: inout Console
+) {
+    var controller = discoverInterruptController(in: &devices)
+    let timerLine = discoverTimerLine(in: &devices)
+    controller.enable(timerLine)
+
+    var timer = Timer(timerGrant)
+    writeTimerLine(interrupt: timerLine.id, countsPerSecond: timer.countsPerSecond, to: &console)
+    startTimer(&timer)
+
+    InterruptPath.start(controller: controller, timer: timer, timerLine: timerLine)
+}
+
+/// The interrupt controller claimed from `devices`; panics when the tree has none the kernel can
+/// drive.
+///
+/// - Context: Early boot, with interrupts masked.
+private func discoverInterruptController(in devices: inout DeviceInventory<DeviceTreeBlob>) -> InterruptController {
+    do {
+        return try InterruptController(discoveredIn: &devices)
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// The timer's interrupt line, taken from its device tree node in `devices`; panics when the tree
+/// has no such node or no such interrupt.
+///
+/// - Context: Early boot.
+private func discoverTimerLine(in devices: inout DeviceInventory<DeviceTreeBlob>) -> InterruptLine {
+    do {
+        return try InterruptLine(
+            discoveredIn: &devices,
+            ofDeviceCompatibleWith: Timer.deviceTreeName,
+            at: Timer.deviceTreeInterruptIndex
+        )
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// Starts `timer` at ``ticksPerSecond``; panics when its counter cannot tick that fast.
+///
+/// - Context: Early boot, with interrupts masked.
+private func startTimer(_ timer: inout Timer) {
+    do {
+        try timer.start(ticksPerSecond: ticksPerSecond)
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// Writes the timer line: the ID of the timer's interrupt, how fast its counter runs, and how
+/// often it ticks.
+///
+/// - Context: Early boot.
+private func writeTimerLine(interrupt: InterruptID, countsPerSecond: UInt64, to console: inout Console) {
+    console.write(timerLineStart)
+    console.write(decimal: interrupt.rawValue)
+    console.write(", counter at ")
+    console.write(decimal: countsPerSecond)
+    console.write(" Hz, ticking at ")
+    console.write(decimal: ticksPerSecond)
+    console.write(" Hz\n")
+}
+
+/// Writes the line of tick number `tick`.
+///
+/// - Context: Thread.
+private func writeTickLine(_ tick: UInt64, to console: inout Console) {
+    console.write(tickLineStart)
+    console.write(decimal: tick)
     console.write("\n")
 }

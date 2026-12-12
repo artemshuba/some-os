@@ -1,25 +1,64 @@
 import Support
 
-/// One device claimed from the inventory: the right to take its registers, each entry once.
+/// One device claimed from the inventory: the right to take its registers and its interrupts, each
+/// entry once.
 ///
 /// Only ``DeviceInventory/claim(compatibleWith:)`` makes one, and only for a node nobody claimed
 /// before. The device hands out its parts by index, because the binding of each kind of device
-/// says what entry 0 and entry 1 of its `reg` are, and it remembers which entries it has handed
-/// out, so taking one twice is refused.
+/// says what entry 0 and entry 1 of its `reg` and its `interrupts` are, and it remembers which
+/// entries it has handed out, so taking one twice is refused.
 ///
 /// This file and `EarlyConsole.swift` are the only places that turn an address into an
-/// ``MMIORegion``; here the address comes from the node's `reg`, read after the claim. Taking the
-/// registers is internal to `Drivers`: code above it can claim a device, but only a driver can
-/// turn it into a register window, so only a driver can touch registers.
+/// ``MMIORegion``, and this file is the only one that turns a number into an ``InterruptLine``;
+/// both come from the node, read after the claim. The device, claiming it and everything it hands
+/// out are internal to `Drivers`: the portable kernel gives the inventory to a driver's initializer
+/// and never holds a device, a register window or the means to take one.
 ///
 /// - Context: Early boot.
-public struct Device<Source: ByteSource>: ~Copyable {
-    /// How many entries of `reg` a device tracks: one per bit of ``takenRegisters``.
-    private static var registerEntryCapacity: Int { UInt32.bitWidth }
+struct Device<Source: ByteSource>: ~Copyable {
+    // MARK: - Limits
+
+    /// How many entries of `reg`, and of `interrupts`, a device tracks: one per bit of
+    /// ``takenRegisters`` and of ``takenInterrupts``.
+    private static var entryCapacity: Int { UInt32.bitWidth }
 
     /// The alignment, in bytes, a register window must start on: that of the 32-bit registers
     /// ``MMIORegion`` hands out, which trap on an unaligned address.
     private static var registerAlignment: UInt64 { UInt64(MemoryLayout<UInt32>.size) }
+
+    // MARK: - Interrupt specifiers
+
+    /// How many cells one entry of `interrupts` holds: type, number and flags, as the binding of
+    /// the Arm GIC, the only interrupt controller the kernel drives, gives them (Linux v6.12
+    /// `Documentation/devicetree/bindings/interrupt-controller/arm,gic.yaml`, `#interrupt-cells`).
+    /// The node's interrupt parent is not looked up: every device is taken to be wired to the GIC.
+    private static var interruptSpecifierCells: Int { 3 }
+
+    /// The first cell's value for a shared peripheral interrupt (Linux v6.12 `arm,gic.yaml`,
+    /// `#interrupt-cells`).
+    private static var sharedPeripheralType: UInt32 { 0 }
+
+    /// The first cell's value for a private peripheral interrupt (Linux v6.12 `arm,gic.yaml`,
+    /// `#interrupt-cells`).
+    private static var privatePeripheralType: UInt32 { 1 }
+
+    /// The highest number a shared peripheral interrupt's second cell may hold: they are numbered
+    /// 0 to 987 (Linux v6.12 `arm,gic.yaml`, `#interrupt-cells`), which are IDs 32 to 1019.
+    private static var lastSharedPeripheralNumber: UInt32 { 987 }
+
+    /// How many private peripheral interrupts there are: they are numbered 0 to 15 (Linux v6.12
+    /// `arm,gic.yaml`, `#interrupt-cells`).
+    private static var privatePeripheralCount: UInt32 { 16 }
+
+    /// The GIC's ID of shared peripheral interrupt number 0 (Arm IHI 0048B.b, 2.2.1: IDs 32 to 1019
+    /// are shared peripheral interrupts).
+    private static var firstSharedPeripheralID: UInt32 { 32 }
+
+    /// The GIC's ID of private peripheral interrupt number 0 (Arm IHI 0048B.b, 2.2.1: IDs 16 to 31
+    /// are private peripheral interrupts).
+    private static var firstPrivatePeripheralID: UInt32 { 16 }
+
+    // MARK: - State
 
     /// The node the device was claimed as.
     private let node: DeviceTree<Source>.Node
@@ -31,11 +70,18 @@ public struct Device<Source: ByteSource>: ~Copyable {
     /// One bit per entry of `reg`, set once the entry was taken.
     private var takenRegisters: UInt32 = 0
 
+    /// One bit per entry of `interrupts`, set once the entry was taken.
+    private var takenInterrupts: UInt32 = 0
+
+    // MARK: - Initialization
+
     /// Makes the device for a node the inventory has just marked claimed.
     init(node: DeviceTree<Source>.Node, reservedForEarlyConsole: Range<PhysicalAddress>?) {
         self.node = node
         self.reservedForEarlyConsole = reservedForEarlyConsole
     }
+
+    // MARK: - Parts
 
     /// Takes entry `index` of the device's `reg` as a register window.
     ///
@@ -49,11 +95,9 @@ public struct Device<Source: ByteSource>: ~Copyable {
     ///   past the end of the address space; ``DiscoveryError/reservedForEarlyConsole`` when it
     ///   overlaps the early console's registers while those still have an owner. The entry is not
     ///   marked taken then.
-    /// - Important: Internal to `Drivers`, so that the portable kernel never holds a register
-    ///   window: it hands the inventory to a driver's initializer, which takes the registers.
     /// - Context: Early boot.
     mutating func takeRegisters(_ index: Int) throws(DiscoveryError) -> MMIORegion {
-        guard index >= 0, index < Self.registerEntryCapacity, let block = node.registerBlock(index) else {
+        guard index >= 0, index < Self.entryCapacity, let block = node.registerBlock(index) else {
             throw .missingResource
         }
 
@@ -74,5 +118,57 @@ public struct Device<Source: ByteSource>: ~Copyable {
 
         takenRegisters |= bit
         return MMIORegion(identityMapped: addresses)
+    }
+
+    /// Takes entry `index` of the device's `interrupts` as an interrupt line.
+    ///
+    /// The entry is three cells, read as the GIC's binding gives them: a private peripheral
+    /// interrupt (type 1) numbered below 16 is ID `16 + number`, a shared one (type 0) numbered up
+    /// to 987 is ID `32 + number` (Arm IHI 0048B.b, 2.2.1). The flags cell must be there and is not
+    /// read: the line carries no trigger.
+    ///
+    /// - Throws: ``DiscoveryError/missingResource`` when the node has no `interrupts`, or more than
+    ///   one, or no whole entry `index`, or `index` is beyond what a device tracks;
+    ///   ``DiscoveryError/alreadyTaken`` when it was taken before;
+    ///   ``DiscoveryError/unsupportedInterruptSpecifier`` when its type is neither of the two or its
+    ///   number is out of that type's range. The entry is not marked taken then.
+    /// - Context: Early boot.
+    mutating func takeInterrupt(_ index: Int) throws(DiscoveryError) -> InterruptLine {
+        guard index >= 0, index < Self.entryCapacity, let interrupts = node.property("interrupts") else {
+            throw .missingResource
+        }
+
+        let bit = UInt32(1) << UInt32(index)
+        guard takenInterrupts & bit == 0 else {
+            throw .alreadyTaken
+        }
+
+        let firstCell = index * Self.interruptSpecifierCells
+        guard
+            let type = interrupts.cell(firstCell),
+            let number = interrupts.cell(firstCell + 1),
+            interrupts.cell(firstCell + 2) != nil
+        else {
+            throw .missingResource
+        }
+
+        let id = try Self.interruptID(type: type, number: number)
+        takenInterrupts |= bit
+        return InterruptLine(id: id)
+    }
+
+    /// The GIC's ID of the interrupt an entry of `interrupts` names by `type` and `number`.
+    ///
+    /// - Throws: ``DiscoveryError/unsupportedInterruptSpecifier`` for a type other than shared or
+    ///   private peripheral, or a number beyond that type's range.
+    private static func interruptID(type: UInt32, number: UInt32) throws(DiscoveryError) -> InterruptID {
+        switch type {
+        case sharedPeripheralType where number <= lastSharedPeripheralNumber:
+            InterruptID(firstSharedPeripheralID + number)
+        case privatePeripheralType where number < privatePeripheralCount:
+            InterruptID(firstPrivatePeripheralID + number)
+        default:
+            throw .unsupportedInterruptSpecifier
+        }
     }
 }

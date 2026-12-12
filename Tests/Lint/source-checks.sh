@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks the rules of the source tree that the formatter cannot: which layer imports what, what the
-# portable kernel may name, who may make MMIO registers, who may take the boot authority, where
+# portable kernel may name, who may make MMIO registers and interrupt lines, who may take the boot
+# authority, who may exempt state with `nonisolated(unsafe)` and unmask interrupts, where
 # single-owner facts live, who may name the platform's assumptions, who may say `unsafe`, that the
 # two copies of QEMU's machine flags agree, banned words, and file length.
 #
@@ -35,9 +36,10 @@ IMPORT_KIND='(typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+'
 
 # Bottom-layer names that must not appear under Kernel/Core: `Core` reaches the machine only
 # through `Machine` and the console only as a `ByteSink`, and never reads the platform's
-# assumptions, so a second bottom layer can stand under it unchanged. `Platform` also covers the
-# types nested in it, such as `Platform.FirmwareConduit`.
-CORE_FORBIDDEN_WORDS='PL011 MMIORegion Register PSCI ExceptionLevel Platform'
+# assumptions, so a second bottom layer can stand under it unchanged: it names `Console` and
+# `InterruptController`, not the drivers behind them. `Platform` also covers the types nested in it,
+# such as `Platform.FirmwareConduit`.
+CORE_FORBIDDEN_WORDS='PL011 GICv2 MMIORegion Register PSCI ExceptionLevel Platform'
 
 # The prefix every assembly routine and linker address carries, as the start of a word; none of
 # them may appear in Core.
@@ -56,6 +58,12 @@ REGISTER_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/Register.swift'
 REGION_FROM_ADDRESSES='(^|[^A-Za-z0-9_])MMIORegion[[:space:]]*\([[:space:]]*identityMapped:'
 REGION_FROM_ADDRESSES_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/Discovery/Device.swift \
 Kernel/Drivers/MMIO/MMIORegion.swift"
+
+# The other right made from a number: an interrupt line, which only a claimed device makes from an
+# entry of its node's `interrupts`. The line's public initializer, which claims a device from the
+# inventory, is not this call.
+LINE_FROM_ID='(^|[^A-Za-z0-9_])InterruptLine[[:space:]]*\([[:space:]]*id:'
+LINE_FROM_ID_FILES='Kernel/Drivers/Discovery/Device.swift Kernel/Drivers/Interrupts/InterruptLine.swift'
 
 # The file that owns the early console's address. The address itself is read from that file's
 # `earlyConsoleBase` constant, so this check never holds a copy that could drift from it.
@@ -80,6 +88,16 @@ TAKE_ONCE='(^|[^A-Za-z0-9_])takeOnce([^A-Za-z0-9_]|$)'
 TAKE_ONCE_FILES="Kernel/Support/Authority/BootAuthority.swift Kernel/Core/Boot/KernelMain.swift \
 Tests/SupportTests/Authority/BootAuthorityTests.swift"
 
+# The interrupt path's one exemption from the compiler's checks of shared state: the handler's
+# devices, written once before interrupts are unmasked and touched only by the handler after.
+NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
+NONISOLATED_UNSAFE_FILES='Kernel/Core/Interrupts/InterruptPath.swift'
+
+# Interrupts are unmasked in one place, after the handler has its devices: defined by `Machine`,
+# called by the interrupt path.
+UNMASK_INTERRUPTS='(^|[^A-Za-z0-9_])unmaskInterrupts([^A-Za-z0-9_]|$)'
+UNMASK_INTERRUPTS_FILES='Kernel/Arch/aarch64/Machine/Machine.swift Kernel/Core/Interrupts/InterruptPath.swift'
+
 # The platform's assumptions are named only where they are used: by the early console, the firmware
 # call, and the device inventory, which keeps the early console's registers from being handed out.
 # Checked in the kernel's Swift files outside the platform's own directory.
@@ -91,7 +109,8 @@ Kernel/Drivers/Discovery/DeviceInventory.swift"
 # The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
 UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteSink.swift \
-Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift"
+Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
+Kernel/Core/Interrupts/InterruptPath.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -293,11 +312,18 @@ check_confined "$REGISTER_FROM_ADDRESS" "$REGISTER_FROM_ADDRESS_FILES" \
     "only MMIORegion makes a Register from an address"
 check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
     "only the early console and a claimed device make an MMIORegion"
+check_confined "$LINE_FROM_ID" "$LINE_FROM_ID_FILES" "only a claimed device makes an InterruptLine"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
 
 # MARK: - The boot authority
 
 check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot authority (takeOnce)"
+
+# MARK: - The interrupt path
+
+check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
+    "only the interrupt path's devices are exempted with nonisolated(unsafe)"
+check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
 
 # MARK: - The platform's assumptions
 

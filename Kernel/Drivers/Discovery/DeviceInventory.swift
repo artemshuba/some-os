@@ -6,7 +6,10 @@ import Support
 /// There is one inventory, made from the boot authority's ``DeviceGrant``. It hands out the
 /// children of the tree's root; a device behind a bus that translates addresses is not reachable
 /// yet. A driver names what it can drive, by a `compatible` string, and gets the next enabled node
-/// nobody has claimed: there is no lookup by path or by address.
+/// nobody has claimed: there is no lookup by path or by address. Claiming is internal to `Drivers`:
+/// the portable kernel passes the inventory `inout` to a driver's initializer, or to
+/// ``InterruptLine/init(discoveredIn:ofDeviceCompatibleWith:at:)`` for a device whose driver is in
+/// the CPU layer, and never holds a device itself.
 ///
 /// It keeps one bit per child of the root, in the blob's order, set once the child is claimed, and
 /// the range of the early console's registers while the early console has an owner, so that no
@@ -52,8 +55,10 @@ public struct DeviceInventory<Source: ByteSource>: ~Copyable {
     /// - Throws: ``DiscoveryError/noSuchDevice`` when there is none, which is also the answer for
     ///   the only such device once it was claimed; ``DiscoveryError/tooManyDevices`` when the first
     ///   such child lies beyond what the inventory tracks. Nothing is claimed then.
+    /// - Important: Internal to `Drivers`, so that only a driver takes a device away from the
+    ///   inventory, and with it the device's registers and interrupts.
     /// - Context: Early boot.
-    public mutating func claim(compatibleWith name: StaticString) throws(DiscoveryError) -> Device<Source> {
+    mutating func claim(compatibleWith name: StaticString) throws(DiscoveryError) -> Device<Source> {
         var children = tree.root.children
         var index = 0
 
