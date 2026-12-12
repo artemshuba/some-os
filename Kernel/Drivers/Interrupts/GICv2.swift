@@ -17,7 +17,7 @@ public typealias InterruptController = GICv2
 ///
 /// It enables private peripheral interrupts only, at one priority, and leaves their trigger as the
 /// controller fixes it. A shared peripheral interrupt needs a target CPU and a trigger written,
-/// which it does not do yet.
+/// which it does not do yet, so it refuses to enable one.
 ///
 /// Each register has the direction the specification gives it (Table 4-1, Table 4-2): reading
 /// `GICC_IAR` acknowledges an interrupt and writing it means nothing, so it is a
@@ -270,15 +270,16 @@ public struct GICv2: ~Copyable {
     ///
     /// The priority is written first, so the interrupt is never forwarded at its reset priority.
     ///
-    /// - Important: Traps for a shared peripheral interrupt (an ID of 32 or more). Such a line
-    ///   needs a target and a trigger written, which this driver does not do yet.
+    /// - Throws: ``DiscoveryError/unsupportedInterruptSpecifier`` for a shared peripheral interrupt
+    ///   (an ID of 32 or more), before anything is written. Such a line needs a target and a
+    ///   trigger written, which this driver does not do yet. The line's ID comes from the device
+    ///   tree, so this is refused and not trapped on.
     /// - Context: Early boot, with interrupts masked.
-    public mutating func enable(_ line: borrowing InterruptLine) {
+    public mutating func enable(_ line: borrowing InterruptLine) throws(DiscoveryError) {
         let id = line.id.rawValue
-        precondition(
-            id < Self.firstSharedPeripheralID,
-            "a shared peripheral interrupt needs a target and a trigger, which the GICv2 driver does not write"
-        )
+        guard id < Self.firstSharedPeripheralID else {
+            throw .unsupportedInterruptSpecifier
+        }
 
         // The priority register is read and written back, so the other three interrupts it holds
         // keep their priorities.

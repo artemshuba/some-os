@@ -238,7 +238,7 @@ private func writeMemoryLine(_ memory: Range<PhysicalAddress>?, to console: inou
 /// Has the timer tick, its interrupts served by the handler: takes the interrupt controller and
 /// the timer's line from `devices`, enables the line, takes the timer with `timerGrant`, writes the
 /// timer line, starts the timer, and hands the three to the interrupt handler, which unmasks
-/// interrupts. Panics with what is missing otherwise.
+/// interrupts. Panics with what is missing or refused otherwise.
 ///
 /// The timer's `compatible` name and the index of its interrupt are the CPU layer's facts, which
 /// this carries to the inventory unread.
@@ -251,7 +251,7 @@ private func startInterrupts(
 ) {
     var controller = discoverInterruptController(in: &devices)
     let timerLine = discoverTimerLine(in: &devices)
-    controller.enable(timerLine)
+    enable(timerLine, at: &controller)
 
     var timer = Timer(timerGrant)
     writeTimerLine(interrupt: timerLine.id, countsPerSecond: timer.countsPerSecond, to: &console)
@@ -305,6 +305,18 @@ private func discoverTimerLine(in devices: inout DeviceInventory<DeviceTreeBlob>
             ofDeviceCompatibleWith: Timer.deviceTreeName,
             at: Timer.deviceTreeInterruptIndex
         )
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// Has `controller` deliver `line`; panics when it cannot deliver the interrupt the device tree
+/// named.
+///
+/// - Context: Early boot, with interrupts masked.
+private func enable(_ line: borrowing InterruptLine, at controller: inout InterruptController) {
+    do {
+        try controller.enable(line)
     } catch {
         panic(error.reason)
     }
