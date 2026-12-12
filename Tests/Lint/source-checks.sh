@@ -47,13 +47,15 @@ ASSEMBLY_SYMBOL_PATTERN='(^|[^A-Za-z0-9_])arch_'
 # machine and for the hosted application.
 HOST_CONDITION_PATTERN='#(if|elseif).*(os|arch)\(|canImport'
 
-# The MMIO fence. Only a region makes a register from an address, and only the early console makes
-# a region from a constant; everywhere else a register comes from a region a driver was given.
-# Each rule lists the files that may contain the call, the defining file included.
+# The MMIO fence. Only a region makes a register from an address, and only the early console (from
+# the platform's constant) and a claimed device (from its device tree node) make a region from
+# addresses; everywhere else a register comes from a region a driver was given. Each rule lists the
+# files that may contain the call, the defining file included.
 REGISTER_FROM_ADDRESS='(^|[^A-Za-z0-9_])Register(<[^>]*>)?[[:space:]]*\([[:space:]]*address:'
 REGISTER_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/Register.swift'
 REGION_FROM_ADDRESSES='(^|[^A-Za-z0-9_])MMIORegion[[:space:]]*\([[:space:]]*identityMapped:'
-REGION_FROM_ADDRESSES_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/MMIO/MMIORegion.swift'
+REGION_FROM_ADDRESSES_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/Discovery/Device.swift \
+Kernel/Drivers/MMIO/MMIORegion.swift"
 
 # The file that owns the early console's address. The address itself is read from that file's
 # `earlyConsoleBase` constant, so this check never holds a copy that could drift from it.
@@ -78,11 +80,13 @@ TAKE_ONCE='(^|[^A-Za-z0-9_])takeOnce([^A-Za-z0-9_]|$)'
 TAKE_ONCE_FILES="Kernel/Support/Authority/BootAuthority.swift Kernel/Core/Boot/KernelMain.swift \
 Tests/SupportTests/Authority/BootAuthorityTests.swift"
 
-# The platform's assumptions are named only where they are used: by the early console and the
-# firmware call. Checked in the kernel's Swift files outside the platform's own directory.
+# The platform's assumptions are named only where they are used: by the early console, the firmware
+# call, and the device inventory, which keeps the early console's registers from being handed out.
+# Checked in the kernel's Swift files outside the platform's own directory.
 PLATFORM_MEMBER='(^|[^A-Za-z0-9_])Platform\.'
 PLATFORM_DIR=Kernel/Platforms
-PLATFORM_MEMBER_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Arch/aarch64/Machine/PSCI.swift'
+PLATFORM_MEMBER_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Arch/aarch64/Machine/PSCI.swift \
+Kernel/Drivers/Discovery/DeviceInventory.swift"
 
 # The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
@@ -288,7 +292,7 @@ done
 check_confined "$REGISTER_FROM_ADDRESS" "$REGISTER_FROM_ADDRESS_FILES" \
     "only MMIORegion makes a Register from an address"
 check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
-    "only EarlyConsole makes an MMIORegion from a constant"
+    "only the early console and a claimed device make an MMIORegion"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
 
 # MARK: - The boot authority
@@ -298,7 +302,7 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The platform's assumptions
 
 check_confined "$PLATFORM_MEMBER" "$PLATFORM_MEMBER_FILES" \
-    "only the early console and the firmware call name the platform's assumptions (Platform.)" \
+    "only the early console, the firmware call and the device inventory name the platform's assumptions (Platform.)" \
     platform_user_files
 
 # MARK: - Unsafe code

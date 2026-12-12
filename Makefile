@@ -249,6 +249,25 @@ SELFTEST_PANIC_REASON := deliberate panic for the boot test
 # before it reaches Swift does not pass for the deliberate halt.
 BANNER_LINE_START := SwiftOS: running on
 
+# The memory line the normal boot prints on the machine of QEMU_MACHINE_FLAGS, whose `-m 128M` gives
+# 128 MiB of RAM from 0x4000_0000 (the device tree's `/memory@40000000` node, `reg` entry 0): the
+# text of `memoryLineStart` in Kernel/Core/Boot/KernelMain.swift and the stretch. test-boot
+# requires it.
+BOOT_MEMORY_LINE := SwiftOS: memory 0x0000000040000000..<0x0000000048000000
+
+# The memory test's machine: the same flags with more RAM. A later `-m` replaces the earlier one.
+LARGER_MEMORY := 256M
+
+# The memory line the kernel must print on that machine, 256 MiB from the same start, read from
+# the device tree and not assumed: the same text as BOOT_MEMORY_LINE with the larger stretch.
+# test-memory requires it.
+LARGER_MEMORY_LINE := SwiftOS: memory 0x0000000040000000..<0x0000000050000000
+
+# The reason the kernel built to claim its console twice panics with: the inventory refuses the
+# second claim of the one console node, `DiscoveryError.noSuchDevice.reason` in
+# Kernel/Drivers/Discovery/DiscoveryError.swift. test-second-owner accepts this panic and no other.
+SECOND_OWNER_PANIC_REASON := the device tree has no such device
+
 # The names QEMU's exception log gives the two deliberate faults: a BRK and a data abort (QEMU
 # 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT] and excnames[EXCP_DATA_ABORT]).
 TRAP_EXCEPTION_NAME := Breakpoint
@@ -283,7 +302,8 @@ export QEMU QEMU_MACHINE_FLAGS
 
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint tools clean check-tools FORCE
-.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-trap test-fault test-no-exclusives
+.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-trap test-fault test-memory
+.PHONY: test-second-owner test-no-exclusives
 .PHONY: test-build-system
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
@@ -304,6 +324,8 @@ test:
 	@$(MAKE) --no-print-directory test-hang
 	@$(MAKE) --no-print-directory test-trap
 	@$(MAKE) --no-print-directory test-fault
+	@$(MAKE) --no-print-directory test-memory
+	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-no-exclusives
 
 # debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
@@ -380,9 +402,9 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 	done
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
-# pass marker, then checks the exception log.
+# pass marker and the memory line, then checks the exception log.
 test-boot: $(KERNEL)
-	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/pass/qemu.log
@@ -421,6 +443,21 @@ test-fault:
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
 	sh Tests/Boot/check-fault.sh fault $(BUILD_DIR)/boot-test/fault $(BUILD_DIR)/selftest-fault/kernel.elf \
 		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
+
+# test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
+# the memory line of that machine: the kernel reads its memory from the device tree.
+test-memory: $(KERNEL)
+	sh $(BOOT_TEST) --expect pass --expect-line-start '$(LARGER_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--qemu-arg -m --qemu-arg $(LARGER_MEMORY) $(KERNEL) $(BUILD_DIR)/boot-test/memory
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/memory/qemu.log
+
+# test-second-owner: boots a kernel built to claim its console a second time, and expects the
+# inventory's refusal as a panic, then the power-off.
+test-second-owner:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-second-owner SELFTEST_DEFINES=-DSELFTEST_SECOND_OWNER
+	sh $(BOOT_TEST) --expect panic --expect-reason '$(SECOND_OWNER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-second-owner/kernel.elf $(BUILD_DIR)/boot-test/second-owner
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/second-owner/qemu.log
 
 # test-no-exclusives: disassembles the normal kernel and fails on any exclusive access or atomic
 # memory instruction ($(EXCLUSIVE_MNEMONICS)), printing the function that holds it and the

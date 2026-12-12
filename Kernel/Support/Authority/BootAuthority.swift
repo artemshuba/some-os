@@ -24,8 +24,12 @@ public struct BootAuthority: ~Copyable {
     /// The right to open the console the kernel uses before it has read the device tree.
     public var earlyConsole: EarlyConsoleGrant
 
+    /// The right to hand out the devices the device tree describes.
+    public var devices: DeviceGrant
+
     private init() {
         earlyConsole = EarlyConsoleGrant()
+        devices = DeviceGrant()
     }
 
     /// The boot authority, the first time this is called; nil every time after.
@@ -62,5 +66,15 @@ public struct BootAuthority: ~Copyable {
 /// ``BootAuthority`` can make one, and a forged grant is the compile error "initializer is
 /// inaccessible due to 'fileprivate' protection level".
 public struct EarlyConsoleGrant: ~Copyable {
+    fileprivate init() {}
+}
+
+/// The right to make the one inventory of the devices the device tree describes. See
+/// ``BootAuthority``.
+///
+/// The inventory is where every claimed device comes from, so a second inventory would hand out
+/// every device a second time. Making it consumes this grant, and the authority holds one. It lives
+/// in this file for the same reason as ``EarlyConsoleGrant``: its initializer is file-private.
+public struct DeviceGrant: ~Copyable {
     fileprivate init() {}
 }

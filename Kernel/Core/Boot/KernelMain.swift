@@ -16,6 +16,16 @@ private let bootPassMarker: StaticString = "SwiftOS: BOOT PASS"
 /// the deliberate halt. Change both together.
 private let bannerLineStart: StaticString = "SwiftOS: running on "
 
+/// The start of the memory line, before the stretch of RAM the device tree describes.
+///
+/// Part of the boot-test interface: the boot and memory tests require a line that starts with this
+/// text and the stretch, `BOOT_MEMORY_LINE` and `LARGER_MEMORY_LINE` in the Makefile. Change them
+/// together.
+private let memoryLineStart: StaticString = "SwiftOS: memory "
+
+/// What the memory line says when the device tree describes no memory.
+private let memoryNotDescribed: StaticString = "not described"
+
 /// The reason the kernel built with `-D SELFTEST_PANIC` gives for its deliberate panic.
 ///
 /// Part of the boot-test interface: the panic test accepts a panic with exactly this reason,
@@ -24,12 +34,16 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 
 /// The first Swift code to run. The bottom layer calls it once, on the boot stack.
 ///
-/// It takes the boot's one authority over the machine, opens the console with the authority's
-/// grant for it, checks that the machine started the kernel in a state it supports, and says where
-/// it runs. The normal kernel then prints the boot test's pass marker and powers the
-/// machine off. Self-test variants, built with `-D SELFTEST_PANIC`, `-D SELFTEST_HANG`,
-/// `-D SELFTEST_TRAP` or `-D SELFTEST_FAULT`, end in a panic, a hang, a failed run-time check or a
-/// CPU fault instead, so the boot tests can show that each is told apart from a pass.
+/// It takes the boot's one authority over the machine, opens the early console with the
+/// authority's grant for it, checks that the machine started the kernel in a state it supports,
+/// and says where it runs. Then it reads the device tree and takes from it what the machine has
+/// (`discoverMachine`). The normal kernel ends by printing the boot test's pass marker and
+/// powering the machine off.
+///
+/// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
+/// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
+/// check or fault the CPU after the banner; `-D SELFTEST_SECOND_OWNER` claims the console a second
+/// time; `-D SELFTEST_PANIC` panics in place of the pass marker.
 ///
 /// - Context: Early boot. Never returns.
 @c(kernelMain)
@@ -41,20 +55,10 @@ public func kernelMain() -> Never {
     }
 
     var console = EarlyConsole.open(authority.earlyConsole)
+    verifyStartState()
+    writeBanner(to: &console)
 
-    do {
-        try Machine.verifyStartState()
-    } catch {
-        panic(error.reason)
-    }
-
-    console.write(bannerLineStart)
-    Machine.writeDescription(to: &console)
-    console.write("\n")
-
-    #if SELFTEST_PANIC
-        panic(deliberatePanicReason)
-    #elseif SELFTEST_HANG
+    #if SELFTEST_HANG
         Machine.halt()
     #elseif SELFTEST_TRAP
         // A failed run-time check, which the compiler turns into a trap instruction: the trap test
@@ -66,8 +70,119 @@ public func kernelMain() -> Never {
         console.write("SwiftOS: about to read ")
         Machine.faultOnPurpose()
     #else
+        discoverMachine(with: authority.devices, replacing: console)
+    #endif
+}
+
+// MARK: - Before the device tree
+
+/// Checks that the machine started the kernel in a state it supports, and panics with what is
+/// wrong otherwise.
+///
+/// - Context: Early boot.
+private func verifyStartState() {
+    do {
+        try Machine.verifyStartState()
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// Writes the banner line: where the kernel runs.
+///
+/// - Context: Early boot.
+private func writeBanner(to console: inout Console) {
+    console.write(bannerLineStart)
+    Machine.writeDescription(to: &console)
+    console.write("\n")
+}
+
+// MARK: - From the device tree
+
+/// Reads the device tree and takes from it what the machine has, then ends the boot.
+///
+/// The device tree is checked, the firmware's conduit taken from it, and the inventory of its
+/// devices made with the authority's `grant`. The discovered console then takes the place of
+/// `earlyConsole`, and the memory line says how much RAM the tree describes.
+///
+/// - Context: Early boot. Never returns.
+private func discoverMachine(with grant: consuming DeviceGrant, replacing earlyConsole: consuming Console) -> Never {
+    let tree = readDeviceTree()
+    adoptFirmware(describedBy: tree)
+
+    var devices = DeviceInventory(grant, describedBy: tree)
+    var console = discoverConsole(in: &devices, replacing: earlyConsole)
+
+    #if SELFTEST_SECOND_OWNER
+        // The one console node is claimed already, so the inventory must refuse a second owner:
+        // the second-owner test requires the panic of a device the tree does not have.
+        console = discoverConsole(in: &devices, replacing: console)
+    #endif
+
+    writeMemoryLine(tree.memory, to: &console)
+
+    #if SELFTEST_PANIC
+        panic(deliberatePanicReason)
+    #else
         console.write(bootPassMarker)
         console.write("\n")
         Machine.powerOff()
     #endif
+}
+
+/// The device tree the platform's loader left, checked; panics with what is wrong with it
+/// otherwise.
+///
+/// - Context: Early boot.
+private func readDeviceTree() -> DeviceTree<DeviceTreeBlob> {
+    do {
+        return try DeviceTree(Machine.deviceTreeBlob())
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// Has the firmware's later calls, the power-off among them, use the conduit `tree` names; panics
+/// when the tree names none the kernel knows.
+///
+/// - Context: Early boot.
+private func adoptFirmware(describedBy tree: DeviceTree<DeviceTreeBlob>) {
+    do {
+        try Machine.adoptFirmware(describedBy: tree)
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// The console claimed from `devices` in place of `earlyConsole`; panics when the tree has no
+/// console the kernel can drive.
+///
+/// - Context: Early boot.
+private func discoverConsole(
+    in devices: inout DeviceInventory<DeviceTreeBlob>,
+    replacing earlyConsole: consuming Console
+) -> Console {
+    do {
+        return try Console(discoveredIn: &devices, replacing: earlyConsole)
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// Writes the memory line: the stretch of RAM the device tree describes, as two full-width
+/// hexadecimal addresses, or that it describes none.
+///
+/// - Context: Early boot.
+private func writeMemoryLine(_ memory: Range<PhysicalAddress>?, to console: inout Console) {
+    console.write(memoryLineStart)
+
+    if let memory {
+        console.write(hex: memory.lowerBound.rawValue)
+        console.write("..<")
+        console.write(hex: memory.upperBound.rawValue)
+    } else {
+        console.write(memoryNotDescribed)
+    }
+
+    console.write("\n")
 }
