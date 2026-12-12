@@ -5,9 +5,7 @@ import Synchronization
 /// Where the discovered console's registers start, once the device tree has given them. Written
 /// once, by ``EarlyConsole/consoleMoved(to:)``, before ``discoveredConsoleByteCount``.
 ///
-/// An `Atomic` because that is Swift 6's safe way to hold a mutable global, with no `unsafe`. It is
-/// used through `load` and `store` only, which compile to plain loads and stores: the kernel holds
-/// no exclusive access while the MMU is off.
+/// An `Atomic` because that is Swift 6's safe way to hold a mutable global, with no `unsafe`.
 private let discoveredConsoleStart = Atomic<UInt64>(0)
 
 /// The size of the discovered console's register window in bytes; zero until the device tree has
@@ -22,7 +20,11 @@ private let discoveredConsoleByteCount = Atomic<UInt64>(0)
 /// before and while it reads the tree. Once the device tree has given the console's registers, the
 /// discovered ``Console`` takes its place, and `panic` prints there.
 ///
-/// - Context: Early boot, and inside `panic`, whenever that is called.
+/// Its registers are reachable only once `Machine.prepareEarlyConsole()` has mapped them, the first
+/// thing `kernelMain` does; this layer cannot call it, so it is each member's precondition.
+///
+/// - Context: Early boot, and inside `panic`, whenever that is called; always after
+///   `Machine.prepareEarlyConsole()`.
 public enum EarlyConsole {
     /// Opens the console. The grant exists once, so the console is opened once.
     ///

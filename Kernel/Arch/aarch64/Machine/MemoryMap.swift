@@ -1,8 +1,8 @@
 import ArchAssembly
 import Support
 
-/// Where the device tree's window, the kernel's image and the boot stack lie in physical memory, as
-/// the linker placed them.
+/// Where the device tree's window, the kernel's image, its parts and its stacks lie, as the linker
+/// placed them. The kernel maps itself at these addresses, so each is both physical and virtual.
 ///
 /// `Boot/kernel.ld` decides the addresses and `cpu.S` stores them as data. This is the only Swift
 /// file that reads them; the rest of the kernel asks this type.
@@ -15,8 +15,8 @@ enum MemoryMap {
         PhysicalAddress(arch_device_tree_start)..<PhysicalAddress(arch_device_tree_end)
     }
 
-    /// The whole kernel image: code, read-only data, data, zeroed data, the boot stack and, last,
-    /// the fault stack.
+    /// The whole kernel image: code, read-only data, data, zeroed data, the boot tables, the boot
+    /// stack and, last, the fault stack, each stack above its guard page.
     static var kernelImage: Range<PhysicalAddress> {
         PhysicalAddress(arch_kernel_image_start)..<PhysicalAddress(arch_kernel_image_end)
     }
@@ -24,5 +24,51 @@ enum MemoryMap {
     /// The stack `kernelMain` runs on. It grows down from its upper bound.
     static var bootStack: Range<PhysicalAddress> {
         PhysicalAddress(arch_boot_stack_bottom)..<PhysicalAddress(arch_boot_stack_top)
+    }
+
+    /// The kernel's code, mapped read-execute. Starts and ends on a page.
+    static var code: Range<PhysicalAddress> {
+        PhysicalAddress(arch_code_start)..<PhysicalAddress(arch_code_end)
+    }
+
+    /// The kernel's read-only data, mapped read-only and never executable. Starts and ends on a page.
+    static var constants: Range<PhysicalAddress> {
+        PhysicalAddress(arch_constants_start)..<PhysicalAddress(arch_constants_end)
+    }
+
+    /// The kernel's writable data: initialized data, the global offset table, the zeroed data and the
+    /// boot table pool, mapped read-write and never executable. Starts and ends on a page.
+    static var data: Range<PhysicalAddress> {
+        PhysicalAddress(arch_data_start)..<PhysicalAddress(arch_data_end)
+    }
+
+    /// The stack faults are reported on. It grows down from its upper bound.
+    static var faultStack: Range<PhysicalAddress> {
+        PhysicalAddress(arch_fault_stack_bottom)..<PhysicalAddress(arch_fault_stack_top)
+    }
+
+    /// The unmapped page below the boot stack, which an overflow of it reaches first.
+    static var bootStackGuard: Range<PhysicalAddress> {
+        page(below: bootStack.lowerBound)
+    }
+
+    /// The unmapped page below the fault stack, which an overflow of it reaches first.
+    static var faultStackGuard: Range<PhysicalAddress> {
+        page(below: faultStack.lowerBound)
+    }
+
+    /// The pool of table pages the boot tables come from, inside `data`.
+    static var bootTables: Range<PhysicalAddress> {
+        PhysicalAddress(arch_boot_tables_start)..<PhysicalAddress(arch_boot_tables_end)
+    }
+
+    /// How many of the pool's first pages the boot stub filled.
+    static var bootTablesUsedByStub: Int {
+        Int(arch_boot_tables_used_by_stub)
+    }
+
+    /// The page that ends at `address`, which is on a page.
+    private static func page(below address: PhysicalAddress) -> Range<PhysicalAddress> {
+        PhysicalAddress(address.rawValue - PageGeometry.pageByteCount)..<address
     }
 }

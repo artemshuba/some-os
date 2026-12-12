@@ -13,6 +13,24 @@ public enum StartStateError: Error, Equatable {
     /// kernel.
     case compilerRuntimeBroken
 
+    /// Stage 1 translation is off: the boot stub did not turn the MMU on. Nothing the kernel maps
+    /// applies; the caller stops the kernel.
+    case translationOff
+
+    /// The data or the instruction cache is off, which the boot stub turns on with translation.
+    case cachesOff
+
+    /// `SCTLR_EL1.WXN` is clear, so memory the kernel can write could also be executed.
+    case writableMemoryCanExecute
+
+    /// `TCR_EL1` does not describe the regime the boot stub set up: a 48-bit lower half with the
+    /// 4 KiB granule and a closed upper half.
+    case unexpectedTranslationControl
+
+    /// A part of the kernel's image, the device tree's window or a guard page is not mapped as the
+    /// linker script lays it out, or a table holds an entry the kernel does not write.
+    case imageProtectionWrong
+
     /// The violated expectation, in words for a panic message.
     public var reason: StaticString {
         switch self {
@@ -22,6 +40,16 @@ public enum StartStateError: Error, Equatable {
             "the zeroed data was not cleared before Swift ran"
         case .compilerRuntimeBroken:
             "the compiler's memory routines do not work"
+        case .translationOff:
+            "the MMU is off"
+        case .cachesOff:
+            "the caches are off"
+        case .writableMemoryCanExecute:
+            "writable memory is executable"
+        case .unexpectedTranslationControl:
+            "the translation control is not what the boot stub set"
+        case .imageProtectionWrong:
+            "the kernel image is not protected as it was linked"
         }
     }
 }

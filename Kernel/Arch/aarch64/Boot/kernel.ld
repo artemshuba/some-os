@@ -8,20 +8,42 @@
  * finds the board's copy. These two scripts and `Machine/MemoryMap.swift` are the only owners of
  * the memory map.
  *
- * The MMU is off while the kernel runs from this map, so every load address equals its virtual
- * address and nothing is relocated. The symbols this script exports are read by `boot.S` (the
- * stack and the zeroed data), by `Exceptions/Vectors.S` (the fault stack) and by `cpu.S`, which
- * stores the device tree's window and the image and stack bounds as data for `MemoryMap.swift`;
- * no other file reads them.
+ * The kernel maps itself at the addresses it is linked at, so every load address equals its
+ * virtual address and nothing is relocated. The symbols this script exports are read by `boot.S`
+ * (the stack, the zeroed data, the boot tables and the bounds it maps), by `Exceptions/Vectors.S`
+ * (the fault stack) and by `cpu.S`, which stores them as data for `MemoryMap.swift`; no other file
+ * reads them.
  */
 
 INCLUDE memory-map.ld
 
 /*
- * The 4 KiB translation granule the kernel's page tables will use. Code, read-only data and data
- * each start on a page so they can get different permissions without relinking.
+ * The 4 KiB translation granule of the kernel's tables. Code, read-only data, data and each stack
+ * start and end on a page, because a page is the smallest stretch with its own permissions.
  */
 PAGE_SIZE = 0x1000;
+
+/*
+ * The size of the slot the image must fit in: one 2 MiB block, so `boot.S` maps the whole image
+ * through one level 3 table (Arm DDI 0487 M.d, D8.2, Table D8-17).
+ */
+IMAGE_SLOT_SIZE = 0x200000;
+
+/* The stretch one level 2 table covers: 1 GiB, one level 1 entry (Table D8-16). */
+LEVEL2_TABLE_SPAN = 0x40000000;
+
+/*
+ * The number of table pages `boot.S` and the early mappings may use before there is a frame
+ * allocator: 4 for the image's walk, 2 for the early console, 1 for the interrupt controller's
+ * 2 MiB, and room for RAM whose ends are not on block boundaries.
+ */
+BOOT_TABLE_COUNT = 12;
+
+/*
+ * The unmapped page below each stack. An overflow reaches it before it reaches the memory below,
+ * and the access faults with the guard's address instead of corrupting that memory.
+ */
+GUARD_SIZE = PAGE_SIZE;
 
 /*
  * The stack pointer's alignment at every public interface: SP mod 16 = 0 (Arm AAPCS64,
@@ -55,6 +77,25 @@ ASSERT(_start == KERNEL_BASE, "_start must be the first byte of the image, at KE
  */
 ASSERT(__device_tree_end <= __kernel_start, "the device tree's window must end at or below the image")
 
+/*
+ * What `boot.S` relies on to map the device tree's window as one 2 MiB block next to the image's
+ * level 3 table, under the same level 2 table.
+ */
+ASSERT(DEVICE_TREE_BASE % IMAGE_SLOT_SIZE == 0, "the device tree's window must start on a 2 MiB boundary")
+ASSERT(DEVICE_TREE_RESERVE == IMAGE_SLOT_SIZE, "the device tree's window must be exactly 2 MiB")
+ASSERT(KERNEL_BASE % IMAGE_SLOT_SIZE == 0, "the image must start on a 2 MiB boundary")
+ASSERT(DEVICE_TREE_BASE / LEVEL2_TABLE_SPAN == KERNEL_BASE / LEVEL2_TABLE_SPAN, "the window and the image must share a 1 GiB")
+ASSERT(__kernel_end - KERNEL_BASE <= IMAGE_SLOT_SIZE, "the image must fit one 2 MiB slot")
+
+/* Every bound `boot.S` maps is on a page, so no page holds two kinds of memory. */
+ASSERT(__text_start % PAGE_SIZE == 0 && __text_end % PAGE_SIZE == 0, "code must start and end on a page")
+ASSERT(__rodata_start % PAGE_SIZE == 0 && __rodata_end % PAGE_SIZE == 0, "constants must start and end on a page")
+ASSERT(__data_start % PAGE_SIZE == 0 && __data_end % PAGE_SIZE == 0, "data must start and end on a page")
+ASSERT(__boot_tables_start % PAGE_SIZE == 0, "the boot tables must start on a page")
+ASSERT(__stack_bottom % PAGE_SIZE == 0 && __stack_top % PAGE_SIZE == 0, "the boot stack must start and end on a page")
+ASSERT(__fault_stack_bottom % PAGE_SIZE == 0 && __fault_stack_top % PAGE_SIZE == 0,
+       "the fault stack must start and end on a page")
+
 /* The probe words of the zeroed data are its first and last words (see `.bss` below). */
 ASSERT(arch_zeroed_data_first_probe == __bss_start, "the first probe word must start .bss")
 ASSERT(arch_zeroed_data_last_probe + ZEROED_DATA_PROBE_SIZE == __bss_end, "the last probe word must end .bss")
@@ -86,9 +127,12 @@ SECTIONS
      * precede the general one, which would otherwise claim them for garbage collection.
      */
     .text : ALIGN(PAGE_SIZE) {
+        __text_start = .;
         KEEP(*(.text.boot))
         KEEP(*(.text.compiler_runtime))
         *(.text .text.*)
+        . = ALIGN(PAGE_SIZE);
+        __text_end = .;
     }
 
     /*
@@ -96,12 +140,19 @@ SECTIONS
      * unplaced, the linker can put it before `.text` and move the entry point.
      */
     .rodata : ALIGN(PAGE_SIZE) {
+        __rodata_start = .;
         *(.rodata .rodata.*)
         *(.swift_modhash)
+        . = ALIGN(PAGE_SIZE);
+        __rodata_end = .;
     }
 
-    /* Initialized writable data. */
+    /*
+     * Initialized writable data. Everything from here to `__data_end` (data, the global offset
+     * table, the zeroed data and the boot tables) is mapped read-write and never executable.
+     */
     .data : ALIGN(PAGE_SIZE) {
+        __data_start = .;
         *(.data .data.*)
     }
 
@@ -136,11 +187,25 @@ SECTIONS
     }
 
     /*
+     * The pool of table pages for the boot translation tables. Takes no file space; `boot.S`
+     * zeroes it with `.bss`, so every entry starts invalid, fills its first four pages, and
+     * publishes how many it used. `BootTablePool.swift` hands out the rest.
+     */
+    .boot_tables (NOLOAD) : ALIGN(PAGE_SIZE) {
+        __boot_tables_start = .;
+        . += BOOT_TABLE_COUNT * PAGE_SIZE;
+        __boot_tables_end = .;
+        __data_end = .;
+    }
+
+    /*
      * The boot stack. Takes no file space and grows down from `__stack_top`, which `boot.S`
      * loads into SP. Both bounds are exported to `cpu.S` as `arch_boot_stack_bottom` and
-     * `arch_boot_stack_top`. Nothing guards its bottom: an overflow writes into `.bss`.
+     * `arch_boot_stack_top`. The section's first page, below `__stack_bottom`, is never mapped:
+     * the guard an overflow faults on.
      */
-    .stack (NOLOAD) : ALIGN(STACK_ALIGNMENT) {
+    .stack (NOLOAD) : ALIGN(PAGE_SIZE) {
+        . += GUARD_SIZE;
         __stack_bottom = .;
         . += BOOT_STACK_SIZE;
         __stack_top = .;
@@ -149,10 +214,11 @@ SECTIONS
     /*
      * The fault stack. Takes no file space and grows down from `__fault_stack_top`, which
      * `Exceptions/Vectors.S` loads into SP before it reports a fault. No code reads
-     * `__fault_stack_bottom`; it is exported so the stack's size can be read from the linked image
-     * with `llvm-nm`.
+     * `__fault_stack_bottom` but `cpu.S`, for the start-state audit. The section's first page,
+     * below `__fault_stack_bottom`, is never mapped: the fault stack's guard.
      */
-    .fault_stack (NOLOAD) : ALIGN(STACK_ALIGNMENT) {
+    .fault_stack (NOLOAD) : ALIGN(PAGE_SIZE) {
+        . += GUARD_SIZE;
         __fault_stack_bottom = .;
         . += FAULT_STACK_SIZE;
         __fault_stack_top = .;

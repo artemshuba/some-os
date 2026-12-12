@@ -106,18 +106,19 @@ KERNEL_INTERRUPT='(^|[^A-Za-z0-9_])kernelInterrupt([^A-Za-z0-9_]|$)'
 KERNEL_INTERRUPT_FILES='Kernel/Core/Interrupts/InterruptPath.swift'
 
 # The platform's assumptions are named only where they are used: by the early console, the firmware
-# call, and the device inventory, which keeps the early console's registers from being handed out.
+# call, the device inventory, which keeps the early console's registers from being handed out, and
+# the CPU layer's memory, which maps those registers before the console opens.
 # Checked in the kernel's Swift files outside the platform's own directory.
 PLATFORM_MEMBER='(^|[^A-Za-z0-9_])Platform\.'
 PLATFORM_DIR=Kernel/Platforms
 PLATFORM_MEMBER_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Arch/aarch64/Machine/PSCI.swift \
-Kernel/Drivers/Discovery/DeviceInventory.swift"
+Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machine+Memory.swift"
 
 # The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
 UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteSink.swift \
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
-Kernel/Core/Interrupts/InterruptPath.swift"
+Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.

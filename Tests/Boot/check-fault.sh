@@ -1,7 +1,8 @@
 #!/bin/sh
 # After check-exception-log.sh has verified the exception sequence, compare the kernel's
 # diagnosis with QEMU's first exception and the corresponding instruction in this build.
-# Usage: check-fault.sh trap|fault log-directory kernel.elf llvm-nm llvm-symbolizer
+# Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow log-directory
+#        kernel.elf llvm-nm llvm-symbolizer
 set -eu
 export LC_ALL=C
 
@@ -31,6 +32,23 @@ field() {
     ' "$logs/qemu.log" || fail "missing or invalid $1 in first exception"
 }
 
+# The address of a symbol of the image, as 16 lower-case hex digits.
+symbol() {
+    value=$("$nm" "$elf" | awk -v name="$1" '$3 == name { print $1 }')
+    [ -n "$value" ] || fail "missing symbol $1"
+    echo "$value"
+}
+
+# Fails unless the address 0x$1 lies in [0x$2, 0x$3). The addresses fit the shell's 64-bit numbers.
+require_inside() {
+    [ $((0x$1)) -ge $((0x$2)) ] && [ $((0x$1)) -lt $((0x$3)) ] || fail "0x$1 is not in 0x$2..<0x$3 ($4)"
+}
+
+# Fails unless the syndrome is exactly $1, the value the deliberate fault was observed to give.
+require_syndrome() {
+    [ "$syndrome" = "$1" ] || fail "expected syndrome 0x$1, found 0x$syndrome"
+}
+
 pc=$(field ELR)
 syndrome=$(field ESR)
 previous=''
@@ -45,12 +63,49 @@ case "$kind" in
         reason='a run-time check failed:'
         ;;
     fault)
+        # A read in the closed upper half: a translation fault at level 0.
+        require_syndrome 0000000096000004
         address=$(field FAR)
         [ "$address" = ffff000000000000 ] || fail "unexpected fault address 0x$address"
-        load=$("$nm" "$elf" | awk '$3 == "arch_selftest_load" { print $1 }')
-        [ "$pc" = "$load" ] || fail "0x$pc does not point to arch_selftest_load"
+        [ "$pc" = "$(symbol arch_selftest_load)" ] || fail "0x$pc does not point to arch_selftest_load"
         previous='SwiftOS: about to read '
-        reason="data abort reading: address 0x$address,"
+        reason="read of unmapped memory: address 0x$address,"
+        ;;
+    fault-null)
+        # A read at 0x10, where nothing is mapped: a translation fault at level 2.
+        require_syndrome 0000000096000006
+        address=$(field FAR)
+        [ "$address" = 0000000000000010 ] || fail "unexpected fault address 0x$address"
+        [ "$pc" = "$(symbol arch_selftest_load)" ] || fail "0x$pc does not point to arch_selftest_load"
+        reason="read of unmapped memory: address 0x$address,"
+        ;;
+    fault-write)
+        # A store to code: a permission fault at level 3, a write.
+        require_syndrome 000000009600004f
+        address=$(field FAR)
+        [ "$address" = "$(symbol arch_selftest_store_target)" ] || fail "0x$address is not arch_selftest_store_target"
+        require_inside "$address" "$(symbol __text_start)" "$(symbol __text_end)" "code"
+        [ "$pc" = "$(symbol arch_selftest_store_access)" ] || fail "0x$pc does not point to arch_selftest_store_access"
+        reason="write to read-only memory: address 0x$address,"
+        ;;
+    fault-execute)
+        # A branch to data: a permission fault at level 3 on the fetch, at the branch's target.
+        require_syndrome 000000008600000f
+        address=$(field FAR)
+        [ "$address" = "$(symbol arch_selftest_data_target)" ] || fail "0x$address is not arch_selftest_data_target"
+        [ "$pc" = "$address" ] || fail "pc 0x$pc differs from the fault address 0x$address"
+        require_inside "$address" "$(symbol __data_start)" "$(symbol __data_end)" "data"
+        reason="execution of memory that is not code: address 0x$address,"
+        ;;
+    fault-overflow)
+        # A push below the boot stack: a translation fault at level 3, a write, in the guard page.
+        require_syndrome 0000000096000047
+        address=$(field FAR)
+        bottom=$(symbol __stack_bottom)
+        guard=$(printf '%016x' $((0x$bottom - 0x1000)))
+        require_inside "$address" "$guard" "$bottom" "the boot stack's guard page"
+        [ "$pc" = "$(symbol arch_selftest_overflow_push)" ] || fail "0x$pc does not point to arch_selftest_overflow_push"
+        reason="overflow of the boot stack: address 0x$address,"
         ;;
     *) fail "unknown test $kind" ;;
 esac

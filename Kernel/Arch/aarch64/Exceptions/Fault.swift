@@ -22,11 +22,14 @@ public struct Fault {
         /// An instruction the CPU does not have, or may not run here.
         case undefinedInstruction
 
-        /// A load or a store the CPU could not carry out; `isWrite` says which.
-        case dataAbort(isWrite: Bool)
+        /// A load or a store the CPU could not carry out; `isWrite` says which, `status` why.
+        case dataAbort(isWrite: Bool, status: AbortStatus)
 
-        /// An instruction fetch the CPU could not carry out.
-        case instructionAbort
+        /// An instruction fetch the CPU could not carry out; `status` says why.
+        case instructionAbort(status: AbortStatus)
+
+        /// An abort in the unmapped guard page below `stack`: the stack has overflowed.
+        case stackOverflow(stack: GuardedStack)
 
         /// The stack pointer was not 16-byte aligned when it was used.
         case misalignedStackPointer
@@ -43,6 +46,27 @@ public struct Fault {
         /// An exception through a vector the kernel never expects to be used; `index` is its
         /// offset in the table divided by 0x80.
         case unexpectedVector(index: UInt64)
+    }
+
+    /// Why an abort happened, from its fault status code.
+    private enum AbortStatus {
+        /// The walk reached an invalid entry: nothing is mapped there.
+        case translation
+
+        /// The address is mapped, but not for this access.
+        case permission
+
+        /// Any other status: an external abort, an alignment fault and the rest.
+        case other
+    }
+
+    /// A stack with an unmapped guard page below it.
+    private enum GuardedStack {
+        /// The stack `kernelMain` runs on.
+        case boot
+
+        /// The stack faults are reported on.
+        case fault
     }
 
     // MARK: - Syndrome layout
@@ -103,6 +127,16 @@ public struct Fault {
     /// for an exception from an Instruction Abort" and "... from a Data Abort"; D24.2.47).
     private static let addressNotValidBit: UInt64 = 1 << 10
 
+    /// `ISS.DFSC` or `ISS.IFSC`, bits 5:0 of an abort's syndrome, with its level, bits 1:0, masked
+    /// off: what kind of fault it was (Arm DDI 0487 M.d, D24.2.44).
+    private static let faultStatusKindMask: UInt64 = 0x3c
+
+    /// The fault status kind `0b0001LL`: a translation fault at level `LL`.
+    private static let translationFaultStatus: UInt64 = 0x04
+
+    /// The fault status kind `0b0011LL`: a permission fault at level `LL`.
+    private static let permissionFaultStatus: UInt64 = 0x0c
+
     // MARK: - State
 
     /// What kind of exception it was.
@@ -125,9 +159,16 @@ public struct Fault {
         case .runTimeCheckFailed: "a run-time check failed"
         case .breakpoint: "breakpoint instruction"
         case .undefinedInstruction: "undefined instruction"
-        case .dataAbort(isWrite: true): "data abort writing"
-        case .dataAbort(isWrite: false): "data abort reading"
-        case .instructionAbort: "instruction abort"
+        case .dataAbort(isWrite: false, status: .translation): "read of unmapped memory"
+        case .dataAbort(isWrite: true, status: .translation): "write to unmapped memory"
+        case .dataAbort(isWrite: true, status: .permission): "write to read-only memory"
+        case .dataAbort(isWrite: true, status: _): "data abort writing"
+        case .dataAbort(isWrite: false, status: _): "data abort reading"
+        case .instructionAbort(status: .translation): "execution of unmapped memory"
+        case .instructionAbort(status: .permission): "execution of memory that is not code"
+        case .instructionAbort(status: _): "instruction abort"
+        case .stackOverflow(stack: .boot): "overflow of the boot stack"
+        case .stackOverflow(stack: .fault): "overflow of the fault stack"
         case .misalignedStackPointer: "misaligned stack pointer"
         case .misalignedProgramCounter: "misaligned program counter"
         case .floatingPointDisabled: "floating-point instruction while disabled"
@@ -153,8 +194,10 @@ public struct Fault {
             return
         }
 
-        kind = Self.kind(of: syndrome)
-        address = Self.recordedAddress(for: kind, syndrome: syndrome)
+        let decodedKind = Self.kind(of: syndrome)
+        let address = Self.recordedAddress(for: decodedKind, syndrome: syndrome)
+        self.address = address
+        kind = Self.guardedStack(holding: address).map { .stackOverflow(stack: $0) } ?? decodedKind
     }
 
     // MARK: - Writing
@@ -193,11 +236,11 @@ public struct Fault {
         case floatingPointTrapClass:
             .floatingPointDisabled
         case instructionAbortClass:
-            .instructionAbort
+            .instructionAbort(status: abortStatus(of: syndrome))
         case programCounterAlignmentClass:
             .misalignedProgramCounter
         case dataAbortClass:
-            .dataAbort(isWrite: syndrome & writeNotReadBit != 0)
+            .dataAbort(isWrite: syndrome & writeNotReadBit != 0, status: abortStatus(of: syndrome))
         case stackPointerAlignmentClass:
             .misalignedStackPointer
         case breakpointInstructionClass:
@@ -216,5 +259,34 @@ public struct Fault {
         default:
             nil
         }
+    }
+
+    /// The kind of fault an abort's status code names.
+    private static func abortStatus(of syndrome: UInt64) -> AbortStatus {
+        switch syndrome & faultStatusKindMask {
+        case translationFaultStatus: .translation
+        case permissionFaultStatus: .permission
+        default: .other
+        }
+    }
+
+    /// The stack whose guard page holds `address`, if any. Only an abort records an address, so
+    /// only an abort can be an overflow.
+    private static func guardedStack(holding address: UInt64?) -> GuardedStack? {
+        guard let address else {
+            return nil
+        }
+
+        let location = PhysicalAddress(address)
+
+        if MemoryMap.bootStackGuard.contains(location) {
+            return .boot
+        }
+
+        if MemoryMap.faultStackGuard.contains(location) {
+            return .fault
+        }
+
+        return nil
     }
 }

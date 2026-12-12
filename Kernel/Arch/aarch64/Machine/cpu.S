@@ -266,8 +266,136 @@ arch_selftest_load:
     ret
     .size   arch_selftest_fault, . - arch_selftest_fault
 
-// The bounds of the device tree's window, the kernel's image and the boot stack as the linker
-// placed them, stored as 64-bit words so Swift can read them as ordinary constants.
+// arch_system_control: returns SCTLR_EL1, which says whether translation, the caches and WXN are
+// on (Arm DDI 0487 M.d, D24.2.174).
+//
+// Exception level: EL1.
+// Reads: SCTLR_EL1. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_system_control, "ax"
+    .global arch_system_control
+    .type   arch_system_control, %function
+arch_system_control:
+    mrs     x0, sctlr_el1
+    ret
+    .size   arch_system_control, . - arch_system_control
+
+// arch_translation_control: returns TCR_EL1, the shape of the translation regime (D24.2.193).
+//
+// Exception level: EL1.
+// Reads: TCR_EL1. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_translation_control, "ax"
+    .global arch_translation_control
+    .type   arch_translation_control, %function
+arch_translation_control:
+    mrs     x0, tcr_el1
+    ret
+    .size   arch_translation_control, . - arch_translation_control
+
+// arch_translation_table_base: returns TTBR0_EL1, whose address bits name the level 0 table of the
+// lower half (D24.2.208).
+//
+// Exception level: EL1.
+// Reads: TTBR0_EL1. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_translation_table_base, "ax"
+    .global arch_translation_table_base
+    .type   arch_translation_table_base, %function
+arch_translation_table_base:
+    mrs     x0, ttbr0_el1
+    ret
+    .size   arch_translation_table_base, . - arch_translation_table_base
+
+// arch_synchronize_tables: makes table writes visible to the table walker and to later
+// instructions. A write to a table is guaranteed seen by a walk only after a DSB (D8.2.6.1,
+// R_SPVBD), and by later instruction fetches only after a context synchronization event (D8.17,
+// I_WZCBG). No TLB maintenance: the kernel only ever turns invalid entries valid, and a TLB never
+// holds an entry that faults (D8.16, R_XCLRD).
+//
+// Exception level: EL1.
+// Reads: nothing. Clobbers: nothing.
+// Stack: none.
+    .section .text.arch_synchronize_tables, "ax"
+    .global arch_synchronize_tables
+    .type   arch_synchronize_tables, %function
+arch_synchronize_tables:
+    dsb     ish
+    isb
+    ret
+    .size   arch_synchronize_tables, . - arch_synchronize_tables
+
+// arch_selftest_store: stores to arch_selftest_store_target, a word of code, for the boot test of a
+// write to read-only memory. arch_selftest_store_access marks the store, whose address the boot
+// test expects in ELR.
+//
+// Exception level: EL1, interrupts masked.
+// Reads: nothing. Returns: only if the store succeeds unexpectedly. Clobbers: x0.
+// Stack: none.
+    .section .text.arch_selftest_store, "ax"
+    .global arch_selftest_store
+    .type   arch_selftest_store, %function
+arch_selftest_store:
+    adr     x0, arch_selftest_store_target
+    .global arch_selftest_store_access
+arch_selftest_store_access:
+    str     xzr, [x0]
+    ret
+    .global arch_selftest_store_target
+arch_selftest_store_target:
+    .quad   0
+    .size   arch_selftest_store, . - arch_selftest_store
+
+// arch_selftest_execute: branches to arch_selftest_data_target, an instruction stored in `.data`,
+// for the boot test of executing memory that is not code.
+//
+// Exception level: EL1, interrupts masked.
+// Reads: nothing. Returns: only if the data executes unexpectedly, through the `ret` it holds.
+// Clobbers: x0. Stack: none.
+    .section .text.arch_selftest_execute, "ax"
+    .global arch_selftest_execute
+    .type   arch_selftest_execute, %function
+arch_selftest_execute:
+    adrp    x0, arch_selftest_data_target
+    add     x0, x0, :lo12:arch_selftest_data_target
+    br      x0
+    .size   arch_selftest_execute, . - arch_selftest_execute
+
+// arch_selftest_overflow: moves SP to the boot stack's bottom and pushes, for the boot test of a
+// stack overflow. The push lands in the guard page below the stack. arch_selftest_overflow_push
+// marks the push, whose address the boot test expects in ELR.
+//
+// Exception level: EL1, interrupts masked.
+// Reads: the linker symbol __stack_bottom. Returns: only if the push succeeds unexpectedly, with SP
+// restored. Clobbers: x0, x1.
+    .section .text.arch_selftest_overflow, "ax"
+    .global arch_selftest_overflow
+    .type   arch_selftest_overflow, %function
+arch_selftest_overflow:
+    mov     x1, sp
+    adrp    x0, __stack_bottom
+    add     x0, x0, :lo12:__stack_bottom
+    mov     sp, x0
+    .global arch_selftest_overflow_push
+arch_selftest_overflow_push:
+    stp     xzr, xzr, [sp, #-16]!
+    mov     sp, x1
+    ret
+    .size   arch_selftest_overflow, . - arch_selftest_overflow
+
+// The instruction arch_selftest_execute branches to: a `ret`, in writable data, which WXN and PXN
+// both forbid executing.
+    .section .data.arch_selftest_data_target, "aw"
+    .balign 4
+    .global arch_selftest_data_target
+    .type   arch_selftest_data_target, %object
+arch_selftest_data_target:
+    ret
+    .size   arch_selftest_data_target, . - arch_selftest_data_target
+
+// The bounds of the device tree's window, the kernel's image and its parts, the stacks and the boot
+// tables as the linker placed them, stored as 64-bit words so Swift can read them as ordinary
+// constants.
 // `Machine/MemoryMap.swift` is their only reader; `Boot/kernel.ld` defines the symbols they hold.
     .section .rodata.arch_linker_addresses, "a"
     .balign 8
@@ -307,6 +435,66 @@ arch_boot_stack_bottom:
 arch_boot_stack_top:
     .quad   __stack_top
     .size   arch_boot_stack_top, . - arch_boot_stack_top
+
+    .global arch_code_start
+    .type   arch_code_start, %object
+arch_code_start:
+    .quad   __text_start
+    .size   arch_code_start, . - arch_code_start
+
+    .global arch_code_end
+    .type   arch_code_end, %object
+arch_code_end:
+    .quad   __text_end
+    .size   arch_code_end, . - arch_code_end
+
+    .global arch_constants_start
+    .type   arch_constants_start, %object
+arch_constants_start:
+    .quad   __rodata_start
+    .size   arch_constants_start, . - arch_constants_start
+
+    .global arch_constants_end
+    .type   arch_constants_end, %object
+arch_constants_end:
+    .quad   __rodata_end
+    .size   arch_constants_end, . - arch_constants_end
+
+    .global arch_data_start
+    .type   arch_data_start, %object
+arch_data_start:
+    .quad   __data_start
+    .size   arch_data_start, . - arch_data_start
+
+    .global arch_data_end
+    .type   arch_data_end, %object
+arch_data_end:
+    .quad   __data_end
+    .size   arch_data_end, . - arch_data_end
+
+    .global arch_fault_stack_bottom
+    .type   arch_fault_stack_bottom, %object
+arch_fault_stack_bottom:
+    .quad   __fault_stack_bottom
+    .size   arch_fault_stack_bottom, . - arch_fault_stack_bottom
+
+    .global arch_fault_stack_top
+    .type   arch_fault_stack_top, %object
+arch_fault_stack_top:
+    .quad   __fault_stack_top
+    .size   arch_fault_stack_top, . - arch_fault_stack_top
+
+    .global arch_boot_tables_start
+    .type   arch_boot_tables_start, %object
+arch_boot_tables_start:
+    .quad   __boot_tables_start
+    .size   arch_boot_tables_start, . - arch_boot_tables_start
+
+    .global arch_boot_tables_end
+    .type   arch_boot_tables_end, %object
+arch_boot_tables_end:
+    .quad   __boot_tables_end
+    .size   arch_boot_tables_end, . - arch_boot_tables_end
 
 // One 64-bit word at each end of the zeroed data. `Boot/kernel.ld` places the first section
 // before every other part of `.bss` and the second after it. Nothing writes them, so they read

@@ -57,6 +57,33 @@ uint64_t arch_fault_return_address(void);
 /// Sets SP to the aligned, unmapped `address` and loads a byte there to test the fault stack.
 uint8_t arch_selftest_fault(uint64_t address);
 
+/// Stores to `arch_selftest_store_target`, a word of code, to test a write to read-only memory.
+void arch_selftest_store(void);
+
+/// Branches to `arch_selftest_data_target`, an instruction in `.data`, to test executing data.
+void arch_selftest_execute(void);
+
+/// Moves SP to the boot stack's bottom and pushes, to test the guard page below the stack.
+void arch_selftest_overflow(void);
+
+/// The word of code `arch_selftest_store` writes. Declared only for its address.
+extern const uint64_t arch_selftest_store_target;
+
+/// The instruction in `.data` `arch_selftest_execute` branches to. Declared only for its address.
+extern const uint32_t arch_selftest_data_target;
+
+/// Returns SCTLR_EL1: whether translation, the caches and WXN are on.
+uint64_t arch_system_control(void);
+
+/// Returns TCR_EL1: the shape of the translation regime.
+uint64_t arch_translation_control(void);
+
+/// Returns TTBR0_EL1, whose address bits name the lower half's level 0 table.
+uint64_t arch_translation_table_base(void);
+
+/// Makes earlier table writes visible to the table walker and to later instructions: DSB ISH, ISB.
+void arch_synchronize_tables(void);
+
 // Defined in Runtime/CompilerRuntime.S: `memset`, `memcpy` and `memmove` under second names. The
 // compiler knows the standard names and may fold or replace a call to them; a call to these is
 // made as written. Called only by Machine/CompilerRuntimeCheck.swift.
@@ -90,6 +117,30 @@ extern const uint64_t arch_boot_stack_bottom;
 
 /// One byte past the boot stack's highest byte, `__stack_top`: the initial stack pointer.
 extern const uint64_t arch_boot_stack_top;
+
+/// The first byte of code, `__text_start`, and one past its last page, `__text_end`.
+extern const uint64_t arch_code_start;
+extern const uint64_t arch_code_end;
+
+/// The first byte of read-only data, `__rodata_start`, and one past its last page, `__rodata_end`.
+extern const uint64_t arch_constants_start;
+extern const uint64_t arch_constants_end;
+
+/// The first byte of writable data, `__data_start`, and one past the boot tables, `__data_end`.
+extern const uint64_t arch_data_start;
+extern const uint64_t arch_data_end;
+
+/// The fault stack's lowest byte, `__fault_stack_bottom`, and one past its highest,
+/// `__fault_stack_top`.
+extern const uint64_t arch_fault_stack_bottom;
+extern const uint64_t arch_fault_stack_top;
+
+/// The pool of boot table pages: `__boot_tables_start` to `__boot_tables_end`.
+extern const uint64_t arch_boot_tables_start;
+extern const uint64_t arch_boot_tables_end;
+
+/// How many of the pool's pages `_start` filled; the rest are free for `BootTablePool`.
+extern const uint64_t arch_boot_tables_used_by_stub;
 
 // Two words of the zeroed data, defined in Machine/cpu.S and placed first and last in `.bss` by
 // Boot/kernel.ld. Nothing writes them. Read only by Machine/Machine.swift.

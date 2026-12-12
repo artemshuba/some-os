@@ -14,6 +14,9 @@ import Support
 ///   `virtualization=off`, so the CPU has neither EL3 nor EL2 (QEMU 11.1.4
 ///   docs/system/arm/virt.rst, "Machine-specific options"; `Machine.verifyStartState` checks it);
 /// - the MMU is off and the image is loaded at its link addresses;
+/// - no data cache holds a line that differs from memory, so the tables `boot.S` writes with the
+///   caches off are what the CPU reads once they are on (Arm DDI 0487 M.d, D7.5.6, makes this the
+///   loader's duty; QEMU models no cache, so it holds);
 /// - the PC is at the ELF entry point, `_start`;
 /// - the general-purpose registers carry nothing: `x0` is zero, not a pointer to the device tree
 ///   (observed with QEMU 11.1.4), which QEMU writes at the start of RAM instead (`memory-map.ld`).

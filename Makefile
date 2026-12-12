@@ -36,7 +36,7 @@ LINKER := $(TOOLCHAIN_BIN)/ld.lld
 LLVM_NM := $(TOOLCHAIN_BIN)/llvm-nm
 LLVM_SYMBOLIZER := $(TOOLCHAIN_BIN)/llvm-symbolizer
 
-# The disassembler, which test-no-exclusives reads the kernel's instructions with.
+# The disassembler, which test-boot-stub-exclusives reads the kernel's instructions with.
 LLVM_OBJDUMP := $(TOOLCHAIN_BIN)/llvm-objdump
 
 # The emulator. Found on PATH; override with a full path to use another build.
@@ -140,6 +140,19 @@ poison-probe = $(if $(call probe-address,$(1),$(2)),--qemu-arg -device --qemu-ar
 	loader$(comma)addr=$(call probe-address,$(1),$(2))$(comma)data=$(PROBE_POISON)$(comma)data-len=$(PROBE_POISON_BYTES), \
 	$(error no symbol $(2) in $(1)))
 
+# fault-test: the recipe of a fault test. Builds the self-test kernel $(1) with the condition $(2),
+# boots it expecting a panic, requires QEMU's log to show one exception named $(3) and then the
+# power-off, and has check-fault.sh compare the panic line with that exception and the image.
+define fault-test
+@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-$(1) \
+	SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -D$(2)'
+sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+	$(BUILD_DIR)/selftest-$(1)/kernel.elf $(BUILD_DIR)/boot-test/$(1)
+sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(3)' $(BUILD_DIR)/boot-test/$(1)/qemu.log
+sh Tests/Boot/check-fault.sh $(1) $(BUILD_DIR)/boot-test/$(1) $(BUILD_DIR)/selftest-$(1)/kernel.elf \
+	"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
+endef
+
 # The build directory as `clean` may delete it, as an absolute path below this Makefile's
 # directory. BUILD_DIR must be `build` itself or a relative path below it, one word, with no `.` or
 # `..` component and no single quote (the recipe quotes it), and the Makefile's directory must be
@@ -166,6 +179,10 @@ override CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(MAKEFILE_DIR)/$(
 # Compile-time conditions for Core's self-test variants, such as -DSELFTEST_PANIC. Empty for the
 # normal kernel; the test targets set it for the kernels they build.
 SELFTEST_DEFINES ?=
+
+# The condition every fault test's kernel is built with beside the one that picks its fault: it
+# compiles `Machine.faultOnPurpose` and `DeliberateFault` in Kernel/Arch/aarch64/Machine.
+DELIBERATE_FAULT_DEFINE := -DSELFTEST_DELIBERATE_FAULT
 
 # The Swift flags every kernel module is compiled with, the same for all five. Search paths are
 # not among them: each module gets its own, below.
@@ -292,10 +309,25 @@ OTHER_CONTROLLER := gic-version=3
 # can claim, so it is the same refusal as the second owner's.
 OTHER_CONTROLLER_PANIC_REASON := $(SECOND_OWNER_PANIC_REASON)
 
-# The names QEMU's exception log gives the two deliberate faults: a BRK and a data abort (QEMU
-# 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT] and excnames[EXCP_DATA_ABORT]).
+# The names QEMU's exception log gives the deliberate faults: a BRK, a data abort and an
+# instruction abort (QEMU 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT],
+# excnames[EXCP_DATA_ABORT] and excnames[EXCP_PREFETCH_ABORT]).
 TRAP_EXCEPTION_NAME := Breakpoint
 FAULT_EXCEPTION_NAME := Data Abort
+PREFETCH_EXCEPTION_NAME := Prefetch Abort
+
+# The start of the translation line the normal boot prints, up to its first address: the text of
+# `translationLineStart` in Kernel/Core/Boot/KernelMain.swift and the word that names the code.
+# test-boot requires it followed by the image's `__text_start`, read from the image as the
+# zeroed data's probes are, and `..<`.
+TRANSLATION_LINE_START := SwiftOS: translation on: code
+
+# translation-line: the start of the translation line the image $(1) must print.
+translation-line = $(TRANSLATION_LINE_START) $(call probe-address,$(1),__text_start)..<
+
+# The CPU test-boot-max boots the normal kernel on: QEMU's `max`, with every feature QEMU has, a
+# physical address size above 48 bits and TGran4 = 0b0001. A later `-cpu` replaces the earlier one.
+MAX_CPU := max
 
 # The words of the zeroed data that the normal boot fills with ones before the CPU starts, so that
 # its pass proves `_start` cleared them: `arch_zeroed_data_first_probe` and
@@ -307,17 +339,22 @@ PROBE_POISON := 0xffffffffffffffff
 PROBE_POISON_BYTES := 8
 
 # The mnemonics of every exclusive access and atomic memory instruction, as an extended regular
-# expression over llvm-objdump's lower-case mnemonic, which test-no-exclusives refuses in the
-# kernel (Arm DDI 0487 M.d):
+# expression over llvm-objdump's lower-case mnemonic, which test-boot-stub-exclusives refuses in the
+# boot stub (Arm DDI 0487 M.d):
 # - Load-Exclusive and Store-Exclusive in every size and as pairs, privileged or not: LDXR, LDAXR,
 #   STXR, STLXR and their B and H forms, LDXP, LDAXP, STXP, STLXP, LDTXR, STTXR (C3.2.9, C3.2.10);
 # - the atomic instructions (C3.2.17): compare-and-swap (CAS…), swap (SWP…), read-check-write
 #   (RCW…), and the atomic operations LDADD…, LDCLR…, LDEOR…, LDSET…, LDSMAX…, LDSMIN…, LDUMAX…,
 #   LDUMIN…, their floating-point and unprivileged forms, and their ST… aliases.
-# With the MMU off every data access is to Device memory (D8.2.12.1), where the architecture does
-# not guarantee an exclusive access works (B2.12.2). QEMU performs them on any memory, so only the
-# disassembly can show the kernel holds none.
+# With translation off every data access is to Device memory (D8.2.12.1), where the architecture
+# does not guarantee an exclusive access works (B2.12.2). QEMU performs them on any memory, so only
+# the disassembly can show the boot stub holds none. Swift runs only with translation on, from
+# Normal memory, where they work.
 EXCLUSIVE_MNEMONICS := ^((ld|st)(a|l)?t?x(r[bh]?|p)|cas[a-z]*|swp[a-z]*|rcw[a-z]*|(ld|st)t?(add|clr|eor|set|smax|smin|umax|umin|fadd|fmax|fmin|bfadd|bfmax|bfmin)[a-z]*)$$
+
+# The boot stub's symbol: the code that runs before translation is on, `_start` in
+# Kernel/Arch/aarch64/Boot/boot.S.
+BOOT_STUB_SYMBOL := _start
 
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
@@ -326,8 +363,9 @@ export QEMU QEMU_MACHINE_FLAGS
 
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint tools clean check-tools FORCE
-.PHONY: test-harness test-host test-fixture test-boot test-panic test-hang test-trap test-fault test-memory
-.PHONY: test-second-owner test-other-controller test-no-exclusives
+.PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
+.PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-memory
+.PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-build-system
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
@@ -344,14 +382,19 @@ test:
 	@$(MAKE) --no-print-directory test-host
 	@$(MAKE) --no-print-directory test-fixture
 	@$(MAKE) --no-print-directory test-boot
+	@$(MAKE) --no-print-directory test-boot-max
 	@$(MAKE) --no-print-directory test-panic
 	@$(MAKE) --no-print-directory test-hang
 	@$(MAKE) --no-print-directory test-trap
 	@$(MAKE) --no-print-directory test-fault
+	@$(MAKE) --no-print-directory test-fault-null
+	@$(MAKE) --no-print-directory test-fault-write
+	@$(MAKE) --no-print-directory test-fault-execute
+	@$(MAKE) --no-print-directory test-fault-overflow
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
-	@$(MAKE) --no-print-directory test-no-exclusives
+	@$(MAKE) --no-print-directory test-boot-stub-exclusives
 
 # debug: boots QEMU halted at reset, waiting for a debugger on localhost:$(GDB_PORT).
 # The attach command tells lldb that the image sits at its link addresses (`--slide 0`); without
@@ -431,10 +474,20 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 # the timer's interrupts.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(call translation-line,$(KERNEL))' \
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log
+
+# test-boot-max: boots the normal kernel on QEMU's `max` CPU, and expects what test-boot expects: the
+# boot stub's registers suit a CPU with more addresses, the 52-bit form of the granule and the
+# features SCTLR_EL1's constant leaves off.
+test-boot-max: $(KERNEL)
+	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(call translation-line,$(KERNEL))' --expect-line-start '$(LAST_TICK_LINE)' \
+		--qemu-arg -cpu --qemu-arg $(MAX_CPU) $(KERNEL) $(BUILD_DIR)/boot-test/max
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/max/qemu.log
 
 # test-panic: boots a kernel built to panic on purpose after its ticks, and expects that panic, the
 # timer's interrupts before it and its power-off.
@@ -462,15 +515,32 @@ test-trap:
 	sh Tests/Boot/check-fault.sh trap $(BUILD_DIR)/boot-test/trap $(BUILD_DIR)/selftest-trap/kernel.elf \
 		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
-# test-fault: boots a kernel built to read memory that does not exist, and expects its half line,
-# the panic line of the data abort, then the power-off.
+# test-fault: boots a kernel built to read the upper half, which nothing maps, and expects its half
+# line, the panic line of the data abort, then the power-off.
 test-fault:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-fault SELFTEST_DEFINES=-DSELFTEST_FAULT
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-fault \
+		SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT'
 	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-fault/kernel.elf $(BUILD_DIR)/boot-test/fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
 	sh Tests/Boot/check-fault.sh fault $(BUILD_DIR)/boot-test/fault $(BUILD_DIR)/selftest-fault/kernel.elf \
 		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
+
+# test-fault-null, test-fault-write, test-fault-execute, test-fault-overflow: each boots a kernel
+# built to take one fault the kernel's mappings make (a read near address zero, a write to code, a
+# branch to data, a push below the boot stack) and expects its panic line, with the reason, the
+# address and the syndrome check-fault.sh names, then the power-off.
+test-fault-null:
+	$(call fault-test,fault-null,SELFTEST_FAULT_NULL,$(FAULT_EXCEPTION_NAME))
+
+test-fault-write:
+	$(call fault-test,fault-write,SELFTEST_FAULT_WRITE,$(FAULT_EXCEPTION_NAME))
+
+test-fault-execute:
+	$(call fault-test,fault-execute,SELFTEST_FAULT_EXECUTE,$(PREFETCH_EXCEPTION_NAME))
+
+test-fault-overflow:
+	$(call fault-test,fault-overflow,SELFTEST_FAULT_OVERFLOW,$(FAULT_EXCEPTION_NAME))
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
 # the memory line of that machine: the kernel reads its memory from the device tree. It takes the
@@ -497,20 +567,25 @@ test-other-controller: $(KERNEL)
 		$(KERNEL) $(BUILD_DIR)/boot-test/other-controller
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/other-controller/qemu.log
 
-# test-no-exclusives: disassembles the normal kernel and fails on any exclusive access or atomic
-# memory instruction ($(EXCLUSIVE_MNEMONICS)), printing the function that holds it and the
-# instruction's line. Nothing is booted.
-test-no-exclusives: $(KERNEL) | check-tools
+# test-boot-stub-exclusives: disassembles the normal kernel and fails on any exclusive access or
+# atomic memory instruction ($(EXCLUSIVE_MNEMONICS)) inside `_start`, the only code that runs with
+# translation off, printing the instruction's line. It also fails when the rest of the image holds
+# none: the kernel's atomics compile to them, so finding none means the pattern no longer matches.
+# Nothing is booted.
+test-boot-stub-exclusives: $(KERNEL) | check-tools
 	@$(LLVM_OBJDUMP) -d --no-show-raw-insn $(KERNEL) > $(BUILD_DIR)/kernel.disassembly
-	@if ! awk -F '\t' -v pattern='$(EXCLUSIVE_MNEMONICS)' ' \
+	@if ! awk -F '\t' -v pattern='$(EXCLUSIVE_MNEMONICS)' -v stub='$(BOOT_STUB_SYMBOL)' ' \
 		/^[0-9a-f]+ <.*>:$$/ { function_name = $$0; sub(/^[0-9a-f]+ </, "", function_name); sub(/>:$$/, "", function_name) } \
-		/^ *[0-9a-f]+:/ && $$2 ~ pattern { print "EXCLUSIVE ACCESS: in " function_name ": " $$0; found = 1 } \
-		END { exit found } \
+		/^ *[0-9a-f]+:/ && $$2 ~ pattern { \
+			if (function_name == stub) { print "EXCLUSIVE ACCESS: in " function_name ": " $$0; found = 1 } \
+			else elsewhere++ \
+		} \
+		END { if (!elsewhere) print "EXCLUSIVE ACCESS: none in the whole image; the pattern matches nothing"; exit found || !elsewhere } \
 		' $(BUILD_DIR)/kernel.disassembly; then \
-		echo "NO EXCLUSIVES: the kernel holds exclusive accesses or atomic memory instructions, which need the MMU"; \
+		echo "BOOT STUB EXCLUSIVES: failed; an exclusive access with translation off is not guaranteed to work"; \
 		exit 1; \
 	fi
-	@echo "NO EXCLUSIVES: the kernel holds no exclusive access and no atomic memory instruction"
+	@echo "BOOT STUB EXCLUSIVES: none in $(BOOT_STUB_SYMBOL), which runs with translation off; the rest of the image has some"
 
 # test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
 # deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.

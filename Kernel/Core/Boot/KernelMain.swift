@@ -16,6 +16,13 @@ private let bootPassMarker: StaticString = "SwiftOS: BOOT PASS"
 /// the deliberate halt. Change both together.
 private let bannerLineStart: StaticString = "SwiftOS: running on "
 
+/// The start of the translation line, which follows the banner and says how the kernel's image is
+/// mapped.
+///
+/// Part of the boot-test interface: the boot test requires a line that starts with this text and
+/// the image's first address, `TRANSLATION_LINE_START` in the Makefile. Change both together.
+private let translationLineStart: StaticString = "SwiftOS: translation on: "
+
 /// The start of the memory line, before the stretch of RAM the device tree describes.
 ///
 /// Part of the boot-test interface: the boot and memory tests require a line that starts with this
@@ -72,12 +79,17 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
-/// check or fault the CPU after the banner; `-D SELFTEST_SECOND_OWNER` claims the console a second
-/// time; `-D SELFTEST_PANIC` panics in place of the pass marker.
+/// check or fault the CPU after the banner, and `-D SELFTEST_FAULT_NULL`, `_WRITE`, `_EXECUTE` and
+/// `_OVERFLOW` take the other faults the kernel's mappings make; `-D SELFTEST_SECOND_OWNER` claims
+/// the console a second time; `-D SELFTEST_PANIC` panics in place of the pass marker.
 ///
 /// - Context: Early boot. Never returns.
 @c(kernelMain)
 public func kernelMain() -> Never {
+    // The boot stub mapped only the kernel's own memory; no console, and so no panic, works before
+    // this.
+    Machine.prepareEarlyConsole()
+
     // Nothing else may take the authority, so finding it gone means the kernel's own wiring is
     // wrong. The panic still prints: it takes the console over without a grant.
     guard let authority = BootAuthority.takeOnce() else {
@@ -98,7 +110,15 @@ public func kernelMain() -> Never {
         // Half a line, then a CPU fault: the fault test requires this exact text as a line of its
         // own, then the fault line of a data abort.
         console.write("SwiftOS: about to read ")
-        Machine.faultOnPurpose()
+        Machine.faultOnPurpose(.readUnmapped)
+    #elseif SELFTEST_FAULT_NULL
+        Machine.faultOnPurpose(.readNull)
+    #elseif SELFTEST_FAULT_WRITE
+        Machine.faultOnPurpose(.writeCode)
+    #elseif SELFTEST_FAULT_EXECUTE
+        Machine.faultOnPurpose(.executeData)
+    #elseif SELFTEST_FAULT_OVERFLOW
+        Machine.faultOnPurpose(.overflowStack)
     #else
         console = discoverMachine(
             with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
@@ -127,6 +147,9 @@ private func verifyStartState() {
 private func writeBanner(to console: inout Console) {
     console.write(bannerLineStart)
     Machine.writeDescription(to: &console)
+    console.write("\n")
+    console.write(translationLineStart)
+    Machine.writeTranslation(to: &console)
     console.write("\n")
 }
 

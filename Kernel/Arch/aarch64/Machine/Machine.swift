@@ -12,19 +12,21 @@ public enum Machine {
     /// yet know how to step down from a higher level.
     private static let supportedExceptionLevel = ExceptionLevel.el1
 
-    #if SELFTEST_FAULT
-        /// The address the kernel built to fault on purpose reads: `0xFFFF_0000_0000_0000`, above
-        /// the physical address size of every AArch64 CPU, which is at most 56 bits
-        /// (`ID_AA64MMFR0_EL1.PARange`, Arm DDI 0487 M.d, D24.2.87). With the MMU off an address is
-        /// used as it is, and one beyond the physical address size gives an address size fault
-        /// (Arm DDI 0487 M.d, D8.2.12.1, R_PPDBS; QEMU 11.1.4 target/arm/ptw.c,
-        /// `get_phys_addr_disabled`). Observed: syndrome `0x96000000`, a data abort whose fault
-        /// status is an address size fault at level 0.
-        private static let deliberateFaultAddress: UInt64 = 0xffff_0000_0000_0000
+    #if SELFTEST_DELIBERATE_FAULT
+        /// The address the `readUnmapped` fault reads: `0xFFFF_0000_0000_0000`, in the upper half,
+        /// whose walks `TCR_EL1.EPD1` disables, so the access is a translation fault at level 0
+        /// (Arm DDI 0487 M.d, D24.2.193). Observed: syndrome `0x96000004`.
+        private static let upperHalfAddress: UInt64 = 0xffff_0000_0000_0000
+
+        /// The address the `readNull` fault reads: `0x10`, a field of a struct at a null pointer.
+        /// Nothing maps the first 2 MiB, so the walk ends at level 2. Observed: syndrome
+        /// `0x96000006`.
+        private static let nearNullAddress: UInt64 = 0x10
     #endif
 
     /// Checks that the CPU entered the kernel in a state the kernel supports: at EL1, with the
-    /// zeroed data cleared, and with memory routines that work.
+    /// zeroed data cleared, with memory routines that work, and with translation on and the image
+    /// mapped as it was linked.
     ///
     /// - Context: Early boot, before anything else is asked of the machine.
     public static func verifyStartState() throws(StartStateError) {
@@ -41,6 +43,8 @@ public enum Machine {
         guard CompilerRuntimeCheck.passes() else {
             throw .compilerRuntimeBroken
         }
+
+        try TranslationAudit.verify()
     }
 
     /// Writes a one-line description of the machine, without a line ending: the architecture, the
@@ -54,6 +58,20 @@ public enum Machine {
         write(MemoryMap.kernelImage, to: &sink)
         sink.write(", boot stack ")
         write(MemoryMap.bootStack, to: &sink)
+    }
+
+    /// Writes how the kernel's image is mapped, without a line ending: its code, constants and data,
+    /// each with the access it allows.
+    ///
+    /// - Context: Any. Does not allocate.
+    public static func writeTranslation<Sink: ByteSink & ~Copyable>(to sink: inout Sink) {
+        sink.write("code ")
+        write(MemoryMap.code, to: &sink)
+        sink.write(" read-execute, constants ")
+        write(MemoryMap.constants, to: &sink)
+        sink.write(" read-only, data ")
+        write(MemoryMap.data, to: &sink)
+        sink.write(" read-write")
     }
 
     /// Asks the firmware to power the machine off, and halts if the firmware returns.
@@ -109,14 +127,25 @@ public enum Machine {
         arch_wait_for_interrupt()
     }
 
-    #if SELFTEST_FAULT
-        /// Sets SP to an unmapped address and reads a byte there to test the fault stack.
-        /// Only the kernel built with `-DSELFTEST_FAULT` does this.
+    #if SELFTEST_DELIBERATE_FAULT
+        /// Takes `fault` on purpose. Only the self-test kernels do this.
         ///
-        /// - Context: EL1 with interrupts masked. If the read succeeds, the CPU halts and the
+        /// - Context: EL1 with interrupts masked. If the access succeeds, the CPU halts and the
         ///   boot test reports a hang.
-        public static func faultOnPurpose() -> Never {
-            _ = arch_selftest_fault(deliberateFaultAddress)
+        public static func faultOnPurpose(_ fault: DeliberateFault) -> Never {
+            switch fault {
+            case .readUnmapped:
+                _ = arch_selftest_fault(upperHalfAddress)
+            case .readNull:
+                _ = arch_selftest_fault(nearNullAddress)
+            case .writeCode:
+                arch_selftest_store()
+            case .executeData:
+                arch_selftest_execute()
+            case .overflowStack:
+                arch_selftest_overflow()
+            }
+
             halt()
         }
     #endif
@@ -128,7 +157,7 @@ public enum Machine {
     /// The blob is not checked here: `DeviceTree`'s initializer checks it before anything in it is
     /// trusted.
     ///
-    /// - Context: Early boot, while the MMU is off.
+    /// - Context: Early boot.
     public static func deviceTreeBlob() -> DeviceTreeBlob {
         DeviceTreeBlob()
     }
