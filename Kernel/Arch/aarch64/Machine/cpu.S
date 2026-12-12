@@ -13,6 +13,10 @@
 // (Arm DEN 0028 1.7, 2.10).
     .equ    SMCCC_HVC_IMMEDIATE, 0
 
+// The immediate of an SMC that follows the SMC Calling Convention: zero, as for HVC; nonzero SMC
+// immediates are reserved (Arm DEN 0028 1.7, 2.10).
+    .equ    SMCCC_SMC_IMMEDIATE, 0
+
 // arch_current_el: returns the current exception level, 0 to 3.
 //
 // Exception level: EL1 or higher; CurrentEL cannot be read at EL0.
@@ -45,6 +49,25 @@ arch_hvc:
     hvc     #SMCCC_HVC_IMMEDIATE
     ret
     .size   arch_hvc, . - arch_hvc
+
+// arch_smc: makes a secure monitor call with up to three arguments and returns the first result.
+// The conduit for firmware served from EL3 (Arm DEN 0028 1.7, 2.5.3, Table 2-2).
+//
+// Exception level: EL1. The call is taken to EL3, or to EL2 when HCR_EL2.TSC traps it; on a CPU
+//   without EL3 that is not trapped, or with SCR_EL3.SMD set, the instruction is UNDEFINED and the
+//   CPU takes an exception to EL1 instead (Arm DDI 0487 M.d, C6.2.372). Never executed under QEMU:
+//   its `virt` machine without EL3 or EL2 names HVC.
+// Reads: x0, the function identifier; x1-x3, its arguments. Returns: x0, the result.
+// Clobbers: x0-x17, for the reasons given at arch_hvc: the register rules of the SMC Calling
+//   Convention are the same for both conduits (Arm DEN 0028 1.7, 3.1, Table 3-1).
+// Stack: none of its own.
+    .section .text.arch_smc, "ax"
+    .global arch_smc
+    .type   arch_smc, %function
+arch_smc:
+    smc     #SMCCC_SMC_IMMEDIATE
+    ret
+    .size   arch_smc, . - arch_smc
 
 // arch_halt: stops this CPU for good.
 //
@@ -135,11 +158,23 @@ arch_selftest_load:
     ret
     .size   arch_selftest_load, . - arch_selftest_load
 
-// The bounds of the kernel's image and boot stack as the linker placed them, stored as 64-bit
-// words so Swift can read them as ordinary constants. `Machine/MemoryMap.swift` is their only
-// reader; `Boot/kernel.ld` defines the symbols they hold.
+// The bounds of the device tree's window, the kernel's image and the boot stack as the linker
+// placed them, stored as 64-bit words so Swift can read them as ordinary constants.
+// `Machine/MemoryMap.swift` is their only reader; `Boot/kernel.ld` defines the symbols they hold.
     .section .rodata.arch_linker_addresses, "a"
     .balign 8
+
+    .global arch_device_tree_start
+    .type   arch_device_tree_start, %object
+arch_device_tree_start:
+    .quad   __device_tree_start
+    .size   arch_device_tree_start, . - arch_device_tree_start
+
+    .global arch_device_tree_end
+    .type   arch_device_tree_end, %object
+arch_device_tree_end:
+    .quad   __device_tree_end
+    .size   arch_device_tree_end, . - arch_device_tree_end
 
     .global arch_kernel_image_start
     .type   arch_kernel_image_start, %object

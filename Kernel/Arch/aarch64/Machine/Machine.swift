@@ -103,6 +103,33 @@ public enum Machine {
         }
     #endif
 
+    // MARK: - Device tree and firmware
+
+    /// The memory the platform's loader left the device tree blob in.
+    ///
+    /// The blob is not checked here: `DeviceTree`'s initializer checks it before anything in it is
+    /// trusted.
+    ///
+    /// - Context: Early boot, while the MMU is off.
+    public static func deviceTreeBlob() -> DeviceTreeBlob {
+        DeviceTreeBlob()
+    }
+
+    /// Takes the firmware's conduit from the device tree, so later firmware calls, the power-off
+    /// among them, use it.
+    ///
+    /// Until this succeeds they use the conduit the platform assumes. The tree's `/psci` node names
+    /// HVC or SMC in its `method`.
+    ///
+    /// - Context: Early boot, with interrupts masked.
+    /// - Important: Throws without changing the conduit when the tree describes no PSCI firmware or
+    ///   names a conduit the kernel does not know.
+    public static func adoptFirmware<Source: ByteSource>(
+        describedBy tree: DeviceTree<Source>
+    ) throws(FirmwareError) {
+        try PSCI.adoptConduit(describedBy: tree)
+    }
+
     // MARK: - Formatting
 
     /// Writes a stretch of memory as two full-width hexadecimal addresses, "0x…..<0x…".

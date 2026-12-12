@@ -11,7 +11,8 @@
  * The MMU is off while the kernel runs from this map, so every load address equals its virtual
  * address and nothing is relocated. The symbols this script exports are read by `boot.S` (the
  * stack and the zeroed data), by `Exceptions/Vectors.S` (the fault stack) and by `cpu.S`, which
- * stores the image and stack bounds as data for `MemoryMap.swift`; no other file reads them.
+ * stores the device tree's window and the image and stack bounds as data for `MemoryMap.swift`;
+ * no other file reads them.
  */
 
 INCLUDE memory-map.ld
@@ -48,6 +49,12 @@ FAULT_STACK_SIZE = 0x2000;
  */
 ASSERT(_start == KERNEL_BASE, "_start must be the first byte of the image, at KERNEL_BASE")
 
+/*
+ * The device tree's window lies wholly below the image, so the kernel's own bytes never overwrite
+ * the blob and a read of the window never reads the kernel.
+ */
+ASSERT(__device_tree_end <= __kernel_start, "the device tree's window must end at or below the image")
+
 /* The probe words of the zeroed data are its first and last words (see `.bss` below). */
 ASSERT(arch_zeroed_data_first_probe == __bss_start, "the first probe word must start .bss")
 ASSERT(arch_zeroed_data_last_probe + ZEROED_DATA_PROBE_SIZE == __bss_end, "the last probe word must end .bss")
@@ -56,6 +63,15 @@ ENTRY(_start)
 
 SECTIONS
 {
+    /*
+     * The memory the platform's loader leaves the device tree blob in: the whole reserve below
+     * the kernel, of which the blob's header says how much it fills. Not part of the image and
+     * not loaded from the file. Exported to `cpu.S` as `arch_device_tree_start` and
+     * `arch_device_tree_end`, which `MemoryMap.swift` reads.
+     */
+    __device_tree_start = DEVICE_TREE_BASE;
+    __device_tree_end = DEVICE_TREE_BASE + DEVICE_TREE_RESERVE;
+
     . = KERNEL_BASE;
 
     /* The image's first byte. Exported to `cpu.S` as `arch_kernel_image_start`. */

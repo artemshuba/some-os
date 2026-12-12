@@ -18,6 +18,9 @@ uint64_t arch_current_el(void);
 /// Executes HVC #0 with x0...x3 as given and returns x0. May clobber x0-x17.
 uint64_t arch_hvc(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3);
 
+/// Executes SMC #0 with x0...x3 as given and returns x0. May clobber x0-x17.
+uint64_t arch_smc(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3);
+
 /// Masks D, A, I and F, then loops on WFI. Uses no stack. Never returns.
 _Noreturn void arch_halt(void);
 
@@ -52,6 +55,12 @@ void *arch_runtime_move(void *destination, const void *source, unsigned long cou
 
 // Addresses the linker assigned, stored as data by Machine/cpu.S from the symbols of
 // Boot/kernel.ld. Read only by Machine/MemoryMap.swift.
+
+/// The first byte of the memory the loader leaves the device tree blob in, `__device_tree_start`.
+extern const uint64_t arch_device_tree_start;
+
+/// One byte past that memory, `__device_tree_end`.
+extern const uint64_t arch_device_tree_end;
 
 /// The image's first byte, `__kernel_start`.
 extern const uint64_t arch_kernel_image_start;

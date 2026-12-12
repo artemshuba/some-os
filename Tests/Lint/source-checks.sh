@@ -87,7 +87,7 @@ PLATFORM_MEMBER_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Arch/aarc
 # The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
 UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteSink.swift \
-Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift"
+Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
