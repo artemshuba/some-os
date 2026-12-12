@@ -241,7 +241,9 @@ harness tells each from a pass, and accepts each only for its deliberate cause:
 - the hang must print the banner line, then neither the pass marker nor the panic prefix, and take
   no exception at all;
 - the trap and the fault must print their fault line and take exactly that exception, then the
-  power-off call.
+  power-off call. `check-fault.sh` compares the PC and syndrome with QEMU, resolves the trap
+  to its Swift line and checks the data abort address, load instruction and preceding half line.
+  The deliberate load runs with SP pointing outside RAM so the handler must switch stacks.
 
 `check-exception-log.sh` reads QEMU's log: after a pass or the deliberate panic the only exception
 must be the power-off call, and after the deliberate hang the log must be empty.

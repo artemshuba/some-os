@@ -149,8 +149,8 @@ Traps:
   reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
   Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`). So do the fault lines the trap and fault
   tests require: the reasons in `Exceptions/Fault.swift`, the half line in `KernelMain.swift` and
-  the deliberate fault's address in `Machine.swift`, against `TRAP_PANIC_LINE_START`,
-  `FAULT_HALF_LINE` and `FAULT_PANIC_LINE_START` in the Makefile.
+  the deliberate fault's address in `Machine.swift` must match `Tests/Boot/check-fault.sh`.
+  It compares both diagnoses with QEMU and the ELF. The data abort starts with an unusable SP.
 - **A script must wait one second after a build before it changes sources or flags.** `make`
   here is GNU Make 3.81, and it compares file times to the whole second: a change made in the
   same second as the last build is not seen, even if the script waits before rebuilding, and an

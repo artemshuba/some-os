@@ -33,9 +33,8 @@ uint64_t arch_fault_address(void);
 /// Returns ELR_EL1: the address the last exception taken to EL1 would return to.
 uint64_t arch_fault_return_address(void);
 
-/// Loads one byte from `address` and returns it. Only the kernel built to fault on purpose calls
-/// it.
-uint8_t arch_selftest_load(uint64_t address);
+/// Sets SP to the aligned, unmapped `address` and loads a byte there to test the fault stack.
+uint8_t arch_selftest_fault(uint64_t address);
 
 // Defined in Runtime/CompilerRuntime.S: `memset`, `memcpy` and `memmove` under second names. The
 // compiler knows the standard names and may fold or replace a call to them; a call to these is

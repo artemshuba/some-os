@@ -34,6 +34,7 @@ LINKER := $(TOOLCHAIN_BIN)/ld.lld
 
 # The symbol lister, which the boot test uses to find the zeroed data's probe words in the image.
 LLVM_NM := $(TOOLCHAIN_BIN)/llvm-nm
+LLVM_SYMBOLIZER := $(TOOLCHAIN_BIN)/llvm-symbolizer
 
 # The disassembler, which test-no-exclusives reads the kernel's instructions with.
 LLVM_OBJDUMP := $(TOOLCHAIN_BIN)/llvm-objdump
@@ -265,20 +266,6 @@ SELFTEST_PANIC_REASON := deliberate panic for the boot test
 # before it reaches Swift does not pass for the deliberate halt.
 BANNER_LINE_START := SwiftOS: running on
 
-# The start of the panic line of the deliberate trap: `Fault.reason` for a failed run-time check, in
-# Kernel/Arch/aarch64/Exceptions/Fault.swift, then the start of its details. test-trap requires it.
-TRAP_PANIC_LINE_START := SwiftOS: PANIC: a run-time check failed: pc 0x
-
-# The end of that line: the syndrome of `BRK #1`, exception class 0x3C with comment 1, which the
-# Swift compiler emits for a failed run-time check (observed with Swift 6.4.3).
-TRAP_PANIC_LINE_END := syndrome 0x00000000f2000001
-
-# The half line the deliberately faulting kernel prints before it faults (`kernelMain`), ending in
-# a space, and the start of the panic line of its fault: `Fault.reason` for a data abort on a read,
-# then the address `Machine.deliberateFaultAddress`. test-fault requires both.
-FAULT_HALF_LINE := SwiftOS: about to read$(space)
-FAULT_PANIC_LINE_START := SwiftOS: PANIC: data abort reading: address 0xffff000000000000, pc 0x
-
 # The names QEMU's exception log gives the two deliberate faults: a BRK and a data abort (QEMU
 # 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT] and excnames[EXCP_DATA_ABORT]).
 TRAP_EXCEPTION_NAME := Breakpoint
@@ -436,22 +423,21 @@ test-hang:
 # of that trap, with the trap's syndrome at its end, then the power-off.
 test-trap:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-trap SELFTEST_DEFINES=-DSELFTEST_TRAP
-	sh $(BOOT_TEST) --expect panic --expect-line-start '$(TRAP_PANIC_LINE_START)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-trap/kernel.elf $(BUILD_DIR)/boot-test/trap
-	@if ! grep -F '$(TRAP_PANIC_LINE_START)' $(BUILD_DIR)/boot-test/trap/serial.log | grep -q '$(TRAP_PANIC_LINE_END)$$'; then \
-		echo "TRAP LINE: the panic line does not end with \"$(TRAP_PANIC_LINE_END)\""; exit 1; \
-	fi
-	@echo 'TRAP LINE: the panic line ends with "$(TRAP_PANIC_LINE_END)"'
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/trap/qemu.log
+	sh Tests/Boot/check-fault.sh trap $(BUILD_DIR)/boot-test/trap $(BUILD_DIR)/selftest-trap/kernel.elf \
+		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
 # test-fault: boots a kernel built to read memory that does not exist, and expects its half line,
 # the panic line of the data abort, then the power-off.
 test-fault:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-fault SELFTEST_DEFINES=-DSELFTEST_FAULT
-	sh $(BOOT_TEST) --expect panic --expect-line-start '$(FAULT_HALF_LINE)' \
-		--expect-line-start '$(FAULT_PANIC_LINE_START)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-fault/kernel.elf $(BUILD_DIR)/boot-test/fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
+	sh Tests/Boot/check-fault.sh fault $(BUILD_DIR)/boot-test/fault $(BUILD_DIR)/selftest-fault/kernel.elf \
+		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
 # test-no-exclusives: disassembles the normal kernel and fails on any exclusive access or atomic
 # memory instruction ($(EXCLUSIVE_MNEMONICS)), printing the function that holds it and the
@@ -478,7 +464,7 @@ test-build-system:
 
 # check-tools: fails with a clear message when a tool the build needs is missing.
 check-tools:
-	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)" "$(LLVM_OBJDUMP)"; do \
+	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)" "$(LLVM_OBJDUMP)"; do \
 		if [ ! -x "$$tool" ]; then \
 			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
 			echo "       or point TOOLCHAIN at it:"; \

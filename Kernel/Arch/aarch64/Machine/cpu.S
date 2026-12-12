@@ -120,20 +120,25 @@ arch_fault_return_address:
     ret
     .size   arch_fault_return_address, . - arch_fault_return_address
 
-// arch_selftest_load: loads one byte from an address and returns it. The kernel built to fault on
-// purpose calls it with an address no memory answers, so the load itself is the faulting
-// instruction and the fault's pc is this routine's first instruction.
+// arch_selftest_fault: make the original stack unusable before taking a deliberate data abort.
+// If the vector fails to switch stacks, the fault handler cannot report the original fault.
+// arch_selftest_load marks the exact instruction whose address the boot test expects in ELR.
 //
-// Exception level: any.
-// Reads: x0, the address; one byte of memory there. Returns: w0, the byte. Clobbers: x0.
-// Stack: none.
-    .section .text.arch_selftest_load, "ax"
+// Exception level: EL1, interrupts masked.
+// Reads: x0, an aligned unmapped address. Returns: w0 only if the read succeeds unexpectedly.
+// Clobbers: x0, x1. Stack: no accesses. Restore SP before returning in the unexpected case.
+    .section .text.arch_selftest_fault, "ax"
+    .global arch_selftest_fault
+    .type   arch_selftest_fault, %function
+arch_selftest_fault:
+    mov     x1, sp
+    mov     sp, x0
     .global arch_selftest_load
-    .type   arch_selftest_load, %function
 arch_selftest_load:
     ldrb    w0, [x0]
+    mov     sp, x1
     ret
-    .size   arch_selftest_load, . - arch_selftest_load
+    .size   arch_selftest_fault, . - arch_selftest_fault
 
 // The bounds of the kernel's image and boot stack as the linker placed them, stored as 64-bit
 // words so Swift can read them as ordinary constants. `Machine/MemoryMap.swift` is their only
