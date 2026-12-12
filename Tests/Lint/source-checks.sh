@@ -1,8 +1,8 @@
 #!/bin/sh
 # Checks the rules of the source tree that the formatter cannot: which layer imports what, what the
-# portable kernel may name, who may make MMIO registers, where single-owner facts live, who may name
-# the platform's assumptions, who may say `unsafe`, that the two copies of QEMU's machine flags
-# agree, banned words, and file length.
+# portable kernel may name, who may make MMIO registers, who may take the boot authority, where
+# single-owner facts live, who may name the platform's assumptions, who may say `unsafe`, that the
+# two copies of QEMU's machine flags agree, banned words, and file length.
 #
 # Usage: sh Tests/Lint/source-checks.sh   (from the repository root; `make lint` runs it)
 #
@@ -70,6 +70,12 @@ ADDRESS_SAMPLE_DIR=Tests/SupportTests
 
 # The panic path's second owner of the console: defined by the console, used only by `panic`.
 STEAL_FOR_PANIC_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Core/Panic/Panic.swift'
+
+# The root of the kernel's authority over hardware: whoever takes it first holds every right to
+# the machine. Defined by the authority, taken by `kernelMain`, and taken twice by its host test.
+TAKE_ONCE='(^|[^A-Za-z0-9_])takeOnce([^A-Za-z0-9_]|$)'
+TAKE_ONCE_FILES="Kernel/Support/Authority/BootAuthority.swift Kernel/Core/Boot/KernelMain.swift \
+Tests/SupportTests/Authority/BootAuthorityTests.swift"
 
 # The platform's assumptions are named only where they are used: by the early console and the
 # firmware call. Checked in the kernel's Swift files outside the platform's own directory.
@@ -283,6 +289,10 @@ check_confined "$REGISTER_FROM_ADDRESS" "$REGISTER_FROM_ADDRESS_FILES" \
 check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
     "only EarlyConsole makes an MMIORegion from a constant"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
+
+# MARK: - The boot authority
+
+check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot authority (takeOnce)"
 
 # MARK: - The platform's assumptions
 

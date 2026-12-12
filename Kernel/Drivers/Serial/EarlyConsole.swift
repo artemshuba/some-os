@@ -9,10 +9,14 @@ import Support
 ///
 /// - Context: Early boot, and inside `panic`, whenever that is called.
 public enum EarlyConsole {
-    /// Opens the console.
+    /// Opens the console. The grant exists once, so the console is opened once.
     ///
-    /// - Context: Early boot. Called once, by `kernelMain`.
-    public static func open() -> PL011 {
+    /// The grant carries no data: taking it is the proof that the caller holds the boot's one
+    /// right to this port, and consuming it means nobody can use that right again. A second call
+    /// does not compile, because there is no second grant to pass.
+    ///
+    /// - Context: Early boot.
+    public static func open(_ grant: consuming EarlyConsoleGrant) -> PL011 {
         makePort()
     }
 
@@ -22,10 +26,8 @@ public enum EarlyConsole {
     /// before.
     ///
     /// - Important: Only for `panic`. It is valid there because `panic` never returns, there is
-    ///   one CPU and interrupts are masked, so the first owner never runs again. `panic` itself
-    ///   establishes none of the last two: they hold because the kernel runs one CPU with
-    ///   interrupts masked throughout. Once interrupts are unmasked, `panic` must mask them before
-    ///   it calls this, and once other CPUs run, it must stop them first.
+    ///   one CPU and `panic` masks interrupts before it calls this, so the first owner never runs
+    ///   again. Only one CPU runs today; once others do, `panic` must stop them first.
     /// - Context: Inside `panic` only.
     public static func stealForPanic() -> PL011 {
         makePort()

@@ -19,11 +19,12 @@ private let panicPrefix: StaticString = "SwiftOS: PANIC: "
 /// always start a line of their own. A panic that came at the start of a line gets an empty line
 /// before it, which is harmless.
 ///
-/// - Important: Taking the console over is valid only while the kernel runs one CPU with
-///   interrupts masked, as it does throughout early boot. Once interrupts are unmasked, this
-///   function must mask them before it takes the console.
+/// It masks interrupts first: taking the console over is valid only while nothing else can run,
+/// and with one CPU, an interrupt handler is the only other code that could.
+///
 /// - Context: Any. Never returns.
 public func panic(_ reason: StaticString, file: StaticString = #fileID, line: UInt = #line) -> Never {
+    Machine.maskInterrupts()
     var console = EarlyConsole.stealForPanic()
 
     console.write("\n")
@@ -44,7 +45,8 @@ public func panic(_ reason: StaticString, file: StaticString = #fileID, line: UI
 /// It prints one line, `SwiftOS: PANIC: <reason>: [address 0x…, ][vector <n>, ]pc 0x…, syndrome
 /// 0x…`, on a second owner of the early console, after a line break for the same reason as the
 /// other `panic`. A fault line has no `file:line`: the CPU knows the address of the instruction,
-/// and `llvm-symbolizer --obj=<kernel.elf> <pc>` turns it into a source line.
+/// and `llvm-symbolizer --obj=<kernel.elf> <pc>` turns it into a source line. It masks interrupts
+/// first, for the same reason as the other `panic`.
 ///
 /// - Context: Any. Never returns.
 func panic(_ fault: Fault) -> Never {

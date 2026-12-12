@@ -8,10 +8,25 @@ import Support
 /// `PASS_MARKER`. Change both together.
 private let bootPassMarker: StaticString = "SwiftOS: BOOT PASS"
 
+/// The start of the banner line, which every kernel prints once Swift runs, before the line says
+/// where the kernel runs.
+///
+/// Part of the boot-test interface: the hang test requires a line that starts with this text,
+/// `BANNER_LINE_START` in the Makefile, so a kernel that hangs before Swift runs does not pass for
+/// the deliberate halt. Change both together.
+private let bannerLineStart: StaticString = "SwiftOS: running on "
+
+/// The reason the kernel built with `-D SELFTEST_PANIC` gives for its deliberate panic.
+///
+/// Part of the boot-test interface: the panic test accepts a panic with exactly this reason,
+/// `SELFTEST_PANIC_REASON` in the Makefile, and no other. Change both together.
+private let deliberatePanicReason: StaticString = "deliberate panic for the boot test"
+
 /// The first Swift code to run. The bottom layer calls it once, on the boot stack.
 ///
-/// It opens the console, checks that the machine started the kernel in a state it supports, and
-/// says where it runs. The normal kernel then prints the boot test's pass marker and powers the
+/// It takes the boot's one authority over the machine, opens the console with the authority's
+/// grant for it, checks that the machine started the kernel in a state it supports, and says where
+/// it runs. The normal kernel then prints the boot test's pass marker and powers the
 /// machine off. Self-test variants, built with `-D SELFTEST_PANIC`, `-D SELFTEST_HANG`,
 /// `-D SELFTEST_TRAP` or `-D SELFTEST_FAULT`, end in a panic, a hang, a failed run-time check or a
 /// CPU fault instead, so the boot tests can show that each is told apart from a pass.
@@ -19,7 +34,13 @@ private let bootPassMarker: StaticString = "SwiftOS: BOOT PASS"
 /// - Context: Early boot. Never returns.
 @c(kernelMain)
 public func kernelMain() -> Never {
-    var console = EarlyConsole.open()
+    // Nothing else may take the authority, so finding it gone means the kernel's own wiring is
+    // wrong. The panic still prints: it takes the console over without a grant.
+    guard let authority = BootAuthority.takeOnce() else {
+        panic("the boot authority was taken before kernelMain")
+    }
+
+    var console = EarlyConsole.open(authority.earlyConsole)
 
     do {
         try Machine.verifyStartState()
@@ -27,16 +48,12 @@ public func kernelMain() -> Never {
         panic(error.reason)
     }
 
-    // The banner's start is part of the boot-test interface: the hang test requires a line that
-    // starts with it, `BANNER_LINE_START` in the Makefile.
-    console.write("SwiftOS: running on ")
+    console.write(bannerLineStart)
     Machine.writeDescription(to: &console)
     console.write("\n")
 
     #if SELFTEST_PANIC
-        // The reason is part of the boot-test interface: the panic test requires exactly this
-        // text, `SELFTEST_PANIC_REASON` in the Makefile.
-        panic("deliberate panic for the boot test")
+        panic(deliberatePanicReason)
     #elseif SELFTEST_HANG
         Machine.halt()
     #elseif SELFTEST_TRAP
