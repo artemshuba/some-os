@@ -208,8 +208,13 @@ them here when the owner or the code says otherwise.
     with `swift test`, without QEMU.
 11. **Hardware is discovered, not assumed.** A driver takes its base address and interrupt number
     from the device tree and is matched by its `compatible` string. Rule 7 still covers what the
-    device tree does not carry (register offsets, bit fields). The only exception is the early
-    console used before the device tree is parsed.
+    device tree does not carry (register offsets, bit fields). The only exceptions are the two
+    things `panic` needs before and while the device tree is parsed: the early console's address
+    (`Kernel/Drivers/Serial/EarlyConsole.swift`) and the conduit of the firmware's power-off call
+    (`Kernel/Arch/aarch64/Machine/PSCI.swift`). Each is a named constant that cites QEMU's
+    source, and is used only until the device tree has given the real value. Where RAM starts is
+    not discovered either, because the kernel has to be linked at an address before it can read
+    anything; that one fact belongs to rule 8 and lives in the linker script (owner, 2026-12-12).
 12. **No user interface and no product policy in the kernel.** Windows, input and the shell are
     ordinary domains; what a product starts is decided by its composition root, not by kernel code.
 13. **Authority is a capability.** New interfaces take the right to do something as a value handed
