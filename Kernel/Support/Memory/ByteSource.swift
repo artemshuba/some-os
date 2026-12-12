@@ -2,9 +2,9 @@
 ///
 /// The mirror of ``ByteSink``: a reader of a binary format takes its input as a generic parameter,
 /// `<Source: ByteSource>`, so the same reader runs over the machine's memory in the kernel and over
-/// an array in a host test. It is read one byte at a time on purpose. With the MMU off every data
-/// access is to Device memory, where an unaligned load of a wider integer faults, and a one-byte
-/// load is never unaligned; the reader assembles wider values from bytes.
+/// an array in a host test. It is read one byte at a time on purpose: a one-byte load is never
+/// unaligned, whatever memory it reads, so the reader assembles wider values from bytes and needs
+/// no alignment from its input.
 ///
 /// It is a protocol and not a `Span` because a type that stores a `Span` must declare a lifetime
 /// dependency, which Swift 6.4.3 offers only as an experimental feature.

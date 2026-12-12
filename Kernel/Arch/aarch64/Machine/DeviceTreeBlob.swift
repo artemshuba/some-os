@@ -8,13 +8,12 @@ import Support
 /// ``Machine/deviceTreeBlob()``.
 ///
 /// Each read is one byte, loaded through a raw pointer after its offset was checked against the
-/// window. A one-byte load cannot be misaligned, which matters while the MMU is off and every data
-/// access is to Device memory.
+/// window. A one-byte load cannot be misaligned, so the blob's alignment never matters.
 ///
-/// - Context: Any, while the MMU is off. Reading a byte allocates nothing and takes no lock.
+/// - Context: Any. Reading a byte allocates nothing and takes no lock.
 public struct DeviceTreeBlob: ByteSource {
-    /// The window's first byte as a number. The MMU is off, so the physical address is the one the
-    /// CPU uses.
+    /// The window's first byte as a number. `boot.S` maps the window at its own address, so the
+    /// physical address is the one the CPU uses.
     private let start: UInt
 
     /// The size of the window in bytes.
@@ -34,8 +33,8 @@ public struct DeviceTreeBlob: ByteSource {
         precondition(offset >= 0 && offset < byteCount, "a read must lie inside the device tree's window")
 
         // Valid because the address lies inside the window, which is RAM the linker script keeps
-        // free of the kernel image and which the machine maps at that address while the MMU is
-        // off, and because a one-byte load cannot be misaligned.
+        // free of the kernel image and which `boot.S` maps read-only at that address, and because a
+        // one-byte load cannot be misaligned.
         guard let pointer = unsafe UnsafeRawPointer(bitPattern: start + UInt(offset)) else {
             preconditionFailure("the device tree's window must not start at address zero")
         }

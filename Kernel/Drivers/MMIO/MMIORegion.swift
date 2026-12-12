@@ -19,7 +19,7 @@ public struct MMIORegion: ~Copyable {
     }
 
     /// Makes the region for the registers at `addresses`, which the CPU reaches at the same
-    /// addresses: the MMU is off, so every address is identity-mapped.
+    /// addresses: the caller has mapped them there as device memory.
     ///
     /// - Important: Whoever calls this vouches that `addresses` is a device's register window. The
     ///   region does not check where it starts, but ``register(at:as:)`` checks every register's

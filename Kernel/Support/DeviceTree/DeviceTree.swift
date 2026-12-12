@@ -12,8 +12,7 @@
 /// nodes, like QEMU's, makes that fast enough.
 ///
 /// The bytes come from a ``ByteSource``, one at a time, so the same reader runs over the memory the
-/// loader filled, where the MMU is off and a wider unaligned load would fault, and over an array in a
-/// host test.
+/// loader filled and over an array in a host test, and never depends on the blob's alignment.
 ///
 /// - Context: Any. Allocates nothing and takes no lock; the source is only read.
 public struct DeviceTree<Source: ByteSource> {

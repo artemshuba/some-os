@@ -7,11 +7,10 @@ import Synchronization
 /// platform's assumption until ``PSCI/adoptConduit(describedBy:)`` stores the one the device tree
 /// names.
 ///
-/// An `Atomic` because that is Swift 6's safe way to hold a mutable global, with no `unsafe`. It is
-/// used through `load` and `store` only, which compile to plain loads and stores: until the MMU is
-/// on the kernel executes no exclusive access (`make test-no-exclusives`). Only `kernelMain` stores,
-/// once, in early boot, before interrupts are first unmasked; `panic` may load at any time, and a
-/// one-byte load sees the value from before the store or from after it, never a mix.
+/// An `Atomic` because that is Swift 6's safe way to hold a mutable global, with no `unsafe`. Only
+/// `kernelMain` stores, once, in early boot, before interrupts are first unmasked; `panic` may load
+/// at any time, and a one-byte load sees the value from before the store or from after it, never a
+/// mix.
 private let conduitRawValue = Atomic<UInt8>(Platform.earlyFirmwareConduit.rawValue)
 
 /// The Power State Coordination Interface: the firmware's calls that switch CPUs and the whole

@@ -12,7 +12,8 @@ import _Volatile
 /// - Context: Any. A load or a store is one 32-bit access with no lock; the driver that owns the
 ///   region serializes its callers.
 public struct Register<Value: RegisterValue> {
-    /// The register's address. The MMU is off, so the physical address is the one the CPU uses.
+    /// The register's address. Device registers are mapped at their own addresses, so the physical
+    /// address is the one the CPU uses.
     private let address: UInt
 
     /// Makes the register at `address`, which ``MMIORegion/register(at:as:)`` has checked to lie
@@ -56,7 +57,7 @@ extension MMIORegion {
         )
 
         // The access must be aligned, not only the offset: a 32-bit access to Device memory at an
-        // unaligned address faults, and with the MMU off all memory is Device memory.
+        // unaligned address faults, and registers are mapped as Device memory.
         let address = addresses.lowerBound.advanced(by: byteOffset)
         precondition(address.rawValue % Self.registerByteCount == 0, "a register must be aligned to its size")
 

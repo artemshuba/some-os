@@ -60,11 +60,10 @@
     .error  "the interrupt frame must be a multiple of 16 bytes"
     .endif
 
-// A load or store must be aligned to the size of each data element it accesses, and with the MMU
-// off every data access is to Device memory, where an unaligned one gives an Alignment fault
-// (Arm DDI 0487 M.d, B2.8.2; D8.2.12.1). A q register is a 16-byte element, so the SIMD registers
-// must start 16-byte aligned on the 16-byte aligned SP. The other fields are 8-byte elements at
-// multiples of GENERAL_REGISTER_BYTES, aligned by construction.
+// Each SIMD register is stored as a 16-byte element at a 16-byte aligned offset of the 16-byte
+// aligned SP. The stacks are Normal memory, where an unaligned store would not fault (Arm DDI
+// 0487 M.d, B2.8.2), but the frame keeps every element aligned so it does not depend on that. The
+// other fields are 8-byte elements at multiples of GENERAL_REGISTER_BYTES, aligned by construction.
     .if     FRAME_VECTORS % VECTOR_REGISTER_BYTES
     .error  "the SIMD registers of the interrupt frame must start 16-byte aligned"
     .endif
@@ -195,10 +194,9 @@ fault_entry:
 //   restored at exit from the same offset of the frame, `kernelInterrupt` may change any of them in
 //   between, and the exception return restores PSTATE, interrupt masks included, from SPSR_EL1.
 // Stack: SP_EL1, the interrupted code's stack, 16-byte aligned. Uses FRAME_SIZE bytes below the
-//   interrupted SP, and leaves SP as it found it. Nothing checks that those bytes are free: with
-//   the MMU off there is no guard page, and `.bss` lies directly below the boot stack
-//   (`Boot/kernel.ld`), so a frame pushed past the stack's bottom silently overwrites the end of
-//   `.bss` instead of faulting.
+//   interrupted SP, and leaves SP as it found it. A frame pushed past the boot stack's bottom
+//   lands in its unmapped guard page (`Boot/kernel.ld`) and faults; the fault is reported on the
+//   fault stack as an overflow of the boot stack.
 // Returns to the interrupted instruction through ERET (Arm DDI 0487 M.d, D1.4.4.1, R_BWCFK).
     .type   interrupt_entry, %function
 interrupt_entry:

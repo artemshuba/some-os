@@ -193,8 +193,6 @@ DELIBERATE_FAULT_DEFINE := -DSELFTEST_DELIBERATE_FAULT
 # - Strict memory safety as an error: every unsafe operation must be marked `unsafe`.
 # - No stack protector: the kernel provides no __stack_chk_guard or __stack_chk_fail.
 # - One section per function, so the linker drops what nothing calls.
-# - -mstrict-align: with the MMU off every data access is to Device memory, and QEMU faults an
-#   unaligned one (QEMU 11.1.4 target/arm/tcg/hflags.c, aprofile_require_alignment).
 # - -ffreestanding: no C library behind the imported headers.
 SWIFT_FLAGS := \
 	-target $(TARGET) \
@@ -205,7 +203,7 @@ SWIFT_FLAGS := \
 	-strict-memory-safety -Werror StrictMemorySafety \
 	-Xfrontend -disable-stack-protector \
 	-Xfrontend -function-sections \
-	-Xcc -mstrict-align -Xcc -ffreestanding \
+	-Xcc -ffreestanding \
 	$(SELFTEST_DEFINES)
 
 # Where each module finds the modules it imports: only its own dependencies, so an import across

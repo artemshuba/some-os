@@ -7,7 +7,7 @@
 //
 // Each works a byte at a time: a loop written in Swift or C would be recognized by the optimizer
 // and replaced with a call to the very function being written, and a byte access cannot fault on
-// alignment while the MMU is off.
+// alignment in any kind of memory.
 //
 // All three live in one section, `.text.compiler_runtime`, which `Boot/kernel.ld` keeps whole.
 //

@@ -58,11 +58,8 @@ enum InterruptPath {
     /// How many ticks the timer has delivered since the path started.
     ///
     /// Written only by ``handle()`` and read by thread context. An `Atomic` because that is Swift
-    /// 6's safe way to share a global between the two, with no exemption. It is loaded and then
-    /// stored, never changed in one read-modify-write: such an operation compiles to an exclusive
-    /// access, which the architecture guarantees only on Normal memory, and with the MMU off all
-    /// data is Device memory (Arm DDI 0487 M.d, B2.12.2 and D8.2.12.1). The load and the store are
-    /// enough because the handler is the only writer and cannot be interrupted.
+    /// 6's safe way to share a global between the two, with no exemption. Advanced in one atomic
+    /// add, so it stays right however many writers there come to be.
     private static let ticks = Atomic<UInt64>(0)
 
     /// Why the handler stops the kernel when an interrupt arrives before the path has its devices.
@@ -117,7 +114,7 @@ enum InterruptPath {
         if unsafe interrupt.id == devices?.timerLine.id {
             // Valid for the same reason: still inside the handler.
             unsafe devices?.timer.acknowledgeTick()
-            ticks.store(ticks.load(ordering: .relaxed) &+ 1, ordering: .relaxed)
+            ticks.wrappingAdd(1, ordering: .relaxed)
         } else {
             panic(unexpectedInterruptReason)
         }
