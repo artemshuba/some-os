@@ -1,3 +1,5 @@
+import Support
+
 /// Why a device the kernel asked for cannot be handed out.
 ///
 /// Nothing was handed out when one of these is thrown: a refused claim marks no device claimed,
@@ -37,6 +39,9 @@ public enum DiscoveryError: Error, Equatable {
     /// The device's registers do not suit its driver.
     case registers(MMIOError)
 
+    /// The kernel's memory could not map the device's registers, so the driver cannot reach them.
+    case cannotMap(MappingError)
+
     /// The violated expectation, in words for a panic message.
     ///
     /// Part of the boot-test interface: the reason of ``noSuchDevice`` is the one the second-owner
@@ -52,6 +57,7 @@ public enum DiscoveryError: Error, Equatable {
         case .reservedForEarlyConsole: "a device's registers overlap the early console's"
         case .unsupportedInterruptSpecifier: "a device names an interrupt the kernel cannot deliver"
         case .registers: "a device's registers do not suit its driver"
+        case .cannotMap: "a device's registers could not be mapped"
         }
     }
 }

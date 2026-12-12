@@ -31,8 +31,9 @@ extension PL011 {
     ///   ``DiscoveryError/registers(_:)`` when its window is smaller than a PL011's. The kernel has
     ///   no console value then, and `panic` still prints at the early console's registers.
     /// - Context: Early boot, with interrupts masked. Called once.
-    public init<Source: ByteSource>(
+    public init<Source: ByteSource, Mapper: DeviceMemoryMapper & ~Copyable>(
         discoveredIn inventory: inout DeviceInventory<Source>,
+        mappingInto memory: inout Mapper,
         replacing early: consuming PL011
     ) throws(DiscoveryError) {
         // The early console's owner is gone from here on, so its registers may be handed out again.
@@ -40,7 +41,7 @@ extension PL011 {
         inventory.releaseEarlyConsoleRegisters()
 
         var device = try inventory.claim(compatibleWith: Self.deviceTreeName)
-        let registers = try device.takeRegisters(Self.registersEntry)
+        let registers = try device.takeRegisters(Self.registersEntry, mappingInto: &memory)
         let addresses = registers.addresses
 
         do {

@@ -100,7 +100,8 @@ public func kernelMain() -> Never {
         console.write("SwiftOS: about to read ")
         Machine.faultOnPurpose()
     #else
-        console = discoverMachine(with: authority.devices, timer: authority.timer, replacing: console)
+        console = discoverMachine(
+            with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
         waitForTicks(writingTo: &console)
         endBoot(writingTo: console)
     #endif
@@ -142,23 +143,25 @@ private func writeBanner(to console: inout Console) {
 /// - Context: Early boot; interrupts are unmasked when it returns.
 private func discoverMachine(
     with grant: consuming DeviceGrant,
+    memory memoryGrant: consuming MemoryGrant,
     timer timerGrant: consuming TimerGrant,
     replacing earlyConsole: consuming Console
 ) -> Console {
     let tree = readDeviceTree()
     adoptFirmware(describedBy: tree)
+    var memory = adoptMemory(memoryGrant, ram: tree.memory)
 
     var devices = DeviceInventory(grant, describedBy: tree)
-    var console = discoverConsole(in: &devices, replacing: earlyConsole)
+    var console = discoverConsole(in: &devices, mappingInto: &memory, replacing: earlyConsole)
 
     #if SELFTEST_SECOND_OWNER
         // The one console node is claimed already, so the inventory must refuse a second owner:
         // the second-owner test requires the panic of a device the tree does not have.
-        console = discoverConsole(in: &devices, replacing: console)
+        console = discoverConsole(in: &devices, mappingInto: &memory, replacing: console)
     #endif
 
     writeMemoryLine(tree.memory, to: &console)
-    startInterrupts(in: &devices, timer: timerGrant, writingTo: &console)
+    startInterrupts(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
     return console
 }
 
@@ -204,12 +207,22 @@ private func adoptFirmware(describedBy tree: DeviceTree<DeviceTreeBlob>) {
 /// console the kernel can drive.
 ///
 /// - Context: Early boot.
+/// Adopts the machine's memory, which lends its address space to the drivers that map registers.
+private func adoptMemory(_ grant: consuming MemoryGrant, ram: Range<PhysicalAddress>?) -> KernelMemory {
+    do {
+        return try Machine.adoptMemory(grant, ram: ram)
+    } catch {
+        panic(error.reason)
+    }
+}
+
 private func discoverConsole(
     in devices: inout DeviceInventory<DeviceTreeBlob>,
+    mappingInto memory: inout KernelMemory,
     replacing earlyConsole: consuming Console
 ) -> Console {
     do {
-        return try Console(discoveredIn: &devices, replacing: earlyConsole)
+        return try Console(discoveredIn: &devices, mappingInto: &memory, replacing: earlyConsole)
     } catch {
         panic(error.reason)
     }
@@ -246,10 +259,11 @@ private func writeMemoryLine(_ memory: Range<PhysicalAddress>?, to console: inou
 /// - Context: Early boot, with interrupts masked; they are unmasked when it returns.
 private func startInterrupts(
     in devices: inout DeviceInventory<DeviceTreeBlob>,
+    mappingInto memory: inout KernelMemory,
     timer timerGrant: consuming TimerGrant,
     writingTo console: inout Console
 ) {
-    var controller = discoverInterruptController(in: &devices)
+    var controller = discoverInterruptController(in: &devices, mappingInto: &memory)
     let timerLine = discoverTimerLine(in: &devices)
     enable(timerLine, at: &controller)
 
@@ -286,9 +300,12 @@ private func waitForTicks(writingTo console: inout Console) {
 /// drive.
 ///
 /// - Context: Early boot, with interrupts masked.
-private func discoverInterruptController(in devices: inout DeviceInventory<DeviceTreeBlob>) -> InterruptController {
+private func discoverInterruptController(
+    in devices: inout DeviceInventory<DeviceTreeBlob>,
+    mappingInto memory: inout KernelMemory
+) -> InterruptController {
     do {
-        return try InterruptController(discoveredIn: &devices)
+        return try InterruptController(discoveredIn: &devices, mappingInto: &memory)
     } catch {
         panic(error.reason)
     }

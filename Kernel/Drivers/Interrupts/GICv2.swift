@@ -230,10 +230,13 @@ public struct GICv2: ~Copyable {
     ///   left enabled reaches the kernel's handler, which panics on an interrupt it did not
     ///   enable.
     /// - Context: Early boot, with interrupts masked.
-    public init<Source: ByteSource>(discoveredIn inventory: inout DeviceInventory<Source>) throws(DiscoveryError) {
+    public init<Source: ByteSource, Mapper: DeviceMemoryMapper & ~Copyable>(
+        discoveredIn inventory: inout DeviceInventory<Source>,
+        mappingInto memory: inout Mapper
+    ) throws(DiscoveryError) {
         var device = try inventory.claim(compatibleWith: Self.deviceTreeName)
-        let distributor = try device.takeRegisters(Self.distributorEntry)
-        let interface = try device.takeRegisters(Self.interfaceEntry)
+        let distributor = try device.takeRegisters(Self.distributorEntry, mappingInto: &memory)
+        let interface = try device.takeRegisters(Self.interfaceEntry, mappingInto: &memory)
 
         do {
             try self.init(distributor: distributor, interface: interface)

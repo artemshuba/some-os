@@ -79,20 +79,25 @@ struct Device<Source: ByteSource>: ~Copyable {
 
     // MARK: - Parts
 
-    /// Takes entry `index` of the device's `reg` as a register window.
+    /// Takes entry `index` of the device's `reg` as a register window, after `mapper` has mapped
+    /// it.
     ///
     /// The entry is read with the parent's cell counts, in the parent's address space, which for a
-    /// child of the root is the physical bus. With the MMU off, that is also where the CPU reaches
-    /// it.
+    /// child of the root is the physical bus. `mapper` maps those addresses at themselves as device
+    /// memory before the window exists, so no register window is ever unmapped.
     ///
     /// - Throws: ``DiscoveryError/missingResource`` when there is no such entry, it does not fit 64
     ///   bits, or `index` is beyond what a device tracks; ``DiscoveryError/alreadyTaken`` when it was
     ///   taken before; ``DiscoveryError/malformedRegisters`` when it is misaligned, empty or runs
     ///   past the end of the address space; ``DiscoveryError/reservedForEarlyConsole`` when it
-    ///   overlaps the early console's registers while those still have an owner. The entry is not
-    ///   marked taken then.
+    ///   overlaps the early console's registers while those still have an owner;
+    ///   ``DiscoveryError/cannotMap(_:)`` when `mapper` refuses the pages. The entry is not marked
+    ///   taken then.
     /// - Context: Early boot.
-    mutating func takeRegisters(_ index: Int) throws(DiscoveryError) -> MMIORegion {
+    mutating func takeRegisters<Mapper: DeviceMemoryMapper & ~Copyable>(
+        _ index: Int,
+        mappingInto mapper: inout Mapper
+    ) throws(DiscoveryError) -> MMIORegion {
         guard index >= 0, index < Self.entryCapacity, let block = node.registerBlock(index) else {
             throw .missingResource
         }
@@ -110,6 +115,12 @@ struct Device<Source: ByteSource>: ~Copyable {
         let addresses = PhysicalAddress(block.start)..<PhysicalAddress(end)
         if let reservedForEarlyConsole, reservedForEarlyConsole.overlaps(addresses) {
             throw .reservedForEarlyConsole
+        }
+
+        do {
+            try mapper.mapDeviceMemory(addresses)
+        } catch {
+            throw .cannotMap(error)
         }
 
         takenRegisters |= bit
