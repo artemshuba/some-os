@@ -35,8 +35,9 @@ IMPORT_KIND='(typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+'
 
 # Bottom-layer names that must not appear under Kernel/Core: `Core` reaches the machine only
 # through `Machine` and the console only as a `ByteSink`, and never reads the platform's
-# assumptions, so a second bottom layer can stand under it unchanged.
-CORE_FORBIDDEN_WORDS='PL011 MMIORegion Register PSCI ExceptionLevel Platform FirmwareConduit'
+# assumptions, so a second bottom layer can stand under it unchanged. `Platform` also covers the
+# types nested in it, such as `Platform.FirmwareConduit`.
+CORE_FORBIDDEN_WORDS='PL011 MMIORegion Register PSCI ExceptionLevel Platform'
 
 # The prefix every assembly routine and linker address carries, as the start of a word; none of
 # them may appear in Core.

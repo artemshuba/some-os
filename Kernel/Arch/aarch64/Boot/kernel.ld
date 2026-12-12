@@ -29,6 +29,9 @@ PAGE_SIZE = 0x1000;
  */
 STACK_ALIGNMENT = 16;
 
+/* The size of each of the two probe words of the zeroed data in `cpu.S`: 8 bytes. */
+ZEROED_DATA_PROBE_SIZE = 8;
+
 /* The boot stack's size: 64 KiB, the only stack until the kernel has threads. */
 BOOT_STACK_SIZE = 0x10000;
 
@@ -44,6 +47,10 @@ FAULT_STACK_SIZE = 0x2000;
  * an allocated input section placed before `.text.boot` would move `_start` without any error.
  */
 ASSERT(_start == KERNEL_BASE, "_start must be the first byte of the image, at KERNEL_BASE")
+
+/* The probe words of the zeroed data are its first and last words (see `.bss` below). */
+ASSERT(arch_zeroed_data_first_probe == __bss_start, "the first probe word must start .bss")
+ASSERT(arch_zeroed_data_last_probe + ZEROED_DATA_PROBE_SIZE == __bss_end, "the last probe word must end .bss")
 
 ENTRY(_start)
 
@@ -98,16 +105,17 @@ SECTIONS
      * both 16-byte aligned. The two probe words of `cpu.S`, `arch_zeroed_data_first_probe` and
      * `arch_zeroed_data_last_probe`, are its first and last words: their sections have names the
      * `.bss.*` pattern does not match, so they are placed exactly here and nowhere in the middle.
+     * The last one is placed so that it ends on a 16-byte boundary, which is `__bss_end`.
      * `Machine.verifyStartState` requires both to read zero, which proves the loop covered the
-     * whole range.
+     * whole range. The assertions after this block check the placement.
      */
     .bss (NOLOAD) : ALIGN(STACK_ALIGNMENT) {
         __bss_start = .;
         KEEP(*(.bss_first_probe))
         *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(. + ZEROED_DATA_PROBE_SIZE, STACK_ALIGNMENT) - ZEROED_DATA_PROBE_SIZE;
         KEEP(*(.bss_last_probe))
-        . = ALIGN(STACK_ALIGNMENT);
         __bss_end = .;
     }
 

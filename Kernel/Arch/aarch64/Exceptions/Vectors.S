@@ -37,7 +37,8 @@
     .section .text.vectors, "ax"
     .balign VECTOR_TABLE_ALIGNMENT
     .global arch_vectors
-    .type   arch_vectors, %function
+    // A table of sixteen entry points, not one function, so its symbol is typed as data.
+    .type   arch_vectors, %object
 
 // arch_vectors: the table. Its rows follow R_RYXCL; each row's entries are synchronous, IRQ, FIQ
 // and SError.
@@ -80,6 +81,7 @@ arch_vectors:
 // Stack: any on entry, and it is not used: the interrupted SP may be the cause (misaligned or
 //   overflowed), so the report runs on the fault stack, from its top.
 // Never returns.
+    .type   fault_entry, %function
 fault_entry:
     // A fault taken while a fault is being reported would otherwise repeat for ever: stop instead.
     adrp    x1, arch_fault_in_progress
@@ -100,10 +102,13 @@ fault_entry:
     mov     x30, xzr
     bl      kernelFault
     b       arch_halt
+    .size   fault_entry, . - fault_entry
 
 // Whether a fault is being reported: zero until the first fault, FAULT_IN_PROGRESS after. In `.bss`,
 // so `_start` clears it before the table is installed.
     .section .bss.arch_fault_in_progress, "aw", %nobits
     .balign 8
+    .type   arch_fault_in_progress, %object
 arch_fault_in_progress:
     .skip   8
+    .size   arch_fault_in_progress, . - arch_fault_in_progress

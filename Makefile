@@ -266,6 +266,10 @@ BANNER_LINE_START := SwiftOS: running on
 # Kernel/Arch/aarch64/Exceptions/Fault.swift, then the start of its details. test-trap requires it.
 TRAP_PANIC_LINE_START := SwiftOS: PANIC: a run-time check failed: pc 0x
 
+# The end of that line: the syndrome of `BRK #1`, exception class 0x3C with comment 1, which the
+# Swift compiler emits for a failed run-time check (observed with Swift 6.4.3).
+TRAP_PANIC_LINE_END := syndrome 0x00000000f2000001
+
 # The half line the deliberately faulting kernel prints before it faults (`kernelMain`), ending in
 # a space, and the start of the panic line of its fault: `Fault.reason` for a data abort on a read,
 # then the address `Machine.deliberateFaultAddress`. test-fault requires both.
@@ -406,11 +410,15 @@ test-hang:
 	sh $(EXCEPTION_LOG_CHECK) --expect none $(BUILD_DIR)/boot-test/hang/qemu.log
 
 # test-trap: boots a kernel built to fail a run-time check on purpose, and expects the panic line
-# of that trap, then the power-off.
+# of that trap, with the trap's syndrome at its end, then the power-off.
 test-trap:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-trap SELFTEST_DEFINES=-DSELFTEST_TRAP
 	sh $(BOOT_TEST) --expect panic --expect-line-start '$(TRAP_PANIC_LINE_START)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-trap/kernel.elf $(BUILD_DIR)/boot-test/trap
+	@if ! grep -F '$(TRAP_PANIC_LINE_START)' $(BUILD_DIR)/boot-test/trap/serial.log | grep -q '$(TRAP_PANIC_LINE_END)$$'; then \
+		echo "TRAP LINE: the panic line does not end with \"$(TRAP_PANIC_LINE_END)\""; exit 1; \
+	fi
+	@echo 'TRAP LINE: the panic line ends with "$(TRAP_PANIC_LINE_END)"'
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/trap/qemu.log
 
 # test-fault: boots a kernel built to read memory that does not exist, and expects its half line,
