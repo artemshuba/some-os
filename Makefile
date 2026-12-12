@@ -120,35 +120,14 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
 
-# One file per build step that lists what the step is made from: its tool, its flags and its
-# inputs, one word per line. A step depends on its list, and the list is rewritten only when it
-# changes, so a source that is deleted or added, or a changed flag, rebuilds the step. The sources
-# alone cannot do that: a deleted file simply stops being a prerequisite, and the old output looks
-# up to date. Core's list names the modules it compiles against, and the kernel's names the objects
-# it links. make 3.81 compares times to the whole second, so a change made in the same second as
-# the last build is not seen; a script waits one second after a build before it changes anything.
-INPUT_LISTS_DIR := $(BUILD_DIR)/input-lists
-SUPPORT_INPUT_LIST := $(INPUT_LISTS_DIR)/Support.list
-PLATFORM_INPUT_LIST := $(INPUT_LISTS_DIR)/Platform.list
-ARCH_INPUT_LIST := $(INPUT_LISTS_DIR)/Arch.list
-DRIVERS_INPUT_LIST := $(INPUT_LISTS_DIR)/Drivers.list
-CORE_INPUT_LIST := $(INPUT_LISTS_DIR)/Core.list
-ASSEMBLY_INPUT_LIST := $(INPUT_LISTS_DIR)/assembly.list
-KERNEL_INPUT_LIST := $(INPUT_LISTS_DIR)/kernel.list
+# Every step checks its command and input contents, including the records of dependencies.
+# Make still orders the steps. Do not rely on its timestamp comparison, even for the final link.
+# MFLAGS omits variable assignments. Short options can follow a long option on make 3.81.
+SHORT_FLAGS = $(filter-out --%,$(MFLAGS))
+BUILD_STEP = bash Tools/build-step.sh "$@" $(if $(findstring B,$(SHORT_FLAGS)),force,auto) $(filter-out FORCE,$^) --
 
-# write-input-list: the recipe of an input list. Writes the words of $(1) to the target, one per
-# line, and replaces the target only when that differs from what it holds, so the list's time
-# changes exactly when its contents do.
-define write-input-list
-	@mkdir -p $(dir $@)
-	@printf '%s\n' $(1) > $@.new
-	@if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
-endef
-
-# A comma and a space, for function arguments and values that must contain one.
+# A comma for function arguments that must contain one.
 comma := ,
-empty :=
-space := $(empty) $(empty)
 
 # probe-address: the address of the symbol $(2) in the image $(1), as "0x" and 16 hexadecimal
 # digits, read with llvm-nm when the recipe that uses it runs; empty when there is no such symbol.
@@ -174,9 +153,13 @@ override BUILD_DIR_IS_CLEANABLE = $(and \
 	$(if $(findstring ',$(BUILD_DIR)),,yes), \
 	$(filter 1,$(words $(MAKEFILE_DIR))), \
 	$(filter /%,$(MAKEFILE_DIR)), \
-	$(if $(findstring ',$(MAKEFILE_DIR)),,yes))
+	$(if $(findstring ',$(MAKEFILE_DIR)),,yes), \
+	$(shell cd '$(MAKEFILE_DIR)' && path='$(BUILD_DIR)' && \
+		while [ "$$path" != build ]; do [ ! -L "$$path" ] && [ "$$path" != "$${path%/*}" ] || exit 1; \
+			path=$${path%/*}; done && \
+		[ ! -L build ] && echo yes))
 override CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(MAKEFILE_DIR)/$(BUILD_DIR),$(error \
-	refusing to clean BUILD_DIR='$(BUILD_DIR)': it must be build or a relative path below build))
+	refusing to clean BUILD_DIR='$(BUILD_DIR)': expected build or a path below build without symlinks))
 
 # MARK: - Flags
 
@@ -478,77 +461,34 @@ check-tools:
 		exit 1; \
 	fi
 
-# FORCE: a prerequisite that is always out of date, so every input list is checked on every run.
+# FORCE: check each record even when all files have the same timestamp.
 FORCE:
 
-# The input lists. Each recipe runs every time and replaces its list only when the list changed.
-$(SUPPORT_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) $(SUPPORT_SOURCES))
-
-$(PLATFORM_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) $(PLATFORM_SOURCES))
-
-$(ARCH_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) $(ARCH_SOURCES))
-
-$(DRIVERS_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) $(DRIVERS_SOURCES))
-
-$(CORE_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(CORE_SOURCES) $(LIBRARY_MODULES))
-
-$(ASSEMBLY_INPUT_LIST): FORCE
-	$(call write-input-list,$(CLANG) $(ASSEMBLY_FLAGS) $(ASSEMBLY_HEADERS))
-
-$(KERNEL_INPUT_LIST): FORCE
-	$(call write-input-list,$(LINKER) $(LINKER_FLAGS) $(MEMORY_MAP_SCRIPT) $(ASSEMBLY_OBJECTS) $(CORE_OBJECT))
-
-# The Swift steps below end with `touch`. swiftc leaves an output file as it is when the new one
-# would be identical, and an output older than its prerequisites makes its step run again on every
-# later build.
-
-# The Support module: pure logic, compiled with no other kernel module on its search path.
-$(SUPPORT_MODULE): $(SUPPORT_SOURCES) $(SUPPORT_INPUT_LIST) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) -module-name Support \
+# Emit the four libraries, each with its own search path.
+$(SUPPORT_MODULE): $(SUPPORT_SOURCES) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) -module-name Support \
 		-emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
-	@touch $@
 
-# The Platform module: what the kernel assumes about the board before it reads the device tree.
-$(PLATFORM_MODULE): $(PLATFORM_SOURCES) $(PLATFORM_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) -module-name Platform \
+$(PLATFORM_MODULE): $(PLATFORM_SOURCES) $(SUPPORT_MODULE) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) -module-name Platform \
 		-emit-module -emit-module-path $@ $(PLATFORM_SOURCES)
-	@touch $@
 
-# The Arch module: the CPU layer, calling its assembly through the ArchAssembly Clang module.
-$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(ARCH_INPUT_LIST) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile \
-		| check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
+$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
 		-emit-module -emit-module-path $@ $(ARCH_SOURCES)
-	@touch $@
 
-# The Drivers module: device drivers and the fenced MMIO access.
-$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile \
-		| check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
+$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
-	@touch $@
 
-# The Core module, compiled to the kernel's one Swift object: Embedded Swift generates the code of
-# every module it imports, and of the standard library, in this step.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CORE_INPUT_LIST) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
-	@touch $@
+# Embedded Swift generates the code of every imported module here.
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
 
 # One object per assembly file, in a tree that mirrors the sources.
-$(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) $(ASSEMBLY_INPUT_LIST) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
+$(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 
 # The kernel image.
-$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) $(KERNEL_INPUT_LIST)
-	$(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)
+$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE
+	@$(BUILD_STEP) $(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)

@@ -22,7 +22,7 @@ set -u
 # MARK: - Constants
 
 # What the scratch copy holds: everything `make build` reads.
-COPIED_PATHS='Makefile Kernel'
+COPIED_PATHS='Makefile Kernel Tools'
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.
 UNNEEDED_SOURCE=Kernel/Core/BuildSystemTestScratch.swift
@@ -89,14 +89,6 @@ printed_nothing() {
     ! grep -v "^make: Nothing to be done for" "$output" | grep -q .
 }
 
-# Waits after a build before the next change to sources or flags. make 3.81 compares file times to
-# the whole second, so a change made in the same second as the last build is not seen, and an input
-# list written in that second leaves the build stale until `make clean`. No person edits that fast;
-# a script must wait, and waiting between the change and the rebuild is too late.
-wait_before_change() {
-    sleep 1
-}
-
 # MARK: - Checks: up to date
 
 build_succeeds() { scratch_make build; }
@@ -108,7 +100,6 @@ check "a build with nothing changed runs nothing" build_does_nothing
 # MARK: - Checks: deleted and restored sources
 
 added_builds() {
-    wait_before_change
     printf '/// Scratch source for the build-system test.\nenum BuildSystemTestScratch {}\n' \
         > "$scratch/$UNNEEDED_SOURCE"
     scratch_make build && printed "$CORE_STEP"
@@ -116,7 +107,6 @@ added_builds() {
 check "adding a source rebuilds Core" added_builds
 
 deleted_unneeded_rebuilds() {
-    wait_before_change
     rm "$scratch/$UNNEEDED_SOURCE"
     scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
 }
@@ -124,28 +114,35 @@ check "deleting an unneeded source rebuilds Core and links" deleted_unneeded_reb
 check "then a build runs nothing" build_does_nothing
 
 deleted_needed_fails() {
-    wait_before_change
     mv "$scratch/$NEEDED_SOURCE" "$scratch/needed-source.swift"
     ! scratch_make build && printed "$MISSING_SOURCE_ERROR"
 }
 check "deleting a needed source fails the build" deleted_needed_fails
 
 restored_rebuilds() {
-    wait_before_change
     mv "$scratch/needed-source.swift" "$scratch/$NEEDED_SOURCE"
     scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
 }
 check "restoring it rebuilds and succeeds" restored_rebuilds
 check "then a build runs nothing" build_does_nothing
 
+# Hold the source timestamp equal to Core.o's. An mtime-only build misses the edit.
+same_time_edit_rebuilds() {
+    printf '\n' >> "$scratch/$NEEDED_SOURCE"
+    touch -r "$scratch/build/objects/Core.o" "$scratch/$NEEDED_SOURCE"
+    scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
+}
+check "same-timestamp edits rebuild Core and link" same_time_edit_rebuilds
+check "then a build runs nothing" build_does_nothing
+force_build() { scratch_make -B build && printed "$CORE_STEP" && printed "$LINK_STEP"; }
+check "make -B forces a rebuild" force_build
+
 # MARK: - Checks: flags
 
 changed_flag_rebuilds() {
-    wait_before_change
     scratch_make build SELFTEST_DEFINES=-DSELFTEST_PANIC && printed "$CORE_STEP"
 }
 restored_flag_rebuilds() {
-    wait_before_change
     scratch_make build && printed "$CORE_STEP"
 }
 check "a changed flag rebuilds Core" changed_flag_rebuilds
@@ -178,6 +175,11 @@ cleans_from_elsewhere() {
         && printed "rm -rf '$scratch/build' '$scratch/.build'"
 }
 
+refuses_linked_parent() {
+    ln -s ../Kernel "$scratch/build/link" || return 1
+    ! scratch_make -n clean BUILD_DIR=build/link/Core && printed 'refusing to clean'
+}
+check "clean refuses a symbolic link in the path" refuses_linked_parent
 check "make -n clean refuses BUILD_DIR outside build" refuses_unsafe_build_dirs
 check "make -n clean accepts a directory below build" accepts_build_dirs
 check "BUILD_DIR in the environment is ignored" ignores_environment

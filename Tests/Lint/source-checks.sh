@@ -126,7 +126,7 @@ report() {
 # scripts, the Makefile and the package manifest. Build output is not source.
 source_files() {
     {
-        find Kernel Tests -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
+        find Kernel Tests Tools -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
             -o -name '*.modulemap' -o -name '*.ld' -o -name '*.sh' \)
         echo Makefile
         echo Package.swift

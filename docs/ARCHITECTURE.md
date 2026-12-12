@@ -183,12 +183,12 @@ arguments, and `kernelFault`, with the vector's number.
   holds the code of all five modules and of the standard library parts they use.
 - **The link** takes that object and the four assembly objects, with no C library and no
   tolerance for an undefined symbol.
-- **Each build step also depends on a list of its tool, flags and inputs** in
-  `build/input-lists/`, rewritten only when the list changes. A deleted source or a changed flag
-  therefore rebuilds the step, which fails if a deleted file was needed, instead of leaving the
-  old output looking up to date. `make test-build-system` checks this. make 3.81 compares times
-  to the whole second, so a change made in the same second as the last build is not seen: a
-  script waits one second after a build before it changes anything.
+- **Each build step checks the command and input contents.** `Tools/build-step.sh` records
+  the arguments, SHA-256 digests and a generation beside each successful output in `.inputs`.
+  Dependents also check that record. This catches edits within one second on GNU Make 3.81,
+  additions, deletions and flag changes. A failed step invalidates its record before running.
+  `make -B` forces every step. `make -n` lists the checks even on an up-to-date tree.
+  `make test-build-system` exercises incremental builds and refuses clean paths through symlinks.
 - **The compiler expects three C functions:** `memset`, `memcpy` and `memmove`. They are in
   `Runtime/CompilerRuntime.S`, in assembly, a byte at a time, because a loop written in Swift
   would be compiled into a call to the function being written. The allocation functions are
