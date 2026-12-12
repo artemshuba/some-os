@@ -273,7 +273,7 @@ them here when the owner or the code says otherwise.
     board's source, used only until the device tree has given the real value; and where RAM starts
     and where the loader leaves the device tree, in the board's part of the linker script, because
     the kernel has to be linked at an address before it can read anything (owner, 2026-12-12;
-    wording of M1, awaiting the owner's confirmation).
+    wording of M1 confirmed the same day).
 12. **No user interface and no product policy in the kernel.** Windows, input and the shell are
     ordinary domains; what a product starts is decided by its composition root, not by kernel code.
 13. **Authority is a capability.** New interfaces take the right to do something as a value handed
