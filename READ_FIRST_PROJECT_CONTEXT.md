@@ -93,7 +93,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may make MMIO registers, the single owners of the two hard-coded addresses, banned words, file length. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/` beside the Makefile, wherever make was started. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
-| `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a source deleted or restored in the same second and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
+| `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a deleted, added or restored source and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
 | `make host` | Not defined until the hosted track. |
 
 A boot test leaves its logs in `build/boot-test/<pass|panic|hang>/`: `serial.log` (what the
@@ -136,17 +136,17 @@ Traps:
   `Panic.swift`, and in `Tests/Boot/boot-test.sh`. Change both together. The deliberate panic's
   reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
   Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`).
-- **`make` here is GNU Make 3.81, and it compares file times to the whole second.** A source
-  edited in the same second as the last build wrote its output is not seen as newer. A person
-  never notices; a script that edits a source and rebuilds must wait a second first. A source
-  deleted, added or restored, or a changed flag, is handled even within the second (next item).
-- **Each build step depends on a list of its tool, flags and inputs** in `build/input-lists/`.
-  make brings the lists up to date while it reads the Makefile, not through rules, so an
-  up-to-date `make -n build` prints nothing and `make -q build` succeeds. When an existing list
-  changes, make waits one second before replacing it, so the list is newer than every earlier
-  output under whole-second times. Each Swift step ends with `touch`, because swiftc keeps an
-  output file whose contents would not change, and an output older than its inputs would rebuild
-  on every run.
+- **A script that changes sources or flags and rebuilds must wait one second first.** `make`
+  here is GNU Make 3.81, and it compares file times to the whole second: a change made in the
+  same second as the last build is not seen, and an input list (next item) written in that second
+  leaves the build stale until `make clean`. No person edits that fast;
+  `Tests/Build/build-system-test.sh` waits with `sleep 1`.
+- **Each build step depends on a list of its tool, flags and inputs** in `build/input-lists/`,
+  rewritten by a rule that runs on every build and replaces the list only when it changed. A
+  deleted, added or restored source, or a changed flag, therefore rebuilds the step. Because those
+  rules always run, `make -n build` and `make -q build` list them even on an up-to-date tree; that
+  is accepted. Each Swift step ends with `touch`, because swiftc keeps an output file whose
+  contents would not change, and an output older than its inputs would rebuild on every run.
 - **`BUILD_DIR` comes only from the make command line,** or from `MAKEFLAGS`, which make reads as
   the command line; never from the environment, because `make clean` deletes it. The self-test
   builds set it to `build/selftest-*`. `clean` checks it whichever way it came, and the check is

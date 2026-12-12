@@ -1,10 +1,10 @@
 #!/bin/sh
 # Checks the build's own rules in a scratch copy of the tree:
 #
-#   - a tree that is up to date builds nothing, and `make -n` and `make -q` agree;
-#   - a source deleted in the same second as the last build still rebuilds its step, which
-#     succeeds when nothing needed the file and fails when something did;
-#   - a source restored in the same second rebuilds again and succeeds;
+#   - a tree that is up to date builds nothing;
+#   - a deleted source rebuilds its step, which succeeds when nothing needed the file and fails
+#     when something did;
+#   - a restored source rebuilds again and succeeds;
 #   - a changed flag rebuilds;
 #   - `make clean` refuses a build directory that is not `build` or below it, from the command
 #     line, from MAKEFLAGS or from the environment, cannot have its check replaced, and cleans
@@ -12,10 +12,6 @@
 #
 # Usage: sh Tests/Build/build-system-test.sh   (from the repository root; `make test-build-system`
 #        runs it)
-#
-# make 3.81 compares file times to the whole second. To make "the same second" certain rather than
-# likely, a same-second case waits for a new second to begin, touches the step's outputs as if the
-# last build had just written them, changes the source and builds, all well within that second.
 #
 # Prints one line per check, "BUILD SYSTEM TEST: ok <check>" or "BUILD SYSTEM TEST: FAIL <check>"
 # followed by make's output, then a summary line, and exits 0 only when every check is ok. Only the
@@ -34,9 +30,6 @@ NEEDED_SOURCE=Kernel/Core/Panic/Panic.swift
 
 # What the compiler says when the needed source is gone: KernelMain.swift calls `panic`.
 MISSING_SOURCE_ERROR="cannot find 'panic' in scope"
-
-# The outputs a same-second case touches: Core's object and the kernel, the last two steps.
-TOUCHED_OUTPUTS='build/objects/Core.o build/kernel.elf'
 
 # What make prints for Core's compile step and for the link. A tree that is up to date prints only
 # make's own "Nothing to be done" line.
@@ -92,63 +85,64 @@ printed_nothing() {
     ! grep -vE "^make(\[[0-9]+\])?: Nothing to be done for" "$output" | grep -q .
 }
 
-# Waits for a new second to begin, then touches the outputs, so that what follows happens in the
-# same second as the outputs' times.
-start_same_second() {
-    second=$(date +%s)
-    while [ "$(date +%s)" = "$second" ]; do
-        sleep 0.01
-    done
-    for path in $TOUCHED_OUTPUTS; do
-        touch "$scratch/$path"
-    done
+# Waits before a change to sources or flags. make 3.81 compares file times to the whole second, so
+# a change made in the same second as the last build is not seen, and an input list written in that
+# second leaves the build stale until `make clean`. No person edits that fast; a script must wait.
+wait_before_change() {
+    sleep 1
 }
 
 # MARK: - Checks: up to date
 
 build_succeeds() { scratch_make build; }
 build_does_nothing() { scratch_make build && printed_nothing; }
-dry_run_prints_nothing() { scratch_make -n build && printed_nothing; }
-question_says_up_to_date() { scratch_make -q build; }
 
 check "the first build succeeds" build_succeeds
 check "a build with nothing changed runs nothing" build_does_nothing
-check "make -n on an up-to-date tree prints nothing" dry_run_prints_nothing
-check "make -q on an up-to-date tree says up to date" question_says_up_to_date
 
 # MARK: - Checks: deleted and restored sources
 
-printf '/// Scratch source for the build-system test.\nenum BuildSystemTestScratch {}\n' \
-    > "$scratch/$UNNEEDED_SOURCE"
-check "a build after a source is added succeeds" build_succeeds
+added_builds() {
+    wait_before_change
+    printf '/// Scratch source for the build-system test.\nenum BuildSystemTestScratch {}\n' \
+        > "$scratch/$UNNEEDED_SOURCE"
+    scratch_make build && printed "$CORE_STEP"
+}
+check "adding a source rebuilds Core" added_builds
 
 deleted_unneeded_rebuilds() {
-    start_same_second
+    wait_before_change
     rm "$scratch/$UNNEEDED_SOURCE"
     scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
 }
-check "deleting an unneeded source in the same second rebuilds Core and links" deleted_unneeded_rebuilds
+check "deleting an unneeded source rebuilds Core and links" deleted_unneeded_rebuilds
 check "then a build runs nothing" build_does_nothing
 
 deleted_needed_fails() {
-    start_same_second
+    wait_before_change
     mv "$scratch/$NEEDED_SOURCE" "$scratch/needed-source.swift"
     ! scratch_make build && printed "$MISSING_SOURCE_ERROR"
 }
-check "deleting a needed source in the same second fails the build" deleted_needed_fails
+check "deleting a needed source fails the build" deleted_needed_fails
 
 restored_rebuilds() {
-    start_same_second
+    wait_before_change
     mv "$scratch/needed-source.swift" "$scratch/$NEEDED_SOURCE"
     scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
 }
-check "restoring it in the same second rebuilds and succeeds" restored_rebuilds
+check "restoring it rebuilds and succeeds" restored_rebuilds
 check "then a build runs nothing" build_does_nothing
 
 # MARK: - Checks: flags
 
-changed_flag_rebuilds() { scratch_make build SELFTEST_DEFINES=-DSELFTEST_PANIC && printed "$CORE_STEP"; }
-restored_flag_rebuilds() { scratch_make build && printed "$CORE_STEP"; }
+changed_flag_rebuilds() {
+    wait_before_change
+    scratch_make build SELFTEST_DEFINES=-DSELFTEST_PANIC && printed "$CORE_STEP"
+}
+restored_flag_rebuilds() {
+    wait_before_change
+    scratch_make build && printed "$CORE_STEP"
+}
 check "a changed flag rebuilds Core" changed_flag_rebuilds
 check "the flag changed back rebuilds Core" restored_flag_rebuilds
 

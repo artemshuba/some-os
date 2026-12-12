@@ -123,8 +123,9 @@ returns.
 - **Each build step also depends on a list of its tool, flags and inputs** in
   `build/input-lists/`, rewritten only when the list changes. A deleted source or a changed flag
   therefore rebuilds the step, which fails if a deleted file was needed, instead of leaving the
-  old output looking up to date. make 3.81 compares times to the whole second, so a changed list
-  is written a second later than any earlier output. `make test-build-system` checks this.
+  old output looking up to date. `make test-build-system` checks this. make 3.81 compares times
+  to the whole second, so a change made in the same second as the last build is not seen; a
+  script that changes sources and rebuilds waits a second first.
 - **The compiler expects three C functions:** `memset`, `memcpy` and `memmove`. They are in
   `Runtime/CompilerRuntime.S`, in assembly, a byte at a time, because a loop written in Swift
   would be compiled into a call to the function being written. The allocation functions are
