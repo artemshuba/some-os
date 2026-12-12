@@ -29,7 +29,8 @@ leaves in RAM: it takes the firmware's conduit, the size of memory and the conso
 each device in it can be claimed once. The interrupt controller (a GICv2) and the timer's
 interrupt come from the device tree too. Translation is on before any Swift runs: the kernel is
 mapped at its own addresses with the protection each part needs, and a device's registers are
-mapped when its driver claims them. There is no heap and there are no threads.
+mapped when its driver claims them. Free RAM is mapped too, and a bitmap allocator hands out its
+page frames. There is no heap and there are no threads.
 
 ## The boot path
 
@@ -69,18 +70,22 @@ mapped when its driver claims them. There is no heap and there are no threads.
       `Support`);
    2. has `Machine.adoptFirmware` take the PSCI conduit from the tree's `/psci` node;
    3. adopts memory with the authority's memory grant (`Machine.adoptMemory`): checks that the RAM
-      the tree describes holds the kernel, and returns `KernelMemory`, in which drivers map their
-      registers;
+      the tree describes holds the kernel, maps the rest of it read-write, puts the frame bitmap at
+      the start of the larger free stretch, releases every other free frame to a
+      `PageFrameAllocator`, and returns `KernelMemory`, which holds the frames and in which drivers
+      map their registers;
    4. makes the `DeviceInventory` from the authority's device grant;
    5. claims the node compatible with "arm,pl011", takes its `reg`, mapping it, and hands the
       console over from the early port to the discovered one
       (`Console(discoveredIn:mappingInto:replacing:)`);
-   6. prints the memory line from the tree's first memory node;
-   7. starts interrupts (`startInterrupts`): claims the GICv2, mapping its registers, and brings it up, takes the timer
+   6. prints the memory line from the tree's first memory node, then the page line: how many page
+      frames the RAM holds and how many are free;
+   7. starts interrupts (`BootTicks.start`, in `BootTicks.swift`): claims the GICv2, mapping its
+      registers with a table taken from the page frames, and brings it up, takes the timer
       node's third interrupt, enables it, starts the timer at 100 Hz, prints the timer line, and
       hands the controller, the timer and the line to `InterruptPath`, which unmasks interrupts.
 
-   Then `waitForTicks` sleeps in `wfi` and prints a line for each tick the handler counts, until
+   Then `BootTicks.wait` sleeps in `wfi` and prints a line for each tick the handler counts, until
    three. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
    is a `panic` with the error's reason.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
@@ -235,7 +240,9 @@ and nothing is relocated.
                guard    one page, never mapped
                .fault_stack  8 KiB, where a fault is reported                 read-write
              __kernel_end
-0x4800_0000  end of RAM with -m 128M; RAM above the image is not mapped yet
+               the page frame bitmap, one bit per frame of RAM: 1 page for 128 MiB
+               free page frames                                               read-write
+0x4800_0000  end of RAM with -m 128M
 ```
 
 - **Why 2 MiB above the start of RAM.** QEMU's device tree blob is 1 MiB, and QEMU silently
@@ -265,8 +272,12 @@ and nothing is relocated.
   level along the image's walk, one 2 MiB block for the device tree's window, and a level 3 page
   per page of the image, each mapped as what its section is. The pages below the stacks stay
   invalid.
+- **Free RAM** is mapped by `adoptMemory` in the largest blocks that fit: pages up to the next
+  2 MiB boundary in the image's own level 3 table, then 2 MiB blocks; with 128 MiB it needs no new
+  table.
 - **Later mappings** go through `TranslationTables.map` in `Support`, over the live tables read in
-  place (`IdentityTableMemory`), with new tables from the pool (`BootTablePool`). A new table is
+  place (`IdentityTableMemory`), with new tables from the pool (`BootTablePool`) until memory is
+  adopted and from the page frames after. A new table is
   filled before it is linked, the writes end with `dsb ish; isb` (`arch_synchronize_tables`), and
   a valid entry is never changed, so no TLB maintenance is ever needed after boot.
 - **The audit.** `Machine.verifyStartState` reads `SCTLR_EL1` and `TCR_EL1`, then walks the live
@@ -287,7 +298,8 @@ it uses from below:
 | `DeviceTree`, `Machine.deviceTreeBlob()` | `Support`, `Arch` | the blob QEMU leaves in RAM, read through a checked window |
 | `Machine.adoptFirmware(describedBy:)` | `Arch` | takes the PSCI conduit from the tree |
 | `Machine.prepareEarlyConsole()` | `Arch` | maps the early console's page |
-| `Machine.adoptMemory(_:ram:)`, giving `KernelMemory` | `Arch` | checks RAM holds the kernel; the address space drivers map registers in |
+| `Machine.adoptMemory(_:ram:)`, giving `KernelMemory` | `Arch` | checks RAM holds the kernel, maps free RAM, makes the frame allocator |
+| `KernelMemory.pageCount`, `freePageCount`, `takePages(_:)`, `returnPages(_:)`, `memory(of:)` | `Arch` | page frames from a bitmap, as `PageFrameRun`s that cannot be copied or dropped |
 | `DeviceInventory`, `Console(discoveredIn:mappingInto:replacing:)` | `Drivers` | claims the console's node, maps it and hands the port over |
 | `InterruptController(discoveredIn:mappingInto:)`, `enable(_:)` | `Drivers` | claims, maps and brings up the GICv2, enables one line |
 | `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)` | `Drivers` | a device's interrupt, taken once |
@@ -404,7 +416,9 @@ apart.
 | --- | --- |
 | A fault prints one line: no register dump, no backtrace. | The first bug `llvm-symbolizer` on the pc cannot explain. |
 | A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault or a system call (M4). |
-| RAM beyond the image is not mapped, and tables after boot come only from the 12-page pool. | Page frames (M2 stage 2). |
+| All free RAM is mapped at once, so a wild pointer into a free frame does not fault. | When mapping frames only while they are allocated is worth table changes, and TLB maintenance, on every allocation. |
+| The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
+| Only the first memory node is used, and the window and the image are carved out of it as one stretch with anything between them. | A board with several memory banks or reserved regions. |
 | No mapping is ever removed or changed, so there is no TLB maintenance after boot. | The first unmap: a domain torn down (M4). |
 | Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
 | No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt. | Threads with small stacks (M3); measured interrupt latency. |
@@ -443,12 +457,13 @@ apart.
 | Claiming devices from the device tree | `Kernel/Drivers/Discovery` | `DeviceInventory.swift`, `Device.swift` |
 | Reading the device tree from RAM, the firmware conduit | `Kernel/Arch/aarch64/Machine` | `DeviceTreeBlob.swift`, `PSCI.swift` |
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
-| First Swift code, fault entry | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift` |
+| First Swift code, fault entry, the boot's ticks | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift` |
 | The root of hardware rights | `Kernel/Support/Authority` | `BootAuthority.swift` |
 | Device tree reader | `Kernel/Support/DeviceTree` | `DeviceTree.swift` |
 | Stopping the kernel | `Kernel/Core/Panic` | `Panic.swift` |
 | Text and number output | `Kernel/Support/Formatting` | `ByteSink.swift` |
 | Physical and virtual addresses, pages | `Kernel/Support/Memory` | `PhysicalAddress.swift`, `VirtualAddress.swift`, `PageGeometry.swift` |
+| Page frames | `Kernel/Support/Memory`, `Kernel/Arch/aarch64/Memory` | `PageFrameAllocator.swift`, `PageFrameRun.swift`, `Machine+Memory.swift` |
 | Host tests | `Tests/SupportTests` | `Package.swift` |
 | Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh`, `harness-self-test.sh` |
 | Sources that must not compile, the build's own test | `Tests/Build` | `Rejected/`, `build-system-test.sh` |
