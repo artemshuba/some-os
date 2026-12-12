@@ -51,7 +51,7 @@ HOST_CONDITION_PATTERN='#(if|elseif).*(os|arch)\(|canImport'
 # a region from a constant; everywhere else a register comes from a region a driver was given.
 # Each rule lists the files that may contain the call, the defining file included.
 REGISTER_FROM_ADDRESS='(^|[^A-Za-z0-9_])Register(<[^>]*>)?[[:space:]]*\([[:space:]]*address:'
-REGISTER_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/MMIORegion.swift Kernel/Drivers/MMIO/Register.swift'
+REGISTER_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/Register.swift'
 REGION_FROM_ADDRESSES='(^|[^A-Za-z0-9_])MMIORegion[[:space:]]*\([[:space:]]*identityMapped:'
 REGION_FROM_ADDRESSES_FILES='Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/MMIO/MMIORegion.swift'
 
@@ -126,7 +126,7 @@ report() {
 # scripts, the Makefile and the package manifest. Build output is not source.
 source_files() {
     {
-        find Kernel Tests -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
+        find Kernel Tests Tools -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
             -o -name '*.modulemap' -o -name '*.ld' -o -name '*.sh' \)
         echo Makefile
         echo Package.swift

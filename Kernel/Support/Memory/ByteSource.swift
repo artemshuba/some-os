@@ -9,6 +9,9 @@
 /// It is a protocol and not a `Span` because a type that stores a `Span` must declare a lifetime
 /// dependency, which Swift 6.4.3 offers only as an experimental feature.
 ///
+/// - Important: The byte count and contents must stay constant for the lifetime of the reader
+///   and its views. A reader may validate offsets once and rely on them on later passes.
+///
 /// - Context: Any. Reading a byte allocates nothing and takes no lock.
 public protocol ByteSource {
     /// How many bytes there are.

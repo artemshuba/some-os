@@ -12,8 +12,8 @@ public enum DeviceTreeError: Error, Equatable {
     /// (DTSpec v0.4, section 5.2, `magic`).
     case wrongMagic(found: UInt32)
 
-    /// The blob is not backwards compatible with version 17, the version the reader implements
-    /// (DTSpec v0.4, sections 5.1 and 5.2, `last_comp_version`).
+    /// Version 17 falls outside the range from `last_comp_version` to `version`
+    /// (DTSpec v0.4, sections 5.1 and 5.2).
     case unsupportedVersion(lastCompatibleVersion: UInt32)
 
     /// The header's `totalsize` is larger than the source: the blob would run past the memory it
@@ -25,10 +25,13 @@ public enum DeviceTreeError: Error, Equatable {
     /// 5.4 and 5.6).
     case blockOutsideBlob
 
+    /// The structure and strings blocks share bytes (DTSpec v0.4, Figure 5.1).
+    case overlappingBlocks
+
     /// The token at `byteOffset` from the start of the blob breaks the structure block's rules: an
     /// unknown token, a name or a value that runs out of its block, a property outside every node
     /// or after a child of its node, a node that is not closed or closed twice, a second root, or a
-    /// missing end token (DTSpec v0.4, section 5.4).
+    /// missing or misplaced end token (DTSpec v0.4, section 5.4).
     case malformedStructure(byteOffset: Int)
 
     /// Nodes nest deeper than the reader accepts: the root and fifteen levels below it.
@@ -47,6 +50,8 @@ public enum DeviceTreeError: Error, Equatable {
             "the device tree says it is larger than the memory it was found in"
         case .blockOutsideBlob:
             "a block of the device tree lies outside the blob"
+        case .overlappingBlocks:
+            "the device tree structure overlaps its strings"
         case .malformedStructure:
             "the device tree's structure block is malformed"
         case .nestingTooDeep:

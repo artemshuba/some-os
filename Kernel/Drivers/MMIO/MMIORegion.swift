@@ -8,9 +8,6 @@ import Support
 ///
 /// - Context: Any. The region describes registers; it does no I/O itself.
 public struct MMIORegion: ~Copyable {
-    /// The size of every register in bytes, and the alignment each one needs.
-    private static let registerByteCount = UInt64(MemoryLayout<UInt32>.size)
-
     /// Where the registers are on the physical bus.
     public let addresses: Range<PhysicalAddress>
 
@@ -28,27 +25,5 @@ public struct MMIORegion: ~Copyable {
     ///   come from outside the kernel checks the start's alignment first and refuses the device.
     init(identityMapped addresses: Range<PhysicalAddress>) {
         self.addresses = addresses
-    }
-
-    /// The register `byteOffset` bytes into the region.
-    ///
-    /// - Important: Traps when the register lies outside the region or its address is not aligned
-    ///   to its size. A driver checks the region's size once, when it takes the region, and then
-    ///   asks only for its own fixed offsets.
-    public borrowing func register<Value: RegisterValue>(
-        at byteOffset: UInt64,
-        as type: Value.Type = Value.self
-    ) -> Register<Value> {
-        precondition(
-            byteOffset < byteCount && byteCount - byteOffset >= Self.registerByteCount,
-            "a register must lie inside its region"
-        )
-
-        // The access must be aligned, not only the offset: a 32-bit access to Device memory at an
-        // unaligned address faults, and with the MMU off all memory is Device memory.
-        let address = addresses.lowerBound.advanced(by: byteOffset)
-        precondition(address.rawValue % Self.registerByteCount == 0, "a register must be aligned to its size")
-
-        return Register(address: UInt(address.rawValue))
     }
 }

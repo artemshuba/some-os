@@ -91,14 +91,13 @@ public enum Machine {
     }
 
     #if SELFTEST_FAULT
-        /// Reads a byte at an address no memory answers, so the CPU takes a data abort. Exists only
-        /// in the kernel built with `-DSELFTEST_FAULT`, so the boot test can show a CPU fault being
-        /// reported.
+        /// Sets SP to an unmapped address and reads a byte there to test the fault stack.
+        /// Only the kernel built with `-DSELFTEST_FAULT` does this.
         ///
-        /// - Context: Any. Never returns: if the read does not fault, the CPU halts, and the boot
-        ///   test reports a hang.
+        /// - Context: EL1 with interrupts masked. If the read succeeds, the CPU halts and the
+        ///   boot test reports a hang.
         public static func faultOnPurpose() -> Never {
-            _ = arch_selftest_load(deliberateFaultAddress)
+            _ = arch_selftest_fault(deliberateFaultAddress)
             halt()
         }
     #endif

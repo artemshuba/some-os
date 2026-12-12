@@ -149,20 +149,14 @@ Traps:
   reason and the start of the banner line exist twice too: in `KernelMain.swift` and in the
   Makefile (`SELFTEST_PANIC_REASON`, `BANNER_LINE_START`). So do the fault lines the trap and fault
   tests require: the reasons in `Exceptions/Fault.swift`, the half line in `KernelMain.swift` and
-  the deliberate fault's address in `Machine.swift`, against `TRAP_PANIC_LINE_START`,
-  `FAULT_HALF_LINE` and `FAULT_PANIC_LINE_START` in the Makefile.
-- **A script must wait one second after a build before it changes sources or flags.** `make`
-  here is GNU Make 3.81, and it compares file times to the whole second: a change made in the
-  same second as the last build is not seen, even if the script waits before rebuilding, and an
-  input list (next item) written in that second leaves the build stale until `make clean`. No
-  person edits that fast; `Tests/Build/build-system-test.sh` waits with `sleep 1` after each
-  build.
-- **Each build step depends on a list of its tool, flags and inputs** in `build/input-lists/`,
-  rewritten by a rule that runs on every build and replaces the list only when it changed. A
-  deleted, added or restored source, or a changed flag, therefore rebuilds the step. Because those
-  rules always run, `make -n build` and `make -q build` list them even on an up-to-date tree; that
-  is accepted. Each Swift step ends with `touch`, because swiftc keeps an output file whose
-  contents would not change, and an output older than its inputs would rebuild on every run.
+  the deliberate fault's address in `Machine.swift` must match `Tests/Boot/check-fault.sh`.
+  It compares both diagnoses with QEMU and the ELF. The data abort starts with an unusable SP.
+- **Each build step checks the command and input contents.** `Tools/build-step.sh` records
+  the arguments, SHA-256 digests and a generation beside each successful output in `.inputs`.
+  Dependents also check that record. This catches edits within one second on GNU Make 3.81,
+  additions, deletions and flag changes. A failed step invalidates its record before running.
+  `make -B` forces every step. `make -n` lists the checks even on an up-to-date tree.
+  `make test-build-system` exercises incremental builds and refuses clean paths through symlinks.
 - **`BUILD_DIR` comes only from the make command line,** or from `MAKEFLAGS`, which make reads as
   the command line; never from the environment, because `make clean` deletes it. The self-test
   builds set it to `build/selftest-*`. `clean` checks it whichever way it came, and the check is
@@ -172,7 +166,8 @@ Traps:
   passed to the kernel at run time until it reads the device tree.
 - **`make test-fixture` compiles a rejected source only as far as SIL** (`-emit-sil`), against
   the kernel's modules, which it builds first. Ownership errors such as "consumed more than once"
-  are found there and not by `-typecheck`.
+  are found there and not by `-typecheck`. The fixtures under `Rejected/Drivers/` compile inside
+  the Drivers module to exercise its file-level access controls.
 - **`.gitignore` anchors `/build/` to the root.** Git matches names without regard to case on
   macOS, and an unanchored `build/` hides the sources in `Tests/Build`.
 

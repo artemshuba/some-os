@@ -5,6 +5,13 @@ extension DeviceTree {
     /// wide the numbers in its `reg` are. It is a value that refers into the tree and keeps nothing
     /// else; every question walks the node's tokens again.
     public struct Node {
+        /// Only a missing property permits the defaults for status and cell counts.
+        private enum Lookup {
+            case absent
+            case unique(Property)
+            case duplicate
+        }
+
         /// The cell counts given to the root, which has no parent: no `reg` entry of the root can be
         /// read.
         static var rootParentCells: UInt32 { 0 }
@@ -57,10 +64,10 @@ extension DeviceTree {
         let offset: Int
 
         /// The parent's `#address-cells`: how many cells an address takes in this node's `reg`.
-        let parentAddressCells: UInt32
+        let parentAddressCells: UInt32?
 
         /// The parent's `#size-cells`: how many cells a size takes in this node's `reg`.
-        let parentSizeCells: UInt32
+        let parentSizeCells: UInt32?
 
         /// The node's name with its unit address, such as "pl011@9000000". The root's name is empty
         /// (DTSpec v0.4, sections 2.2.1 and 5.4.1).
@@ -73,25 +80,25 @@ extension DeviceTree {
             Children(
                 tree: tree,
                 cursor: firstInnerToken,
-                addressCells: property(Self.addressCellsName)?.cell(0) ?? Self.defaultAddressCells,
-                sizeCells: property(Self.sizeCellsName)?.cell(0) ?? Self.defaultSizeCells
+                addressCells: cellWidth(Self.addressCellsName, fallback: Self.defaultAddressCells),
+                sizeCells: cellWidth(Self.sizeCellsName, fallback: Self.defaultSizeCells)
             )
         }
 
         /// Whether the node may be used: it has no `status`, or its `status` is "okay" (DTSpec v0.4,
         /// section 2.3.4).
         public var isEnabled: Bool {
-            guard let status = property(Self.statusName) else {
-                return true
+            switch lookup(Self.statusName) {
+            case .absent: true
+            case .unique(let status): status.isString(Self.operationalStatus)
+            case .duplicate: false
             }
-
-            return status.containsString(Self.operationalStatus)
         }
 
         /// Whether the node describes physical memory: its `device_type` is "memory" (DTSpec v0.4,
         /// section 3.4).
         var isMemory: Bool {
-            property(Self.deviceTypeName)?.containsString(Self.memoryDeviceType) ?? false
+            property(Self.deviceTypeName)?.isString(Self.memoryDeviceType) ?? false
         }
 
         /// The offset of the first token inside the node, after its name.
@@ -99,22 +106,43 @@ extension DeviceTree {
             tree.offsetAfterToken(at: offset)
         }
 
-        /// The property called `name`, or nil when the node has none.
+        /// The property called `name`, or nil when absent or ambiguous.
         public func property(_ name: StaticString) -> Property? {
+            guard case .unique(let property) = lookup(name) else {
+                return nil
+            }
+
+            return property
+        }
+
+        /// Each explicit cell count must be exactly one u32 (DTSpec v0.4, section 2.3.5).
+        private func cellWidth(_ name: StaticString, fallback: UInt32) -> UInt32? {
+            switch lookup(name) {
+            case .absent: fallback
+            case .unique(let width): width.byteCount == DeviceTree.wordByteCount ? width.cell(0) : nil
+            case .duplicate: nil
+            }
+        }
+
+        private func lookup(_ name: StaticString) -> Lookup {
+            var result = Lookup.absent
             var cursor = firstInnerToken
             while true {
                 switch Token(rawValue: tree.word(at: cursor)) {
                 case .property:
                     let property = Property(tree: tree, offset: cursor)
                     if property.name == name {
-                        return property
+                        guard case .absent = result else {
+                            return .duplicate
+                        }
+                        result = .unique(property)
                     }
                 case .noOperation:
                     break
                 default:
                     // A node's properties come before its children, so any other token ends them
                     // (DTSpec v0.4, section 5.4.2).
-                    return nil
+                    return result
                 }
 
                 cursor = tree.offsetAfterToken(at: cursor)
@@ -129,11 +157,12 @@ extension DeviceTree {
         /// Entry `index` of `reg`, read with the parent's `#address-cells` and `#size-cells`, in the
         /// parent's address space (DTSpec v0.4, sections 2.3.5 and 2.3.6).
         ///
-        /// Nil when there is no `reg`, no such entry, or when the address or the size takes more than
-        /// two cells and so does not fit 64 bits. A parent whose `#size-cells` is 0 gives entries
-        /// whose size is 0.
+        /// Nil for a missing entry, a partial record anywhere in `reg`, a duplicate property,
+        /// or a malformed width or one greater than two cells. A parent whose `#size-cells` is 0
+        /// gives entries whose size is 0.
         public func registerBlock(_ index: Int) -> (start: UInt64, byteCount: UInt64)? {
             guard
+                let parentAddressCells, let parentSizeCells,
                 parentAddressCells <= Self.cellsPerUInt64, parentSizeCells <= Self.cellsPerUInt64,
                 let registers = property(Self.registersName)
             else {
@@ -141,7 +170,10 @@ extension DeviceTree {
             }
 
             let entryCellCount = Int(parentAddressCells + parentSizeCells)
-            guard entryCellCount > 0, index >= 0, index < registers.cellCount / entryCellCount else {
+            guard
+                entryCellCount > 0, registers.byteCount % (entryCellCount * DeviceTree.wordByteCount) == 0,
+                index >= 0, index < registers.cellCount / entryCellCount
+            else {
                 return nil
             }
 
@@ -210,6 +242,11 @@ extension DeviceTree {
             return tree.word(at: valueStart + index * DeviceTree.wordByteCount)
         }
 
+        /// Whether the entire value is one NUL-terminated string (DTSpec v0.4, section 2.2.4).
+        public func isString(_ literal: StaticString) -> Bool {
+            byteCount == literal.utf8CodeUnitCount + 1 && containsString(literal)
+        }
+
         /// Whether one of the value's NUL-terminated strings is `literal`.
         ///
         /// A string list is the strings one after another, each with its NUL (DTSpec v0.4, section
@@ -252,78 +289,6 @@ extension DeviceTree {
         }
     }
 
-    /// A NUL-terminated string inside the blob: a node's name, a property's name, or a string of a
-    /// value.
-    ///
-    /// Only made for a string whose NUL the reader has found inside its block, so reading it never
-    /// runs past the blob.
-    public struct Text {
-        /// A sink that compares the bytes written to it with the text's, one at a time, instead of
-        /// storing them.
-        ///
-        /// Writing a literal into it walks the literal's bytes with the loop in ``ByteSink``, so the
-        /// comparison reads nothing through a pointer of its own.
-        private struct Comparison: ByteSink {
-            /// The text being compared.
-            let text: Text
-
-            /// The offset of the text's byte the next written byte is compared with.
-            var cursor: Int
-
-            /// Whether every byte so far matched.
-            var matches = true
-
-            init(text: Text) {
-                self.text = text
-                self.cursor = text.start
-            }
-
-            /// Compares one byte of the literal with the next byte of the text. Stops at the text's
-            /// NUL, so a longer literal never reads past the string.
-            mutating func write(_ byte: UInt8) {
-                guard matches else {
-                    return
-                }
-
-                let textByte = text.tree.source.byte(at: cursor)
-                if textByte == 0 || textByte != byte {
-                    matches = false
-                    return
-                }
-
-                cursor += 1
-            }
-        }
-
-        /// The tree the string is in.
-        let tree: DeviceTree
-
-        /// Where the string's first byte is, in bytes from the start of the blob.
-        let start: Int
-
-        /// Whether the string is exactly `literal`: the same bytes, and no more.
-        public static func == (text: Text, literal: StaticString) -> Bool {
-            var comparison = Comparison(text: text)
-            comparison.write(literal)
-
-            return comparison.matches && text.tree.source.byte(at: comparison.cursor) == 0
-        }
-
-        /// Writes the string's bytes, without its NUL.
-        public func write<Sink: ByteSink & ~Copyable>(to sink: inout Sink) {
-            var cursor = start
-            while true {
-                let byte = tree.source.byte(at: cursor)
-                if byte == 0 {
-                    return
-                }
-
-                sink.write(byte)
-                cursor += 1
-            }
-        }
-    }
-
     /// A node's children, one at a time, in the blob's order: `while let child = children.next()`.
     ///
     /// An iterator and not a `Sequence`: Embedded Swift's `Sequence` brings in an allocating array
@@ -336,10 +301,10 @@ extension DeviceTree {
         var cursor: Int
 
         /// The parent's `#address-cells`, given to every child.
-        let addressCells: UInt32
+        let addressCells: UInt32?
 
         /// The parent's `#size-cells`, given to every child.
-        let sizeCells: UInt32
+        let sizeCells: UInt32?
 
         /// The next child, or nil once the parent's `FDT_END_NODE` is reached.
         public mutating func next() -> Node? {

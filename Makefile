@@ -34,6 +34,7 @@ LINKER := $(TOOLCHAIN_BIN)/ld.lld
 
 # The symbol lister, which the boot test uses to find the zeroed data's probe words in the image.
 LLVM_NM := $(TOOLCHAIN_BIN)/llvm-nm
+LLVM_SYMBOLIZER := $(TOOLCHAIN_BIN)/llvm-symbolizer
 
 # The disassembler, which test-no-exclusives reads the kernel's instructions with.
 LLVM_OBJDUMP := $(TOOLCHAIN_BIN)/llvm-objdump
@@ -119,35 +120,14 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
 
-# One file per build step that lists what the step is made from: its tool, its flags and its
-# inputs, one word per line. A step depends on its list, and the list is rewritten only when it
-# changes, so a source that is deleted or added, or a changed flag, rebuilds the step. The sources
-# alone cannot do that: a deleted file simply stops being a prerequisite, and the old output looks
-# up to date. Core's list names the modules it compiles against, and the kernel's names the objects
-# it links. make 3.81 compares times to the whole second, so a change made in the same second as
-# the last build is not seen; a script waits one second after a build before it changes anything.
-INPUT_LISTS_DIR := $(BUILD_DIR)/input-lists
-SUPPORT_INPUT_LIST := $(INPUT_LISTS_DIR)/Support.list
-PLATFORM_INPUT_LIST := $(INPUT_LISTS_DIR)/Platform.list
-ARCH_INPUT_LIST := $(INPUT_LISTS_DIR)/Arch.list
-DRIVERS_INPUT_LIST := $(INPUT_LISTS_DIR)/Drivers.list
-CORE_INPUT_LIST := $(INPUT_LISTS_DIR)/Core.list
-ASSEMBLY_INPUT_LIST := $(INPUT_LISTS_DIR)/assembly.list
-KERNEL_INPUT_LIST := $(INPUT_LISTS_DIR)/kernel.list
+# Every step checks its command and input contents, including the records of dependencies.
+# Make still orders the steps. Do not rely on its timestamp comparison, even for the final link.
+# MFLAGS omits variable assignments. Short options can follow a long option on make 3.81.
+SHORT_FLAGS = $(filter-out --%,$(MFLAGS))
+BUILD_STEP = bash Tools/build-step.sh "$@" $(if $(findstring B,$(SHORT_FLAGS)),force,auto) $(filter-out FORCE,$^) --
 
-# write-input-list: the recipe of an input list. Writes the words of $(1) to the target, one per
-# line, and replaces the target only when that differs from what it holds, so the list's time
-# changes exactly when its contents do.
-define write-input-list
-	@mkdir -p $(dir $@)
-	@printf '%s\n' $(1) > $@.new
-	@if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
-endef
-
-# A comma and a space, for function arguments and values that must contain one.
+# A comma for function arguments that must contain one.
 comma := ,
-empty :=
-space := $(empty) $(empty)
 
 # probe-address: the address of the symbol $(2) in the image $(1), as "0x" and 16 hexadecimal
 # digits, read with llvm-nm when the recipe that uses it runs; empty when there is no such symbol.
@@ -173,9 +153,13 @@ override BUILD_DIR_IS_CLEANABLE = $(and \
 	$(if $(findstring ',$(BUILD_DIR)),,yes), \
 	$(filter 1,$(words $(MAKEFILE_DIR))), \
 	$(filter /%,$(MAKEFILE_DIR)), \
-	$(if $(findstring ',$(MAKEFILE_DIR)),,yes))
+	$(if $(findstring ',$(MAKEFILE_DIR)),,yes), \
+	$(shell cd '$(MAKEFILE_DIR)' && path='$(BUILD_DIR)' && \
+		while [ "$$path" != build ]; do [ ! -L "$$path" ] && [ "$$path" != "$${path%/*}" ] || exit 1; \
+			path=$${path%/*}; done && \
+		[ ! -L build ] && echo yes))
 override CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(MAKEFILE_DIR)/$(BUILD_DIR),$(error \
-	refusing to clean BUILD_DIR='$(BUILD_DIR)': it must be build or a relative path below build))
+	refusing to clean BUILD_DIR='$(BUILD_DIR)': expected build or a path below build without symlinks))
 
 # MARK: - Flags
 
@@ -251,7 +235,7 @@ SOURCE_CHECKS := Tests/Lint/source-checks.sh
 # Sources that must not compile with the kernel's flags against the kernel's modules. Each starts
 # with a line `// expect-error: <text>`, and test-fixture requires the compiler to fail with <text>.
 REJECTED_SOURCES_DIR := Tests/Build/Rejected
-REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift))
+REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift $(REJECTED_SOURCES_DIR)/Drivers/*.swift))
 
 # The start of a rejected source's first line, before the error it must fail with.
 EXPECTED_ERROR_PREFIX := // expect-error:
@@ -264,20 +248,6 @@ SELFTEST_PANIC_REASON := deliberate panic for the boot test
 # `kernelMain` in Kernel/Core/Boot/KernelMain.swift. test-hang requires it, so a kernel that hangs
 # before it reaches Swift does not pass for the deliberate halt.
 BANNER_LINE_START := SwiftOS: running on
-
-# The start of the panic line of the deliberate trap: `Fault.reason` for a failed run-time check, in
-# Kernel/Arch/aarch64/Exceptions/Fault.swift, then the start of its details. test-trap requires it.
-TRAP_PANIC_LINE_START := SwiftOS: PANIC: a run-time check failed: pc 0x
-
-# The end of that line: the syndrome of `BRK #1`, exception class 0x3C with comment 1, which the
-# Swift compiler emits for a failed run-time check (observed with Swift 6.4.3).
-TRAP_PANIC_LINE_END := syndrome 0x00000000f2000001
-
-# The half line the deliberately faulting kernel prints before it faults (`kernelMain`), ending in
-# a space, and the start of the panic line of its fault: `Fault.reason` for a data abort on a read,
-# then the address `Machine.deliberateFaultAddress`. test-fault requires both.
-FAULT_HALF_LINE := SwiftOS: about to read$(space)
-FAULT_PANIC_LINE_START := SwiftOS: PANIC: data abort reading: address 0xffff000000000000, pc 0x
 
 # The names QEMU's exception log gives the two deliberate faults: a BRK and a data abort (QEMU
 # 11.1.4 target/arm/helper.c, arm_log_exception, excnames[EXCP_BKPT] and excnames[EXCP_DATA_ABORT]).
@@ -381,7 +351,8 @@ test-host: check-tools
 
 # test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
 # the kernel's modules, and requires each to fail with the error its first line names. Each is
-# compiled as far as SIL, since ownership errors are found after type checking.
+# compiled as far as SIL, since ownership errors are found after type checking. Drivers fixtures
+# are compiled inside that module so they see the same internal declarations as a real driver.
 test-fixture: $(LIBRARY_MODULES) | check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
@@ -392,11 +363,15 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 		if [ -z "$$expected" ]; then \
 			echo "REJECTED SOURCE: $$source must start with \"$(EXPECTED_ERROR_PREFIX) <text>\""; exit 1; \
 		fi; \
-		if $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name "$$name" -emit-sil -o /dev/null \
+		case "$$source" in \
+			*/Drivers/*) set -- $(DRIVERS_SEARCH_PATHS) -module-name Drivers $(DRIVERS_SOURCES) ;; \
+			*) set -- $(CORE_SEARCH_PATHS) -module-name "$$name" ;; \
+		esac; \
+		if $(SWIFTC) $(SWIFT_FLAGS) "$$@" -emit-sil -o /dev/null \
 			"$$source" > "$$log" 2>&1; then \
 			echo "REJECTED SOURCE: $$source compiled, but the kernel's flags must reject it"; exit 1; \
 		fi; \
-		if ! grep -qF -e "$$expected" "$$log"; then \
+		if ! grep -F ": error: " "$$log" | grep -qF -e "$$expected"; then \
 			cat "$$log"; \
 			echo "REJECTED SOURCE: $$source failed to compile, but not with \"$$expected\""; exit 1; \
 		fi; \
@@ -431,22 +406,21 @@ test-hang:
 # of that trap, with the trap's syndrome at its end, then the power-off.
 test-trap:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-trap SELFTEST_DEFINES=-DSELFTEST_TRAP
-	sh $(BOOT_TEST) --expect panic --expect-line-start '$(TRAP_PANIC_LINE_START)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-trap/kernel.elf $(BUILD_DIR)/boot-test/trap
-	@if ! grep -F '$(TRAP_PANIC_LINE_START)' $(BUILD_DIR)/boot-test/trap/serial.log | grep -q '$(TRAP_PANIC_LINE_END)$$'; then \
-		echo "TRAP LINE: the panic line does not end with \"$(TRAP_PANIC_LINE_END)\""; exit 1; \
-	fi
-	@echo 'TRAP LINE: the panic line ends with "$(TRAP_PANIC_LINE_END)"'
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/trap/qemu.log
+	sh Tests/Boot/check-fault.sh trap $(BUILD_DIR)/boot-test/trap $(BUILD_DIR)/selftest-trap/kernel.elf \
+		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
 # test-fault: boots a kernel built to read memory that does not exist, and expects its half line,
 # the panic line of the data abort, then the power-off.
 test-fault:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-fault SELFTEST_DEFINES=-DSELFTEST_FAULT
-	sh $(BOOT_TEST) --expect panic --expect-line-start '$(FAULT_HALF_LINE)' \
-		--expect-line-start '$(FAULT_PANIC_LINE_START)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-fault/kernel.elf $(BUILD_DIR)/boot-test/fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
+	sh Tests/Boot/check-fault.sh fault $(BUILD_DIR)/boot-test/fault $(BUILD_DIR)/selftest-fault/kernel.elf \
+		"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
 # test-no-exclusives: disassembles the normal kernel and fails on any exclusive access or atomic
 # memory instruction ($(EXCLUSIVE_MNEMONICS)), printing the function that holds it and the
@@ -473,7 +447,7 @@ test-build-system:
 
 # check-tools: fails with a clear message when a tool the build needs is missing.
 check-tools:
-	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)" "$(LLVM_OBJDUMP)"; do \
+	@for tool in "$(SWIFTC)" "$(SWIFT)" "$(SWIFT_FORMAT)" "$(CLANG)" "$(LINKER)" "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)" "$(LLVM_OBJDUMP)"; do \
 		if [ ! -x "$$tool" ]; then \
 			echo "error: $$tool not found. Install the Swift $(SWIFT_VERSION) release toolchain from swift.org,"; \
 			echo "       or point TOOLCHAIN at it:"; \
@@ -487,77 +461,34 @@ check-tools:
 		exit 1; \
 	fi
 
-# FORCE: a prerequisite that is always out of date, so every input list is checked on every run.
+# FORCE: check each record even when all files have the same timestamp.
 FORCE:
 
-# The input lists. Each recipe runs every time and replaces its list only when the list changed.
-$(SUPPORT_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) $(SUPPORT_SOURCES))
-
-$(PLATFORM_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) $(PLATFORM_SOURCES))
-
-$(ARCH_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) $(ARCH_SOURCES))
-
-$(DRIVERS_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) $(DRIVERS_SOURCES))
-
-$(CORE_INPUT_LIST): FORCE
-	$(call write-input-list,$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(CORE_SOURCES) $(LIBRARY_MODULES))
-
-$(ASSEMBLY_INPUT_LIST): FORCE
-	$(call write-input-list,$(CLANG) $(ASSEMBLY_FLAGS) $(ASSEMBLY_HEADERS))
-
-$(KERNEL_INPUT_LIST): FORCE
-	$(call write-input-list,$(LINKER) $(LINKER_FLAGS) $(MEMORY_MAP_SCRIPT) $(ASSEMBLY_OBJECTS) $(CORE_OBJECT))
-
-# The Swift steps below end with `touch`. swiftc leaves an output file as it is when the new one
-# would be identical, and an output older than its prerequisites makes its step run again on every
-# later build.
-
-# The Support module: pure logic, compiled with no other kernel module on its search path.
-$(SUPPORT_MODULE): $(SUPPORT_SOURCES) $(SUPPORT_INPUT_LIST) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) -module-name Support \
+# Emit the four libraries, each with its own search path.
+$(SUPPORT_MODULE): $(SUPPORT_SOURCES) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(SUPPORT_SEARCH_PATHS) -module-name Support \
 		-emit-module -emit-module-path $@ $(SUPPORT_SOURCES)
-	@touch $@
 
-# The Platform module: what the kernel assumes about the board before it reads the device tree.
-$(PLATFORM_MODULE): $(PLATFORM_SOURCES) $(PLATFORM_INPUT_LIST) $(SUPPORT_MODULE) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) -module-name Platform \
+$(PLATFORM_MODULE): $(PLATFORM_SOURCES) $(SUPPORT_MODULE) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(PLATFORM_SEARCH_PATHS) -module-name Platform \
 		-emit-module -emit-module-path $@ $(PLATFORM_SOURCES)
-	@touch $@
 
-# The Arch module: the CPU layer, calling its assembly through the ArchAssembly Clang module.
-$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(ARCH_INPUT_LIST) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile \
-		| check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
+$(ARCH_MODULE): $(ARCH_SOURCES) $(ARCH_HEADERS) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(ARCH_SEARCH_PATHS) -module-name Arch \
 		-emit-module -emit-module-path $@ $(ARCH_SOURCES)
-	@touch $@
 
-# The Drivers module: device drivers and the fenced MMIO access.
-$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(DRIVERS_INPUT_LIST) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile \
-		| check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
+$(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
-	@touch $@
 
-# The Core module, compiled to the kernel's one Swift object: Embedded Swift generates the code of
-# every module it imports, and of the standard library, in this step.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CORE_INPUT_LIST) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
-	@touch $@
+# Embedded Swift generates the code of every imported module here.
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
 
 # One object per assembly file, in a tree that mirrors the sources.
-$(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) $(ASSEMBLY_INPUT_LIST) Makefile | check-tools
-	@mkdir -p $(dir $@)
-	$(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
+$(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 
 # The kernel image.
-$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) $(KERNEL_INPUT_LIST)
-	$(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)
+$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE
+	@$(BUILD_STEP) $(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)
