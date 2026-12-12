@@ -12,8 +12,10 @@ import Support
 ///
 /// The virtual timer and not the physical one, because it is the one a kernel at EL1 can use in
 /// every placement: a hypervisor at EL2 keeps the EL1 physical timer to itself whenever it clears
-/// `CNTHCTL_EL2.EL1PCEN`, and can trap the virtual timer only with `FEAT_ECV`'s `EL1TVT`
-/// (D24.10.2). QEMU's `virt` machine has no EL2, so neither applies there.
+/// `CNTHCTL_EL2.EL1PCEN`, and can trap the virtual timer only with `FEAT_ECV`: `EL1TVT`, bit 13,
+/// traps the virtual timer's registers, and `EL1TVCT`, bit 14, traps the read of `CNTVCT_EL0` that
+/// ``start(ticksPerSecond:)`` makes (D24.10.2). QEMU's `virt` machine has no EL2, so none of this
+/// applies there.
 ///
 /// The authority holds one ``TimerGrant`` and making a timer consumes it, so there is one `Timer`.
 public struct Timer: ~Copyable {
