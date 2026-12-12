@@ -8,7 +8,8 @@ import Support
 ///
 /// - Context: Any. The values are fixed when the image is linked.
 enum MemoryMap {
-    /// The whole kernel image: code, read-only data, data, zeroed data and the boot stack.
+    /// The whole kernel image: code, read-only data, data, zeroed data, the boot stack and, last,
+    /// the fault stack.
     static var kernelImage: Range<PhysicalAddress> {
         PhysicalAddress(arch_kernel_image_start)..<PhysicalAddress(arch_kernel_image_end)
     }

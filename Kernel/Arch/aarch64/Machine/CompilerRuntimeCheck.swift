@@ -6,7 +6,7 @@ import ArchAssembly
 /// one. This calls each, through a second name the compiler does not recognize, on a few bytes of
 /// its own stack, and compares the result with what the routine must have written.
 ///
-/// - Context: Early boot. Uses 32 bytes of the caller's stack and nothing else.
+/// - Context: Early boot. Uses 32 bytes of its own stack frame and nothing else.
 enum CompilerRuntimeCheck {
     /// The size of the scratch memory in bytes: four 64-bit words.
     private static let scratchByteCount = 32

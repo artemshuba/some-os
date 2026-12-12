@@ -1,14 +1,5 @@
 import Support
 
-/// How the kernel reaches the firmware: the instruction that carries a call to it.
-public enum FirmwareConduit: UInt8, Sendable {
-    /// `HVC`: the firmware interface is served from EL2, or by the emulator.
-    case hypervisorCall = 1
-
-    /// `SMC`: the firmware interface is served from EL3.
-    case secureMonitorCall = 2
-}
-
 /// What the kernel assumes about QEMU's `virt` machine before it has read the device tree.
 ///
 /// Everything else about the machine is read from the device tree. This file and the board's part
@@ -27,6 +18,15 @@ public enum FirmwareConduit: UInt8, Sendable {
 /// - the general-purpose registers carry nothing: `x0` is zero, not a pointer to the device tree
 ///   (observed with QEMU 11.1.4), which QEMU writes at the start of RAM instead (`memory-map.ld`).
 public enum Platform {
+    /// How the kernel reaches the firmware: the instruction that carries a call to it.
+    public enum FirmwareConduit: UInt8, Sendable {
+        /// `HVC`: the firmware interface is served from EL2, or by the emulator.
+        case hypervisorCall = 1
+
+        /// `SMC`: the firmware interface is served from EL3.
+        case secureMonitorCall = 2
+    }
+
     /// The registers of the port the kernel prints on before it has read the device tree: a
     /// PL011, `base_memmap[VIRT_UART0]` in QEMU 11.1.4 hw/arm/virt.c.
     ///

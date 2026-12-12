@@ -98,8 +98,9 @@ public struct Fault {
     /// M.d, D24.2.44, "ISS encoding for an exception from a Data Abort").
     private static let writeNotReadBit: UInt64 = 1 << 6
 
-    /// `ISS.FnV`, bit 10 of a data abort's syndrome: set when `FAR_EL1` does not hold the faulting
-    /// address (Arm DDI 0487 M.d, D24.2.44, "ISS encoding for an exception from a Data Abort").
+    /// `ISS.FnV`, bit 10 of an instruction or data abort's syndrome: set when `FAR_EL1` does not
+    /// hold the faulting address, which is then UNKNOWN (Arm DDI 0487 M.d, D24.2.44, "ISS encoding
+    /// for an exception from an Instruction Abort" and "... from a Data Abort"; D24.2.47).
     private static let addressNotValidBit: UInt64 = 1 << 10
 
     // MARK: - State
@@ -206,13 +207,11 @@ public struct Fault {
         }
     }
 
-    /// The faulting address, read from `FAR_EL1`, for the two aborts; for a data abort only when
-    /// its syndrome says the register is valid. Nil for every other kind.
+    /// The faulting address, read from `FAR_EL1`, for the two aborts when their syndrome says the
+    /// register is valid. Nil for every other kind, and when it is not valid.
     private static func recordedAddress(for kind: Kind, syndrome: UInt64) -> UInt64? {
         switch kind {
-        case .instructionAbort:
-            arch_fault_address()
-        case .dataAbort:
+        case .instructionAbort, .dataAbort:
             syndrome & addressNotValidBit == 0 ? arch_fault_address() : nil
         default:
             nil

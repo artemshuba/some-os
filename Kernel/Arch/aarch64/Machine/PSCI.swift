@@ -24,12 +24,13 @@ enum PSCI {
     /// - Important: Returns when the firmware refuses or no firmware answers the call; the caller
     ///   decides what to do then.
     static func systemOff() {
-        // The kernel has no routine for a secure monitor call: a platform that names that conduit
-        // gets no call, and the caller decides what to do, as when the firmware refuses.
-        guard Platform.earlyFirmwareConduit == .hypervisorCall else {
+        switch Platform.earlyFirmwareConduit {
+        case .hypervisorCall:
+            _ = arch_hvc(systemOffFunctionID, unusedArgument, unusedArgument, unusedArgument)
+        case .secureMonitorCall:
+            // The kernel has no routine for a secure monitor call: a platform that names that
+            // conduit gets no call, and the caller decides what to do, as when the firmware refuses.
             return
         }
-
-        _ = arch_hvc(systemOffFunctionID, unusedArgument, unusedArgument, unusedArgument)
     }
 }
