@@ -5,7 +5,7 @@
 /// big-endian (Devicetree Specification, release v0.4, chapter 5). The reader implements version 17
 /// of the format.
 ///
-/// Making one checks the whole blob once: the header, that the blocks lie inside it, and every token
+/// Making one checks the input once: the header, that the blocks lie inside it, and every token
 /// of the structure block. After that every question below has an answer and none traps. The reader
 /// keeps no table and allocates nothing: a ``Node`` is the offset of its first token and its
 /// parent's two cell counts, and each question walks the checked tokens again. A tree of a few dozen
@@ -76,6 +76,9 @@ public struct DeviceTree<Source: ByteSource> {
     /// section 5.2).
     private static var stringsOffsetOffset: Int { 12 }
 
+    /// The format version (DTSpec v0.4, section 5.2). Version 17 supplies `size_dt_struct`.
+    private static var versionOffset: Int { 20 }
+
     /// Where `last_comp_version` is in the header (DTSpec v0.4, section 5.2).
     private static var lastCompatibleVersionOffset: Int { 24 }
 
@@ -121,7 +124,7 @@ public struct DeviceTree<Source: ByteSource> {
         )
     }
 
-    /// The first stretch of RAM the tree describes: entry 0 of `reg` of the first child of the root
+    /// The first `reg` entry for the first enabled child of the root
     /// whose `device_type` is "memory" (DTSpec v0.4, section 3.4).
     ///
     /// Nil when there is no such node, when its first entry is missing or does not fit 64 bits, or
@@ -130,7 +133,7 @@ public struct DeviceTree<Source: ByteSource> {
     public var memory: Range<PhysicalAddress>? {
         var children = root.children
         while let node = children.next() {
-            if node.isMemory {
+            if node.isEnabled && node.isMemory {
                 guard let block = node.registerBlock(0) else {
                     return nil
                 }
@@ -145,12 +148,11 @@ public struct DeviceTree<Source: ByteSource> {
 
     // MARK: - Making a tree
 
-    /// Checks `source` and makes its tree.
+    /// Checks `source` and makes its tree. Its bytes must remain unchanged for the life of all views.
     ///
-    /// The checks run in this order, and the first that fails is thrown: the source holds a header;
-    /// the magic number; the version; `totalsize` fits the source; the two blocks lie inside the
-    /// blob; one walk over every token of the structure block. Nothing is read from the tree before
-    /// all of them pass.
+    /// Checks the header length, magic, version and total size in order, then verifies that
+    /// the two blocks fit inside the blob without overlapping. Finally it walks every structure
+    /// token once. The first failed check throws before the caller can read the tree.
     public init(_ source: Source) throws(DeviceTreeError) {
         let header = try Self.checkedHeader(of: source)
 
@@ -189,8 +191,6 @@ public struct DeviceTree<Source: ByteSource> {
 
         return nil
     }
-
-    // MARK: - Walking checked tokens
 
     /// The offset of the first token at or after `offset` that is not `FDT_NOP`.
     ///
@@ -258,7 +258,8 @@ public struct DeviceTree<Source: ByteSource> {
         }
 
         let lastCompatibleVersion = word(in: source, at: lastCompatibleVersionOffset)
-        guard lastCompatibleVersion <= implementedVersion else {
+        let version = word(in: source, at: versionOffset)
+        guard version >= implementedVersion, lastCompatibleVersion <= implementedVersion else {
             throw .unsupportedVersion(lastCompatibleVersion: lastCompatibleVersion)
         }
 
@@ -278,6 +279,12 @@ public struct DeviceTree<Source: ByteSource> {
             stringsStart >= headerByteCount, stringsEnd <= totalByteCount
         else {
             throw .blockOutsideBlob
+        }
+
+        if stringsStart < stringsEnd && structureStart < structureEnd
+            && stringsStart < structureEnd && structureStart < stringsEnd
+        {
+            throw .overlappingBlocks
         }
 
         return Header(
@@ -349,7 +356,7 @@ public struct DeviceTree<Source: ByteSource> {
             case .noOperation:
                 cursor += Self.wordByteCount
             case .end:
-                guard depth == 0, hasRoot else {
+                guard depth == 0, hasRoot, cursor + Self.wordByteCount == structure.upperBound else {
                     throw .malformedStructure(byteOffset: cursor)
                 }
 
