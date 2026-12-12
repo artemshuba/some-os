@@ -8,7 +8,9 @@ import Support
 /// out, so taking one twice is refused.
 ///
 /// This file and `EarlyConsole.swift` are the only places that turn an address into an
-/// ``MMIORegion``; here the address comes from the node's `reg`, read after the claim.
+/// ``MMIORegion``; here the address comes from the node's `reg`, read after the claim. Taking the
+/// registers is internal to `Drivers`: code above it can claim a device, but only a driver can
+/// turn it into a register window, so only a driver can touch registers.
 ///
 /// - Context: Early boot.
 public struct Device<Source: ByteSource>: ~Copyable {
@@ -47,8 +49,10 @@ public struct Device<Source: ByteSource>: ~Copyable {
     ///   past the end of the address space; ``DiscoveryError/reservedForEarlyConsole`` when it
     ///   overlaps the early console's registers while those still have an owner. The entry is not
     ///   marked taken then.
+    /// - Important: Internal to `Drivers`, so that the portable kernel never holds a register
+    ///   window: it hands the inventory to a driver's initializer, which takes the registers.
     /// - Context: Early boot.
-    public mutating func takeRegisters(_ index: Int) throws(DiscoveryError) -> MMIORegion {
+    mutating func takeRegisters(_ index: Int) throws(DiscoveryError) -> MMIORegion {
         guard index >= 0, index < Self.registerEntryCapacity, let block = node.registerBlock(index) else {
             throw .missingResource
         }

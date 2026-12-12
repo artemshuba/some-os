@@ -137,8 +137,9 @@ public struct PL011: ~Copyable {
 
         // Two stores, not the manual's reprogramming sequence (disable, wait for the character in
         // flight, flush, reprogram, enable; Arm DDI 0183G, sections 3.3.7 and 3.3.8), which is
-        // left out on purpose until the driver is discovered from the device tree and meets real
-        // hardware. The manual forbids changing the line control register while the port is
+        // left out on purpose until the driver meets a real UART: QEMU's PL011 ignores the baud
+        // rate and transmits while disabled, so no test in QEMU could tell a right sequence from a
+        // wrong one. The manual forbids changing the line control register while the port is
         // enabled. The first bring-up finds the port disabled. On the panic path the port is
         // already enabled, and this store writes the line control register with the value it
         // already holds; the port is never disabled, so no transmission is cut short.

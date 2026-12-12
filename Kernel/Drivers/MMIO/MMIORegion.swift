@@ -3,8 +3,10 @@ import Support
 /// The right to touch one device's registers. It cannot be copied: one driver owns one device.
 ///
 /// A driver receives its region as a value and consumes it, so handing one region to two drivers is
-/// the compile error "'region' consumed more than once". Only code in `Drivers` can make a region,
-/// and the rest of the kernel cannot make a ``Register`` at all.
+/// the compile error "'region' consumed more than once". Only code in `Drivers` can make a region:
+/// the early console from the platform's constant, and a claimed ``Device`` from its device tree
+/// node, both internal to the module. The rest of the kernel therefore never holds a region, and a
+/// ``Register`` is reached only through a region in hand.
 ///
 /// - Context: Any. The region describes registers; it does no I/O itself.
 public struct MMIORegion: ~Copyable {

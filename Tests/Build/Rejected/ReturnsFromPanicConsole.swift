@@ -1,4 +1,5 @@
 // expect-error: closure with uninhabited return type 'Never' is missing call to another never-returning function
+import Arch
 import Drivers
 import Support
 

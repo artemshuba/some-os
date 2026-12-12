@@ -37,8 +37,8 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// It takes the boot's one authority over the machine, opens the early console with the
 /// authority's grant for it, checks that the machine started the kernel in a state it supports,
 /// and says where it runs. Then it reads the device tree and takes from it what the machine has
-/// (`discoverMachine`). The normal kernel ends by printing the boot test's pass marker and
-/// powering the machine off.
+/// (`discoverMachine`), and ends the boot (`endBoot`): the normal kernel prints the boot test's
+/// pass marker and powers the machine off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
@@ -70,7 +70,7 @@ public func kernelMain() -> Never {
         console.write("SwiftOS: about to read ")
         Machine.faultOnPurpose()
     #else
-        discoverMachine(with: authority.devices, replacing: console)
+        endBoot(writingTo: discoverMachine(with: authority.devices, replacing: console))
     #endif
 }
 
@@ -99,14 +99,14 @@ private func writeBanner(to console: inout Console) {
 
 // MARK: - From the device tree
 
-/// Reads the device tree and takes from it what the machine has, then ends the boot.
+/// Reads the device tree and takes from it what the machine has; returns the discovered console.
 ///
 /// The device tree is checked, the firmware's conduit taken from it, and the inventory of its
 /// devices made with the authority's `grant`. The discovered console then takes the place of
 /// `earlyConsole`, and the memory line says how much RAM the tree describes.
 ///
-/// - Context: Early boot. Never returns.
-private func discoverMachine(with grant: consuming DeviceGrant, replacing earlyConsole: consuming Console) -> Never {
+/// - Context: Early boot.
+private func discoverMachine(with grant: consuming DeviceGrant, replacing earlyConsole: consuming Console) -> Console {
     let tree = readDeviceTree()
     adoptFirmware(describedBy: tree)
 
@@ -120,7 +120,14 @@ private func discoverMachine(with grant: consuming DeviceGrant, replacing earlyC
     #endif
 
     writeMemoryLine(tree.memory, to: &console)
+    return console
+}
 
+/// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The
+/// kernel built with `-D SELFTEST_PANIC` panics here instead.
+///
+/// - Context: Early boot. Never returns.
+private func endBoot(writingTo console: consuming Console) -> Never {
     #if SELFTEST_PANIC
         panic(deliberatePanicReason)
     #else
