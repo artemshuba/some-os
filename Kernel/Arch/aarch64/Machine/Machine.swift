@@ -118,7 +118,10 @@ public enum Machine {
     /// among them, use it.
     ///
     /// Until this succeeds they use the conduit the platform assumes. The tree's `/psci` node names
-    /// HVC or SMC in its `method`.
+    /// a single HVC or SMC method on an enabled node.
+    ///
+    /// Catch `FirmwareError` separately from the tree initializer's `DeviceTreeError`. A shared
+    /// catch erases both error types and requires `swift_allocError` on Embedded Swift 6.4.3.
     ///
     /// - Context: Early boot, with interrupts masked.
     /// - Important: Throws without changing the conduit when the tree describes no PSCI firmware or

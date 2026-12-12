@@ -64,8 +64,7 @@ enum PSCI {
         }
     }
 
-    /// Makes later calls go through the conduit `tree` names: the `method` of the first child of
-    /// the root that is a PSCI 1.0 or 0.2 node.
+    /// Uses the single `method` string of the first enabled PSCI 1.0 or 0.2 child of the root.
     ///
     /// - Context: Early boot, with interrupts masked.
     /// - Important: Throws without changing the conduit when the tree describes none the kernel
@@ -79,11 +78,14 @@ enum PSCI {
         conduitRawValue.store(conduit.rawValue, ordering: .relaxed)
     }
 
-    /// The first child of the root that is compatible with PSCI 1.0 or 0.2, or nil when there is
-    /// none.
+    /// The first enabled child of the root compatible with PSCI 1.0 or 0.2, or nil.
     private static func psciNode<Source: ByteSource>(in tree: DeviceTree<Source>) -> DeviceTree<Source>.Node? {
         var children = tree.root.children
         while let node = children.next() {
+            guard node.isEnabled else {
+                continue
+            }
+
             if node.isCompatible(with: compatibleNames.0) || node.isCompatible(with: compatibleNames.1) {
                 return node
             }
@@ -100,11 +102,11 @@ enum PSCI {
             throw .unknownConduit
         }
 
-        if method.containsString(methodNames.hypervisorCall) {
+        if method.isString(methodNames.hypervisorCall) {
             return .hypervisorCall
         }
 
-        if method.containsString(methodNames.secureMonitorCall) {
+        if method.isString(methodNames.secureMonitorCall) {
             return .secureMonitorCall
         }
 

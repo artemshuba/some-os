@@ -1,14 +1,14 @@
 /// Why the kernel cannot use the firmware the device tree describes.
 ///
 /// Thrown by ``Machine/adoptFirmware(describedBy:)``. Nothing was changed: later firmware calls,
-/// the power-off among them, still go through the conduit the platform assumes. The caller stops
+/// the power-off among them, still go through the previously selected conduit. The caller stops
 /// with ``reason``.
 public enum FirmwareError: Error, Equatable {
-    /// No child of the root is a PSCI 0.2 or 1.0 node, so the tree does not say how to reach the
+    /// No enabled child of the root is a PSCI 0.2 or 1.0 node, so the tree does not describe the
     /// firmware's power calls (Linux v6.12 `Documentation/devicetree/bindings/arm/psci.yaml`).
     case notDescribed
 
-    /// The PSCI node's `method` is missing, or is neither "hvc" nor "smc", the two conduits its
+    /// The PSCI node has no unique `method` giving exactly "hvc" or "smc", the two conduits its
     /// binding allows (Linux v6.12 `Documentation/devicetree/bindings/arm/psci.yaml`, `method`).
     case unknownConduit
 
