@@ -22,6 +22,10 @@ SwiftOS: heap: …
 SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
 SwiftOS: threads: both finished, stacks returned
 SwiftOS: threads: …
+SwiftOS: tasks: actor counted 1000
+SwiftOS: tasks: group sum 5050
+SwiftOS: tasks: slept 3 ticks
+SwiftOS: tasks: a sleeper woke while the queue stayed full
 SwiftOS: BOOT PASS
 ```
 
@@ -37,6 +41,8 @@ mapped when its driver claims them. Free RAM is mapped too, and a bitmap allocat
 page frames. A first-fit heap over those frames gives Swift its classes and collections once the
 devices are claimed. Kernel threads take turns on it, each on a stack of its own with an unmapped
 guard below; a thread runs until it gives the CPU away, since the kernel is not preemptible.
+Swift's tasks and actors run on one of those threads, the executor, with the concurrency runtime
+built from Swift's sources.
 
 ## The boot path
 
@@ -100,8 +106,12 @@ guard below; a thread runs until it gives the CPU away, since the kernel is not 
    `Scheduler.start` made the running code the boot thread; `ThreadDemonstration.run` now spawns
    two threads that write to a shared log in turns, yields until both have finished, and checks
    that their stacks came back; sleeps five ticks while only the idle thread runs; and has a
-   producer hand three numbers to a consumer through an `Event` and joins both, in five lines. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
-   is a `panic` with the error's reason.
+   producer hand three numbers to a consumer through an `Event` and joins both, in five lines.
+   `KernelExecutor.start`, right after the scheduler's, made the executor's thread;
+   `TaskDemonstration.run` has ten tasks count on an actor, a hundred sum in a task group, a task
+   sleep three ticks, and two sleepers, a task and a thread, wake while a spinning task keeps the
+   job queue full, in four lines. Last, `endBoot` prints the pass marker and asks `Machine` to
+   power off. Any failure on the way is a `panic` with the error's reason.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
    calls `PL011.write`, which puts a carriage return before a line feed, then `PL011.transmit`,
    which waits while the flag register says the transmit queue is full. The byte goes through
@@ -335,7 +345,7 @@ it uses from below:
 | `Machine.halt()` | `Arch` | masks interrupts and waits |
 | `KernelMemory.makeThreadStack()`, `returnThreadStack(_:)`, through `KernelHeap` | `Arch` | a slot of the thread-stack region, its frames mapped on first use |
 | `Machine.makeContext(on:entry:)`, `adoptBootContext()`, `switchContext(from:to:)`, `ThreadContext` | `Arch` | the context word and the switch frame of `Threads/context.S` |
-| `RunQueue`, `WaitQueue`, `ThreadState`, `Schedulable` | `Support` | the scheduler's and the events' decisions, tested on the host |
+| `RunQueue`, `WaitQueue`, `TaskSleepers`, `ThreadState`, `Schedulable` | `Support` | the scheduler's, the events' and the sleeping tasks' decisions, tested on the host |
 
 The bottom layer calls three symbols, C calling convention: `kernelMain`, with no arguments, and
 `kernelFault`, with the vector's number, which never return; and `kernelInterrupt`, with no
@@ -354,13 +364,16 @@ arguments, which returns to the interrupted code.
 - **Each layer is one Swift module, five in all:** `Support` imports nothing from the kernel
   (only the standard library's `Synchronization`), `Platform` imports `Support`, `Arch` and
   `Drivers` import `Support` and `Platform`, and `Core` imports `Support`, `Arch` and `Drivers`,
-  never `Platform`. Each is compiled with only its dependencies on its search
+  and `_Concurrency`, never `Platform`. Each is compiled with only its dependencies on its search
   path.
 - **Embedded Swift generates all code in the last step.** `Support`, `Arch` and `Drivers` are
   emitted as module files only. `Core` is compiled last into the one Swift object, which then
   holds the code of all five modules and of the standard library parts they use.
-- **The link** takes that object and the four assembly objects, with no C library and no
-  tolerance for an undefined symbol.
+- **The link** takes that object, the assembly objects and the concurrency runtime's archive,
+  with no C library and no tolerance for an undefined symbol.
+- **The concurrency runtime is built first, once.** `build/concurrency/` holds the `_Concurrency`
+  module, on `Core`'s search path only, and `libswift_Concurrency.a`; they are rebuilt when the
+  source archive or `Tools/build-concurrency.sh` changes (see "Tasks").
 - **Each build step checks the command and input contents.** `Tools/build-step.sh` records
   the arguments, SHA-256 digests and a generation beside each successful output in `.inputs`.
   Dependents also check that record. This catches edits within one second on GNU Make 3.81,
@@ -448,6 +461,40 @@ thread on the way.
 - **Handlers stay out.** `make test-exception-paths` refuses any path from the vector table to
   `arch_switch_context` or to any function of `Scheduler`, `Event`, `KernelThread`, `RunQueue` or
   `WaitQueue`, found by demangled name.
+- **A switch has two steps.** `RunQueue.depart(_:)` records what becomes of the running thread,
+  then the scheduler wakes due threads and tasks, then `takeNext()` chooses. A thread departing
+  to wait can be made ready in between, and then it goes on: the executor's thread, about to wait
+  for jobs, is woken by the task its own switch resumed.
+
+## Tasks
+
+Swift's `async` functions, tasks and actors run on the kernel's own executor
+(`Kernel/Core/Concurrency`). The toolchain ships no concurrency runtime for
+`aarch64-none-none-elf`, so the build makes one: `Tools/build-concurrency.sh` compiles the
+`_Concurrency` module and the runtime's C++ half from the pinned Swift 6.4.3 source archive with
+the toolchain's own compilers, as the stdlib's CMake does for its other embedded targets; `Core`
+imports the module and the kernel links the archive.
+
+- **The executor.** The runtime hands every job without an executor of its own, a new task, a task
+  resumed, an actor's turn, to `swift_task_enqueueGlobalImpl`, which `KernelExecutor.swift`
+  defines with `@_silgen_name`, so with the Swift calling convention `ExecutorImpl.h` declares.
+  It appends the job and signals an `Event`. The executor's kernel thread runs up to sixteen jobs,
+  oldest first, each on `KernelExecutor.shared`, then yields; with no job it waits on the event. So
+  the scheduler is the executor's idle state, and threads and tasks share the CPU.
+- **Sleeping.** `KernelClock.sleep(ticks:)` files the task's continuation in a `TaskSleepers`
+  list (`Support`) under its due tick and suspends. Before every switch the scheduler calls
+  `KernelClock.wakeDue(atTick:)`, which takes the due continuations off and resumes them, which
+  enqueues their jobs. A cancellation handler takes the entry off instead and resumes it with
+  `CancellationError`; whoever takes it off resumes it, once. `Task.sleep(for:)` is the kernel's
+  extension over the clock, since Swift's own is unavailable in Embedded Swift.
+- **A task never blocks its thread.** `Scheduler.sleep`, `Event.wait` and `join` panic while the
+  executor runs a job: blocking it would stop every task, the one that would wake it included.
+- **What the runtime calls.** `malloc` over the kernel heap, `abort` and `__cxa_pure_virtual` as
+  panics, `memset_s`, `strlen` and `strncpy`; its diagnostics (`puts`, `vprintf`, `vsnprintf`)
+  come only before an abort, and panic. They are in `RuntimeSupport.swift`.
+- **Handlers stay out.** `make test-exception-paths` refuses any path from the vector table to the
+  executor, the clock, `TaskSleepers`, or the runtime's `swift_task…`, `swift_job…`,
+  `swift_continuation…` and `swift_asyncLet…`.
 
 ## Device registers
 
@@ -527,6 +574,8 @@ apart.
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
 | A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
 | An event remembers one signal, not a count; it wakes one waiter per signal. | A semaphore's count, or a broadcast. |
+| One executor thread for every task; no priorities, no task executors, no main actor. A long job without an `await` holds everyone back. | A task that must run on time, or tasks on several CPUs. |
+| The concurrency runtime's diagnostics panic with a fixed reason; its own message is lost. | Debugging the runtime itself. |
 | A thread stack is 16 KiB, fixed, and its slot's frames are never given back to the frame allocator. | Many short-lived threads, or one that needs a deep stack. |
 | The boot thread's stack is the boot stack, and it has no slot. | Never, unless the boot thread ends. |
 | Out of memory is a panic, for Swift's implicit allocations and every other. | A subsystem that wants an allocation that can fail. |
@@ -573,6 +622,8 @@ apart.
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
 | First Swift code, fault entry, the boot's ticks, the demonstrations | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift`, `ThreadDemonstration.swift` |
 | Threads, the scheduler, events | `Kernel/Core/Threads`, `Kernel/Support/Threads` | `Scheduler.swift`, `KernelThread.swift`, `Event.swift`, `RunQueue.swift`, `WaitQueue.swift` |
+| Tasks: the executor, the clock, the runtime's C names | `Kernel/Core/Concurrency`, `Kernel/Support/Threads` | `KernelExecutor.swift`, `KernelClock.swift`, `Task+KernelClock.swift`, `RuntimeSupport.swift`, `TaskSleepers.swift` |
+| Building the concurrency runtime | `Tools` | `build-concurrency.sh` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |
 | Whether an exception is being handled | `Kernel/Core/Interrupts` | `ExceptionContext.swift` |

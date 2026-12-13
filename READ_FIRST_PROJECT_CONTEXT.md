@@ -60,10 +60,11 @@ owner first, naming the package, its source and its size.
   Embedded Swift standard library for bare-metal targets, so it cannot build the kernel. Xcode's
   `lldb` is the debugger; it attaches to QEMU's debugger stub.
 - **The Swift 6.4.3 source archive,** downloaded with the owner's approval on 2026-12-13:
-  `build/swift-source/swift-6.4.3-RELEASE.tar.gz` (37 MB, from
+  `artifacts/downloads/swift-6.4.3-RELEASE.tar.gz` (37 MB, from
   `codeload.github.com/swiftlang/swift/tar.gz/refs/tags/swift-6.4.3-RELEASE`, SHA-256 pinned in
-  `Tools/build-concurrency.sh`). `make clean` deletes it with the rest of `build/`; the Makefile
-  then names the URL to fetch it from again.
+  `Tools/build-concurrency.sh`; git-ignored, kept by `make clean`). Every kernel build needs it:
+  the concurrency runtime is built from it into `build/concurrency/`, once. Without it the build
+  stops and names the URL.
 - Not installed and not needed: `swiftly`, a separate `lld`, `gdb`.
 - **Arm's documents,** downloaded by the owner, are in `artifacts/reference/` (git-ignored, never
   committed): the Arm ARM (DDI 0487 M.d), GICv3/v4 (IHI 0069 H.b), GICv2 (IHI 0048 B.b), PSCI
@@ -94,14 +95,13 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 |---|---|
 | `make build` | Builds `build/kernel.elf`: five Embedded Swift modules and five assembly files, linked by `Kernel/Arch/aarch64/Boot/kernel.ld`, which includes the platform's `Kernel/Platforms/QEMUVirt/memory-map.ld`. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal. The kernel prints its banner and the pass marker and powers the machine off, so the command returns. |
-| `make test` | Twenty-one steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; the sources in `Tests/Build/Rejected/`, each of which must fail to compile with the error its first line names (`make test-fixture`); a headless boot, with the first and last words of `.bss` filled with ones before the CPU starts, that must print the translation line starting at the image's first address, the page line with the frame counts the Makefile computes from the image (`page-line`), the timer line, `SwiftOS: tick 3`, the four lines of the heap's demonstration, the five lines of the threads' demonstration (`SwiftOS: threads: ping 1, pong 1, …`, `… both finished, stacks returned`, `… slept 5 ticks, woke at tick 5 or later`, `… consumer took 1, 2, 3 from the producer` and `… joined`) and `SwiftOS: BOOT PASS`, print no panic, and take no exception but at least three timer interrupts, each returned from, and then its power-off call; the same boot on QEMU's `max` CPU (`make test-boot-max`); a kernel built to panic, which must tick three times, then panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception; a kernel built to fail a run-time check, and five built to take each fault the kernel's mappings make (a read of the closed upper half, a read near address zero, a write to code, a branch to data, a push below the boot stack), which must each print the panic line of that fault with its exact syndrome, take that one exception and power off (`make test-trap`, `test-fault`, `test-fault-null`, `test-fault-write`, `test-fault-execute`, `test-fault-overflow`); a kernel built to recurse without end on a thread's stack after the demonstrations, which must take the timer's interrupts, then panic with `overflow of a thread's stack` at an address in the guard of slot 1 of the thread-stack region, and power off (`make test-thread-overflow`); the normal kernel booted with 256 MiB, which must print the larger memory range the device tree gives and its page line (`make test-memory`); a kernel built to claim the console's node twice, which must panic with `the device tree has no such device` (`make test-second-owner`); the normal kernel on a machine with a GICv3, which must print its memory line and then panic with the same reason, since it has no driver for that controller (`make test-other-controller`); a kernel built to allocate before the heap exists and one whose interrupt handler allocates, which must panic with `allocation before the kernel heap exists` and `allocation in exception context` (`make test-early-allocation`, `test-interrupt-allocation`); a check of the kernel's disassembly that `_start`, the only code that runs with translation off, holds no exclusive access and no atomic memory instruction, and that the rest of the image holds some (`make test-boot-stub-exclusives`); last, a walk of the kernel's call graph from the vector table's two routines that must reach neither `posix_memalign` nor `free`, nor the scheduler (`arch_switch_context` and every function of `Scheduler`, `Event`, `KernelThread`, `RunQueue` and `WaitQueue`), nor a call through a register (`make test-exception-paths`, `Tests/Build/exception-paths.sh`). |
+| `make test` | Twenty-one steps, stopping at the first failure: the harness self-test, which runs the boot test against a fake QEMU (`Tests/Boot/fake-qemu.sh`) for every outcome it must tell apart; the host tests of `Support`; the sources in `Tests/Build/Rejected/`, each of which must fail to compile with the error its first line names (`make test-fixture`); a headless boot, with the first and last words of `.bss` filled with ones before the CPU starts, that must print the translation line starting at the image's first address, the page line with the frame counts the Makefile computes from the image (`page-line`), the timer line, `SwiftOS: tick 3`, the four lines of the heap's demonstration, the five lines of the threads' demonstration (`SwiftOS: threads: ping 1, pong 1, …`, `… both finished, stacks returned`, `… slept 5 ticks, woke at tick 5 or later`, `… consumer took 1, 2, 3 from the producer` and `… joined`) and the four of the tasks' (`SwiftOS: tasks: actor counted 1000`, `… group sum 5050`, `… slept 3 ticks` and `… a sleeper woke while the queue stayed full`) and `SwiftOS: BOOT PASS`, print no panic, and take no exception but at least three timer interrupts, each returned from, and then its power-off call; the same boot on QEMU's `max` CPU (`make test-boot-max`); a kernel built to panic, which must tick three times, then panic with the reason `deliberate panic for the boot test` and power off; a kernel built to halt, which must hang after its banner line without the pass marker, a panic or any exception; a kernel built to fail a run-time check, and five built to take each fault the kernel's mappings make (a read of the closed upper half, a read near address zero, a write to code, a branch to data, a push below the boot stack), which must each print the panic line of that fault with its exact syndrome, take that one exception and power off (`make test-trap`, `test-fault`, `test-fault-null`, `test-fault-write`, `test-fault-execute`, `test-fault-overflow`); a kernel built to recurse without end on a thread's stack after the demonstrations, which must take the timer's interrupts, then panic with `overflow of a thread's stack` at an address in the guard of slot 1 of the thread-stack region, and power off (`make test-thread-overflow`); the normal kernel booted with 256 MiB, which must print the larger memory range the device tree gives and its page line (`make test-memory`); a kernel built to claim the console's node twice, which must panic with `the device tree has no such device` (`make test-second-owner`); the normal kernel on a machine with a GICv3, which must print its memory line and then panic with the same reason, since it has no driver for that controller (`make test-other-controller`); a kernel built to allocate before the heap exists and one whose interrupt handler allocates, which must panic with `allocation before the kernel heap exists` and `allocation in exception context` (`make test-early-allocation`, `test-interrupt-allocation`); a check of the kernel's disassembly that `_start`, the only code that runs with translation off, holds no exclusive access and no atomic memory instruction, and that the rest of the image holds some (`make test-boot-stub-exclusives`); last, a walk of the kernel's call graph from the vector table's two routines that must reach neither `posix_memalign` nor `free`, nor the scheduler (`arch_switch_context` and every function of `Scheduler`, `Event`, `KernelThread`, `RunQueue` and `WaitQueue`), nor the executor (every function of `KernelExecutor`, `KernelClock` and `TaskSleepers`, and the runtime's `swift_task…`, `swift_job…`, `swift_continuation…` and `swift_asyncLet…`), nor a call through a register (`make test-exception-paths`, `Tests/Build/exception-paths.sh`). |
 | `make debug` | Starts QEMU halted at reset with its debugger stub on `localhost:1234` (`GDB_PORT`) and prints the `lldb` command that attaches, loads the image at its link addresses and stops at `kernelMain`. |
 | `make lint` | The toolchain's `swift-format lint --strict`, then `Tests/Lint/source-checks.sh`: which layer imports what, bottom-layer names in `Core`, who may take the boot authority, who may make MMIO registers, the single owners of the two hard-coded addresses, who may name `Platform.`, which files may say `unsafe`, that the two copies of QEMU's machine flags agree, banned words, file length. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/` beside the Makefile, wherever make was started. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a deleted, added or restored source and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
-| `make concurrency` | Builds Swift's embedded concurrency runtime for the kernel's target into `build/concurrency/`, from the source archive (see Toolchain), with `Tools/build-concurrency.sh`: the `_Concurrency` module and `libswift_Concurrency.a`. |
-| `make test-concurrency-probe` | Builds the runtime, then boots a kernel with `Tests/Boot/Probes/ConcurrencyProbe.swift` compiled into `Core` and the runtime linked, and expects `SwiftOS: concurrency probe: actor counted 1000, group sum 5050, continuation resumed with 7`. Not part of `make test` while it needs the downloaded archive. |
+| `make concurrency` | Builds Swift's embedded concurrency runtime for the kernel's target into `build/concurrency/`, from the source archive (see Toolchain), with `Tools/build-concurrency.sh`: the `_Concurrency` module and `libswift_Concurrency.a`. Every kernel build does it first when the archive or the script changed. |
 | `make host` | Not defined until the hosted track. |
 
 A boot test leaves its logs in `build/boot-test/<name>/`, named after its target without `test-` (`pass` for `test-boot`): `serial.log`
@@ -132,9 +132,10 @@ Traps:
   mutating member on immutable value"); call it into a local, then check the local.
 - **The toolchain ships no concurrency for this target.** No `_Concurrency` module or runtime
   for `aarch64-none-none-elf` (swiftlang/swift#89835: the stdlib's CMake filters target names for
-  `arm64`). `make concurrency` builds both from the 6.4.3 sources; code that uses them needs
-  `import _Concurrency` written out, since the compiler's implicit import looks only in the
-  toolchain. The C++ half compiles against the macOS SDK's libc++ and C headers with `__arm64__`
+  `arm64`). The build makes both from the 6.4.3 sources (`make concurrency`); code that uses them
+  needs `import _Concurrency` written out, since the compiler's implicit import looks only in the
+  toolchain. `Task.sleep` and the clocks are unavailable in Embedded Swift: kernel code sleeps a task
+  with `KernelClock.sleep(ticks:)`, or `Task.sleep(for:)`, the kernel's extension over it. The C++ half compiles against the macOS SDK's libc++ and C headers with `__arm64__`
   defined, as the toolchain's build does for its other non-Darwin targets; that is why the archive
   asks for `_fputs` and `__stderrp`, Darwin's names, on its error paths.
 - **Unsafe code must be marked.** `-strict-memory-safety` is an error. An unsafe operation needs
@@ -178,9 +179,15 @@ Traps:
 - **Threads are cooperative.** A thread keeps the CPU until it calls `Scheduler.yield()`,
   `sleep(ticks:)` or `exit()`, waits on an `Event` or joins a thread; a loop that waits without
   any of those starves every other thread, though interrupts still arrive. When nobody is ready
-  the idle thread runs `wfi`, so a sleeper may wake one tick late. `Scheduler` panics in exception context, and no Swift code outside it switches threads
-  (`make lint`). Do not hold a reference to a thread across a switch in new scheduler code: on a
-  thread that finishes, it stays on the dead stack for ever, so the object leaks.
+  the idle thread runs `wfi`, so a sleeper may wake one tick late. `Scheduler` panics in exception
+  context, and no Swift code outside it switches threads (`make lint`). Do not hold a reference to
+  a thread across a switch in new scheduler code: on a thread that finishes, it stays on the dead
+  stack for ever, so the object leaks.
+- **Tasks run on one kernel thread, and must not block it.** `KernelExecutor` runs every job on
+  its thread, sixteen at a time, then yields. In a task's code `Scheduler.sleep`, `Event.wait` and
+  `join` panic ("a task cannot block its thread"): a task waits with `await`, and sleeps with
+  `KernelClock`. A task that computes for long without an `await` holds every other task and
+  thread back, as a thread that never yields does.
 - **Unaligned accesses are allowed to RAM, not to registers.** `SCTLR_EL1.A` is 0 and the
   kernel's RAM is Normal memory, so the compiler may emit unaligned loads and `-mstrict-align` is
   gone. Device memory still faults on one; `Register` refuses an unaligned register.
@@ -273,18 +280,20 @@ Built:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
   `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
   `Memory/` (the kernel heap, which also hands out thread stacks, and the runtime's three
-  allocation hooks), `Threads/` (the kernel thread and the scheduler) and `Panic/`.
+  allocation hooks), `Threads/` (the kernel thread, the scheduler and events), `Concurrency/` (the
+  executor of Swift's tasks, the clock tasks sleep by, and the C names the concurrency runtime
+  calls) and `Panic/`. It alone imports `_Concurrency`.
 - `Kernel/Support` — module `Support`, imports nothing from the kernel (only the standard
   library's `Synchronization`). Pure logic with no hardware in it, also built and tested on the
   host: `Authority/` (the boot authority, the one root of every right to touch hardware),
   `DeviceTree/` (the reader of the flattened device tree), `Formatting/`, `Memory/` (addresses,
   page arithmetic, the device memory mapper, the page frame allocator, the heap), `Threads/` (the
-  thread-stack region's slots and the run queue) and `Translation/` (VMSAv8-64 descriptors and
+  thread-stack region's slots, the run queue, the events' wait queue and the sleeping tasks' list)
+  and `Translation/` (VMSAv8-64 descriptors and
   tables as pure logic).
 - `Tests/SupportTests` — host unit tests, in folders that mirror `Kernel/Support`.
 - `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome; its
-  self-test and the fake QEMU it runs against; `Probes/`, sources a probe variant compiles into
-  `Core`.
+  self-test and the fake QEMU it runs against.
 - `Tests/Build` — `Rejected/`, sources that must fail to compile with the kernel's flags, each
   for the reason its first line names; `exception-paths.sh`, the call-graph check of the exception
   handlers; and the test of the build itself.
@@ -325,9 +334,10 @@ them here when the owner or the code says otherwise.
    there panics, and the normal boot test runs that whole path on every boot.
 4. **Interrupt context is bounded.** A handler never allocates, never blocks and takes no lock that
    thread context holds with interrupts enabled. It touches no thread: the scheduler runs only in
-   thread context and reads what handlers publish through atomics. The heap's hooks and the
-   scheduler panic in exception context, and `make test-exception-paths` checks the handlers' call
-   graph at build time.
+   thread context and reads what handlers publish through atomics, and so does the executor of
+   Swift's tasks: no job runs in a handler. The heap's hooks, the scheduler and the executor panic
+   in exception context, and `make test-exception-paths` checks the handlers' call graph at build
+   time.
 5. **Unsafe is fenced.** Raw pointers and volatile MMIO access live in small named types; the rest
    of the kernel uses their safe API. Every unsafe use says what makes it valid. The kernel is
    compiled with `-strict-memory-safety` as an error, so an unsafe operation that is not marked
@@ -385,7 +395,8 @@ for any kernel; the concept in `docs/VISION.md` starts to shape the work at M4.
 - **M3 Threads:** kernel threads, context switch, a scheduler that serves as the executor for Swift
   concurrency, sleeping and waking. Built: stage 1, threads that take turns, with guarded stacks
   and the switch; stage 2, sleeping, events, joining and the idle thread; stage 3a, the embedded
-  concurrency runtime built from source, proved by a probe kernel that runs a task.
+  concurrency runtime built from source; stage 3b, the kernel's executor for Swift's tasks, on a
+  kernel thread, and tasks that sleep by ticks.
 - **M4 Hardware domains:** unprivileged code behind its own page tables, the trap interface, a
   program loader, a ported C library; a C program runs in its box.
 - **M5 Typed domains:** Swift modules isolated by the type system, capabilities as values, typed
