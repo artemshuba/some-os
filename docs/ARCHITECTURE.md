@@ -36,6 +36,10 @@ SwiftOS: box grower: 4 pages of heap, zero and writable
 SwiftOS: box grower: 1000 more pages refused, as the budget holds fewer
 SwiftOS: box grower: a heap past the stack refused
 SwiftOS: box grower: exited with 0
+SwiftOS: box primes: 2 3 5 7 11 13 17 19 23 29 … 967 971 977 983 991 997
+SwiftOS: box primes: 168 primes below 1000, sorted, 4 checks passed
+SwiftOS: box primes: the exit handler ran, unflushed
+SwiftOS: box primes: exited with 0
 SwiftOS: box writablecode: not started: a segment is both writable and executable
 SwiftOS: box intruder: stopped by a fault: write at 0x0000000040200000
 SwiftOS: box hijacker: stopped by a fault: execute at 0x0000000040200000
@@ -416,6 +420,10 @@ arguments, which returns to the interrupted code.
   `build-step.sh` records it beside the library, with the archive and the script as inputs and the
   toolchain and the SDK in its command, and forces it when the module is missing. `Core` lists the
   module among its inputs, by its bytes (see "Tasks").
+- **picolibc is built first too, once.** `Tools/build-picolibc.sh` checks the archive's SHA-256,
+  unpacks it into `build/picolibc-source/` and runs picolibc's own CMake build with the
+  toolchain's `clang` for the kernel's target, into `build/picolibc/`: `libc.a` and the headers.
+  One build step, like the runtime's; only the programs in `Programs/standard/` use it.
 - **Each build step checks the command and input contents.** `Tools/build-step.sh` records
   the arguments, SHA-256 digests and a generation beside each successful output in `.inputs`.
   Dependents also check that record. This catches edits within one second on GNU Make 3.81,
@@ -621,7 +629,9 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   `BoxFault` with what the box did and where, which its maker reports.
 - **What the boot shows** (`Core/Boot/DomainDemonstration.swift`, `TwinDemonstration.swift`,
   `BoxTurnoverDemonstration.swift`). A C program writes its line; another grows its heap and is
-  refused past its budget and past its stack; a program whose code is writable never starts. Boxes
+  refused past its budget and past its stack; a C program on the C library prints 642 characters
+  on one line, more than its console channel holds, and they arrive as one line; a program whose
+  code is writable never starts. Boxes
   that store to and branch into the kernel's first page,
   run their own stack and run an undefined instruction each end with that fault; the sandbox's
   requests for a handle it was never given, kernel memory, a buffer past its end and a call that
@@ -639,7 +649,17 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   each. C is compiled freestanding, with no library: `Programs/runtime/start.c` is `_start`, which
   calls `main` with the box's word and exits with its result; the kernel has already set the stack
   and zeroed `.bss`. `Box/bundle.S` puts the executables in the kernel's constants with `.incbin`
-  (`BundledProgram`). A C library comes next.
+  (`BundledProgram`).
+- **The C library.** The programs in `Programs/standard/` are compiled against picolibc and
+  linked with it and with its port, `Programs/libc/`: everything picolibc asks of an operating
+  system, over the trap interface. `start.c` is `_start`, which runs the constructors, then `main`,
+  then `exit`; `system.c` gives `sbrk`, the program break `malloc` moves, over `growHeap`, and
+  `_exit`; `console.c` gives `stdin`, `stdout` and `stderr`, one stream whose characters gather in a
+  buffer of 1 KiB and go to the console handle in one `write` per line. `box.ld` lays out the lists
+  of constructors and destructors under the names picolibc reads (its exit handlers run from the
+  last entry), and the programs are linked with `-z norelro`, so that those lists and the table of
+  weak symbols' addresses share the data segment. A function picolibc needs and the port lacks
+  fails the link, by name.
 
 ## Device registers
 
@@ -733,6 +753,8 @@ apart.
 | Only the first memory node is used, and the window and the image are carved out of it as one stretch with anything between them. | A board with several memory banks or reserved regions. |
 | No kernel mapping is ever removed or changed, so the kernel's tree needs no TLB maintenance; a box's tree is never changed either, only dropped whole with its identifier's TLB entries. | An unmap within a live box, such as `munmap`. |
 | A box has one thread, a fixed budget of 64 frames and a fixed 64 KiB stack; its heap only grows; programs come from the bundle, static executables only. | A C library's `malloc` that wants memory back, threads in a box, programs from storage, shared libraries. |
+| The C library's port gives `_exit`, `sbrk` and one console stream; `stdin` reads nothing; there are no files, no time and no `main` arguments. | A program that opens a file, reads input or asks the time: the POSIX personality. |
+| picolibc is built with no thread-local storage and no locks, as a box has one thread. | Threads in a box. |
 | A `growHeap` the budget refuses halfway may keep frames it took, unmapped, until the box ends. | A box that recovers from `noMemory` and asks again many times. |
 | A stopped box ends at its next interrupt or call; one blocked in a full channel waits for its reader first. | A parent that must end a box at once, whatever it waits for. |
 | `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
@@ -781,6 +803,7 @@ apart.
 | Building the concurrency runtime | `Tools` | `build-concurrency.sh` |
 | Boxes: the address space, entry to EL0 and back, calls, capabilities | `Kernel/Core/Domains`, `Kernel/Arch/aarch64/Box`, `Kernel/Arch/aarch64/Exceptions`, `Kernel/Support/Box` | `HardwareDomain.swift`, `BoxAddressSpace.swift`, `Machine+Box.swift`, `BoxEntry.S`, `TrapCall.swift`, `BoxException.swift` |
 | Programs that run in boxes, the trap interface's header, the C start | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `include/Trap.h`, `runtime/start.c`, `hello.c`, `bundle.S`, `BundledProgram.swift` |
+| The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |

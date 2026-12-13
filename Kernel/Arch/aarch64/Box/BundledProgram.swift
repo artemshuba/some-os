@@ -4,8 +4,8 @@ import Support
 /// A program the kernel image carries, to run in a box.
 ///
 /// The Makefile builds each from `Programs/` into an ELF executable and links its bytes into the
-/// kernel's constants (`Box/bundle.S`). The hosted layer will give files instead; until then this list is every program
-/// a box can run.
+/// kernel's constants (`Box/bundle.S`). The hosted layer will give files instead; until then this
+/// list is every program a box can run.
 public enum BundledProgram: UInt64 {
     /// Writes one line and exits with 0: `Programs/first.S`.
     case first
@@ -43,6 +43,9 @@ public enum BundledProgram: UInt64 {
     /// Checks its zeroed data and a page of heap are zero, then dirties them: `Programs/recycler.c`.
     case recycler
 
+    /// Sieves, prints, sorts and copies with the C library: `Programs/standard/primes.c`.
+    case primes
+
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 
     /// The word the program starts with in x0 when its parent gives none.
@@ -52,7 +55,7 @@ public enum BundledProgram: UInt64 {
     public var argument: UInt64 {
         switch self {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
-        case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler: 0
+        case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes: 0
         }
     }
 

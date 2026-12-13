@@ -31,7 +31,37 @@ SECTIONS
         *(.rodata .rodata.*)
     }
 
+    /*
+     * The lists of constructors and destructors, which the C library's start and exit run, under
+     * the names picolibc reads (its own picolibc.ld.in); and the table of addresses its code reads
+     * weak symbols through, which the linker fills. The linker counts both as writable, so they
+     * open the data pages, and the program is linked with -z norelro so that they share one
+     * segment with the data rather than a segment of their own off a page.
+     */
     . = ALIGN(BOX_PAGE_SIZE);
+    .init_array : {
+        PROVIDE_HIDDEN(__preinit_array_start = .);
+        PROVIDE_HIDDEN(__bothinit_array_start = .);
+        KEEP(*(.preinit_array))
+        PROVIDE_HIDDEN(__preinit_array_end = .);
+        PROVIDE_HIDDEN(__init_array_start = .);
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+        KEEP(*(.init_array))
+        PROVIDE_HIDDEN(__init_array_end = .);
+        PROVIDE_HIDDEN(__bothinit_array_end = .);
+        PROVIDE_HIDDEN(__fini_array_start = .);
+        KEEP(*(SORT_BY_INIT_PRIORITY(.fini_array.*)))
+        KEEP(*(.fini_array))
+        /* picolibc's entry that runs the atexit handlers, in .fini_array_onexit, last in the list
+         * and so run first. */
+        KEEP(*(.fini_array*))
+        PROVIDE_HIDDEN(__fini_array_end = .);
+    }
+
+    .got : {
+        *(.got .got.*)
+    }
+
     .data : {
         *(.data .data.*)
     }

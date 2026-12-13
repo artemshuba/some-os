@@ -1,10 +1,10 @@
 // The bundle: the programs the boot runs in boxes, linked into the kernel's constants.
 //
-// The Makefile builds each program from `Programs/` into an ELF executable in $(BUILD_DIR)/programs
-// and assembles this file with that directory on the include path, where `.incbin` finds them. Each
-// program is a pair of labels around its bytes, and a row of the table below, which
-// `Box/BundledProgram.swift` reads. The section is `.rodata.*`, so the kernel maps it read-only and
-// never executable at EL1; a box gets a copy of its segments, never these pages.
+// The Makefile builds each program from `Programs/` and `Programs/standard/` into an ELF executable
+// in $(BUILD_DIR)/programs and assembles this file with that directory on the include path, where
+// `.incbin` finds them. Each program is a pair of labels around its bytes, and a row of the table
+// below, which `Box/BundledProgram.swift` reads. The section is `.rodata.*`, so the kernel maps it
+// read-only and never executable at EL1; a box gets a copy of its segments, never these pages.
 
     .section .rodata.bundle, "a"
 
@@ -46,6 +46,9 @@ arch_program_writablecode_end:
 arch_program_recycler:
     .incbin "recycler.elf"
 arch_program_recycler_end:
+arch_program_primes:
+    .incbin "primes.elf"
+arch_program_primes_end:
 
 // The bundle's table: for each program, its address and its byte count, two words, in the order
 // of `BundledProgram`'s cases.
@@ -65,6 +68,7 @@ bundle_table:
     .quad   arch_program_grower, arch_program_grower_end - arch_program_grower
     .quad   arch_program_writablecode, arch_program_writablecode_end - arch_program_writablecode
     .quad   arch_program_recycler, arch_program_recycler_end - arch_program_recycler
+    .quad   arch_program_primes, arch_program_primes_end - arch_program_primes
 bundle_table_end:
 
 // arch_bundle_program_count: returns how many programs the table holds.

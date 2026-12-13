@@ -46,6 +46,9 @@ SWIFT_DEMANGLE := $(TOOLCHAIN_BIN)/swift-demangle
 # The emulator. Found on PATH; override with a full path to use another build.
 QEMU ?= qemu-system-aarch64
 
+# CMake, which runs picolibc's own build (Tools/build-picolibc.sh); found on PATH.
+CMAKE ?= cmake
+
 # The debugger `make debug` suggests: Xcode's lldb, which attaches to QEMU's debugger stub.
 LLDB ?= lldb
 
@@ -122,7 +125,8 @@ CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
 ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 
 # The programs boxes run, built apart from the kernel and carried in its image (the bundle): one
-# ELF executable per assembly or C file in Programs/, the C ones linked with Programs/runtime/.
+# ELF executable per assembly or C file in Programs/, the C ones linked with Programs/runtime/, and
+# one per C file in Programs/standard/, linked with the C library and its port (Programs/libc/).
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
@@ -133,8 +137,27 @@ PROGRAM_RUNTIME_SOURCES := $(sort $(wildcard Programs/runtime/*.c))
 PROGRAM_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(PROGRAM_RUNTIME_SOURCES))
 ASSEMBLY_PROGRAM_IMAGES := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.elf,$(PROGRAM_ASSEMBLY_SOURCES))
 C_PROGRAM_IMAGES := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.elf,$(PROGRAM_C_SOURCES))
-PROGRAM_IMAGES := $(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)
-PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS)
+STANDARD_PROGRAM_SOURCES := $(sort $(wildcard Programs/standard/*.c))
+STANDARD_PROGRAM_OBJECTS := $(patsubst Programs/standard/%.c,$(PROGRAM_DIR)/standard/%.o,$(STANDARD_PROGRAM_SOURCES))
+STANDARD_PROGRAM_IMAGES := $(patsubst Programs/standard/%.c,$(PROGRAM_DIR)/%.elf,$(STANDARD_PROGRAM_SOURCES))
+LIBC_PORT_DIR := Programs/libc
+LIBC_PORT_SOURCES := $(sort $(wildcard $(LIBC_PORT_DIR)/*.c))
+LIBC_PORT_HEADERS := $(sort $(wildcard $(LIBC_PORT_DIR)/*.h))
+LIBC_PORT_OBJECTS := $(patsubst $(LIBC_PORT_DIR)/%.c,$(PROGRAM_DIR)/libc/%.o,$(LIBC_PORT_SOURCES))
+PROGRAM_IMAGES := $(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES) $(STANDARD_PROGRAM_IMAGES)
+PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS) \
+	$(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
+
+# picolibc, the C library: `Tools/build-picolibc.sh` builds it from its source archive into
+# PICOLIBC_DIR, once for every kernel variant, as the concurrency runtime is built. The archive is
+# downloaded by hand, once, from PICOLIBC_URL (3.2 MB), into artifacts/downloads/.
+PICOLIBC_ARCHIVE := artifacts/downloads/picolibc-1.8.12.tar.xz
+PICOLIBC_URL := https://github.com/picolibc/picolibc/releases/download/1.8.12/picolibc-1.8.12.tar.xz
+PICOLIBC_SOURCE_DIR := build/picolibc-source
+PICOLIBC_SCRIPT := Tools/build-picolibc.sh
+PICOLIBC_DIR := build/picolibc
+PICOLIBC_LIBRARY := $(PICOLIBC_DIR)/libc.a
+PICOLIBC_INCLUDE_DIR := $(PICOLIBC_DIR)/install/include
 
 # How a C program is compiled: for the kernel's target, freestanding, with no position-independent
 # code (it runs where it is linked), no stack protector (no runtime to report it), and every warning
@@ -143,8 +166,15 @@ PROGRAM_C_FLAGS := -target $(TARGET) -std=c11 -ffreestanding -fno-pic -fno-stack
 	-Wall -Wextra -Werror -I $(PROGRAM_INCLUDE_DIR)
 
 # How a program is linked: at its addresses, with nothing but its own objects, each segment's file
-# bytes on a 4 KiB boundary of the file rather than the 64 KiB ld.lld assumes for AArch64.
-PROGRAM_LINK_FLAGS := -static -nostdlib -z max-page-size=4096 -T $(PROGRAM_LINKER_SCRIPT)
+# bytes on a 4 KiB boundary of the file rather than the 64 KiB ld.lld assumes for AArch64, and no
+# read-only-after-relocation part (RELRO): a static program has no relocations left to apply, and
+# that part would be a segment of its own that does not start on a page.
+PROGRAM_LINK_FLAGS := -static -nostdlib -z max-page-size=4096 -z norelro -T $(PROGRAM_LINKER_SCRIPT)
+
+# How a program on the C library and the library's port are compiled: as other C programs, but not
+# freestanding, since they have a standard library: picolibc's headers, never the host's.
+STANDARD_C_FLAGS := -target $(TARGET) -std=c11 -nostdlibinc -isystem $(PICOLIBC_INCLUDE_DIR) -fno-pic \
+	-fno-stack-protector -O2 -g -Wall -Wextra -Werror -I $(PROGRAM_INCLUDE_DIR) -I $(LIBC_PORT_DIR)
 BUNDLE_OBJECT := $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Box/bundle.o
 
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
@@ -434,6 +464,19 @@ BOX_HEAP_REFUSED_LINE := SwiftOS: box grower: 1000 more pages refused, as the bu
 BOX_HEAP_PAST_STACK_LINE := SwiftOS: box grower: a heap past the stack refused
 BOX_HEAP_EXIT_LINE := SwiftOS: box grower: exited with 0
 BOX_WRITABLE_CODE_LINE := SwiftOS: box writablecode: not started: a segment is both writable and executable
+# What primes prints on its one long line: the primes below 1000, longer than the console
+# channel holds, which must still arrive as one line. Make joins the continued lines with a space.
+PRIMES_BELOW_1000 := 2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71 73 79 83 89 97 101 103 107 109 113 127 \
+	131 137 139 149 151 157 163 167 173 179 181 191 193 197 199 211 223 227 229 233 239 241 251 257 \
+	263 269 271 277 281 283 293 307 311 313 317 331 337 347 349 353 359 367 373 379 383 389 397 401 \
+	409 419 421 431 433 439 443 449 457 461 463 467 479 487 491 499 503 509 521 523 541 547 557 563 \
+	569 571 577 587 593 599 601 607 613 617 619 631 641 643 647 653 659 661 673 677 683 691 701 709 \
+	719 727 733 739 743 751 757 761 769 773 787 797 809 811 821 823 827 829 839 853 857 859 863 877 \
+	881 883 887 907 911 919 929 937 941 947 953 967 971 977 983 991 997
+BOX_PRIMES_LINE := SwiftOS: box primes: $(PRIMES_BELOW_1000)
+BOX_PRIMES_SUMMARY_LINE := SwiftOS: box primes: 168 primes below 1000, sorted, 4 checks passed
+BOX_PRIMES_GOODBYE_LINE := SwiftOS: box primes: the exit handler ran, unflushed
+BOX_PRIMES_EXIT_LINE := SwiftOS: box primes: exited with 0
 BOX_INTRUDER_LINE_START := SwiftOS: box intruder: stopped by a fault: write at
 BOX_HIJACKER_LINE_START := SwiftOS: box hijacker: stopped by a fault: execute at
 BOX_STACKRUNNER_LINE := SwiftOS: box stackrunner: stopped by a fault: execute at 0x000000fffffffff0
@@ -456,6 +499,8 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(BOX_C_HELLO_LINE)' --expect-line-start '$(BOX_C_EXIT_LINE)' \
 	--expect-line-start '$(BOX_HEAP_LINE)' --expect-line-start '$(BOX_HEAP_REFUSED_LINE)' \
 	--expect-line-start '$(BOX_HEAP_PAST_STACK_LINE)' --expect-line-start '$(BOX_HEAP_EXIT_LINE)' \
+	--expect-line-start '$(BOX_PRIMES_LINE)' --expect-line-start '$(BOX_PRIMES_SUMMARY_LINE)' \
+	--expect-line-start '$(BOX_PRIMES_GOODBYE_LINE)' --expect-line-start '$(BOX_PRIMES_EXIT_LINE)' \
 	--expect-line-start '$(BOX_WRITABLE_CODE_LINE)' \
 	--expect-line-start '$(BOX_INTRUDER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
 	--expect-line-start '$(BOX_HIJACKER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
@@ -543,7 +588,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
-.PHONY: test-build-system concurrency
+.PHONY: test-build-system concurrency picolibc
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -844,6 +889,9 @@ test-build-system:
 # concurrency: builds the embedded concurrency runtime, which every kernel build does first.
 concurrency: $(CONCURRENCY_LIBRARY)
 
+# picolibc: builds the C library the programs in Programs/standard link; every kernel build does.
+picolibc: $(PICOLIBC_LIBRARY)
+
 # MARK: - Build steps
 
 # check-tools: fails with a clear message when a tool the build needs is missing.
@@ -906,6 +954,33 @@ $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_L
 
 $(C_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_RUNTIME_OBJECTS) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(PROGRAM_RUNTIME_OBJECTS)
+
+$(LIBC_PORT_OBJECTS): $(PROGRAM_DIR)/libc/%.o: $(LIBC_PORT_DIR)/%.c $(LIBC_PORT_HEADERS) $(PROGRAM_HEADERS) \
+	$(PICOLIBC_LIBRARY) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) $(STANDARD_C_FLAGS) -c -o $@ $<
+
+$(STANDARD_PROGRAM_OBJECTS): $(PROGRAM_DIR)/standard/%.o: Programs/standard/%.c $(PICOLIBC_LIBRARY) Makefile FORCE \
+	| check-tools
+	@$(BUILD_STEP) $(CLANG) $(STANDARD_C_FLAGS) -c -o $@ $<
+
+$(STANDARD_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/standard/%.o $(LIBC_PORT_OBJECTS) $(PICOLIBC_LIBRARY) \
+	$(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(LIBC_PORT_OBJECTS) $(PICOLIBC_LIBRARY)
+
+# picolibc: one step, recorded beside the library, rerun when the archive, the script or the
+# toolchain changes. The archive is a prerequisite only once it exists, as the Swift one is, so a
+# missing one is named here, with CMake, which only this step runs.
+$(PICOLIBC_LIBRARY): $(wildcard $(PICOLIBC_ARCHIVE)) $(PICOLIBC_SCRIPT) FORCE | check-tools
+	@if [ ! -f $(PICOLIBC_ARCHIVE) ]; then \
+		echo "error: $(PICOLIBC_ARCHIVE) is missing; download it from $(PICOLIBC_URL) (3.2 MB)" >&2; \
+		exit 1; \
+	fi
+	@if ! command -v $(CMAKE) > /dev/null; then \
+		echo "error: $(CMAKE) not found. Install CMake, or point CMAKE at it: make CMAKE=/path/to/cmake" >&2; \
+		exit 1; \
+	fi
+	@$(BUILD_STEP) bash $(PICOLIBC_SCRIPT) $(PICOLIBC_ARCHIVE) $(PICOLIBC_SOURCE_DIR) $(TOOLCHAIN_BIN) \
+		$(CMAKE) $(PICOLIBC_DIR)
 
 # The bundle's object finds the programs' bytes through the include path.
 $(BUNDLE_OBJECT): $(PROGRAM_IMAGES)
