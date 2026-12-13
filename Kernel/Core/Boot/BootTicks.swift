@@ -20,6 +20,11 @@ enum BootTicks {
         let timerLine: InterruptLine
     }
 
+    /// How many times a second the timer interrupts the kernel: a tick every 10 ms, so the boot sees its
+    /// ticks in a fraction of a second, and the handler's cost stays negligible. Any rate up to the
+    /// counter's frequency works. `KernelClock` turns durations into ticks with it.
+    static let ticksPerSecond: UInt64 = 100
+
     /// The start of the timer line, before the timer's interrupt ID, the counter's frequency and the
     /// rate the timer ticks at.
     ///
@@ -35,11 +40,6 @@ enum BootTicks {
     /// `LAST_TICK_LINE` in the Makefile, which is this text and ``ticksBeforeEnd``. Change them
     /// together.
     private static let tickLineStart: StaticString = "SwiftOS: tick "
-
-    /// How many times a second the timer interrupts the kernel: a tick every 10 ms, so the boot sees its
-    /// ticks in a fraction of a second, and the handler's cost stays negligible. Any rate up to the
-    /// counter's frequency works.
-    private static let ticksPerSecond: UInt64 = 100
 
     /// How many ticks the kernel waits for, printing each, before it ends the boot: enough to show the
     /// interrupt is taken, served and returned from more than once.

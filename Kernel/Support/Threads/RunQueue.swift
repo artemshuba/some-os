@@ -1,8 +1,11 @@
 /// The scheduler's bookkeeping: which thread runs, which wait for their turn, which sleep until a
 /// tick, and which have finished and wait to be reclaimed.
 ///
-/// It decides and does not switch: ``switchAway(leaving:)`` names the thread to run next, and its
-/// caller switches to it. Turns go round in order: a thread that gives way joins the end of the
+/// It decides and does not switch: ``depart(_:)`` takes the running thread off for its departure,
+/// ``takeNext()`` names the thread to run next, and the caller switches to it. Between the two the
+/// caller wakes whoever is due, the departing thread included: a thread that is about to wait can
+/// be made ready again before it leaves, and then it simply goes on. ``switchAway(leaving:)`` does
+/// both steps with nothing between. Turns go round in order: a thread that gives way joins the end of the
 /// ready queue, and the thread at its front runs. When nobody is ready, the idle thread runs; it is
 /// never in the queue, so it runs only when nothing else can.
 ///
@@ -52,6 +55,9 @@ public struct RunQueue<Thread: Schedulable> {
     /// The thread that runs when nobody is ready; nil until ``adoptIdle(_:)``.
     private var idle: Thread?
 
+    /// Whether ``depart(_:)`` was called and ``takeNext()`` not yet.
+    private var departing = false
+
     /// How many threads wait for a turn, the idle thread not counted.
     public var readyCount: Int { ready.count }
 
@@ -100,22 +106,29 @@ public struct RunQueue<Thread: Schedulable> {
         sleeping.removeFirst(dueCount)
     }
 
-    /// Takes the running thread off the CPU for `departure` and returns the thread to run instead:
-    /// the first in line, or the idle thread when nobody is, now marked running. Returns nil when
-    /// the running thread stays ready and nobody else is: it goes on running, and nothing changes.
+    /// Takes the running thread off the CPU for `departure` and returns the thread to run instead,
+    /// as ``depart(_:)`` then ``takeNext()`` do.
     ///
-    /// - Important: Traps when the idle thread would sleep, wait or finish, and when a thread
-    ///   leaves with nobody ready and no idle thread.
+    /// - Important: Traps as those two do.
     public mutating func switchAway(leaving departure: Departure) -> Thread? {
+        depart(departure)
+        return takeNext()
+    }
+
+    /// The first step of a switch: records what becomes of the running thread. A thread that stays
+    /// ready joins the end of the line, unless it is the idle thread.
+    ///
+    /// - Important: Traps when the idle thread would sleep, wait or finish, and when the last
+    ///   departure was not followed by ``takeNext()``.
+    public mutating func depart(_ departure: Departure) {
+        precondition(!departing, "a departure is followed by takeNext")
+        departing = true
+
         let leaving = running
         let leavingIsIdle = leaving === idle
 
         switch departure {
         case .staysReady:
-            guard !ready.isEmpty else {
-                return nil
-            }
-
             leaving.state = .ready
 
             if !leavingIsIdle {
@@ -133,9 +146,25 @@ public struct RunQueue<Thread: Schedulable> {
             leaving.state = .finished
             finished.append(leaving)
         }
+    }
 
-        let next = takeNext()
+    /// The second step of a switch: the first thread in line, or the idle thread when nobody is,
+    /// now marked running. Returns nil when that is the thread that departed: it stays ready with
+    /// nobody before it, or was made ready again since, and goes on running.
+    ///
+    /// - Important: Traps unless ``depart(_:)`` came first, and when nobody is ready and there is
+    ///   no idle thread.
+    public mutating func takeNext() -> Thread? {
+        precondition(departing, "takeNext follows a departure")
+        departing = false
+
+        let next = nextInLine()
         next.state = .running
+
+        guard next !== running else {
+            return nil
+        }
+
         running = next
         return next
     }
@@ -156,7 +185,7 @@ public struct RunQueue<Thread: Schedulable> {
     /// The first thread in line, taken out of it, or the idle thread when nobody is.
     ///
     /// - Important: Traps when nobody is ready and there is no idle thread.
-    private mutating func takeNext() -> Thread {
+    private mutating func nextInLine() -> Thread {
         if !ready.isEmpty {
             return ready.removeFirst()
         }

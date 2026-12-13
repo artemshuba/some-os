@@ -20,6 +20,7 @@ enum Scheduler {
     private static let startedTwiceReason: StaticString = "the scheduler was started twice"
     private static let exceptionContextReason: StaticString = "the scheduler is used in exception context"
     private static let finishedThreadResumedReason: StaticString = "a finished thread was resumed"
+    private static let taskBlocksReason: StaticString = "a task cannot block its thread"
 
     /// The run queue; nil until ``start()``.
     ///
@@ -87,6 +88,8 @@ enum Scheduler {
 
     /// Puts the running thread to sleep for `ticks` ticks of the timer at least, and returns once
     /// they have passed and its turn has come. Zero ticks is a ``yield()``.
+    ///
+    /// Panics in a task's code: a task sleeps with `KernelClock`, which suspends only the task.
     static func sleep(ticks: UInt64) {
         requireStarted()
 
@@ -95,6 +98,7 @@ enum Scheduler {
             return
         }
 
+        requireMayBlock()
         switchAway(leaving: .sleeps(untilTick: InterruptPath.tickCount + ticks))
     }
 
@@ -109,8 +113,11 @@ enum Scheduler {
 
     /// Blocks the running thread until another makes it ready with ``makeReady(_:)``. For
     /// ``Event`` and ``KernelThread/join()``, which first record who waits for what.
+    ///
+    /// Panics in a task's code, as ``requireMayBlock()`` says.
     static func block() {
         requireStarted()
+        requireMayBlock()
         switchAway(leaving: .waits)
     }
 
@@ -129,21 +136,36 @@ enum Scheduler {
         }
     }
 
+    /// Panics in a task's code: blocking the executor's thread would stop every task, the one that
+    /// would wake it included. Tasks wait with `await`. ``Event`` and ``KernelThread/join()`` check
+    /// it first, even when they would not block.
+    static func requireMayBlock() {
+        guard !KernelExecutor.isRunningJob else {
+            panic(taskBlocksReason)
+        }
+    }
+
     // MARK: - Switching
 
-    /// Applies the run queue's decision for the running thread's `departure`, after waking the
-    /// sleepers whose tick has come: switches to the thread the queue names, if it names one, and
+    /// Records the running thread's `departure`, wakes the sleepers whose tick has come, threads and
+    /// tasks, then applies the run queue's choice: switches to the thread the queue names, if it names one, and
     /// on return, which is this thread's next turn, takes back what finished meanwhile.
     ///
     /// Only the two contexts cross the switch; the references to the threads end before it, so a
     /// thread that finishes here leaves none behind on its stack.
     private static func switchAway(leaving departure: RunQueue<KernelThread>.Departure) {
         let from = current.context
+        let tick = InterruptPath.tickCount
 
         // Valid by the discipline on `queue`: each access ends with its statement, before the switch.
-        unsafe queue?.wakeSleepers(atTick: InterruptPath.tickCount)
+        unsafe queue?.depart(departure)
+        unsafe queue?.wakeSleepers(atTick: tick)
 
-        guard let to = unsafe queue?.switchAway(leaving: departure)?.context else {
+        // A woken task enqueues a job, which makes the executor's thread ready, even when it is the
+        // thread departing to wait for jobs: it then goes on, and finds the job.
+        KernelClock.wakeDue(atTick: tick)
+
+        guard let to = unsafe queue?.takeNext()?.context else {
             return
         }
 

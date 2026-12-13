@@ -19,14 +19,15 @@ set -u
 # The modules each layer may import. A layer is a folder under Kernel/; its module is named after
 # it (the folder Platforms holds the module Platform), and the dependencies point down. The build
 # enforces the same through each module's search paths; this check names the offending line.
-# `Synchronization` is the toolchain's module of atomics. Core does not import Platform: the
+# `Synchronization` is the toolchain's module of atomics; `_Concurrency` is the build's own
+# (`Tools/build-concurrency.sh`), on Core's search path only. Core does not import Platform: the
 # compiler cannot stop it, since Embedded Swift compiles every module's code in Core's step, so
 # Platform's module is on Core's search path.
 SUPPORT_IMPORTS='Synchronization'
 PLATFORM_IMPORTS='Support'
 ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
-CORE_IMPORTS='Arch Drivers Support Synchronization'
+CORE_IMPORTS='Arch Drivers Support Synchronization _Concurrency'
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
 # modifiers (`public`, `internal`, `package`) before the keyword.
@@ -100,11 +101,12 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # The exemptions from the compiler's checks of shared state: the interrupt handler's devices,
 # written once before interrupts are unmasked and touched only by the handler after; the kernel
 # heap's state, written once and touched after only in thread context; the scheduler's run queue,
-# touched only in thread context and never across a switch; and the concurrency probe's job queue
-# and findings, touched only by the boot thread, in the probe's own kernel.
+# touched only in thread context and never across a switch; the executor's job queue, and the
+# clock's sleeping tasks, touched only in thread context and never across a switch.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
-Kernel/Core/Threads/Scheduler.swift Tests/Boot/Probes/ConcurrencyProbe.swift"
+Kernel/Core/Threads/Scheduler.swift Kernel/Core/Concurrency/KernelExecutor.swift \
+Kernel/Core/Concurrency/KernelClock.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs; the context's own
@@ -119,6 +121,15 @@ Kernel/Core/Threads/Scheduler.swift"
 # The C names Swift's runtime allocates through: defined once, by the kernel heap.
 RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
 RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap.swift'
+
+# The other C names the concurrency runtime calls: defined once, together.
+CONCURRENCY_RUNTIME_NAME='@c\((malloc|abort|__cxa_pure_virtual|memset_s|strlen|strncpy|puts|vprintf|vsnprintf)\)'
+CONCURRENCY_RUNTIME_NAME_FILES='Kernel/Core/Concurrency/RuntimeSupport.swift'
+
+# A symbol named by hand with the Swift calling convention: only the executor's hook, which
+# `ExecutorImpl.h` declares `SWIFT_CC(swift)`.
+SILGEN_NAME='@_silgen_name'
+SILGEN_NAME_FILES='Kernel/Core/Concurrency/KernelExecutor.swift'
 
 # Interrupts are unmasked in one place, after the handler has its devices: defined by `Machine`,
 # called by the interrupt path.
@@ -146,7 +157,9 @@ UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteS
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
-Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift"
+Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
+Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
+Kernel/Core/Concurrency/RuntimeSupport.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -355,6 +368,9 @@ check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
     "only the early console and a claimed device make an MMIORegion"
 check_confined "$LINE_FROM_ID" "$LINE_FROM_ID_FILES" "only a claimed device makes an InterruptLine"
 check_confined "$RUNTIME_HOOK" "$RUNTIME_HOOK_FILES" "only the kernel heap defines the runtime's allocation hooks"
+check_confined "$CONCURRENCY_RUNTIME_NAME" "$CONCURRENCY_RUNTIME_NAME_FILES" \
+    "only RuntimeSupport.swift defines the C names the concurrency runtime calls"
+check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" "only the executor's hook is named with @_silgen_name"
 check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
     "only the table memory, the kernel's memory and the device tree's window make a pointer from an address"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
@@ -366,7 +382,7 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices, the kernel heap's state, the run queue and the concurrency probe's state are exempted with nonisolated(unsafe)"
+    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue and the clock's sleepers are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
 check_confined "$SWITCH_ROUTINES" "$SWITCH_ROUTINES_FILES" \
     "only Machine calls the context routines" confined_swift_files

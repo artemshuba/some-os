@@ -178,6 +178,26 @@ override BUILD_DIR_IS_CLEANABLE = $(and \
 override CLEANABLE_BUILD_DIR = $(if $(BUILD_DIR_IS_CLEANABLE),$(MAKEFILE_DIR)/$(BUILD_DIR),$(error \
 	refusing to clean BUILD_DIR='$(BUILD_DIR)': expected build or a path below build without symlinks))
 
+# MARK: - Concurrency runtime
+
+# Swift's embedded concurrency runtime for the kernel's target, which the toolchain does not ship:
+# `Tools/build-concurrency.sh` builds it from the Swift 6.4.3 source archive into CONCURRENCY_DIR,
+# once for every kernel variant. Core imports its module and the kernel links its archive. The
+# archive is downloaded by hand, once, from SWIFT_SOURCE_URL (37 MB), into artifacts/downloads/,
+# which `make clean` leaves alone; the script checks its SHA-256 and unpacks what it reads into
+# SWIFT_SOURCE_DIR.
+SWIFT_SOURCE_ARCHIVE := artifacts/downloads/swift-6.4.3-RELEASE.tar.gz
+SWIFT_SOURCE_URL := https://codeload.github.com/swiftlang/swift/tar.gz/refs/tags/swift-6.4.3-RELEASE
+SWIFT_SOURCE_DIR := build/swift-source
+CONCURRENCY_SCRIPT := Tools/build-concurrency.sh
+CONCURRENCY_DIR := build/concurrency
+CONCURRENCY_LIBRARY := $(CONCURRENCY_DIR)/libswift_Concurrency.a
+CONCURRENCY_MODULE_DIR := $(CONCURRENCY_DIR)/module
+
+# The macOS SDK, whose libc++ and C headers the runtime's C++ half compiles against, as the
+# toolchain's own build does for a non-Darwin target on a macOS host.
+MACOS_SDK = $(shell xcrun --show-sdk-path)
+
 # MARK: - Flags
 
 # Compile-time conditions for Core's self-test variants, such as -DSELFTEST_PANIC. Empty for the
@@ -187,13 +207,6 @@ SELFTEST_DEFINES ?=
 # The condition every fault test's kernel is built with beside the one that picks its fault: it
 # compiles `Machine.faultOnPurpose` and `DeliberateFault` in Kernel/Arch/aarch64/Machine.
 DELIBERATE_FAULT_DEFINE := -DSELFTEST_DELIBERATE_FAULT
-
-# What a probe variant adds to Core: sources from outside Kernel/, search paths for the modules
-# they import, and archives for the link. Empty for the normal kernel; test-concurrency-probe sets
-# them for its kernel.
-PROBE_SOURCES ?=
-PROBE_SEARCH_PATHS ?=
-PROBE_LINK_INPUTS ?=
 
 # The Swift flags every kernel module is compiled with, the same for all five. Search paths are
 # not among them: each module gets its own, below.
@@ -224,13 +237,14 @@ SWIFT_FLAGS := \
 # - Drivers sees Support and Platform. `_Volatile` comes with the toolchain.
 # - Core sees Support, Arch and Drivers. It also needs the directories of Platform and of
 #   ArchAssembly: Embedded Swift compiles the code of Arch and Drivers inside Core's build, and that
-#   code uses both. Lint keeps Core from importing either itself.
+#   code uses both. Lint keeps Core from importing either itself. Core alone sees `_Concurrency`,
+#   which the build makes (see the concurrency runtime below).
 SUPPORT_SEARCH_PATHS :=
 PLATFORM_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
 ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
 DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR)
 CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
-	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR))
+	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR)
 
 # The assembler's flags: the same target, with debug line information for the debugger, and the
 # directory of CPUState.h, the constants the assembly files share.
@@ -345,6 +359,15 @@ THREAD_SLEEP_LINE := SwiftOS: threads: slept 5 ticks, woke at tick 5 or later
 THREAD_EVENT_LINE := SwiftOS: threads: consumer took 1, 2, 3 from the producer
 THREAD_JOIN_LINE := SwiftOS: threads: joined
 
+# The four lines of the tasks' demonstration, which the normal boot prints after the threads': the
+# text of `lineStart` and the lines' words in Kernel/Core/Boot/TaskDemonstration.swift, whose ten
+# tasks increment an actor a hundred times each, whose group sums 1 to `groupLimit`, 100, and whose
+# task sleeps `sleepTicks`, 3. test-boot requires all four.
+TASK_ACTOR_LINE := SwiftOS: tasks: actor counted 1000
+TASK_GROUP_LINE := SwiftOS: tasks: group sum 5050
+TASK_SLEEP_LINE := SwiftOS: tasks: slept 3 ticks
+TASK_QUEUE_LINE := SwiftOS: tasks: a sleeper woke while the queue stayed full
+
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
 # these panics and no other.
@@ -411,25 +434,6 @@ BOOT_STUB_SYMBOL := _start
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
 
-# MARK: - Concurrency runtime
-
-# Swift's embedded concurrency runtime for the kernel's target, which the toolchain does not ship
-# (M3, stage S3a): `Tools/build-concurrency.sh` builds it from the Swift 6.4.3 source archive into
-# CONCURRENCY_DIR. The archive is downloaded by hand, once, from SWIFT_SOURCE_URL (37 MB); the
-# script checks its SHA-256.
-SWIFT_SOURCE_ARCHIVE := build/swift-source/swift-6.4.3-RELEASE.tar.gz
-SWIFT_SOURCE_URL := https://codeload.github.com/swiftlang/swift/tar.gz/refs/tags/swift-6.4.3-RELEASE
-CONCURRENCY_DIR := build/concurrency
-CONCURRENCY_LIBRARY := $(CONCURRENCY_DIR)/libswift_Concurrency.a
-
-# The macOS SDK, whose libc++ and C headers the runtime's C++ half compiles against, as the
-# toolchain's own build does for a non-Darwin target on a macOS host.
-MACOS_SDK = $(shell xcrun --show-sdk-path)
-
-# The line the concurrency probe prints: the text of `lineStart` and the probe's numbers in
-# Tests/Boot/Probes/ConcurrencyProbe.swift.
-CONCURRENCY_PROBE_LINE := SwiftOS: concurrency probe: actor counted 1000, group sum 5050, continuation resumed with 7
-
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
@@ -439,7 +443,7 @@ CONCURRENCY_PROBE_LINE := SwiftOS: concurrency probe: actor counted 1000, group 
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
-.PHONY: test-build-system concurrency test-concurrency-probe
+.PHONY: test-build-system concurrency
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -548,7 +552,7 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
 # pass marker, the memory, translation and page lines, the timer line, the last tick, the heap's
-# four lines and the threads' five, then checks the exception log for the timer's interrupts.
+# four lines, the threads' five and the tasks' four, then checks the exception log for the timer's interrupts.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
@@ -559,6 +563,8 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(THREAD_ORDER_LINE)' --expect-line-start '$(THREAD_END_LINE)' \
 		--expect-line-start '$(THREAD_SLEEP_LINE)' --expect-line-start '$(THREAD_EVENT_LINE)' \
 		--expect-line-start '$(THREAD_JOIN_LINE)' \
+		--expect-line-start '$(TASK_ACTOR_LINE)' --expect-line-start '$(TASK_GROUP_LINE)' \
+		--expect-line-start '$(TASK_SLEEP_LINE)' --expect-line-start '$(TASK_QUEUE_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log
@@ -626,7 +632,7 @@ test-fault-overflow:
 	$(call fault-test,fault-overflow,SELFTEST_FAULT_OVERFLOW,$(FAULT_EXCEPTION_NAME))
 
 # test-thread-overflow: boots a kernel built to recurse without end on a thread's stack after the
-# demonstrations, and expects the panic of an overflow in the guard of slot 1 of the thread-stack
+# demonstrations, and expects the panic of an overflow in the guard of slot 2 of the thread-stack
 # region after the timer's interrupts, with the address and syndrome check-fault.sh names, then the
 # power-off.
 test-thread-overflow:
@@ -717,25 +723,8 @@ test-exception-paths: $(KERNEL) | check-tools
 test-build-system:
 	sh $(BUILD_SYSTEM_TEST)
 
-# concurrency: builds the embedded concurrency runtime from the source archive, which must have
-# been downloaded. Not part of `test` while only the probe uses it.
-concurrency: | check-tools
-	@if [ ! -f $(SWIFT_SOURCE_ARCHIVE) ]; then \
-		echo "error: $(SWIFT_SOURCE_ARCHIVE) is missing; download it from $(SWIFT_SOURCE_URL)"; \
-		exit 1; \
-	fi
-	bash Tools/build-concurrency.sh $(SWIFT_SOURCE_ARCHIVE) $(TOOLCHAIN_BIN) "$(MACOS_SDK)" $(CONCURRENCY_DIR)
-
-# test-concurrency-probe: boots a kernel with the concurrency probe compiled into Core and the
-# runtime linked in, and expects the probe's line and the pass marker. Not part of `test` while the
-# runtime needs the downloaded archive.
-test-concurrency-probe: concurrency
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-concurrency-probe \
-		SELFTEST_DEFINES=-DSELFTEST_CONCURRENCY_PROBE PROBE_SOURCES=Tests/Boot/Probes/ConcurrencyProbe.swift \
-		PROBE_SEARCH_PATHS='-I $(CONCURRENCY_DIR)/module' PROBE_LINK_INPUTS=$(CONCURRENCY_LIBRARY)
-	sh $(BOOT_TEST) --expect pass --expect-line-start '$(CONCURRENCY_PROBE_LINE)' \
-		--timeout $(BOOT_TIMEOUT_SECONDS) \
-		$(BUILD_DIR)/selftest-concurrency-probe/kernel.elf $(BUILD_DIR)/boot-test/concurrency-probe
+# concurrency: builds the embedded concurrency runtime, which every kernel build does first.
+concurrency: $(CONCURRENCY_LIBRARY)
 
 # MARK: - Build steps
 
@@ -777,14 +766,24 @@ $(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makef
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
 
 # Embedded Swift generates the code of every imported module here.
-$(CORE_OBJECT): $(CORE_SOURCES) $(PROBE_SOURCES) $(LIBRARY_MODULES) Makefile FORCE | check-tools
-	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(PROBE_SEARCH_PATHS) -module-name Core \
-		-c -o $@ $(CORE_SOURCES) $(PROBE_SOURCES)
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
 
 # One object per assembly file, in a tree that mirrors the sources.
 $(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 
 # The kernel image.
-$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(PROBE_LINK_INPUTS) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE
-	@$(BUILD_STEP) $(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(PROBE_LINK_INPUTS)
+$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(CONCURRENCY_LIBRARY) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE
+	@$(BUILD_STEP) $(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(CONCURRENCY_LIBRARY)
+
+# The concurrency runtime, rebuilt when the archive or the script changes. The module is written
+# beside the library, by the same run. The archive is a prerequisite only once it exists: a rule
+# for it would be run by `make -B`, and nothing can make it but a download.
+$(CONCURRENCY_LIBRARY): $(wildcard $(SWIFT_SOURCE_ARCHIVE)) $(CONCURRENCY_SCRIPT) | check-tools
+	@if [ ! -f $(SWIFT_SOURCE_ARCHIVE) ]; then \
+		echo "error: $(SWIFT_SOURCE_ARCHIVE) is missing; download it from $(SWIFT_SOURCE_URL) (37 MB)" >&2; \
+		exit 1; \
+	fi
+	bash $(CONCURRENCY_SCRIPT) $(SWIFT_SOURCE_ARCHIVE) $(SWIFT_SOURCE_DIR) $(TOOLCHAIN_BIN) "$(MACOS_SDK)" \
+		$(CONCURRENCY_DIR)

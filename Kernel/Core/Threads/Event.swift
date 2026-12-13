@@ -16,9 +16,14 @@ final class Event {
 
     /// Blocks the running thread until ``signal()`` is called; returns at once, taking the signal,
     /// if one came since the last wait.
+    ///
+    /// Panics in a task's code, which must not block its thread.
     func wait() {
         // The running thread is read first, which checks for thread context.
-        if waiters.mustBlock(Scheduler.current) {
+        let waiter = Scheduler.current
+        Scheduler.requireMayBlock()
+
+        if waiters.mustBlock(waiter) {
             Scheduler.block()
         }
     }

@@ -183,6 +183,26 @@ import Testing
         #expect(next4 === waiter)
     }
 
+    /// The executor's case: its thread departs to wait for jobs, and a job arrives before the next
+    /// thread is chosen, which makes it ready again. It must go on running, not trap or wait.
+    @Test func aThreadMadeReadyWhileItDepartsGoesOn() {
+        let executor = FakeThread("executor")
+        let idle = FakeThread("idle")
+        var queue = RunQueue(running: executor)
+        queue.adoptIdle(idle)
+
+        queue.depart(.waits)
+        #expect(executor.state == .waiting)
+        queue.makeReady(executor)
+        let next = queue.takeNext()
+
+        #expect(next == nil)
+        #expect(queue.running === executor)
+        #expect(executor.state == .running)
+        #expect(idle.state == .ready)
+        #expect(queue.readyCount == 0)
+    }
+
     /// The boot's demonstration with the switch pretended: two threads take turns writing, each
     /// giving way after a step, and the boot thread gives way until both have finished, then takes
     /// back what they leave.

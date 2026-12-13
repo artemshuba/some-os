@@ -2,8 +2,9 @@
 # Builds Swift's embedded concurrency runtime for the kernel's target, aarch64-none-none-elf, from
 # the Swift 6.4.3 sources, with the toolchain's own swiftc and clang.
 #
-# Usage: build-concurrency.sh archive toolchain-bin sdk output
+# Usage: build-concurrency.sh archive sources toolchain-bin sdk output
 #   archive        the tag's source archive, swift-6.4.3-RELEASE.tar.gz from codeload.github.com
+#   sources        where the parts of the archive the build reads are unpacked, once
 #   toolchain-bin  the Swift 6.4.3 toolchain's bin directory
 #   sdk            the macOS SDK, whose libc++ and C headers the C++ half compiles against
 #   output         where the module and the archive go
@@ -22,9 +23,10 @@
 set -euo pipefail
 
 archive=$1
-toolchain_bin=$2
-sdk=$3
-output=$4
+source_root=$2
+toolchain_bin=$3
+sdk=$4
+output=$5
 
 # The archive this script was written against; another version's files and flags differ.
 readonly ARCHIVE_SHA256=bb81b230b21c408b5dd9aae46063961a129c7fbf1b68e844fef4f1871c96a5f2
@@ -47,10 +49,10 @@ if [[ $actual != "$ARCHIVE_SHA256" ]]; then
     exit 1
 fi
 
-# Unpacked next to the archive, once; a stamp records a finished unpacking.
-source_root=$(dirname "$archive")
+# Unpacked once; a stamp records a finished unpacking.
 if [[ ! -f $source_root/unpacked.stamp ]]; then
     rm -rf "${source_root:?}/$TOP"
+    mkdir -p "$source_root"
     # shellcheck disable=SC2086 # the paths are fixed words
     tar -xzf "$archive" -C "$source_root" $NEEDED_PATHS
     touch "$source_root/unpacked.stamp"

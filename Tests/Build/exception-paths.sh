@@ -1,10 +1,13 @@
 #!/bin/sh
-# Proves at build time that no exception handler can allocate or touch a thread: walks the kernel's
-# call graph from the two routines the vector table branches to, `fault_entry` and
+# Proves at build time that no exception handler can allocate, touch a thread or a task: walks the
+# kernel's call graph from the two routines the vector table branches to, `fault_entry` and
 # `interrupt_entry`, and fails if it reaches `posix_memalign` or `free`, the heap's hooks; the
 # scheduler, which is `arch_switch_context` and every function of `Scheduler`, `Event`,
-# `KernelThread`, `RunQueue` and `WaitQueue`; or a function that calls through a register (`blr`),
-# whose target the walk cannot know. Prints the chain of callers on a failure.
+# `KernelThread`, `RunQueue` and `WaitQueue`; the executor, which is every function of
+# `KernelExecutor`, `KernelClock` and `TaskSleepers` and every task entry point of the concurrency
+# runtime, `swift_task…`, `swift_job…`, `swift_continuation…`, `swift_asyncLet…`; or a function
+# that calls through a register (`blr`), whose target the walk cannot know. Prints the chain of
+# callers on a failure.
 #
 # A node is a function symbol (`F` in the symbol table); a label inside a function belongs to it.
 # An edge is a direct branch from one function to another: b, bl, b.<cond>, cbz, cbnz, tbz, tbnz.
@@ -30,19 +33,23 @@ ROOTS="fault_entry interrupt_entry"
 HEAP_HOOKS="posix_memalign free"
 SWITCH=arch_switch_context
 
-# The scheduler's types, as their demangled names start: a function whose demangled name holds one,
-# a specialization or a closure of theirs included, is the scheduler's.
-SCHEDULER_TYPES='Core\.(Scheduler|Event|KernelThread)|Support\.(RunQueue|WaitQueue)'
+# The scheduler's and the executor's types, as their demangled names start: a function whose
+# demangled name holds one, a specialization or a closure of theirs included, is theirs. The
+# runtime's task entry points are C++ and C names, matched as they are in the symbol table; the
+# executor's hook, `swift_task_enqueueGlobalImpl`, is one of them.
+SCHEDULER_TYPES='Core\.(Scheduler|Event|KernelThread|KernelExecutor|KernelClock)|Support\.(RunQueue|WaitQueue|TaskSleepers)'
+RUNTIME_TASK_NAMES='^swift_(task|job|continuation|asyncLet)'
 
 mkdir -p "$scratch"
 "$objdump" -t "$elf" > "$scratch/symbols"
 "$objdump" -d --no-show-raw-insn "$elf" > "$scratch/disassembly"
 
-# The scheduler's functions, by name, one per line.
+# The scheduler's and the executor's functions, by name, one per line.
 awk '/ F \.text/ { print $NF }' "$scratch/symbols" > "$scratch/function-names"
 "$demangle" < "$scratch/function-names" > "$scratch/demangled-names"
 paste "$scratch/function-names" "$scratch/demangled-names" |
-    awk -F '\t' -v pattern="$SCHEDULER_TYPES" '$2 ~ pattern { print $1 }' > "$scratch/scheduler-names"
+    awk -F '\t' -v pattern="$SCHEDULER_TYPES" -v runtime="$RUNTIME_TASK_NAMES" \
+        '$2 ~ pattern || $1 ~ runtime { print $1 }' > "$scratch/scheduler-names"
 [ -s "$scratch/scheduler-names" ] || {
     echo "EXCEPTION PATHS: the image has no function of the scheduler, so the check would pass for the wrong reason" >&2
     exit 1
@@ -124,7 +131,7 @@ if ! awk -F '\t' -v roots="$ROOTS" -v forbidden="$HEAP_HOOKS $SWITCH" -v switch_
         failed = 0
         for (node in reached) {
             reason = ""
-            if (node == switch_name || node in scheduler_function) reason = "reaches the scheduler"
+            if (node == switch_name || node in scheduler_function) reason = "reaches the scheduler or the executor"
             else if (node in is_forbidden) reason = "reaches the heap"
             else if (node in indirect) reason = "calls through a register:" indirect[node]
             if (reason == "") continue
@@ -135,7 +142,7 @@ if ! awk -F '\t' -v roots="$ROOTS" -v forbidden="$HEAP_HOOKS $SWITCH" -v switch_
         }
 
         if (failed) exit 1
-        print "EXCEPTION PATHS: " tail " functions reached from " roots "; none reaches posix_memalign, free or the scheduler, none calls through a register"
+        print "EXCEPTION PATHS: " tail " functions reached from " roots "; none reaches posix_memalign, free, the scheduler or the executor, none calls through a register"
     }
 ' "$scratch/scheduler-names" "$scratch/symbols" "$scratch/disassembly" > "$scratch/result"; then
     "$demangle" --simplified < "$scratch/result" >&2

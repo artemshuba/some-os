@@ -53,7 +53,7 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// and says where it runs. Then it reads the device tree and takes from it what the machine has,
 /// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), becomes the boot
 /// thread (`Scheduler.start`), waits for a few ticks (`BootTicks.wait`), shows the heap and threads
-/// at work (`HeapDemonstration.run`, `ThreadDemonstration.run`), and ends the boot (`endBoot`): the
+/// at work (`HeapDemonstration.run`, `ThreadDemonstration.run`, `TaskDemonstration.run`), and ends the boot (`endBoot`): the
 /// normal kernel prints the boot test's pass marker and powers the machine off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
@@ -109,13 +109,11 @@ public func kernelMain() -> Never {
         console = discoverMachine(
             with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
         Scheduler.start()
+        KernelExecutor.start()
         BootTicks.wait(writingTo: &console)
         HeapDemonstration.run(writingTo: &console)
         ThreadDemonstration.run(writingTo: &console)
-
-        #if SELFTEST_CONCURRENCY_PROBE
-            ConcurrencyProbe.run(writingTo: &console)
-        #endif
+        TaskDemonstration.run(writingTo: &console)
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()

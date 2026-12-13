@@ -21,8 +21,10 @@ set -u
 
 # MARK: - Constants
 
-# What the scratch copy holds: everything `make build` reads.
+# What the scratch copy holds: everything `make build` reads, the concurrency runtime's source
+# archive included, at the path the Makefile names.
 COPIED_PATHS='Makefile Kernel Tools'
+DOWNLOADS_DIR=artifacts/downloads
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.
 UNNEEDED_SOURCE=Kernel/Core/BuildSystemTestScratch.swift
@@ -51,6 +53,8 @@ trap 'rm -rf "$scratch"' EXIT
 scratch=$(cd "$scratch" && pwd -P) || exit 1
 # shellcheck disable=SC2086
 cp -R $COPIED_PATHS "$scratch/"
+mkdir -p "$scratch/$(dirname "$DOWNLOADS_DIR")"
+cp -R "$DOWNLOADS_DIR" "$scratch/$DOWNLOADS_DIR"
 
 # The makes below are the test's own, not sub-makes of the one that started it: flags such as -s
 # or a BUILD_DIR on its command line would otherwise reach them through the environment.

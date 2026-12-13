@@ -18,11 +18,11 @@ fail() {
     exit 1
 }
 
-# The start and end of the guard of slot 1 of the thread-stack region: the region starts at 511 GiB
+# The start and end of the guard of slot 2 of the thread-stack region: the region starts at 511 GiB
 # (`MemoryMap.threadStacks` in Kernel/Arch/aarch64/Machine/MemoryMap.swift) and a slot is a 16 KiB
 # guard below a 16 KiB stack (Kernel/Support/Threads/ThreadStackLayout.swift).
-THREAD_SLOT_1_GUARD_START=0000007fc0008000
-THREAD_SLOT_1_GUARD_END=0000007fc000c000
+THREAD_SLOT_2_GUARD_START=0000007fc0010000
+THREAD_SLOT_2_GUARD_END=0000007fc0014000
 
 # The field $1 of the first exception that is not an IRQ: IRQs the timer raised before the fault
 # come first in the log when the fault happens after the timer started. Keep the fields as strings.
@@ -122,13 +122,13 @@ case "$kind" in
         ;;
     thread-overflow)
         # A push below a thread's stack by the function that recurses without end: a translation
-        # fault at level 3, a write, in the guard of slot 1, the slot of the second thread spawned
-        # after the demonstrations.
+        # fault at level 3, a write, in the guard of slot 2, the first free one: the idle thread holds
+        # slot 0 and the executor's thread slot 1.
         require_syndrome 0000000096000047
         address=$(field FAR)
-        require_inside "$address" "$THREAD_SLOT_1_GUARD_START" "$THREAD_SLOT_1_GUARD_END" "slot 1's guard"
+        require_inside "$address" "$THREAD_SLOT_2_GUARD_START" "$THREAD_SLOT_2_GUARD_END" "slot 2's guard"
         "$symbolizer" --obj="$elf" "0x$pc" | grep -qF descend || fail "0x$pc is not in the recursing function"
-        reason="overflow of a thread's stack: address 0x$address, slot 1,"
+        reason="overflow of a thread's stack: address 0x$address, slot 2,"
         ;;
     *) fail "unknown test $kind" ;;
 esac

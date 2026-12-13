@@ -40,9 +40,11 @@ final class KernelThread: Schedulable {
 
     /// Blocks the running thread until this one has finished; returns at once if it has.
     ///
-    /// - Context: Thread; panics in any other, and when a thread joins itself.
+    /// - Context: Thread; panics in any other, when a thread joins itself, and in a task's code,
+    ///   which must not block its thread.
     func join() {
         let joiner = Scheduler.current
+        Scheduler.requireMayBlock()
 
         guard state != .finished else {
             return
