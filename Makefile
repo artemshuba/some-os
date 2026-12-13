@@ -121,14 +121,30 @@ DRIVERS_MODULE := $(DRIVERS_MODULE_DIR)/Drivers.swiftmodule
 CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
 ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 
-# The programs boxes run, built apart from the kernel and carried in its image (the bundle).
+# The programs boxes run, built apart from the kernel and carried in its image (the bundle): one
+# ELF executable per assembly or C file in Programs/, the C ones linked with Programs/runtime/.
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
 PROGRAM_HEADERS := $(PROGRAM_INCLUDE_DIR)/Trap.h
-PROGRAM_SOURCES := $(shell find Programs -name '*.S' 2>/dev/null | sort)
-PROGRAM_OBJECTS := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.o,$(PROGRAM_SOURCES))
-PROGRAM_IMAGES := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.bin,$(PROGRAM_SOURCES))
+PROGRAM_ASSEMBLY_SOURCES := $(sort $(wildcard Programs/*.S))
+PROGRAM_C_SOURCES := $(sort $(wildcard Programs/*.c))
+PROGRAM_RUNTIME_SOURCES := $(sort $(wildcard Programs/runtime/*.c))
+PROGRAM_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(PROGRAM_RUNTIME_SOURCES))
+ASSEMBLY_PROGRAM_IMAGES := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.elf,$(PROGRAM_ASSEMBLY_SOURCES))
+C_PROGRAM_IMAGES := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.elf,$(PROGRAM_C_SOURCES))
+PROGRAM_IMAGES := $(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)
+PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS)
+
+# How a C program is compiled: for the kernel's target, freestanding, with no position-independent
+# code (it runs where it is linked), no stack protector (no runtime to report it), and every warning
+# an error.
+PROGRAM_C_FLAGS := -target $(TARGET) -std=c11 -ffreestanding -fno-pic -fno-stack-protector -O2 -g \
+	-Wall -Wextra -Werror -I $(PROGRAM_INCLUDE_DIR)
+
+# How a program is linked: at its addresses, with nothing but its own objects, each segment's file
+# bytes on a 4 KiB boundary of the file rather than the 64 KiB ld.lld assumes for AArch64.
+PROGRAM_LINK_FLAGS := -static -nostdlib -z max-page-size=4096 -T $(PROGRAM_LINKER_SCRIPT)
 BUNDLE_OBJECT := $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Box/bundle.o
 
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
@@ -399,6 +415,7 @@ TASK_QUEUE_LINE := SwiftOS: tasks: a sleeper woke while the queue stayed full
 # The lines of the boxes' demonstrations (Kernel/Core/Boot/DomainDemonstration.swift, with
 # TwinDemonstration and BoxTurnoverDemonstration), each with how its box ended:
 # - the first box's line, written at EL0 through its console capability;
+# - the C boxes' lines, and the box whose writable code the loader refused;
 # - four boxes stopped by a fault: a write and a fetch at the kernel's first page, whose address the
 #   recipe reads from the image, a fetch from the box's stack 16 bytes below its top
 #   (BoxLayout.stack), and an undefined instruction, the first of the box's program
@@ -410,6 +427,13 @@ TASK_QUEUE_LINE := SwiftOS: tasks: a sleeper woke while the queue stayed full
 # The recipes quote each line with single quotes, so no line may hold an apostrophe.
 BOX_HELLO_LINE := SwiftOS: box first: hello from EL0
 BOX_EXIT_LINE := SwiftOS: box first: exited with 0
+BOX_C_HELLO_LINE := SwiftOS: box hello: hello from a box, in C
+BOX_C_EXIT_LINE := SwiftOS: box hello: exited with 0
+BOX_HEAP_LINE := SwiftOS: box grower: 4 pages of heap, zero and writable
+BOX_HEAP_REFUSED_LINE := SwiftOS: box grower: 1000 more pages refused, as the budget holds fewer
+BOX_HEAP_PAST_STACK_LINE := SwiftOS: box grower: a heap past the stack refused
+BOX_HEAP_EXIT_LINE := SwiftOS: box grower: exited with 0
+BOX_WRITABLE_CODE_LINE := SwiftOS: box writablecode: not started: a segment is both writable and executable
 BOX_INTRUDER_LINE_START := SwiftOS: box intruder: stopped by a fault: write at
 BOX_HIJACKER_LINE_START := SwiftOS: box hijacker: stopped by a fault: execute at
 BOX_STACKRUNNER_LINE := SwiftOS: box stackrunner: stopped by a fault: execute at 0x000000fffffffff0
@@ -429,6 +453,10 @@ BOX_TURNOVER_LINE := SwiftOS: boxes: 300 ran in turn, and every page frame, heap
 
 # The boot test's arguments for every line above, in $(1), the kernel image.
 box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
+	--expect-line-start '$(BOX_C_HELLO_LINE)' --expect-line-start '$(BOX_C_EXIT_LINE)' \
+	--expect-line-start '$(BOX_HEAP_LINE)' --expect-line-start '$(BOX_HEAP_REFUSED_LINE)' \
+	--expect-line-start '$(BOX_HEAP_PAST_STACK_LINE)' --expect-line-start '$(BOX_HEAP_EXIT_LINE)' \
+	--expect-line-start '$(BOX_WRITABLE_CODE_LINE)' \
 	--expect-line-start '$(BOX_INTRUDER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
 	--expect-line-start '$(BOX_HIJACKER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
 	--expect-line-start '$(BOX_STACKRUNNER_LINE)' --expect-line-start '$(BOX_UNDEFINED_LINE)' \
@@ -864,13 +892,20 @@ $(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONC
 $(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 
-# The programs the bundle carries (Kernel/Arch/aarch64/Box/bundle.S): each assembled from
-# `Programs/`, linked at the start of a box's region by `Programs/box.ld`, and written as flat bytes.
+# The programs the bundle carries (Kernel/Arch/aarch64/Box/bundle.S): each assembled or compiled
+# from `Programs/`, and linked at the start of a box's region by `Programs/box.ld` into an ELF
+# executable, which the kernel's loader reads (Kernel/Support/Box/ELFImage.swift).
 $(PROGRAM_DIR)/%.o: Programs/%.S $(PROGRAM_HEADERS) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) -target $(TARGET) -g -I $(PROGRAM_INCLUDE_DIR) -c -o $@ $<
 
-$(PROGRAM_DIR)/%.bin: $(PROGRAM_DIR)/%.o $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
-	@$(BUILD_STEP) $(LINKER) -static -nostdlib -T $(PROGRAM_LINKER_SCRIPT) --oformat binary -o $@ $<
+$(PROGRAM_DIR)/%.o: Programs/%.c $(PROGRAM_HEADERS) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<
+
+$(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $<
+
+$(C_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_RUNTIME_OBJECTS) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(PROGRAM_RUNTIME_OBJECTS)
 
 # The bundle's object finds the programs' bytes through the include path.
 $(BUNDLE_OBJECT): $(PROGRAM_IMAGES)

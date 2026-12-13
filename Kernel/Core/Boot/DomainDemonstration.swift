@@ -5,7 +5,9 @@ import Support
 /// The boot's proof that the kernel runs programs in boxes, and that a box reaches only what it was
 /// handed.
 ///
-/// One box at a time: the first box writes a line from EL0 through its console and exits; four
+/// One box at a time: the first box writes a line from EL0 through its console and exits; a C
+/// program does the same, and another grows its heap until its budget refuses more; a program with
+/// a writable and executable segment is refused before it starts; four
 /// boxes fault, by writing or running the kernel's pages, running their own stack and running an
 /// undefined instruction, and the kernel goes on; the sandbox asks for what it was not given and
 /// is refused each time; the spinner never calls and is stopped by its parent, which could only run
@@ -29,6 +31,9 @@ enum DomainDemonstration {
     /// Runs the demonstration and writes its lines.
     static func run(writingTo console: inout Console) {
         runToEnd("first", running: .first, withConsole: true, writingTo: &console)
+        runToEnd("hello", running: .hello, withConsole: true, writingTo: &console)
+        runToEnd("grower", running: .grower, withConsole: true, writingTo: &console)
+        runToEnd("writablecode", running: .writablecode, withConsole: false, writingTo: &console)
         runToEnd("intruder", running: .intruder, withConsole: false, writingTo: &console)
         runToEnd("hijacker", running: .hijacker, withConsole: false, writingTo: &console)
         runToEnd("stackrunner", running: .stackrunner, withConsole: false, writingTo: &console)

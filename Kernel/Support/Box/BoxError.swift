@@ -12,6 +12,9 @@ public enum BoxError: Error, Equatable, Sendable {
     /// The program's bytes do not fit the pages they are loaded into.
     case contentTooLarge
 
+    /// The program is not an ELF executable a box can run.
+    case invalidProgram(ELFError)
+
     /// What went wrong, in words for the line that reports it.
     public var reason: StaticString {
         switch self {
@@ -19,6 +22,7 @@ public enum BoxError: Error, Equatable, Sendable {
         case .outOfFrames: "out of page frames"
         case .outsideRegion: "a mapping outside the box's region"
         case .contentTooLarge: "a program larger than its pages"
+        case .invalidProgram(let error): error.reason
         }
     }
 }

@@ -58,6 +58,9 @@ final class HardwareDomain {
     /// Whether the parent asked the box to stop (``stop()``).
     private var isStopRequested = false
 
+    /// The end of the box's heap: the first page above its program, until `growHeap` maps more.
+    private var heapEnd = BoxLayout.programBase
+
     private init(name: StaticString, program: BundledProgram, argument: UInt64, capabilities: [Capability]) {
         self.name = name
         self.program = program
@@ -113,8 +116,8 @@ final class HardwareDomain {
         let ending: DomainEnd
 
         do throws(BoxError) {
-            try load(into: &space)
-            ending = serve(space)
+            let image = try load(into: &space)
+            ending = serve(&space, startingAt: image)
         } catch {
             ending = .notStarted(error)
         }
@@ -123,18 +126,39 @@ final class HardwareDomain {
         return ending
     }
 
-    /// Maps the program's bytes as code at the start of the region, and an empty stack at its top.
-    private func load(into space: inout BoxAddressSpace) throws(BoxError) {
+    /// Reads the program as an ELF executable, maps each of its segments for its use with its file
+    /// bytes first and zeroes after, and an empty stack at the top of the region; returns the image,
+    /// which says where the program starts. The heap starts empty, on the page above the last
+    /// segment.
+    ///
+    /// - Throws: ``BoxError/invalidProgram(_:)`` when the bytes are not an executable a box can run;
+    ///   any error of mapping.
+    private func load(into space: inout BoxAddressSpace) throws(BoxError) -> ELFImage {
         let bytes = program.bytes
-        try space.load(bytes, at: BoxLayout.programBase, pageCount: Self.pageCount(of: bytes.byteCount), for: .boxCode)
+        let image: ELFImage
+
+        do {
+            image = try ELFImage(reading: bytes, within: BoxLayout.programArea)
+        } catch {
+            throw .invalidProgram(error)
+        }
+
+        for segment in image.segments {
+            try space.load(
+                ByteSlice(of: bytes, at: segment.fileBytes), at: segment.addresses.lowerBound,
+                pageCount: segment.pageCount, for: segment.use)
+        }
+
         try space.load(
             EmptyBytes(), at: BoxLayout.stack.lowerBound, pageCount: BoxLayout.stackPageCount, for: .boxData)
+        heapEnd = image.end
+        return image
     }
 
-    /// Runs the box until it exits, faults or is stopped, serving its calls and giving way at every
-    /// interrupt.
-    private func serve(_ space: borrowing BoxAddressSpace) -> DomainEnd {
-        let registers = BoxRegisters(entry: BoxLayout.programBase, stackTop: BoxLayout.stack.upperBound)
+    /// Runs the box from the entry of `image` until it exits, faults or is stopped, serving its calls
+    /// and giving way at every interrupt.
+    private func serve(_ space: inout BoxAddressSpace, startingAt image: ELFImage) -> DomainEnd {
+        let registers = BoxRegisters(entry: image.entry, stackTop: BoxLayout.stack.upperBound)
         registers[general: Self.argumentRegister] = argument
         startTick = InterruptPath.tickCount
         defer { endTick = InterruptPath.tickCount }
@@ -149,7 +173,7 @@ final class HardwareDomain {
                 return .faulted(fault)
 
             case .call:
-                if let status = serveCall(in: space, with: registers) {
+                if let status = serveCall(in: &space, with: registers) {
                     return .exited(status: status)
                 }
             }
@@ -162,7 +186,7 @@ final class HardwareDomain {
 
     /// Serves the call in `registers` and puts its result in x0; returns the status when the call
     /// was `exit`.
-    private func serveCall(in space: borrowing BoxAddressSpace, with registers: BoxRegisters) -> Int64? {
+    private func serveCall(in space: inout BoxAddressSpace, with registers: BoxRegisters) -> Int64? {
         let call: TrapCall
 
         do {
@@ -187,7 +211,36 @@ final class HardwareDomain {
             let written = space.withBytes(of: buffer, for: .read) { channel.write($0) }
             registers[general: Self.resultRegister] = written.map { UInt64($0) } ?? TrapError.badAddress.registerValue
             return nil
+
+        case .growHeap(let pageCount):
+            registers[general: Self.resultRegister] = growHeap(of: &space, by: pageCount)
+            return nil
         }
+    }
+
+    /// Maps `pageCount` pages of zeroes at the end of the box's heap; returns the heap's new end, or
+    /// its end as it is for zero pages, or `noMemory` when the pages would reach the stack's guard or
+    /// the box's budget cannot give them.
+    private func growHeap(of space: inout BoxAddressSpace, by pageCount: UInt64) -> UInt64 {
+        let pagesBelowStack =
+            (BoxLayout.programArea.upperBound.rawValue - heapEnd.rawValue) / PageGeometry.pageByteCount
+
+        guard pageCount > 0 else {
+            return heapEnd.rawValue
+        }
+
+        guard pageCount <= pagesBelowStack else {
+            return TrapError.noMemory.registerValue
+        }
+
+        do {
+            try space.load(EmptyBytes(), at: heapEnd, pageCount: Int(pageCount), for: .boxData)
+        } catch {
+            return TrapError.noMemory.registerValue
+        }
+
+        heapEnd = heapEnd.advanced(by: pageCount * PageGeometry.pageByteCount)
+        return heapEnd.rawValue
     }
 
     /// The capability `handle` names, or nil when it names none.
@@ -204,10 +257,5 @@ final class HardwareDomain {
         for case .console(let channel) in capabilities {
             channel.close()
         }
-    }
-
-    /// How many pages `byteCount` bytes take, at least one.
-    private static func pageCount(of byteCount: Int) -> Int {
-        max(1, Int((PageGeometry.roundUp(UInt64(byteCount)) ?? 0) / PageGeometry.pageByteCount))
     }
 }

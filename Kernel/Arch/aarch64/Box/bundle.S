@@ -1,52 +1,51 @@
 // The bundle: the programs the boot runs in boxes, linked into the kernel's constants.
 //
-// The Makefile builds each program from `Programs/` into a flat image in $(BUILD_DIR)/programs and
-// assembles this file with that directory on the include path, where `.incbin` finds them. Each
+// The Makefile builds each program from `Programs/` into an ELF executable in $(BUILD_DIR)/programs
+// and assembles this file with that directory on the include path, where `.incbin` finds them. Each
 // program is a pair of labels around its bytes, and a row of the table below, which
-// `Box/BundledProgram.swift` reads. The
-// section is `.rodata.*`, so the kernel maps it read-only and never executable at EL1; a box gets
-// a copy of the bytes, never these pages.
+// `Box/BundledProgram.swift` reads. The section is `.rodata.*`, so the kernel maps it read-only and
+// never executable at EL1; a box gets a copy of its segments, never these pages.
 
     .section .rodata.bundle, "a"
 
-// A box's code is loaded at the start of a page; keep each program's start aligned the same, so
-// its bytes could be mapped as they are.
-    .balign 4096
+// The loader reads each program's headers a byte at a time and copies its segments into the box's
+// own frames, so a program needs no alignment of its own here.
 arch_program_first:
-    .incbin "first.bin"
+    .incbin "first.elf"
 arch_program_first_end:
-    .balign 4096
-arch_program_empty:
-    .incbin "empty.bin"
-arch_program_empty_end:
-    .balign 4096
 arch_program_intruder:
-    .incbin "intruder.bin"
+    .incbin "intruder.elf"
 arch_program_intruder_end:
-    .balign 4096
 arch_program_hijacker:
-    .incbin "hijacker.bin"
+    .incbin "hijacker.elf"
 arch_program_hijacker_end:
-    .balign 4096
 arch_program_stackrunner:
-    .incbin "stackrunner.bin"
+    .incbin "stackrunner.elf"
 arch_program_stackrunner_end:
-    .balign 4096
 arch_program_undefined:
-    .incbin "undefined.bin"
+    .incbin "undefined.elf"
 arch_program_undefined_end:
-    .balign 4096
 arch_program_sandbox:
-    .incbin "sandbox.bin"
+    .incbin "sandbox.elf"
 arch_program_sandbox_end:
-    .balign 4096
 arch_program_spinner:
-    .incbin "spinner.bin"
+    .incbin "spinner.elf"
 arch_program_spinner_end:
-    .balign 4096
 arch_program_twin:
-    .incbin "twin.bin"
+    .incbin "twin.elf"
 arch_program_twin_end:
+arch_program_hello:
+    .incbin "hello.elf"
+arch_program_hello_end:
+arch_program_grower:
+    .incbin "grower.elf"
+arch_program_grower_end:
+arch_program_writablecode:
+    .incbin "writablecode.elf"
+arch_program_writablecode_end:
+arch_program_recycler:
+    .incbin "recycler.elf"
+arch_program_recycler_end:
 
 // The bundle's table: for each program, its address and its byte count, two words, in the order
 // of `BundledProgram`'s cases.
@@ -55,7 +54,6 @@ arch_program_twin_end:
     .balign 8
 bundle_table:
     .quad   arch_program_first, arch_program_first_end - arch_program_first
-    .quad   arch_program_empty, arch_program_empty_end - arch_program_empty
     .quad   arch_program_intruder, arch_program_intruder_end - arch_program_intruder
     .quad   arch_program_hijacker, arch_program_hijacker_end - arch_program_hijacker
     .quad   arch_program_stackrunner, arch_program_stackrunner_end - arch_program_stackrunner
@@ -63,6 +61,10 @@ bundle_table:
     .quad   arch_program_sandbox, arch_program_sandbox_end - arch_program_sandbox
     .quad   arch_program_spinner, arch_program_spinner_end - arch_program_spinner
     .quad   arch_program_twin, arch_program_twin_end - arch_program_twin
+    .quad   arch_program_hello, arch_program_hello_end - arch_program_hello
+    .quad   arch_program_grower, arch_program_grower_end - arch_program_grower
+    .quad   arch_program_writablecode, arch_program_writablecode_end - arch_program_writablecode
+    .quad   arch_program_recycler, arch_program_recycler_end - arch_program_recycler
 bundle_table_end:
 
 // arch_bundle_program_count: returns how many programs the table holds.

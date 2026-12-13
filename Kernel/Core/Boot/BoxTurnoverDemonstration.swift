@@ -2,9 +2,10 @@ import Arch
 import Drivers
 import Support
 
-/// The boot's proof that a box gives back everything it took: more boxes than there are address
-/// space identifiers run one after another, and the kernel's free page frames, heap, thread stacks
-/// and held identifiers are the same after them as before.
+/// The boot's proof that a box gives back everything it took, and gets nothing another left behind:
+/// more boxes than there are address space identifiers run one after another, each on page frames
+/// the one before it dirtied, which it finds zeroed; and the kernel's free page frames, heap, thread
+/// stacks and held identifiers are the same after them as before.
 ///
 /// It writes one line, and panics instead when something did not come back.
 ///
@@ -35,7 +36,7 @@ enum BoxTurnoverDemonstration {
     private static let lineStart: StaticString = "SwiftOS: boxes: "
 
     private static let keptReason: StaticString = "boxes kept page frames, heap, stacks or identifiers after they ended"
-    private static let failedReason: StaticString = "a box of the turnover did not exit with 0"
+    private static let failedReason: StaticString = "a box of the turnover found its pages dirty, or failed"
 
     /// Runs the boxes and writes the line.
     static func run(writingTo console: inout Console) {
@@ -56,9 +57,9 @@ enum BoxTurnoverDemonstration {
         console.write(" ran in turn, and every page frame, heap byte, thread stack and identifier came back\n")
     }
 
-    /// Runs one box that exits at once, and waits for it.
+    /// Runs one box that checks its pages are zero and dirties them, and waits for it.
     private static func runOneBox() {
-        let box = HardwareDomain.start("empty", running: .empty, handing: [])
+        let box = HardwareDomain.start("recycler", running: .recycler, handing: [])
 
         guard case .exited(status: 0) = box.join() else {
             panic(failedReason)

@@ -31,6 +31,7 @@ struct TrapHeaderTests {
 
         #expect(definitions["TRAP_CALL_WRITE"] == Int64(TrapCall.Number.write.rawValue))
         #expect(definitions["TRAP_CALL_EXIT"] == Int64(TrapCall.Number.exit.rawValue))
+        #expect(definitions["TRAP_CALL_GROW_HEAP"] == Int64(TrapCall.Number.growHeap.rawValue))
     }
 
     @Test func theRefusalCodesAreTheKernels() throws {
@@ -43,6 +44,6 @@ struct TrapHeaderTests {
     }
 
     @Test func theHeaderDefinesNothingTheTestsMiss() throws {
-        #expect(try Self.definitions().count == 6)
+        #expect(try Self.definitions().count == 7)
     }
 }

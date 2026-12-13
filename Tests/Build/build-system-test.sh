@@ -41,7 +41,7 @@ LINK_STEP='ld.lld'
 # A program a box runs, and what make prints for its image's link and for the bundle's assembly:
 # an edit to the program must reach the kernel through both.
 PROGRAM_SOURCE=Programs/first.S
-PROGRAM_STEP='--oformat binary'
+PROGRAM_STEP='-T Programs/box.ld -o build/programs/first.elf'
 BUNDLE_STEP='Box/bundle.S'
 
 # The concurrency runtime's module, written beside its library by one step, and what make prints

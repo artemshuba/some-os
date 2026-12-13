@@ -15,6 +15,10 @@ struct TrapCallTests {
         #expect(try TrapCall(number: 2, x0: UInt64(bitPattern: -1), x1: 0, x2: 0) == .exit(status: -1))
     }
 
+    @Test func growHeapTakesAPageCount() throws {
+        #expect(try TrapCall(number: 3, x0: 4, x1: 0, x2: 0) == .growHeap(pageCount: 4))
+    }
+
     @Test func anUnknownNumberIsRefused() {
         #expect(throws: TrapError.unknownCall) { try TrapCall(number: 0, x0: 0, x1: 0, x2: 0) }
         #expect(throws: TrapError.unknownCall) { try TrapCall(number: 99, x0: 0, x1: 0, x2: 0) }

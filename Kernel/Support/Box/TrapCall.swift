@@ -13,6 +13,10 @@ public enum TrapCall: Equatable, Sendable {
 
         /// `exit(status)`: ends the box; does not return.
         case exit = 2
+
+        /// `growHeap(pageCount)`: maps `pageCount` pages of zeroes at the end of the box's heap;
+        /// returns the heap's new end, or the end it has for zero pages.
+        case growHeap = 3
     }
 
     /// Writes the bytes of `buffer` to the capability `handle` names.
@@ -20,6 +24,9 @@ public enum TrapCall: Equatable, Sendable {
 
     /// Ends the box with `status`.
     case exit(status: Int64)
+
+    /// Grows the box's heap by `pageCount` pages.
+    case growHeap(pageCount: UInt64)
 
     /// The request in `number`, with its arguments `x0` to `x2`.
     ///
@@ -42,6 +49,9 @@ public enum TrapCall: Equatable, Sendable {
 
         case .exit:
             self = .exit(status: Int64(bitPattern: x0))
+
+        case .growHeap:
+            self = .growHeap(pageCount: x0)
         }
     }
 }

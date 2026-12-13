@@ -1,5 +1,9 @@
 /// Where a box's program, heap and stack lie in its address space.
 ///
+/// The program's segments come first, from the start of the region, where it is linked; its heap
+/// grows up from the page above them (``ELFImage/end``); the stack sits at the top, with a guard
+/// below it that neither reaches.
+///
 /// A box has the second 512 GiB of the lower half: entry 1 of its level 0 table, where entry 0 is
 /// the kernel's (owner, 2026-12-13). Its addresses keep bit 63 clear, which an Embedded Swift program
 /// in a box will need, since Embedded Swift 6.4.3 treats an object above it as immortal.
@@ -23,4 +27,13 @@ public enum BoxLayout {
     /// How many pages below the stack stay unmapped, its guard: 64 KiB, so a frame up to that size
     /// cannot jump it.
     public static let stackGuardPageCount = 16
+
+    /// The stack's guard, right below it, where nothing is ever mapped.
+    public static let stackGuard =
+        VirtualAddress(
+            stack.lowerBound.rawValue - UInt64(stackGuardPageCount) * PageGeometry.pageByteCount)..<stack.lowerBound
+
+    /// Where a program's segments and then its heap may lie: from the start of the region up to the
+    /// stack's guard.
+    public static let programArea = programBase..<stackGuard.lowerBound
 }
