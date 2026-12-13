@@ -105,8 +105,8 @@ ARCH_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.swift' 2>/dev/null | s
 DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sort)
 CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort)
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
-ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/module.modulemap
-ASSEMBLY_HEADERS := $(ARCH_INCLUDE_DIR)/CPUState.h
+ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/module.modulemap
+ASSEMBLY_HEADERS := $(ARCH_INCLUDE_DIR)/CPUState.h $(ARCH_INCLUDE_DIR)/BoxFrame.h
 
 # Each module file goes into a directory of its own, so a module's search path can hold exactly the
 # modules it may import and no others.
@@ -120,6 +120,14 @@ ARCH_MODULE := $(ARCH_MODULE_DIR)/Arch.swiftmodule
 DRIVERS_MODULE := $(DRIVERS_MODULE_DIR)/Drivers.swiftmodule
 CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
 ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
+
+# The programs boxes run, built apart from the kernel and carried in its image (the bundle).
+PROGRAM_DIR := $(BUILD_DIR)/programs
+PROGRAM_LINKER_SCRIPT := Programs/box.ld
+PROGRAM_SOURCES := $(shell find Programs -name '*.S' 2>/dev/null | sort)
+PROGRAM_OBJECTS := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.o,$(PROGRAM_SOURCES))
+PROGRAM_IMAGES := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.bin,$(PROGRAM_SOURCES))
+BUNDLE_OBJECT := $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Box/bundle.o
 
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
@@ -251,9 +259,10 @@ DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR)
 CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
 	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR)
 
-# The assembler's flags: the same target, with debug line information for the debugger, and the
-# directory of CPUState.h, the constants the assembly files share.
-ASSEMBLY_FLAGS := -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR)
+# The assembler's flags: the same target, with debug line information for the debugger, the
+# directory of CPUState.h and BoxFrame.h, the constants the assembly files share, and the directory
+# of the programs' images, which the bundle includes.
+ASSEMBLY_FLAGS := -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR) -I $(PROGRAM_DIR)
 
 # The linker's flags: a static image with no C library, unused sections dropped, laid out by the
 # linker script. `-L` is where the script's `INCLUDE memory-map.ld` finds the platform's part. No
@@ -383,6 +392,11 @@ TASK_GROUP_LINE := SwiftOS: tasks: group sum 5050
 TASK_SLEEP_LINE := SwiftOS: tasks: slept 3 ticks
 TASK_DURATION_LINE := SwiftOS: tasks: slept 10 ms from three points of a tick
 TASK_CANCEL_LINE := SwiftOS: tasks: cancelled 41 sleepers
+
+# The lines of the boxes' demonstration (Kernel/Core/Boot/DomainDemonstration.swift): the first box's
+# line, written at EL0 through its console capability, and how it ended.
+BOX_HELLO_LINE := SwiftOS: box first: hello from EL0
+BOX_EXIT_LINE := SwiftOS: box first: exited with 0
 TASK_QUEUE_LINE := SwiftOS: tasks: a sleeper woke while the queue stayed full
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
@@ -573,7 +587,8 @@ test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) | 
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
 # pass marker, the memory, translation and page lines, the timer line, the last tick, the heap's
-# four lines, the threads' six and the tasks' six, then checks the exception log for the timer's interrupts.
+# four lines, the threads' six, the tasks' six and the first box's two, then checks the exception log
+# for the timer's interrupts and the box's own exceptions at EL0.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
@@ -587,9 +602,10 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(TASK_ACTOR_LINE)' --expect-line-start '$(TASK_GROUP_LINE)' \
 		--expect-line-start '$(TASK_SLEEP_LINE)' --expect-line-start '$(TASK_QUEUE_LINE)' \
 		--expect-line-start '$(TASK_DURATION_LINE)' --expect-line-start '$(TASK_CANCEL_LINE)' \
+		--expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) --boxes $(BUILD_DIR)/boot-test/pass/qemu.log
 
 # test-boot-max: boots the normal kernel on QEMU's `max` CPU, and expects what test-boot expects: the
 # boot stub's registers suit a CPU with more addresses, the 52-bit form of the granule and the
@@ -598,7 +614,7 @@ test-boot-max: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' --expect-line-start '$(LAST_TICK_LINE)' \
 		--qemu-arg -cpu --qemu-arg $(MAX_CPU) $(KERNEL) $(BUILD_DIR)/boot-test/max
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/max/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) --boxes $(BUILD_DIR)/boot-test/max/qemu.log
 
 # test-panic: boots a kernel built to panic on purpose after its ticks, and expects that panic, the
 # timer's interrupts before it and its power-off.
@@ -606,7 +622,7 @@ test-panic:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-panic SELFTEST_DEFINES=-DSELFTEST_PANIC
 	sh $(BOOT_TEST) --expect panic --expect-reason '$(SELFTEST_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-panic/kernel.elf $(BUILD_DIR)/boot-test/panic
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/panic/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) --boxes $(BUILD_DIR)/boot-test/panic/qemu.log
 
 # test-hang: boots a kernel built to halt on purpose, and expects a hang after the banner with no
 # exception taken.
@@ -662,7 +678,7 @@ test-thread-overflow:
 		SELFTEST_DEFINES=-DSELFTEST_THREAD_OVERFLOW
 	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf $(BUILD_DIR)/boot-test/thread-overflow
-	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) \
+	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) --boxes \
 		$(BUILD_DIR)/boot-test/thread-overflow/qemu.log
 	sh Tests/Boot/check-fault.sh thread-overflow $(BUILD_DIR)/boot-test/thread-overflow \
 		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
@@ -676,7 +692,7 @@ test-task-switch:
 	sh $(BOOT_TEST) --expect panic --expect-reason '$(TASK_SWITCH_PANIC_REASON)' \
 		--expect-line-start '$(TASK_SWITCH_PANIC_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-task-switch/kernel.elf $(BUILD_DIR)/boot-test/task-switch
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) \
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) --boxes \
 		$(BUILD_DIR)/boot-test/task-switch/qemu.log
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
@@ -686,7 +702,7 @@ test-memory: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(LARGER_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(LARGER_RAM_END))' \
 		--qemu-arg -m --qemu-arg $(LARGER_MEMORY) $(KERNEL) $(BUILD_DIR)/boot-test/memory
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/memory/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) --boxes $(BUILD_DIR)/boot-test/memory/qemu.log
 
 # test-second-owner: boots a kernel built to claim its console a second time, and expects the
 # inventory's refusal as a panic, then the power-off.
@@ -807,6 +823,20 @@ $(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONC
 # One object per assembly file, in a tree that mirrors the sources.
 $(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
+
+# The programs the bundle carries (Kernel/Arch/aarch64/Box/bundle.S): each assembled from
+# `Programs/`, linked at the start of a box's region by `Programs/box.ld`, and written as flat bytes.
+$(PROGRAM_DIR)/%.o: Programs/%.S Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) -target $(TARGET) -g -c -o $@ $<
+
+$(PROGRAM_DIR)/%.bin: $(PROGRAM_DIR)/%.o $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(LINKER) -static -nostdlib -T $(PROGRAM_LINKER_SCRIPT) --oformat binary -o $@ $<
+
+# The bundle's object finds the programs' bytes through the include path.
+$(BUNDLE_OBJECT): $(PROGRAM_IMAGES)
+
+# A program's object is an intermediate of a chain of pattern rules, which make would delete.
+.SECONDARY: $(PROGRAM_OBJECTS)
 
 # The kernel image.
 $(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(CONCURRENCY_LIBRARY) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE

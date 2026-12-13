@@ -70,12 +70,21 @@ PSCI_LOG="$PSCI_LOG"'...with ESR 0x16/0x5a000000\n...handled as PSCI call\n'
 FAULT_LOG='Taking exception 7 [Breakpoint] on CPU 0\n...from EL1 to EL1\n...with ESR 0x3c/0xf2000001\n'
 
 # An IRQ the kernel takes from its own code, then the same IRQ with its return, as QEMU 11.1.4 logs
-# them, and an IRQ taken from EL0, which the kernel never runs.
+# them, and an IRQ taken from EL0, where only a box runs.
 IRQ_ENTRY_LOG='Taking exception 5 [IRQ] on CPU 0\n...from EL1 to EL1\n...with ESR 0x0/0x38a0000\n'
 IRQ_ENTRY_LOG="$IRQ_ENTRY_LOG"'...with SPSR 0x60000345\n...with ELR 0x402049c0\n'
 IRQ_ENTRY_LOG="$IRQ_ENTRY_LOG"'...to EL1 PC 0x40204280 PSTATE 0x3c5\n'
 IRQ_LOG="$IRQ_ENTRY_LOG"'Exception return from AArch64 EL1 to AArch64 EL1 PC 0x402049c0\n'
 IRQ_FROM_EL0_LOG='Taking exception 5 [IRQ] on CPU 0\n...from EL0 to EL1\n...with ESR 0x0/0x38a0000\n'
+
+# A box's life as QEMU 11.1.4 logs it: the kernel enters it, it makes a call, the kernel enters it
+# again, and it writes to memory it may not.
+BOX_ENTRY_LOG='Exception return from AArch64 EL1 to AArch64 EL0 PC 0x8000000000\n'
+BOX_CALL_LOG='Taking exception 2 [SVC] on CPU 0\n...from EL0 to EL1\n...with ESR 0x15/0x56000000\n'
+BOX_CALL_LOG="$BOX_CALL_LOG"'...with SPSR 0x0\n...with ELR 0x8000000014\n...to EL1 PC 0x40200c00 PSTATE 0x3c5\n'
+BOX_FAULT_LOG='Taking exception 4 [Data Abort] on CPU 0\n...from EL0 to EL1\n...with ESR 0x24/0x9200004f\n'
+BOX_FAULT_LOG="$BOX_FAULT_LOG"'...with FAR 0x40210000\n...with SPSR 0x0\n...with ELR 0x8000000004\n'
+BOX_LOG="$BOX_ENTRY_LOG$BOX_CALL_LOG$BOX_ENTRY_LOG$IRQ_FROM_EL0_LOG$BOX_ENTRY_LOG$BOX_FAULT_LOG"
 
 # How many IRQs the interrupt cases require before the power-off.
 REQUIRED_INTERRUPTS=3
@@ -260,7 +269,7 @@ log_case fault-among-interrupts-fails 1 'EXCEPTION LOG: found 1 exception(s) oth
     "$work/fault-among-interrupts.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
 
 write_log "$work/interrupt-from-el0.log" "$IRQ_LOG$IRQ_FROM_EL0_LOG$IRQ_LOG$PSCI_LOG"
-log_case interrupt-from-el0-fails 1 'EXCEPTION LOG: 1 IRQ(s) were not taken from EL1 to EL1' \
+log_case interrupt-from-el0-fails 1 'EXCEPTION LOG: found 1 exception(s) from EL0, where no box runs' \
     "$work/interrupt-from-el0.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
 
 write_log "$work/interrupts-without-returns.log" "$IRQ_ENTRY_LOG$IRQ_ENTRY_LOG$IRQ_ENTRY_LOG$PSCI_LOG"
@@ -285,6 +294,22 @@ log_case zero-interrupts-are-refused 2 'usage:' \
     "$work/interrupts.log" power-off --interrupts 0
 log_case too-many-interrupt-digits-are-refused 2 'usage:' \
     "$work/interrupts.log" power-off --interrupts 99999999999999999999
+
+# Boxes: their exceptions at EL0 are set aside, and the kernel's are checked as before.
+write_log "$work/boxes.log" "$IRQ_LOG$IRQ_LOG$BOX_LOG$IRQ_LOG$PSCI_LOG"
+log_case a-boxs-exceptions-are-set-aside 0 'EXCEPTION LOG: clean' \
+    "$work/boxes.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --boxes
+log_case a-boxs-exceptions-without-the-option-fail 1 'EXCEPTION LOG: found 3 exception(s) from EL0, where no box runs' \
+    "$work/boxes.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+log_case boxes-without-a-call-fail 1 "EXCEPTION LOG: expected a box's supervisor calls from EL0, found none" \
+    "$work/interrupts.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --boxes
+write_log "$work/kernel-fault-among-boxes.log" "$IRQ_LOG$IRQ_LOG$BOX_LOG$IRQ_LOG$FAULT_LOG$PSCI_LOG"
+log_case a-kernel-fault-among-boxes-fails 1 'EXCEPTION LOG: found 1 exception(s) other than IRQs before the power-off' \
+    "$work/kernel-fault-among-boxes.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --boxes
+log_case a-kernel-fault-after-boxes-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/kernel-fault-among-boxes.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS" --boxes
+log_case boxes-with-the-quiet-mode-are-refused 2 'usage:' \
+    "$work/boxes.log" none --boxes
 
 # MARK: - Report
 

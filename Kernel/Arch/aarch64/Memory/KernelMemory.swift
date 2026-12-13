@@ -22,6 +22,9 @@ public struct KernelMemory: ~Copyable, DeviceMemoryMapper {
     /// Which slots of the thread-stack region hold a stack, and which have their pages mapped.
     private var threadStacks = ThreadStackRegion(layout: ThreadStackLayout(region: MemoryMap.threadStacks))
 
+    /// The address space identifiers boxes hold.
+    private var boxIdentifiers = AddressSpaceIdentifiers()
+
     /// How many page frames the RAM holds, free or not.
     public var pageCount: Int { frames.frameCount }
 
@@ -85,6 +88,38 @@ public struct KernelMemory: ~Copyable, DeviceMemoryMapper {
     /// Takes `stack`'s slot back. Its pages stay mapped, for the next thread to get as they are.
     public mutating func returnThreadStack(_ stack: consuming ThreadStack) {
         threadStacks.release(stack.slot)
+    }
+
+    /// An empty address space for a box, with `pageCount` new page frames for its tables and its
+    /// memory, and an address space identifier of its own.
+    ///
+    /// - Throws: ``BoxError/noAddressSpaceIdentifier`` when all 255 are held;
+    ///   ``BoxError/outOfFrames`` when no run of `pageCount` frames is free. Nothing is taken then.
+    public mutating func makeBoxAddressSpace(pageCount: Int) throws(BoxError) -> BoxAddressSpace {
+        guard let identifier = boxIdentifiers.take() else {
+            throw .noAddressSpaceIdentifier
+        }
+
+        let run: PageFrameRun
+
+        do {
+            run = try frames.allocate(count: pageCount)
+        } catch {
+            boxIdentifiers.release(identifier)
+            throw .outOfFrames
+        }
+
+        return BoxAddressSpace(frames: run, identifier: identifier)
+    }
+
+    /// Ends `space`: the CPU leaves its tree and forgets its TLB entries, then its frames and its
+    /// identifier come back.
+    ///
+    /// - Important: Call it on the box's thread, after the box's last run.
+    public mutating func endBoxAddressSpace(_ space: consuming BoxAddressSpace) {
+        let identifier = space.identifier
+        frames.free(space.end())
+        boxIdentifiers.release(identifier)
     }
 
     /// The bytes of `run`, which the kernel can read and write. Valid until the run is given back.

@@ -23,7 +23,7 @@ set -u
 
 # What the scratch copy holds: everything `make build` reads, the concurrency runtime's source
 # archive included, at the path the Makefile names.
-COPIED_PATHS='Makefile Kernel Tools'
+COPIED_PATHS='Makefile Kernel Programs Tools'
 DOWNLOADS_DIR=artifacts/downloads
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.
@@ -37,6 +37,12 @@ MISSING_SOURCE_ERROR="cannot find 'panic' in scope"
 # make's own "Nothing to be done" line.
 CORE_STEP='-module-name Core'
 LINK_STEP='ld.lld'
+
+# A program a box runs, and what make prints for its image's link and for the bundle's assembly:
+# an edit to the program must reach the kernel through both.
+PROGRAM_SOURCE=Programs/first.S
+PROGRAM_STEP='--oformat binary'
+BUNDLE_STEP='Box/bundle.S'
 
 # The concurrency runtime's module, written beside its library by one step, and what make prints
 # for that step.
@@ -142,6 +148,16 @@ same_time_edit_rebuilds() {
     scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
 }
 check "same-timestamp edits rebuild Core and link" same_time_edit_rebuilds
+check "then a build runs nothing" build_does_nothing
+
+# The bundle includes the program's image with `.incbin`, which no compiler reports as an input. The
+# edit adds a non-zero byte to the image: a zero would fill the image's padding, and an edit that
+# leaves the image's bytes alone rightly stops at the image.
+program_edit_rebuilds_bundle() {
+    printf '    .byte 1\n' >> "$scratch/$PROGRAM_SOURCE"
+    scratch_make build && printed "$PROGRAM_STEP" && printed "$BUNDLE_STEP" && printed "$LINK_STEP"
+}
+check "editing a program rebuilds its image, the bundle and the link" program_edit_rebuilds_bundle
 check "then a build runs nothing" build_does_nothing
 
 # The module is no step's output, so its absence must force the step that writes it.

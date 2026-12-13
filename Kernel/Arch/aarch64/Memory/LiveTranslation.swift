@@ -6,10 +6,12 @@ import Support
 ///
 /// - Context: Early boot or thread context, one caller at a time; see ``TranslationTables``.
 enum LiveTranslation {
-    /// The bits of `TTBR0_EL1` that hold the level 0 table's address, 47:12: the table is a page
-    /// (Arm DDI 0487 M.d, D24.2.208; with 48-bit addresses, BADDR's bits below 12 are zero). ASID
-    /// sits above them and CnP below.
-    private static let tableBaseMask: UInt64 = 0x0000_ffff_ffff_f000
+    /// The value of `TTBR0_EL1` that names the kernel's own tree, as `boot.S` set it: the kernel's
+    /// level 0 table and address space identifier zero. A box's thread switches back to it before
+    /// the box's tables go.
+    static var kernelTableBase: UInt64 {
+        arch_kernel_translation_table()
+    }
 
     /// A view of the live tree, reading and writing its tables in place.
     static var tables: TranslationTables<IdentityTableMemory> {
@@ -22,9 +24,9 @@ enum LiveTranslation {
         PhysicalAddress(MemoryMap.threadStacks.lowerBound.rawValue)
     }
 
-    /// The level 0 table `TTBR0_EL1` names.
+    /// The kernel's level 0 table. Entry 0 of every box's level 0 table is a copy of its entry 0.
     static var root: PhysicalAddress {
-        PhysicalAddress(arch_translation_table_base() & tableBaseMask)
+        PhysicalAddress(arch_kernel_translation_table())
     }
 
     /// Maps the pages that cover `addresses` at their own addresses for `use`, with new tables from

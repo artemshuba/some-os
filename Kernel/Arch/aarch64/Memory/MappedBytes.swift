@@ -1,0 +1,56 @@
+import Support
+
+/// Bytes of RAM the kernel maps at their own addresses, behind a checked surface: a box's page
+/// frames, which the kernel fills and reads for the box, and the bundle's programs in the kernel's
+/// constants, which it only reads.
+///
+/// The one place a box's memory or a bundled program becomes a pointer. Every access is checked
+/// against the byte count, so code that holds one reads and writes only these bytes.
+///
+/// - Important: The memory must stay mapped and the holder's while the value is used: a box's frames
+///   until the box ends, the constants for good. Writing the constants faults.
+/// - Context: Any. Allocates nothing.
+@safe
+public struct MappedBytes: ByteSource {
+    /// The bytes, by their physical address, which is also the kernel's.
+    public let addresses: Range<PhysicalAddress>
+
+    /// How many bytes there are.
+    public var byteCount: Int {
+        Int(addresses.upperBound.rawValue - addresses.lowerBound.rawValue)
+    }
+
+    /// The bytes of `addresses`, which the kernel maps at their own addresses and never at zero.
+    init(addresses: Range<PhysicalAddress>) {
+        precondition(addresses.lowerBound.rawValue != 0, "mapped bytes never start at address zero")
+        self.addresses = addresses
+    }
+
+    /// The byte `offset` bytes from the start.
+    public func byte(at offset: Int) -> UInt8 {
+        precondition(offset >= 0 && offset < byteCount, "a byte inside the mapped bytes")
+        return unsafe start.load(fromByteOffset: offset, as: UInt8.self)
+    }
+
+    /// Writes the bytes of `source` at the start and zeroes the rest.
+    ///
+    /// - Important: Traps when `source` has more bytes than these.
+    func fill<Source: ByteSource>(from source: Source) {
+        precondition(source.byteCount <= byteCount, "a source that fits the mapped bytes")
+        unsafe start.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
+
+        for offset in 0..<source.byteCount {
+            unsafe start.storeBytes(of: source.byte(at: offset), toByteOffset: offset, as: UInt8.self)
+        }
+    }
+
+    /// The first byte, as a pointer. Valid because the bytes are RAM or constants the kernel maps at
+    /// their own addresses, and they never start at address zero.
+    private var start: UnsafeMutableRawPointer {
+        guard let pointer = unsafe UnsafeMutableRawPointer(bitPattern: UInt(addresses.lowerBound.rawValue)) else {
+            preconditionFailure("mapped bytes never start at address zero")
+        }
+
+        return unsafe pointer
+    }
+}

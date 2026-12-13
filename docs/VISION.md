@@ -118,6 +118,4 @@ Bottom layer    machine: Arch (boot, exceptions, MMU, context switch), device tr
   filesystem).
 - What the system offers AI agents.
 - WebAssembly as a third way to run foreign code.
-- Where a hardware domain's address space lies. The kernel holds the first 512 GiB of the lower
-  half; an Embedded Swift program inside a domain needs its heap below bit 63, because Embedded
-  Swift 6.4.3 treats an object above it as immortal (owner, 2026-12-12).
+

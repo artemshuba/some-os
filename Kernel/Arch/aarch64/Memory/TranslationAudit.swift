@@ -34,12 +34,22 @@ enum TranslationAudit {
     /// `TCR_EL1.EPD1`, bit 23: the upper half has no walks, so every access there faults.
     private static let upperHalfClosed: UInt64 = 1 << 23
 
+    /// `TCR_EL1.AS`, bit 36: set for 16-bit address space identifiers. Clear, as `boot.S` leaves it,
+    /// they are 8 bits, which ``AddressSpaceIdentifiers`` hands out.
+    private static let wideIdentifiers: UInt64 = 1 << 36
+
     // MARK: - Checking
 
     /// Checks the registers, then the image's mappings.
     static func verify() throws(StartStateError) {
         try verifySystemControl()
         try verifyTranslationControl()
+
+        // The kernel walks and maps its own tree through `arch_kernel_translation_table`; the CPU
+        // must be walking that tree, as the kernel's, with identifier zero.
+        guard arch_translation_table_base() == arch_kernel_translation_table() else {
+            throw .unexpectedTableBase
+        }
 
         guard imageIsProtectedAsLinked() else {
             throw .imageProtectionWrong
@@ -63,13 +73,14 @@ enum TranslationAudit {
         }
     }
 
-    /// The lower half is 48 bits with the 4 KiB granule, and the upper half is closed.
+    /// The lower half is 48 bits with the 4 KiB granule, the upper half is closed, and address
+    /// space identifiers are 8 bits.
     private static func verifyTranslationControl() throws(StartStateError) {
         let control = arch_translation_control()
 
         guard control & lowerHalfSizeMask == lowerHalfSize,
             control & lowerHalfGranuleMask == lowerHalfGranule4KiB,
-            control & upperHalfClosed != 0
+            control & upperHalfClosed != 0, control & wideIdentifiers == 0
         else {
             throw .unexpectedTranslationControl
         }

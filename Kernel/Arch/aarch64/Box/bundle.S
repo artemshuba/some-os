@@ -1,0 +1,73 @@
+// The bundle: the programs the boot runs in boxes, linked into the kernel's constants.
+//
+// The Makefile builds each program from `Programs/` into a flat image in $(BUILD_DIR)/programs and
+// assembles this file with that directory on the include path, where `.incbin` finds them. Each
+// program is a pair of labels around its bytes, and a row of the table below, which
+// `Box/BundledProgram.swift` reads. The
+// section is `.rodata.*`, so the kernel maps it read-only and never executable at EL1; a box gets
+// a copy of the bytes, never these pages.
+
+    .section .rodata.bundle, "a"
+
+// A box's code is loaded at the start of a page; keep each program's start aligned the same, so
+// its bytes could be mapped as they are.
+    .balign 4096
+arch_program_first:
+    .incbin "first.bin"
+arch_program_first_end:
+
+// The bundle's table: for each program, its address and its byte count, two words, in the order
+// of `BundledProgram`'s cases.
+    .equ    ROW_SHIFT, 4
+    .section .rodata.bundle_table, "a"
+    .balign 8
+bundle_table:
+    .quad   arch_program_first, arch_program_first_end - arch_program_first
+bundle_table_end:
+
+// arch_bundle_program_count: returns how many programs the table holds.
+//
+// Exception level: EL1.
+// Reads: nothing. Returns: x0, the count. Clobbers: x0.
+// Stack: none.
+    .section .text.arch_bundle_program_count, "ax"
+    .global arch_bundle_program_count
+    .type   arch_bundle_program_count, %function
+arch_bundle_program_count:
+    mov     x0, #((bundle_table_end - bundle_table) >> ROW_SHIFT)
+    ret
+    .size   arch_bundle_program_count, . - arch_bundle_program_count
+
+// arch_bundle_program_start: returns the address of a program.
+//
+// Exception level: EL1.
+// Reads: x0, the program's index, below arch_bundle_program_count. Returns: x0, the address.
+// Clobbers: x0, x1.
+// Stack: none.
+    .section .text.arch_bundle_program_start, "ax"
+    .global arch_bundle_program_start
+    .type   arch_bundle_program_start, %function
+arch_bundle_program_start:
+    adrp    x1, bundle_table
+    add     x1, x1, :lo12:bundle_table
+    add     x1, x1, x0, lsl #ROW_SHIFT
+    ldr     x0, [x1]
+    ret
+    .size   arch_bundle_program_start, . - arch_bundle_program_start
+
+// arch_bundle_program_size: returns the byte count of a program.
+//
+// Exception level: EL1.
+// Reads: x0, the program's index, below arch_bundle_program_count. Returns: x0, the byte count.
+// Clobbers: x0, x1.
+// Stack: none.
+    .section .text.arch_bundle_program_size, "ax"
+    .global arch_bundle_program_size
+    .type   arch_bundle_program_size, %function
+arch_bundle_program_size:
+    adrp    x1, bundle_table
+    add     x1, x1, :lo12:bundle_table
+    add     x1, x1, x0, lsl #ROW_SHIFT
+    ldr     x0, [x1, #8]
+    ret
+    .size   arch_bundle_program_size, . - arch_bundle_program_size

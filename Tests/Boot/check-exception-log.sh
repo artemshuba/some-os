@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks QEMU's exception log of a boot test: which exceptions the kernel took.
 #
-# Usage: check-exception-log.sh --expect power-off|none|fault:<name> [--interrupts <n>] <qemu.log>
+# Usage: check-exception-log.sh --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]
+#                                <qemu.log>
 #
 # The log is the one `boot-test.sh` writes with `-d int,guest_errors`. What it must hold:
 #
@@ -19,6 +20,11 @@
 #                 after its timer started;
 #   none          an empty log, so no "Taking exception" line and no guest error at all: a kernel
 #                 that halted on purpose, and did not hang because it faulted.
+#
+# The exceptions a box takes at EL0 (its calls, its faults, the interrupts that stop it) are the
+# box's, not the kernel's. With `--boxes` there must be at least one, a supervisor call; they and the
+# returns to EL0 are set aside, and every rule above is checked on the rest, the kernel's own.
+# Without it, any exception from EL0 fails the check.
 #
 # No line may report a PL011 guest error. With power-off, no line may report a data abort or an
 # undefined instruction either: such a fault would have panicked, so it means the kernel is lost.
@@ -56,6 +62,19 @@ RETURN_TO_KERNEL='Exception return from AArch64 EL1 to AArch64 EL1 PC '
 # The most digits `--interrupts` may have, so the count stays far inside the shell's arithmetic.
 MAX_INTERRUPT_DIGITS=4
 
+# The line QEMU writes right after an exception's first line when a box takes it at EL0 (QEMU 11.1.4
+# target/arm/helper.c, arm_cpu_do_interrupt_aarch64; observed after a box's `svc`).
+FROM_BOX_TO_KERNEL='...from EL0 to EL1'
+
+# The start of the line QEMU writes when the kernel enters a box (QEMU 11.1.4
+# target/arm/tcg/helper-a64.c, HELPER(exception_return); observed as "Exception return from AArch64
+# EL1 to AArch64 EL0 PC 0x8000000014").
+RETURN_TO_BOX='Exception return from AArch64 EL1 to AArch64 EL0 PC '
+
+# The name QEMU gives a supervisor call (QEMU 11.1.4 target/arm/helper.c, arm_log_exception,
+# excnames[EXCP_SWI]; observed as "Taking exception 2 [SVC] on CPU 0").
+SUPERVISOR_CALL='[SVC]'
+
 # The name QEMU gives an HVC exception (QEMU 11.1.4 target/arm/helper.c, arm_log_exception,
 # excnames[EXCP_HVC]).
 HYPERVISOR_CALL='[Hypervisor Call]'
@@ -78,26 +97,43 @@ SHOWN_LOG_LINES=40
 # MARK: - Check
 
 usage() {
-    echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] <qemu.log>" >&2
+    echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes] <qemu.log>" >&2
     exit 2
 }
+
+# What the log must show, as --expect gives it.
+expected=''
 
 # The fewest IRQs that must precede the power-off; empty when the log may hold no IRQ.
 minimum_interrupts=''
 
-case $# in
-    3) [ "$1" = --expect ] || usage ;;
-    5) [ "$1" = --expect ] && [ "$3" = --interrupts ] || usage; minimum_interrupts="$4" ;;
-    *) usage ;;
-esac
-expected="$2"
-log="${5:-$3}"
+# Whether boxes ran: 1 with --boxes, else 0.
+boxes=0
 
-if [ $# -eq 5 ]; then
+while [ $# -gt 1 ]; do
+    case "$1" in
+        --expect) [ $# -gt 2 ] && [ -z "$expected" ] || usage; expected="$2"; shift 2 ;;
+        --interrupts) [ $# -gt 2 ] && [ -z "$minimum_interrupts" ] || usage; minimum_interrupts="$2"; shift 2 ;;
+        --boxes) [ "$boxes" -eq 0 ] || usage; boxes=1; shift ;;
+        *) usage ;;
+    esac
+done
+
+[ $# -eq 1 ] && [ -n "$expected" ] || usage
+log="$1"
+
+if [ -n "$minimum_interrupts" ]; then
     case "$minimum_interrupts" in
         '' | *[!0-9]* | 0*) usage ;;
     esac
     [ "${#minimum_interrupts}" -le "$MAX_INTERRUPT_DIGITS" ] || usage
+    case "$expected" in
+        power-off | fault:?*) ;;
+        *) usage ;;
+    esac
+fi
+
+if [ "$boxes" -eq 1 ]; then
     case "$expected" in
         power-off | fault:?*) ;;
         *) usage ;;
@@ -126,11 +162,43 @@ fail() {
     exit 1
 }
 
-exception_count=$(grep -c "$EXCEPTION_LINE" "$log")
+# The box's exceptions: each "Taking exception" line the next line says was taken from EL0, and the
+# lines about it that follow, which start with "...". The kernel's log is the rest, without the
+# returns to EL0 either.
+kernel_log="$log.kernel"
+awk -v exception="$EXCEPTION_LINE" -v from_box="$FROM_BOX_TO_KERNEL" -v to_box="$RETURN_TO_BOX" \
+    -v call="$SUPERVISOR_CALL" -v calls="$log.box-calls" -v others="$log.box-others" '
+    function flush() {
+        if (held != "") { print held }
+        held = ""
+    }
+    held != "" && $0 == from_box {
+        if (index(held, call) > 0) { print held > calls } else { print held > others }
+        held = ""; in_box = 1; next
+    }
+    in_box && substr($0, 1, 3) == "..." { next }
+    { in_box = 0; flush() }
+    $0 ~ exception { held = $0; next }
+    index($0, to_box) == 1 { next }
+    { print }
+    END { flush() }
+' "$log" > "$kernel_log"
+box_call_count=$( [ -f "$log.box-calls" ] && grep -c '' "$log.box-calls" || echo 0)
+box_other_count=$( [ -f "$log.box-others" ] && grep -c '' "$log.box-others" || echo 0)
+rm -f "$log.box-calls" "$log.box-others"
 
-# The "Taking exception" line number $1 of the log, counting from 1.
+if [ "$boxes" -eq 1 ]; then
+    [ "$box_call_count" -ge 1 ] || fail "expected a box's supervisor calls from EL0, found none"
+else
+    [ $((box_call_count + box_other_count)) -eq 0 ] ||
+        fail "found $((box_call_count + box_other_count)) exception(s) from EL0, where no box runs"
+fi
+
+exception_count=$(grep -c "$EXCEPTION_LINE" "$kernel_log")
+
+# The "Taking exception" line number $1 of the kernel's log, counting from 1.
 exception_line() {
-    grep "$EXCEPTION_LINE" "$log" | sed -n "$1p"
+    grep "$EXCEPTION_LINE" "$kernel_log" | sed -n "$1p"
 }
 
 # Checks a log of IRQs and then $1 more exceptions, the last of them the power-off's call: every
@@ -144,7 +212,7 @@ check_interrupts() {
         fail "the last exception is not a hypervisor call"
 
     leading=$((exception_count - trailing))
-    interrupt_count=$(grep "$EXCEPTION_LINE" "$log" | head -n "$leading" | grep -cF "$INTERRUPT")
+    interrupt_count=$(grep "$EXCEPTION_LINE" "$kernel_log" | head -n "$leading" | grep -cF "$INTERRUPT")
     other_count=$((leading - interrupt_count))
     [ "$other_count" -eq 0 ] || fail "found $other_count exception(s) other than IRQs before the power-off"
     [ "$interrupt_count" -ge "$minimum_interrupts" ] ||
@@ -158,7 +226,7 @@ check_interrupts() {
         $0 ~ exception { seen++ }
         { after_interrupt = $0 ~ exception && index($0, interrupt) > 0 && seen <= leading }
         END { print count + 0 }
-    ' "$log")
+    ' "$kernel_log")
     [ "$from_kernel_count" -eq "$interrupt_count" ] ||
         fail "$((interrupt_count - from_kernel_count)) IRQ(s) were not taken from EL1 to EL1"
 
@@ -167,14 +235,14 @@ check_interrupts() {
     return_count=$(awk -v prefix="$RETURN_TO_KERNEL" '
         index($0, prefix) == 1 { count++ }
         END { print count + 0 }
-    ' "$log")
+    ' "$kernel_log")
     [ "$return_count" -eq "$interrupt_count" ] ||
         fail "expected $interrupt_count returns from EL1 to EL1, one per IRQ, found $return_count"
 }
 
 if [ "$expected" = none ]; then
     [ "$exception_count" -eq 0 ] || fail "expected no exception, found $exception_count"
-    [ ! -s "$log" ] || fail "expected an empty log"
+    [ ! -s "$kernel_log" ] || fail "expected an empty log"
 elif [ "$expected" = power-off ]; then
     if [ -n "$minimum_interrupts" ]; then
         check_interrupts 1
@@ -182,23 +250,23 @@ elif [ "$expected" = power-off ]; then
         [ "$exception_count" -eq 1 ] || fail "expected exactly one exception, found $exception_count"
         exception_line 1 | grep -qF "$HYPERVISOR_CALL" || fail "the one exception is not a hypervisor call"
     fi
-    grep -qxF "$HANDLED_AS_PSCI" "$log" || fail "the hypervisor call was not handled as PSCI"
-    if grep -qE "$FAULT_PATTERN" "$log"; then
+    grep -qxF "$HANDLED_AS_PSCI" "$kernel_log" || fail "the hypervisor call was not handled as PSCI"
+    if grep -qE "$FAULT_PATTERN" "$kernel_log"; then
         fail "the log reports a fault"
     fi
 elif [ -n "$minimum_interrupts" ]; then
     check_interrupts 2
     exception_line $((exception_count - 1)) | grep -qF "[$expected_fault]" ||
         fail "the exception after the IRQs is not [$expected_fault]"
-    grep -qxF "$HANDLED_AS_PSCI" "$log" || fail "the hypervisor call was not handled as PSCI"
+    grep -qxF "$HANDLED_AS_PSCI" "$kernel_log" || fail "the hypervisor call was not handled as PSCI"
 else
     [ "$exception_count" -eq 2 ] || fail "expected exactly two exceptions, found $exception_count"
     exception_line 1 | grep -qF "[$expected_fault]" || fail "the first exception is not [$expected_fault]"
     exception_line 2 | grep -qF "$HYPERVISOR_CALL" || fail "the second exception is not a hypervisor call"
-    grep -qxF "$HANDLED_AS_PSCI" "$log" || fail "the hypervisor call was not handled as PSCI"
+    grep -qxF "$HANDLED_AS_PSCI" "$kernel_log" || fail "the hypervisor call was not handled as PSCI"
 fi
 
-if grep -qE "$GUEST_ERROR_PATTERN" "$log"; then
+if grep -qE "$GUEST_ERROR_PATTERN" "$kernel_log"; then
     fail "the log reports a PL011 guest error"
 fi
 

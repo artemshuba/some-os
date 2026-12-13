@@ -71,6 +71,7 @@ enum KernelHeap {
     private static let earlyThreadStackReason: StaticString = "thread stack wanted before the kernel heap exists"
     private static let exceptionThreadStackReason: StaticString = "thread stack wanted in exception context"
     private static let exceptionThreadStackReturnReason: StaticString = "thread stack returned in exception context"
+    private static let exceptionBoxReason: StaticString = "box address space made or ended in exception context"
 
     /// The heap's state; nil until ``start(with:)``.
     ///
@@ -172,6 +173,37 @@ enum KernelHeap {
         // Valid by the discipline on `state`: the check above makes this thread context. A stack
         // exists only once the heap has started, so `state` is not nil.
         unsafe state?.memory.returnThreadStack(stack)
+    }
+
+    /// An empty address space for a box, over `pageCount` page frames of the memory the heap owns,
+    /// with an address space identifier of its own. Panics in an exception's handling.
+    ///
+    /// - Throws: ``BoxError/noAddressSpaceIdentifier`` or ``BoxError/outOfFrames``, the latter also
+    ///   before ``start(with:)``.
+    /// - Context: Thread; panics in any other.
+    static func makeBoxAddressSpace(pageCount: Int) throws(BoxError) -> BoxAddressSpace {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionBoxReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context.
+        switch try unsafe state?.memory.makeBoxAddressSpace(pageCount: pageCount) {
+        case .some(let space): return space
+        case .none: throw .outOfFrames
+        }
+    }
+
+    /// Ends `space` and takes back its frames and its identifier. Panics in an exception's handling.
+    ///
+    /// - Context: Thread, the box's own, after the box's last run; panics in any other.
+    static func endBoxAddressSpace(_ space: consuming BoxAddressSpace) {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionBoxReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context. A box's
+        // space exists only once the heap has started, so `state` is not nil.
+        unsafe state?.memory.endBoxAddressSpace(space)
     }
 
     /// A payload of `byteCount` bytes at a multiple of `alignment`, growing the heap when no free

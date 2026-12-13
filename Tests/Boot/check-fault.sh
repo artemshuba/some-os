@@ -1,7 +1,7 @@
 #!/bin/sh
 # After check-exception-log.sh has verified the exception sequence, compare the kernel's
-# diagnosis with QEMU's first exception that is not an IRQ, and the corresponding instruction in
-# this build.
+# diagnosis with QEMU's first exception the kernel took itself that is not an IRQ, and the
+# corresponding instruction in this build.
 # Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow|thread-overflow
 #        log-directory kernel.elf llvm-nm llvm-symbolizer
 set -eu
@@ -24,15 +24,21 @@ fail() {
 THREAD_SLOT_2_GUARD_START=0000007fc0010000
 THREAD_SLOT_2_GUARD_END=0000007fc0014000
 
-# The field $1 of the first exception that is not an IRQ: IRQs the timer raised before the fault
-# come first in the log when the fault happens after the timer started. Keep the fields as strings.
-# FAR may be too large for awk to represent exactly.
+# The field $1 of the first exception the kernel took at EL1 that is not an IRQ: IRQs the timer
+# raised before the fault come first in the log when the fault happens after the timer started, and
+# so do the exceptions boxes took at EL0 (their next line says "...from EL0 to EL1"). Keep the fields
+# as strings. FAR may be too large for awk to represent exactly.
 field() {
     awk -v name="$1" '
         /^Taking exception/ {
             if (fault) exit
-            fault = index($0, "[IRQ]") == 0
+            candidate = index($0, "[IRQ]") == 0
+            first_line = 1
             next
+        }
+        first_line {
+            first_line = 0
+            fault = candidate && $0 != "...from EL0 to EL1"
         }
         fault && $1 == "...with" && $2 == name {
             sub(/^.*\//, "", $3)

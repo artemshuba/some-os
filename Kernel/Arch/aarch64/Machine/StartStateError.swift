@@ -24,8 +24,11 @@ public enum StartStateError: Error, Equatable {
     case writableMemoryCanExecute
 
     /// `TCR_EL1` does not describe the regime the boot stub set up: a 48-bit lower half with the
-    /// 4 KiB granule and a closed upper half.
+    /// 4 KiB granule, a closed upper half and 8-bit address space identifiers.
     case unexpectedTranslationControl
+
+    /// `TTBR0_EL1` does not name the kernel's level 0 table with address space identifier zero.
+    case unexpectedTableBase
 
     /// A part of the kernel's image, the device tree's window or a guard page is not mapped as the
     /// linker script lays it out, or a table holds an entry the kernel does not write.
@@ -48,6 +51,8 @@ public enum StartStateError: Error, Equatable {
             "writable memory is executable"
         case .unexpectedTranslationControl:
             "the translation control is not what the boot stub set"
+        case .unexpectedTableBase:
+            "the translation table base is not the kernel's tables"
         case .imageProtectionWrong:
             "the kernel image is not protected as it was linked"
         }

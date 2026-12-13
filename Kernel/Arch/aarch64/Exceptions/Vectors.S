@@ -11,6 +11,8 @@
 //
 // - Entry 5 branches to `interrupt_entry`, which saves the interrupted code's registers on its own
 //   stack, calls `kernelInterrupt`, restores them and returns to the interrupted instruction.
+// - Entries 8 and 9, a box's exceptions and interrupts at EL0, branch to `box_exit` in BoxEntry.S,
+//   which returns to the box's kernel thread.
 // - Every other entry is a fault, never returned from. It puts its own index in x0 and branches to
 //   `fault_entry`, which reports the fault through `kernelFault` on a stack of its own. Nothing is
 //   saved, because nothing is resumed: the registers that say what happened are still in the CPU
@@ -18,6 +20,7 @@
 //
 // `Boot/boot.S` installs the table in VBAR_EL1 before it enters Swift.
 
+#include "BoxFrame.h"
 #include "CPUState.h"
 
 // The size of one entry: the offsets of R_RYXCL are 0x80 apart (Arm DDI 0487 M.d, D1.4.1.6). An
@@ -73,6 +76,15 @@
     .balign VECTOR_SIZE
     mov     x0, #\index
     b       fault_entry
+    .endm
+
+// box_vector: one entry of the table that leaves a box with `reason` in x0. The box's x0 and x1 go
+// below SP first, for `box_exit` to store in the box frame.
+    .macro  box_vector reason
+    .balign VECTOR_SIZE
+    stp     x0, x1, [sp, #-16]!
+    mov     x0, #\reason
+    b       box_exit
     .endm
 
 // frame_registers: every general-purpose and SIMD register of the interrupt frame, each at its
@@ -136,9 +148,11 @@ arch_vectors:
     fault_vector 6
     fault_vector 7
 
-    // Taken from a lower level in AArch64 state. Nothing runs below EL1 yet.
-    fault_vector 8
-    fault_vector 9
+    // Taken from a box at EL0: its supervisor calls and faults, and its interrupts. Both leave the
+    // box through `box_exit` (BoxEntry.S), which returns to the box's thread. FIQs and SErrors stay
+    // faults, as at EL1.
+    box_vector BOX_STOPPED_SYNCHRONOUS
+    box_vector BOX_STOPPED_INTERRUPT
     fault_vector 10
     fault_vector 11
 

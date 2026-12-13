@@ -28,6 +28,8 @@ SwiftOS: tasks: slept 3 ticks
 SwiftOS: tasks: slept 10 ms from three points of a tick
 SwiftOS: tasks: cancelled 41 sleepers
 SwiftOS: tasks: a sleeper woke while the queue stayed full
+SwiftOS: box first: hello from EL0
+SwiftOS: box first: exited with 0
 SwiftOS: BOOT PASS
 ```
 
@@ -44,7 +46,9 @@ page frames. A first-fit heap over those frames gives Swift its classes and coll
 devices are claimed. Kernel threads take turns on it, each on a stack of its own with an unmapped
 guard below; a thread runs until it gives the CPU away, since the kernel is not preemptible.
 Swift's tasks and actors run on one of those threads, the executor, with the concurrency runtime
-built from Swift's sources.
+built from Swift's sources. A program can run in a box, a hardware domain: at EL0, in an address
+space of its own, reaching the kernel only through `svc` and only with the capabilities it was
+handed.
 
 ## The boot path
 
@@ -276,7 +280,11 @@ and nothing is relocated.
 0x7f_c000_0000  the thread-stack region (MemoryMap.threadStacks), 1 GiB: slot n at
              511 GiB + n × 32 KiB, a 16 KiB guard never mapped, then a 16 KiB stack
              of four page frames, mapped when the slot is first used      read-write
-0x80_0000_0000  512 GiB: the end of level 0 entry 0, the kernel's region
+0x80_0000_0000  512 GiB: the end of level 0 entry 0, the kernel's region, and in a box's own
+             tree the start of entry 1, the box's region (BoxLayout): its program
+             from here, mapped from its frames, nothing else unless it is mapped
+0xff_ffff_0000  the box's stack, 64 KiB, below 1 TiB, with 64 KiB never mapped below it
+0x100_0000_0000  1 TiB: the end of a box's region
 ```
 
 - **Why 2 MiB above the start of RAM.** QEMU's device tree blob is 1 MiB, and QEMU silently
@@ -520,6 +528,63 @@ imports the module and the kernel links the archive.
   executor, the clock, `TaskSleepers`, or the runtime's `swift_task…`, `swift_job…`,
   `swift_continuation…` and `swift_asyncLet…`.
 
+## Hardware domains
+
+A box runs a program at EL0, in an address space of its own, with only the capabilities its maker
+handed it (VISION, principle 2; invariant 14). `Kernel/Core/Domains/HardwareDomain.swift` is the
+box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
+`Exceptions/BoxEntry.S`, the pure logic in `Kernel/Support/Box`.
+
+- **The address space.** Each box has its own level 0 table (`BoxAddressSpace`). Entry 0 is a copy
+  of the kernel's entry 0: the same level 1 table, so every kernel mapping, present or later, is
+  in every box, and all of them are EL1-only, never executable at EL0 and global. Entry 1 is the
+  box's 512 GiB from `0x80_0000_0000`, mapped with the three box uses of `MemoryUse`: `AP[1]` set,
+  so EL0 may reach them, `PXN`, so EL1 never runs them, and `nG`, so their TLB entries carry the
+  box's address space identifier, 1 to 255, from `KernelMemory`. The region keeps bit 63 clear,
+  which an Embedded Swift program in a box will need (owner, 2026-12-13).
+- **Its frames.** A box gets one run of 64 page frames when it is made, and its tables, program,
+  stack and data all come from that run (`BoxFrameBudget`); the whole run goes back when it ends.
+  A box that asks for more than its budget is refused; the kernel does not run short.
+- **Into EL0 and back.** The box's thread calls `Machine.runBox`, and `arch_run_box` pushes the
+  thread's callee-saved registers and its interrupt mask, masks interrupts, puts the box's table
+  and identifier in `TTBR0_EL1`, loads the box's registers from its frame (`BoxRegisters`, laid out
+  by `include/BoxFrame.h`, which the assembly and Swift share) and enters EL0 with `eret`. The
+  box's PSTATE is forced to EL0 with interrupts unmasked, whatever the frame holds. When the box
+  takes an exception, vector 8 or 9 pushes its x0 and x1 on `SP_EL1`, which still points at what
+  `arch_run_box` saved, and `box_exit` stores every register of the box in the frame, with
+  `ESR_EL1` and `FAR_EL1`, restores the thread's registers and mask, and returns from
+  `arch_run_box`. So no Swift runs in exception context on the way out of a box, and the exception
+  paths stay the two of the kernel's own.
+- **Interrupts while a box runs.** The box's vector does not serve an interrupt: it leaves it
+  pending. When `box_exit` restores the thread's mask, the CPU takes it again, now from EL1,
+  through `interrupt_entry` and `kernelInterrupt` like any other; then `runBox` returns
+  `interrupt`, and the box's thread yields before it enters the box again. A box that never makes
+  a call still gives way at every tick: boxes are preempted, the kernel is not.
+- **Calls.** `svc #0` with the call's number in x8 and its arguments in x0 to x5; the result, or
+  a negated `TrapError`, comes back in x0. `TrapCall` decodes the registers into a typed request,
+  in `Support`, tested on the host. Today there are two calls, `write(handle, address, length)` and
+  `exit(status)`. A call runs on the box's thread in thread context, so it may block; the kernel
+  does not.
+- **Capabilities.** A handle is the index, from 1, of a capability the box was handed when it was
+  made; there is no other way to name anything. The one kind today is a console endpoint: a
+  `ConsoleChannel`, a bounded buffer the box's thread fills and the console's owner drains, each
+  line under the box's name. A full channel makes the box's thread wait.
+- **A box's memory, read by the kernel.** The kernel never dereferences a box's address. It
+  looks the range up in the box's own record of what it mapped (`BoxMappings`), takes the page
+  frames behind it, and reads them through its own map of RAM (`MappedBytes`), whichever tree is
+  active. A range that is not all mapped, or not writable for a write into the box, is refused
+  with `badAddress`.
+- **A fault ends the box, not the kernel.** `BoxException` decodes the syndrome: a call, or a
+  `BoxFault` with what the box did and where, which its maker reports.
+- **The end.** On the box's thread, after its last run: `TTBR0_EL1` back to the kernel's tree
+  (`arch_kernel_translation_table`, identifier zero), `TLBI ASIDE1IS` for the box's identifier,
+  then the frames and the identifier go back, and its channels close.
+- **Programs.** `Programs/` holds what boxes run, built apart from the kernel with the same
+  toolchain and linked at the start of a box's region by `Programs/box.ld`. The Makefile writes
+  each as flat bytes, and `Box/bundle.S` puts them in the kernel's constants with `.incbin`
+  (`BundledProgram`). Stage 1's program is a few instructions of assembly; an ELF loader and C
+  come next.
+
 ## Device registers
 
 - **`MMIORegion`** is the right to touch one device's registers: a range of physical addresses
@@ -577,7 +642,10 @@ harness tells each from a pass, and accepts each only for its deliberate cause:
 `check-exception-log.sh` reads QEMU's log: after a pass or the deliberate panic the only exception
 must be the power-off call, and after the deliberate hang the log must be empty. With
 `--interrupts <n>`, used for the boots that tick, the timer's interrupts may come first: at least
-`n` of them, each from EL1 and each returned from.
+`n` of them, each from EL1 and each returned from. With `--boxes`, used for the boots that run
+boxes, every exception taken from EL0 is the box's: there must be a supervisor call among them,
+and they and the returns to EL0 are set aside before the kernel's own exceptions are checked. Any
+exception from EL0 fails the other boots. `check-fault.sh` skips a box's exceptions too.
 
 The serial output is judged as bytes, whatever the locale, so a byte that is not UTF-8 cannot hide
 a panic behind it. `make test` first runs `harness-self-test.sh`, which feeds the boot test chosen
@@ -589,7 +657,7 @@ apart.
 | What | When it starts to matter |
 | --- | --- |
 | A fault prints one line: no register dump, no backtrace. | The first bug `llvm-symbolizer` on the pc cannot explain. |
-| A fault never returns, and all fifteen non-interrupt vectors lead to one path. | A page fault or a system call (M4). |
+| A fault never returns, and all thirteen vectors but the kernel's interrupt and a box's two lead to one path. | A kernel page fault that is resolved, such as a stack that grows. |
 | All free RAM is mapped at once, so a wild pointer into a free frame does not fault. | When mapping frames only while they are allocated is worth table changes, and TLB maintenance, on every allocation. |
 | The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
 | The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
@@ -607,7 +675,10 @@ apart.
 | The hash seed is constant. | Untrusted keys in a kernel dictionary. |
 | The call-graph check allows `br`, which jump tables use; an indirect tail call would escape it, and the run-time check catches it instead. | An indirect tail call in a handler. |
 | Only the first memory node is used, and the window and the image are carved out of it as one stretch with anything between them. | A board with several memory banks or reserved regions. |
-| No mapping is ever removed or changed, so there is no TLB maintenance after boot. | The first unmap: a domain torn down (M4). |
+| No kernel mapping is ever removed or changed, so the kernel's tree needs no TLB maintenance; a box's tree is never changed either, only dropped whole with its identifier's TLB entries. | An unmap within a live box, such as `munmap`. |
+| A box has one thread, a fixed budget of 64 frames, a fixed 64 KiB stack, and programs come from the bundle as flat bytes. | The ELF loader and C (M4 stage 3), threads in a box, programs from storage. |
+| A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |
+| The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
 | Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
 | No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt, 800 bytes on the interrupted thread's 16 KiB stack. | Smaller thread stacks; measured interrupt latency. |
 | One interrupt source, no dispatch table: the handler compares with the timer's line. The handler's devices are one hand-exempted variable. | The second interrupt source; a second CPU. |
@@ -649,6 +720,8 @@ apart.
 | Threads, the scheduler, events | `Kernel/Core/Threads`, `Kernel/Support/Threads` | `Scheduler.swift`, `KernelThread.swift`, `Event.swift`, `RunQueue.swift`, `WaitQueue.swift` |
 | Tasks: the executor, the clock, the runtime's C names | `Kernel/Core/Concurrency`, `Kernel/Support/Threads`, `Kernel/Support/Time`, `Kernel/Arch/aarch64/Timer` | `KernelExecutor.swift`, `KernelClock.swift`, `Task+KernelClock.swift`, `RuntimeSupport.swift`, `TaskSleepers.swift`, `CounterSpan.swift`, `Machine+Counter.swift` |
 | Building the concurrency runtime | `Tools` | `build-concurrency.sh` |
+| Boxes: the address space, entry to EL0 and back, calls, capabilities | `Kernel/Core/Domains`, `Kernel/Arch/aarch64/Box`, `Kernel/Arch/aarch64/Exceptions`, `Kernel/Support/Box` | `HardwareDomain.swift`, `BoxAddressSpace.swift`, `Machine+Box.swift`, `BoxEntry.S`, `TrapCall.swift`, `BoxException.swift` |
+| Programs that run in boxes | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `first.S`, `bundle.S`, `BundledProgram.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |
 | Whether an exception is being handled | `Kernel/Core/Interrupts` | `ExceptionContext.swift` |

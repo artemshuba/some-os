@@ -31,6 +31,24 @@ struct TranslationDescriptorTests {
         #expect(page.rawValue(level: 3) == 0x0060_0000_0900_0407, "AttrIndx 1, AF, PXN, UXN")
     }
 
+    @Test func aBoxCodePageIsReadOnlyForBothLevelsAndExecutableAtEL0Only() {
+        let page = TranslationDescriptor.page(PhysicalAddress(0x4100_0000), .boxCode)
+
+        #expect(page.rawValue(level: 3) == 0x0020_0000_4100_0FC3, "AF, Inner Shareable, AP 0b11, nG, PXN")
+    }
+
+    @Test func aBoxConstantsPageIsReadOnlyForBothLevelsAndNeverExecutable() {
+        let page = TranslationDescriptor.page(PhysicalAddress(0x4100_1000), .boxConstants)
+
+        #expect(page.rawValue(level: 3) == 0x0060_0000_4100_1FC3, "the box code page's bits plus UXN")
+    }
+
+    @Test func aBoxDataPageIsWritableForBothLevelsAndNeverExecutable() {
+        let page = TranslationDescriptor.page(PhysicalAddress(0x4100_2000), .boxData)
+
+        #expect(page.rawValue(level: 3) == 0x0060_0000_4100_2F43, "AF, Inner Shareable, AP 0b01, nG, PXN, UXN")
+    }
+
     @Test func aBlockClearsTheTypeBitThatAPageSets() {
         let block = TranslationDescriptor.block(PhysicalAddress(0x4000_0000), .constants)
 
@@ -48,6 +66,8 @@ struct TranslationDescriptorTests {
             (.invalid, 0), (.table(PhysicalAddress(0x7000_0000)), 1),
             (.block(PhysicalAddress(0x4000_0000), .data), 1), (.block(PhysicalAddress(0x4020_0000), .device), 2),
             (.page(PhysicalAddress(0x4020_1000), .code), 3), (.page(PhysicalAddress(0x4020_2000), .constants), 3),
+            (.page(PhysicalAddress(0x4100_0000), .boxCode), 3), (.page(PhysicalAddress(0x4100_1000), .boxConstants), 3),
+            (.page(PhysicalAddress(0x4100_2000), .boxData), 3),
         ]
 
         for (descriptor, level) in cases {

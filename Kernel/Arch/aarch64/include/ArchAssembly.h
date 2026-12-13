@@ -9,6 +9,8 @@
 
 #include <stdint.h>
 
+#include "BoxFrame.h"
+
 // Defined in Machine/cpu.S.
 
 /// Returns CurrentEL[3:2], the current exception level (0...3). Reads no memory, uses no stack.
@@ -81,8 +83,40 @@ uint64_t arch_translation_control(void);
 /// Returns TTBR0_EL1, whose address bits name the lower half's level 0 table.
 uint64_t arch_translation_table_base(void);
 
+/// Returns the address of the kernel's level 0 table, the first page of the boot tables.
+uint64_t arch_kernel_translation_table(void);
+
 /// Makes earlier table writes visible to the table walker and to later instructions: DSB ISH, ISB.
 void arch_synchronize_tables(void);
+
+/// Writes TTBR0_EL1, a level 0 table and an address space identifier, then an ISB.
+void arch_set_translation_table_base(uint64_t value);
+
+/// Removes every TLB entry tagged with address space identifier `identifier`: TLBI ASIDE1IS between
+/// DSBs, then an ISB.
+void arch_forget_address_space(uint64_t identifier);
+
+/// Cleans the data cache lines of `count` bytes from `start` and invalidates the instruction cache,
+/// so instructions written there as data can be fetched.
+void arch_synchronize_instruction_fetch(uint64_t start, uint64_t count);
+
+// Defined in Exceptions/BoxEntry.S, with the frame layout of BoxFrame.h.
+
+/// Runs a box at EL0 from the registers in the frame at address `frame` with `table_base` in
+/// TTBR0_EL1, until the box takes an exception; returns BOX_STOPPED_SYNCHRONOUS or
+/// BOX_STOPPED_INTERRUPT, with the box's registers back in the frame. Thread context.
+uint64_t arch_run_box(uint64_t frame, uint64_t table_base);
+
+// Defined in Box/bundle.S.
+
+/// How many programs the bundle holds.
+uint64_t arch_bundle_program_count(void);
+
+/// The address of bundled program `index`, counted from 0 in the order of `BundledProgram`'s cases.
+uint64_t arch_bundle_program_start(uint64_t index);
+
+/// The byte count of bundled program `index`.
+uint64_t arch_bundle_program_size(uint64_t index);
 
 // Defined in Threads/context.S. A context word is the 64-bit word that holds a resting thread's
 // stack pointer; these take and give its address as a number.

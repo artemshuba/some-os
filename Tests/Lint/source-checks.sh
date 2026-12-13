@@ -62,12 +62,13 @@ REGION_FROM_ADDRESSES='(^|[^A-Za-z0-9_])MMIORegion[[:space:]]*\([[:space:]]*iden
 REGION_FROM_ADDRESSES_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/Discovery/Device.swift \
 Kernel/Drivers/MMIO/MMIORegion.swift"
 
-# A pointer made from a number. Only three files in the CPU layer turn an address into a pointer:
-# the table entries, the page frames and their bitmap, and the device tree's window, each in RAM
-# the kernel maps at its own address.
+# A pointer made from a number. Only four files in the CPU layer turn an address into a pointer:
+# the table entries, the page frames and their bitmap, the device tree's window, and the bytes of a
+# box's frames and of the bundled programs, each in RAM the kernel maps at its own address.
 POINTER_FROM_ADDRESS='Unsafe(Mutable)?(Raw)?Pointer(<[^>]*>)?[[:space:]]*\([[:space:]]*bitPattern:'
 POINTER_FROM_ADDRESS_FILES="Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
-Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift"
+Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
+Kernel/Arch/aarch64/Memory/MappedBytes.swift"
 
 # The other right made from a number: an interrupt line, which only a claimed device makes from an
 # entry of its node's `interrupts`. The line's public initializer, which claims a device from the
@@ -159,7 +160,8 @@ Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTa
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
 Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
-Kernel/Core/Concurrency/RuntimeSupport.swift"
+Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
+Kernel/Arch/aarch64/Box/BoxRegisters.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.

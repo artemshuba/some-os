@@ -44,9 +44,16 @@ public enum TranslationDescriptor: Equatable {
     /// `AP[2]`, bit 7: read-only at EL1; clear is read-write (D8.4.1.2.1, Table D8-63).
     private static let readOnly: UInt64 = 1 << 7
 
+    /// `AP[1]`, bit 6: EL0 has the same data access as EL1; clear is none (Table D8-63).
+    private static let unprivilegedAccess: UInt64 = 1 << 6
+
     /// `SH`, bits `[9:8]`, set to `0b11`: Inner Shareable (D8.6.2, Table D8-95). Device memory
     /// leaves them zero, because its shareability is fixed by the memory type.
     private static let innerShareable: UInt64 = 0b11 << 8
+
+    /// `nG`, bit 11: not global. The TLB keeps the entry for the address space identifier in
+    /// `TTBR0_EL1` only (D8.3.1, Table D8-52; the identifier sits in `TTBR0_EL1[63:48]`, D24.2.208).
+    private static let notGlobal: UInt64 = 1 << 11
 
     /// `AF`, bit 10: the Access flag. Clear would fault on first use, since the kernel enables no
     /// hardware management of the flag (D8.5.1, R_SWTYY).
@@ -137,12 +144,17 @@ public enum TranslationDescriptor: Equatable {
         case .constants: return accessFlag | innerShareable | readOnly | neverExecuted
         case .data: return accessFlag | innerShareable | neverExecuted
         case .device: return accessFlag | deviceAttributeIndex | neverExecuted
+        case .boxCode:
+            return accessFlag | innerShareable | readOnly | unprivilegedAccess | notGlobal | privilegedExecuteNever
+        case .boxConstants:
+            return accessFlag | innerShareable | readOnly | unprivilegedAccess | notGlobal | neverExecuted
+        case .boxData: return accessFlag | innerShareable | unprivilegedAccess | notGlobal | neverExecuted
         }
     }
 
     /// The use whose attribute bits are exactly `attributes`, or nil when no use has them.
     ///
-    /// The four cases are tried one by one rather than from an array, which would allocate.
+    /// The cases are tried one by one rather than from an array, which would allocate.
     private static func use(forAttributes attributes: UInt64) -> MemoryUse? {
         if attributes == Self.attributes(for: .code) {
             return .code
@@ -152,6 +164,12 @@ public enum TranslationDescriptor: Equatable {
             return .data
         } else if attributes == Self.attributes(for: .device) {
             return .device
+        } else if attributes == Self.attributes(for: .boxCode) {
+            return .boxCode
+        } else if attributes == Self.attributes(for: .boxConstants) {
+            return .boxConstants
+        } else if attributes == Self.attributes(for: .boxData) {
+            return .boxData
         } else {
             return nil
         }

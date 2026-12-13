@@ -309,6 +309,21 @@ arch_translation_table_base:
     ret
     .size   arch_translation_table_base, . - arch_translation_table_base
 
+// arch_kernel_translation_table: returns the address of the kernel's level 0 table, the first page of
+// the boot tables, which `boot.S` put in TTBR0_EL1 with address space identifier zero.
+//
+// Exception level: EL1.
+// Reads: nothing. Returns: x0, the address. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_kernel_translation_table, "ax"
+    .global arch_kernel_translation_table
+    .type   arch_kernel_translation_table, %function
+arch_kernel_translation_table:
+    adrp    x0, __boot_tables_start
+    add     x0, x0, :lo12:__boot_tables_start
+    ret
+    .size   arch_kernel_translation_table, . - arch_kernel_translation_table
+
 // arch_synchronize_tables: makes table writes visible to the table walker and to later
 // instructions. A write to a table is guaranteed seen by a walk only after a DSB (D8.2.6.1,
 // R_SPVBD), and by later instruction fetches only after a context synchronization event (D8.17,
@@ -326,6 +341,89 @@ arch_synchronize_tables:
     isb
     ret
     .size   arch_synchronize_tables, . - arch_synchronize_tables
+
+// arch_set_translation_table_base: makes the CPU walk another lower-half tree from now on: writes
+// TTBR0_EL1, whose bits 47:12 name the level 0 table and bits 63:48 the address space identifier
+// of the tree's non-global entries (D24.2.208), then an ISB, after which every walk uses the new
+// value (a direct write to a System register is seen after a context synchronization event,
+// D24.1.2.2).
+//
+// The kernel's own mappings are entry 0 of every tree it installs, global and the same, so the code
+// that switches stays mapped through the switch.
+//
+// Exception level: EL1, thread context.
+// Reads: x0, the new value. Clobbers: nothing.
+// Stack: none.
+    .section .text.arch_set_translation_table_base, "ax"
+    .global arch_set_translation_table_base
+    .type   arch_set_translation_table_base, %function
+arch_set_translation_table_base:
+    msr     ttbr0_el1, x0
+    isb
+    ret
+    .size   arch_set_translation_table_base, . - arch_set_translation_table_base
+
+// arch_forget_address_space: removes every TLB entry of one address space identifier at EL1 and
+// EL0, so the identifier can tag another tree: TLBI ASIDE1IS with the identifier in bits 63:48 of
+// its operand (C5.5.11). The DSB before it orders the table writes of the ended tree, the DSB after
+// it waits for the invalidation to finish, and the ISB makes later instructions see that.
+//
+// Exception level: EL1, thread context, with TTBR0_EL1 naming another tree.
+// Reads: x0, the identifier, 1 to 255. Clobbers: x0.
+// Stack: none.
+    .section .text.arch_forget_address_space, "ax"
+    .global arch_forget_address_space
+    .type   arch_forget_address_space, %function
+arch_forget_address_space:
+    lsl     x0, x0, #48
+    dsb     ishst
+    tlbi    aside1is, x0
+    dsb     ish
+    isb
+    ret
+    .size   arch_forget_address_space, . - arch_forget_address_space
+
+// CTR_EL0.DminLine, bits 19:16: log2 of the words in the smallest data cache line (D24.2.41).
+    .equ    CTR_DMINLINE_SHIFT, 16
+    .equ    CTR_DMINLINE_MASK, 0xf
+
+// The bytes of a word, in which DminLine counts.
+    .equ    WORD_BYTES, 4
+
+// arch_synchronize_instruction_fetch: makes instructions the kernel wrote as data fetchable: cleans
+// every data cache line of the range to the point of unification (DC CVAU, C5.3.29), waits for
+// that, then invalidates the whole instruction cache to the same point (IC IALLU, C5.3.39), waits
+// again and synchronizes the context (B2.7.4). A box's code is written through the kernel's map of
+// its frames and fetched through the box's, so the clean is by the kernel's addresses and the
+// invalidation is of everything.
+//
+// Exception level: EL1, thread context.
+// Reads: x0, the first byte; x1, the byte count, which may be zero. Clobbers: x0-x3.
+// Stack: none.
+    .section .text.arch_synchronize_instruction_fetch, "ax"
+    .global arch_synchronize_instruction_fetch
+    .type   arch_synchronize_instruction_fetch, %function
+arch_synchronize_instruction_fetch:
+    mrs     x2, ctr_el0
+    ubfx    x2, x2, #CTR_DMINLINE_SHIFT, #4
+    mov     x3, #WORD_BYTES
+    lsl     x2, x3, x2
+    add     x1, x0, x1
+    sub     x3, x2, #1
+    bic     x0, x0, x3
+1:
+    cmp     x0, x1
+    b.hs    2f
+    dc      cvau, x0
+    add     x0, x0, x2
+    b       1b
+2:
+    dsb     ish
+    ic      iallu
+    dsb     ish
+    isb
+    ret
+    .size   arch_synchronize_instruction_fetch, . - arch_synchronize_instruction_fetch
 
 // arch_selftest_store: stores to arch_selftest_store_target, a word of code, for the boot test of a
 // write to read-only memory. arch_selftest_store_access marks the store, whose address the boot
