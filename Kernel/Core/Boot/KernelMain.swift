@@ -113,6 +113,10 @@ public func kernelMain() -> Never {
         HeapDemonstration.run(writingTo: &console)
         ThreadDemonstration.run(writingTo: &console)
 
+        #if SELFTEST_CONCURRENCY_PROBE
+            ConcurrencyProbe.run(writingTo: &console)
+        #endif
+
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()
         #endif

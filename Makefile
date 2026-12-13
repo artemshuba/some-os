@@ -188,6 +188,13 @@ SELFTEST_DEFINES ?=
 # compiles `Machine.faultOnPurpose` and `DeliberateFault` in Kernel/Arch/aarch64/Machine.
 DELIBERATE_FAULT_DEFINE := -DSELFTEST_DELIBERATE_FAULT
 
+# What a probe variant adds to Core: sources from outside Kernel/, search paths for the modules
+# they import, and archives for the link. Empty for the normal kernel; test-concurrency-probe sets
+# them for its kernel.
+PROBE_SOURCES ?=
+PROBE_SEARCH_PATHS ?=
+PROBE_LINK_INPUTS ?=
+
 # The Swift flags every kernel module is compiled with, the same for all five. Search paths are
 # not among them: each module gets its own, below.
 # - Embedded Swift and the Volatile module for MMIO (Embedded Swift documentation, "Learning the
@@ -404,6 +411,25 @@ BOOT_STUB_SYMBOL := _start
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
 
+# MARK: - Concurrency runtime
+
+# Swift's embedded concurrency runtime for the kernel's target, which the toolchain does not ship
+# (M3, stage S3a): `Tools/build-concurrency.sh` builds it from the Swift 6.4.3 source archive into
+# CONCURRENCY_DIR. The archive is downloaded by hand, once, from SWIFT_SOURCE_URL (37 MB); the
+# script checks its SHA-256.
+SWIFT_SOURCE_ARCHIVE := build/swift-source/swift-6.4.3-RELEASE.tar.gz
+SWIFT_SOURCE_URL := https://codeload.github.com/swiftlang/swift/tar.gz/refs/tags/swift-6.4.3-RELEASE
+CONCURRENCY_DIR := build/concurrency
+CONCURRENCY_LIBRARY := $(CONCURRENCY_DIR)/libswift_Concurrency.a
+
+# The macOS SDK, whose libc++ and C headers the runtime's C++ half compiles against, as the
+# toolchain's own build does for a non-Darwin target on a macOS host.
+MACOS_SDK = $(shell xcrun --show-sdk-path)
+
+# The line the concurrency probe prints: the text of `lineStart` and the probe's numbers in
+# Tests/Boot/Probes/ConcurrencyProbe.swift.
+CONCURRENCY_PROBE_LINE := SwiftOS: concurrency probe: actor counted 1000, group sum 5050, continuation resumed with 7
+
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
@@ -413,7 +439,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
-.PHONY: test-build-system
+.PHONY: test-build-system concurrency test-concurrency-probe
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -679,7 +705,8 @@ test-interrupt-allocation:
 	sh $(EXCEPTION_LOG_CHECK) --expect fault:$(IRQ_EXCEPTION_NAME) $(BUILD_DIR)/boot-test/interrupt-allocation/qemu.log
 
 # test-exception-paths: walks the normal kernel's call graph from the vector table's two routines,
-# and fails, naming the chain, if it reaches the heap's hooks or a call through a register.
+# and fails, naming the chain, if it reaches the heap's hooks, the scheduler or a call through a
+# register.
 # Nothing is booted.
 test-exception-paths: $(KERNEL) | check-tools
 	sh $(EXCEPTION_PATHS_CHECK) $(KERNEL) $(LLVM_OBJDUMP) $(SWIFT_DEMANGLE) $(BUILD_DIR)/exception-paths
@@ -689,6 +716,26 @@ test-exception-paths: $(KERNEL) | check-tools
 # Not part of `test`: it builds the kernel several times.
 test-build-system:
 	sh $(BUILD_SYSTEM_TEST)
+
+# concurrency: builds the embedded concurrency runtime from the source archive, which must have
+# been downloaded. Not part of `test` while only the probe uses it.
+concurrency: | check-tools
+	@if [ ! -f $(SWIFT_SOURCE_ARCHIVE) ]; then \
+		echo "error: $(SWIFT_SOURCE_ARCHIVE) is missing; download it from $(SWIFT_SOURCE_URL)"; \
+		exit 1; \
+	fi
+	bash Tools/build-concurrency.sh $(SWIFT_SOURCE_ARCHIVE) $(TOOLCHAIN_BIN) "$(MACOS_SDK)" $(CONCURRENCY_DIR)
+
+# test-concurrency-probe: boots a kernel with the concurrency probe compiled into Core and the
+# runtime linked in, and expects the probe's line and the pass marker. Not part of `test` while the
+# runtime needs the downloaded archive.
+test-concurrency-probe: concurrency
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-concurrency-probe \
+		SELFTEST_DEFINES=-DSELFTEST_CONCURRENCY_PROBE PROBE_SOURCES=Tests/Boot/Probes/ConcurrencyProbe.swift \
+		PROBE_SEARCH_PATHS='-I $(CONCURRENCY_DIR)/module' PROBE_LINK_INPUTS=$(CONCURRENCY_LIBRARY)
+	sh $(BOOT_TEST) --expect pass --expect-line-start '$(CONCURRENCY_PROBE_LINE)' \
+		--timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-concurrency-probe/kernel.elf $(BUILD_DIR)/boot-test/concurrency-probe
 
 # MARK: - Build steps
 
@@ -730,13 +777,14 @@ $(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makef
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
 
 # Embedded Swift generates the code of every imported module here.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) Makefile FORCE | check-tools
-	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
+$(CORE_OBJECT): $(CORE_SOURCES) $(PROBE_SOURCES) $(LIBRARY_MODULES) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(PROBE_SEARCH_PATHS) -module-name Core \
+		-c -o $@ $(CORE_SOURCES) $(PROBE_SOURCES)
 
 # One object per assembly file, in a tree that mirrors the sources.
 $(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(ASSEMBLY_FLAGS) -c -o $@ $<
 
 # The kernel image.
-$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE
-	@$(BUILD_STEP) $(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT)
+$(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(PROBE_LINK_INPUTS) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE
+	@$(BUILD_STEP) $(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(PROBE_LINK_INPUTS)

@@ -97,13 +97,14 @@ TAKE_ONCE='(^|[^A-Za-z0-9_])takeOnce([^A-Za-z0-9_]|$)'
 TAKE_ONCE_FILES="Kernel/Support/Authority/BootAuthority.swift Kernel/Core/Boot/KernelMain.swift \
 Tests/SupportTests/Authority/BootAuthorityTests.swift"
 
-# The three exemptions from the compiler's checks of shared state: the interrupt handler's devices,
+# The exemptions from the compiler's checks of shared state: the interrupt handler's devices,
 # written once before interrupts are unmasked and touched only by the handler after; the kernel
-# heap's state, written once and touched after only in thread context; and the scheduler's run
-# queue, touched only in thread context and never across a switch.
+# heap's state, written once and touched after only in thread context; the scheduler's run queue,
+# touched only in thread context and never across a switch; and the concurrency probe's job queue
+# and findings, touched only by the boot thread, in the probe's own kernel.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
-Kernel/Core/Threads/Scheduler.swift"
+Kernel/Core/Threads/Scheduler.swift Tests/Boot/Probes/ConcurrencyProbe.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs; the context's own
@@ -365,7 +366,7 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices, the kernel heap's state and the run queue are exempted with nonisolated(unsafe)"
+    "only the interrupt path's devices, the kernel heap's state, the run queue and the concurrency probe's state are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
 check_confined "$SWITCH_ROUTINES" "$SWITCH_ROUTINES_FILES" \
     "only Machine calls the context routines" confined_swift_files
