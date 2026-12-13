@@ -1,16 +1,21 @@
+import Arch
 import Drivers
 import Support
 
-/// The boot's proof that the kernel runs threads, in three parts.
+/// The boot's proof that the kernel runs threads, in four parts.
 ///
 /// - Turns: two threads take turns writing to a shared log, each giving way after every entry,
 ///   while the boot thread gives way until both have finished; then their stacks are back.
 /// - Sleep: the boot thread sleeps five ticks, while only the idle thread is left to run.
 /// - An event and a join: a producer hands three numbers to a consumer, sleeping a tick before
 ///   each and signalling an event after; the consumer waits on the event whenever it has nothing
-///   to take; the boot thread joins both.
+///   to take; the boot thread joins both, and checks that the consumer's body, which held an
+///   object, let it go though the boot thread still holds the consumer.
+/// - Registers: two threads each fill the registers a call must keep with values of their own, then
+///   yield to the other, several times; the values must come back, which only a switch that saves
+///   and restores them gives.
 ///
-/// It writes five lines after the heap's lines, which the boot test requires, and panics instead of
+/// It writes six lines after the heap's lines, which the boot test requires, and panics instead of
 /// a line when what it says does not hold.
 ///
 /// - Context: Thread, after `Scheduler.start()`.
@@ -41,6 +46,27 @@ enum ThreadDemonstration {
 
         /// Signalled after each number is put down.
         let numberReady = Event()
+
+        /// Whether the object the consumer's body held was released.
+        var consumerBodyReleased = false
+    }
+
+    /// How many times the register part's threads found a register changed across a switch.
+    private final class RegisterTally {
+        var lost = 0
+    }
+
+    /// An object a thread's body holds, which says on the handover when it is released.
+    private final class Captive {
+        let handover: Handover
+
+        init(reportingTo handover: Handover) {
+            self.handover = handover
+        }
+
+        deinit {
+            handover.consumerBodyReleased = true
+        }
     }
 
     /// How many rounds each thread writes, and how many numbers the producer hands over.
@@ -51,9 +77,9 @@ enum ThreadDemonstration {
 
     /// The start of every line the demonstration writes.
     ///
-    /// Part of the boot-test interface: the boot test requires the five lines whole,
-    /// `THREAD_ORDER_LINE`, `THREAD_END_LINE`, `THREAD_SLEEP_LINE`, `THREAD_EVENT_LINE` and
-    /// `THREAD_JOIN_LINE` in the Makefile. Change them with this text and with the lines' words
+    /// Part of the boot-test interface: the boot test requires the six lines whole,
+    /// `THREAD_ORDER_LINE`, `THREAD_END_LINE`, `THREAD_SLEEP_LINE`, `THREAD_EVENT_LINE`,
+    /// `THREAD_JOIN_LINE` and `THREAD_REGISTER_LINE` in the Makefile. Change them with this text and with the lines' words
     /// below.
     private static let lineStart: StaticString = "SwiftOS: threads: "
 
@@ -61,12 +87,15 @@ enum ThreadDemonstration {
     private static let earlyWakeReason: StaticString = "a sleeping thread woke early"
     private static let handoverReason: StaticString = "the consumer took the wrong numbers"
     private static let joinReason: StaticString = "a joined thread had not finished"
+    private static let bodyKeptReason: StaticString = "a finished thread kept its body"
+    private static let registerReason: StaticString = "a switch lost a callee-saved register"
 
-    /// Runs the demonstration and writes its five lines.
+    /// Runs the demonstration and writes its six lines.
     static func run(writingTo console: inout Console) {
         takeTurns(writingTo: &console)
         sleep(writingTo: &console)
         handOver(writingTo: &console)
+        keepRegisters(writingTo: &console)
     }
 
     #if SELFTEST_THREAD_OVERFLOW
@@ -137,7 +166,7 @@ enum ThreadDemonstration {
     /// two lines.
     private static func handOver(writingTo console: inout Console) {
         let handover = Handover()
-        let consumer = Scheduler.spawn("consumer") { consume(from: handover) }
+        let consumer = spawnConsumer(of: handover)
         let producer = Scheduler.spawn("producer") { produce(into: handover) }
         consumer.join()
         producer.join()
@@ -155,8 +184,48 @@ enum ThreadDemonstration {
             panic(joinReason)
         }
 
+        guard handover.consumerBodyReleased else {
+            panic(bodyKeptReason)
+        }
+
         console.write(lineStart)
         console.write("joined\n")
+    }
+
+    /// Two threads check the registers a call must keep across switches to each other: one line.
+    private static func keepRegisters(writingTo console: inout Console) {
+        let tally = RegisterTally()
+        let first = Scheduler.spawn("registers 1") { checkRegisters(into: tally) }
+        let second = Scheduler.spawn("registers 2") { checkRegisters(into: tally) }
+        first.join()
+        second.join()
+
+        guard tally.lost == 0 else {
+            panic(registerReason)
+        }
+
+        console.write(lineStart)
+        console.write("callee-saved registers survived the switch\n")
+    }
+
+    /// Fills the registers a call must keep and yields, ``roundCount`` times, counting each time
+    /// they came back changed.
+    private static func checkRegisters(into tally: RegisterTally) {
+        for _ in 1...roundCount where !Machine.calleeSavedRegistersSurvive({ Scheduler.yield() }) {
+            tally.lost += 1
+        }
+    }
+
+    /// The consumer, whose body holds a ``Captive``: the closure is its only owner, so it goes when
+    /// the scheduler lets the body go.
+    private static func spawnConsumer(of handover: Handover) -> KernelThread {
+        let captive = Captive(reportingTo: handover)
+
+        return Scheduler.spawn("consumer") {
+            withExtendedLifetime(captive) {
+                consume(from: handover)
+            }
+        }
     }
 
     /// Puts down 1 to ``roundCount``, sleeping a tick before each, so the consumer finds nothing

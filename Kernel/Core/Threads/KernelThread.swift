@@ -18,8 +18,9 @@ final class KernelThread: Schedulable {
     /// Where the thread left off when it is not on the CPU.
     let context: ThreadContext
 
-    /// What the thread runs before it finishes; nil for the boot thread.
-    let body: (() -> Void)?
+    /// What the thread runs before it finishes; nil for the boot thread, and once the scheduler has
+    /// taken it to run.
+    var body: (() -> Void)?
 
     /// Where the thread is in its life. Only the scheduler's run queue changes it.
     var state = ThreadState.new
@@ -44,7 +45,7 @@ final class KernelThread: Schedulable {
     ///   which must not block its thread.
     func join() {
         let joiner = Scheduler.current
-        Scheduler.requireMayBlock()
+        Scheduler.requireMaySwitch()
 
         guard state != .finished else {
             return

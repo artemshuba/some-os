@@ -20,7 +20,7 @@ enum Scheduler {
     private static let startedTwiceReason: StaticString = "the scheduler was started twice"
     private static let exceptionContextReason: StaticString = "the scheduler is used in exception context"
     private static let finishedThreadResumedReason: StaticString = "a finished thread was resumed"
-    private static let taskBlocksReason: StaticString = "a task cannot block its thread"
+    private static let taskSwitchesReason: StaticString = "a task cannot block or switch its thread"
 
     /// The run queue; nil until ``start()``.
     ///
@@ -81,43 +81,39 @@ enum Scheduler {
 
     /// Gives the CPU to the next ready thread, if any, and returns when this thread's turn comes
     /// again. With no other thread ready it returns at once.
+    ///
+    /// Panics in a task's code, as ``requireMaySwitch()`` says: a task gives way with `await`.
     static func yield() {
         requireStarted()
+        requireMaySwitch()
         switchAway(leaving: .staysReady)
     }
 
     /// Puts the running thread to sleep for `ticks` ticks of the timer at least, and returns once
     /// they have passed and its turn has come. Zero ticks is a ``yield()``.
     ///
-    /// Panics in a task's code: a task sleeps with `KernelClock`, which suspends only the task.
+    /// Panics in a task's code, even for zero ticks: a task sleeps with `KernelClock`, which
+    /// suspends only the task.
     static func sleep(ticks: UInt64) {
         requireStarted()
+        requireMaySwitch()
 
         guard ticks > 0 else {
             switchAway(leaving: .staysReady)
             return
         }
 
-        requireMayBlock()
-        switchAway(leaving: .sleeps(untilTick: InterruptPath.tickCount + ticks))
-    }
-
-    /// Ends the running thread, after making ready every thread that joined it. The next thread
-    /// that runs takes its stack back.
-    static func exit() -> Never {
-        requireStarted()
-        wakeJoiners()
-        switchAway(leaving: .finishes)
-        panic(finishedThreadResumedReason)
+        let (dueTick, overflowed) = InterruptPath.tickCount.addingReportingOverflow(ticks)
+        switchAway(leaving: .sleeps(untilTick: overflowed ? UInt64.max : dueTick))
     }
 
     /// Blocks the running thread until another makes it ready with ``makeReady(_:)``. For
     /// ``Event`` and ``KernelThread/join()``, which first record who waits for what.
     ///
-    /// Panics in a task's code, as ``requireMayBlock()`` says.
+    /// Panics in a task's code, as ``requireMaySwitch()`` says.
     static func block() {
         requireStarted()
-        requireMayBlock()
+        requireMaySwitch()
         switchAway(leaving: .waits)
     }
 
@@ -136,12 +132,14 @@ enum Scheduler {
         }
     }
 
-    /// Panics in a task's code: blocking the executor's thread would stop every task, the one that
-    /// would wake it included. Tasks wait with `await`. ``Event`` and ``KernelThread/join()`` check
-    /// it first, even when they would not block.
-    static func requireMayBlock() {
+    /// Panics in a task's code. A job runs on the executor's thread and must return on it: blocking
+    /// that thread would stop every task, the one that would wake it included, and switching away
+    /// mid-job would leave the job's flag up while other threads run. Tasks wait and give way with
+    /// `await`. Every entry point that switches checks it before it changes anything; ``Event`` and
+    /// ``KernelThread/join()`` check it first, even when they would not block.
+    static func requireMaySwitch() {
         guard !KernelExecutor.isRunningJob else {
-            panic(taskBlocksReason)
+            panic(taskSwitchesReason)
         }
     }
 
@@ -181,6 +179,19 @@ enum Scheduler {
         exit()
     }
 
+    /// Ends the running thread, after making ready every thread that joined it. The next thread
+    /// that runs takes its stack back.
+    ///
+    /// Private: a thread ends by returning from its body. Called from inside one, it would never
+    /// return to the body's frames, so their releases and `defer`s would never run.
+    private static func exit() -> Never {
+        requireStarted()
+        requireMaySwitch()
+        wakeJoiners()
+        switchAway(leaving: .finishes)
+        panic(finishedThreadResumedReason)
+    }
+
     /// What the idle thread runs: gives way to anyone ready, and with nobody ready waits for the
     /// next interrupt, which may make a sleeper due.
     private static func runIdle() {
@@ -209,10 +220,14 @@ enum Scheduler {
         }
     }
 
-    /// Runs the running thread's body. A call of its own, so the references it takes end when the
-    /// body returns, before ``exit()``.
+    /// Runs the running thread's body, once, taking it out of the thread first. A call of its own,
+    /// so the references it takes end when the body returns, before ``exit()``: what the body
+    /// captured goes then, even while someone keeps the thread's handle.
     private static func runBody() {
-        current.body?()
+        let running = current
+        let body = running.body
+        running.body = nil
+        body?()
     }
 
     /// Gives the stacks of the threads that finished back to the kernel heap's memory. None of them

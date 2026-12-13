@@ -34,4 +34,14 @@ extension Machine {
     public static func switchContext(from current: ThreadContext, to next: ThreadContext) {
         arch_switch_context(current.word, next.word)
     }
+
+    /// Whether `call` keeps the registers a call must keep (AAPCS64): x19 to x28 and d8 to d15 are
+    /// filled with values that depend on the running stack, and must hold them when `call` returns.
+    /// A `call` that switches threads checks that the switch saves and restores them; see
+    /// `register-check.S`.
+    ///
+    /// - Context: Thread.
+    public static func calleeSavedRegistersSurvive(_ call: @convention(c) () -> Void) -> Bool {
+        arch_check_callee_saved(call) == 0
+    }
 }

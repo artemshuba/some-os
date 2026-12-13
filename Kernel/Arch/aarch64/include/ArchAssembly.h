@@ -36,7 +36,7 @@ void arch_wait_for_interrupt(void);
 /// Returns CNTFRQ_EL0: the system counter's frequency in Hz in bits 31:0. Bits 63:32 are RES0.
 uint64_t arch_counter_frequency(void);
 
-/// Returns CNTVCT_EL0, the virtual count.
+/// Returns CNTVCT_EL0, the virtual count, read after every earlier instruction (ISB first).
 uint64_t arch_virtual_count(void);
 
 /// Writes CNTV_CVAL_EL0, the EL1 virtual timer's deadline, then synchronizes with ISB.
@@ -98,6 +98,12 @@ uint64_t arch_make_context(uint64_t stack_top, void (*entry)(void));
 
 /// Returns the address of the boot thread's context word, in the zeroed data. Uses no stack.
 uint64_t arch_boot_context_word(void);
+
+// Defined in Threads/register-check.S.
+
+/// Fills x19-x28 and d8-d15 with values that depend on SP, calls `call`, and returns how many of
+/// them came back changed. Thread context.
+uint64_t arch_check_callee_saved(void (*call)(void));
 
 // Defined in Runtime/CompilerRuntime.S: `memset`, `memcpy` and `memmove` under second names. The
 // compiler knows the standard names and may fold or replace a call to them; a call to these is

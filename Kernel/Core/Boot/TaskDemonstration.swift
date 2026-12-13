@@ -2,18 +2,18 @@ import Drivers
 import Support
 import _Concurrency
 
-/// The boot's proof that Swift concurrency runs on the kernel's executor, in four parts.
+/// The boot's proof that Swift concurrency runs on the kernel's executor, in three parts, with
+/// ``TaskSleepDemonstration``'s between the second and the third.
 ///
 /// - An actor: ten child tasks increment one actor a hundred times each.
 /// - A group: a hundred child tasks sum 1 to 100.
-/// - A sleep: a task sleeps three ticks with `KernelClock` and checks the tick count.
 /// - A full queue: a spinner task keeps the executor's queue from ever emptying with `Task.yield()`,
 ///   while a task sleeps with `Task.sleep(for:)` and a kernel thread sleeps with
 ///   `Scheduler.sleep(ticks:)`; both must wake, which only the executor's yield after a batch lets
 ///   happen.
 ///
 /// The boot thread starts each part's tasks and waits on an event the part's last task signals. It
-/// writes four lines after the threads' lines, which the boot test requires, and panics instead of a
+/// writes three lines after the threads' lines, which the boot test requires, and panics instead of a
 /// line when what it says does not hold.
 ///
 /// - Context: Thread, the boot thread, after `KernelExecutor.start()`.
@@ -25,7 +25,6 @@ enum TaskDemonstration {
     private final class Findings: @unchecked Sendable {
         var counted = 0
         var groupSum = 0
-        var sleptTicks: UInt64 = 0
         var sleepCancelled = false
         var threadSleeperWoke = false
         var taskSleeperWoke = false
@@ -51,9 +50,6 @@ enum TaskDemonstration {
     /// The number the group sums up to, from 1.
     private static let groupLimit = 100
 
-    /// How long the sleeping task sleeps, in ticks.
-    private static let sleepTicks: UInt64 = 3
-
     /// How long the full-queue part's sleepers sleep: the kernel thread in ticks, the task by
     /// `Duration`, three ticks' worth.
     private static let threadSleepTicks: UInt64 = 2
@@ -65,24 +61,35 @@ enum TaskDemonstration {
 
     /// The start of every line the demonstration writes.
     ///
-    /// Part of the boot-test interface: the boot test requires the four lines whole,
-    /// `TASK_ACTOR_LINE`, `TASK_GROUP_LINE`, `TASK_SLEEP_LINE` and `TASK_QUEUE_LINE` in the
-    /// Makefile. Change them with this text and with the lines' words below.
+    /// Part of the boot-test interface: the boot test requires the three lines whole,
+    /// `TASK_ACTOR_LINE`, `TASK_GROUP_LINE` and `TASK_QUEUE_LINE` in the Makefile. Change them with this text and with the lines' words below.
     private static let lineStart: StaticString = "SwiftOS: tasks: "
 
     private static let countReason: StaticString = "the actor counted wrong"
     private static let sumReason: StaticString = "the task group summed wrong"
-    private static let earlyWakeReason: StaticString = "a sleeping task woke early"
     private static let starvedReason: StaticString = "the sleepers never woke while the queue stayed full"
 
-    /// Runs the four parts and writes their lines.
+    /// Runs the parts, with the sleeps', and writes their lines.
     static func run(writingTo console: inout Console) {
         let findings = Findings()
         countOnAnActor(findings, writingTo: &console)
         sumInAGroup(findings, writingTo: &console)
-        sleep(findings, writingTo: &console)
+        TaskSleepDemonstration.run(writingTo: &console)
         wakeWhileTheQueueIsFull(findings, writingTo: &console)
     }
+
+    #if SELFTEST_TASK_SWITCH
+        /// Switches threads from a task's code on purpose: the task calls `Scheduler.yield()`, which
+        /// must panic before it changes anything. The task-switch test requires that panic, raised in
+        /// `Scheduler.swift`.
+        static func switchThreadsFromATask() -> Never {
+            Task { Scheduler.yield() }
+
+            while true {
+                Scheduler.yield()
+            }
+        }
+    #endif
 
     /// Ten child tasks increment one actor: one line.
     private static func countOnAnActor(_ findings: Findings, writingTo console: inout Console) {
@@ -144,33 +151,6 @@ enum TaskDemonstration {
         console.write("group sum ")
         console.write(decimal: UInt64(findings.groupSum))
         console.write("\n")
-    }
-
-    /// A task sleeps three ticks: one line.
-    private static func sleep(_ findings: Findings, writingTo console: inout Console) {
-        Task {
-            let start = InterruptPath.tickCount
-
-            do {
-                try await KernelClock.sleep(ticks: sleepTicks)
-            } catch {
-                findings.sleepCancelled = true
-            }
-
-            findings.sleptTicks = InterruptPath.tickCount - start
-            findings.partDone.signal()
-        }
-
-        findings.partDone.wait()
-
-        guard !findings.sleepCancelled, findings.sleptTicks >= sleepTicks else {
-            panic(earlyWakeReason)
-        }
-
-        console.write(lineStart)
-        console.write("slept ")
-        console.write(decimal: sleepTicks)
-        console.write(" ticks\n")
     }
 
     /// A spinner keeps the queue full while a task and a thread sleep: one line.

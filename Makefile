@@ -193,6 +193,11 @@ CONCURRENCY_SCRIPT := Tools/build-concurrency.sh
 CONCURRENCY_DIR := build/concurrency
 CONCURRENCY_LIBRARY := $(CONCURRENCY_DIR)/libswift_Concurrency.a
 CONCURRENCY_MODULE_DIR := $(CONCURRENCY_DIR)/module
+CONCURRENCY_MODULE := $(CONCURRENCY_MODULE_DIR)/_Concurrency.swiftmodule/$(TARGET).swiftmodule
+
+# How the runtime's step runs: forced by `make -B`, and when the module, which the same step
+# writes beside the library, is missing.
+CONCURRENCY_STEP_MODE = $(if $(or $(findstring B,$(SHORT_FLAGS)),$(if $(wildcard $(CONCURRENCY_MODULE)),,missing)),force,auto)
 
 # The macOS SDK, whose libc++ and C headers the runtime's C++ half compiles against, as the
 # toolchain's own build does for a non-Darwin target on a macOS host.
@@ -274,7 +279,13 @@ SOURCE_CHECKS := Tests/Lint/source-checks.sh
 # Sources that must not compile with the kernel's flags against the kernel's modules. Each starts
 # with a line `// expect-error: <text>`, and test-fixture requires the compiler to fail with <text>.
 REJECTED_SOURCES_DIR := Tests/Build/Rejected
-REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift $(REJECTED_SOURCES_DIR)/Drivers/*.swift))
+REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift $(REJECTED_SOURCES_DIR)/Drivers/*.swift \
+	$(REJECTED_SOURCES_DIR)/Core/*.swift))
+
+# The panic a task gives when its code switches its thread: the text of `taskSwitchesReason` in
+# Kernel/Core/Threads/Scheduler.swift. test-task-switch requires it, raised in that file.
+TASK_SWITCH_PANIC_REASON := a task cannot block or switch its thread
+TASK_SWITCH_PANIC_LINE := SwiftOS: PANIC: $(TASK_SWITCH_PANIC_REASON) (Core/Scheduler.swift:
 
 # The start of a rejected source's first line, before the error it must fail with.
 EXPECTED_ERROR_PREFIX := // expect-error:
@@ -349,23 +360,29 @@ HEAP_COLLECTIONS_LINE := SwiftOS: heap: list sum 5050, array count 100, squares[
 HEAP_COPY_LINE := SwiftOS: heap: a changed copy left its original alone
 HEAP_RETURNED_LINE := SwiftOS: heap: all memory of the demonstration was returned
 
-# The five lines of the threads' demonstration, which the normal boot prints after the heap's: the
+# The six lines of the threads' demonstration, which the normal boot prints after the heap's: the
 # text of `lineStart` and the lines' words in Kernel/Core/Boot/ThreadDemonstration.swift, whose two
-# threads write three rounds each, taking turns, whose boot thread sleeps `sleepTicks`, 5, and
-# whose producer hands `roundCount`, 3, numbers to the consumer. test-boot requires all five.
+# threads write three rounds each, taking turns, whose boot thread sleeps `sleepTicks`, 5, whose
+# producer hands `roundCount`, 3, numbers to the consumer, and whose two threads check the
+# callee-saved registers across switches. test-boot requires all six.
 THREAD_ORDER_LINE := SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
 THREAD_END_LINE := SwiftOS: threads: both finished, stacks returned
 THREAD_SLEEP_LINE := SwiftOS: threads: slept 5 ticks, woke at tick 5 or later
 THREAD_EVENT_LINE := SwiftOS: threads: consumer took 1, 2, 3 from the producer
 THREAD_JOIN_LINE := SwiftOS: threads: joined
+THREAD_REGISTER_LINE := SwiftOS: threads: callee-saved registers survived the switch
 
-# The four lines of the tasks' demonstration, which the normal boot prints after the threads': the
+# The six lines of the tasks' demonstrations, which the normal boot prints after the threads': the
 # text of `lineStart` and the lines' words in Kernel/Core/Boot/TaskDemonstration.swift, whose ten
-# tasks increment an actor a hundred times each, whose group sums 1 to `groupLimit`, 100, and whose
-# task sleeps `sleepTicks`, 3. test-boot requires all four.
+# tasks increment an actor a hundred times each and whose group sums 1 to `groupLimit`, 100, and in
+# Kernel/Core/Boot/TaskSleepDemonstration.swift, whose task sleeps `sleepTicks`, 3, then
+# `sleepMilliseconds`, 10, from three points of a tick, and which cancels one task and
+# `cancelledGroupSize`, 40, more. test-boot requires all six.
 TASK_ACTOR_LINE := SwiftOS: tasks: actor counted 1000
 TASK_GROUP_LINE := SwiftOS: tasks: group sum 5050
 TASK_SLEEP_LINE := SwiftOS: tasks: slept 3 ticks
+TASK_DURATION_LINE := SwiftOS: tasks: slept 10 ms from three points of a tick
+TASK_CANCEL_LINE := SwiftOS: tasks: cancelled 41 sleepers
 TASK_QUEUE_LINE := SwiftOS: tasks: a sleeper woke while the queue stayed full
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
@@ -440,6 +457,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: build run test debug lint tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
+.PHONY: test-task-switch
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
@@ -469,6 +487,7 @@ test:
 	@$(MAKE) --no-print-directory test-fault-execute
 	@$(MAKE) --no-print-directory test-fault-overflow
 	@$(MAKE) --no-print-directory test-thread-overflow
+	@$(MAKE) --no-print-directory test-task-switch
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
@@ -523,8 +542,9 @@ test-host: check-tools
 # test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
 # the kernel's modules, and requires each to fail with the error its first line names. Each is
 # compiled as far as SIL, since ownership errors are found after type checking. Drivers fixtures
-# are compiled inside that module so they see the same internal declarations as a real driver.
-test-fixture: $(LIBRARY_MODULES) | check-tools
+# are compiled inside that module so they see the same internal declarations as a real driver, and
+# Core fixtures inside Core, with the concurrency runtime's module, for the same reason.
+test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) | check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
 	@for source in $(REJECTED_SOURCES); do \
@@ -536,6 +556,7 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 		fi; \
 		case "$$source" in \
 			*/Drivers/*) set -- $(DRIVERS_SEARCH_PATHS) -module-name Drivers $(DRIVERS_SOURCES) ;; \
+			*/Core/*) set -- $(CORE_SEARCH_PATHS) -module-name Core $(CORE_SOURCES) ;; \
 			*) set -- $(CORE_SEARCH_PATHS) -module-name "$$name" ;; \
 		esac; \
 		if $(SWIFTC) $(SWIFT_FLAGS) "$$@" -emit-sil -o /dev/null \
@@ -552,7 +573,7 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
 # pass marker, the memory, translation and page lines, the timer line, the last tick, the heap's
-# four lines, the threads' five and the tasks' four, then checks the exception log for the timer's interrupts.
+# four lines, the threads' six and the tasks' six, then checks the exception log for the timer's interrupts.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
@@ -562,9 +583,10 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(HEAP_COPY_LINE)' --expect-line-start '$(HEAP_RETURNED_LINE)' \
 		--expect-line-start '$(THREAD_ORDER_LINE)' --expect-line-start '$(THREAD_END_LINE)' \
 		--expect-line-start '$(THREAD_SLEEP_LINE)' --expect-line-start '$(THREAD_EVENT_LINE)' \
-		--expect-line-start '$(THREAD_JOIN_LINE)' \
+		--expect-line-start '$(THREAD_JOIN_LINE)' --expect-line-start '$(THREAD_REGISTER_LINE)' \
 		--expect-line-start '$(TASK_ACTOR_LINE)' --expect-line-start '$(TASK_GROUP_LINE)' \
 		--expect-line-start '$(TASK_SLEEP_LINE)' --expect-line-start '$(TASK_QUEUE_LINE)' \
+		--expect-line-start '$(TASK_DURATION_LINE)' --expect-line-start '$(TASK_CANCEL_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log
@@ -644,6 +666,18 @@ test-thread-overflow:
 		$(BUILD_DIR)/boot-test/thread-overflow/qemu.log
 	sh Tests/Boot/check-fault.sh thread-overflow $(BUILD_DIR)/boot-test/thread-overflow \
 		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
+
+# test-task-switch: boots a kernel built to call `Scheduler.yield()` from a task after the
+# demonstrations, and expects the scheduler's panic for a task that switches its thread, raised in
+# Scheduler.swift before anything changed, then the power-off.
+test-task-switch:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-task-switch \
+		SELFTEST_DEFINES=-DSELFTEST_TASK_SWITCH
+	sh $(BOOT_TEST) --expect panic --expect-reason '$(TASK_SWITCH_PANIC_REASON)' \
+		--expect-line-start '$(TASK_SWITCH_PANIC_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-task-switch/kernel.elf $(BUILD_DIR)/boot-test/task-switch
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) \
+		$(BUILD_DIR)/boot-test/task-switch/qemu.log
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
 # the memory line of that machine: the kernel reads its memory from the device tree. It takes the
@@ -766,7 +800,8 @@ $(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makef
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
 
 # Embedded Swift generates the code of every imported module here.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) Makefile FORCE | check-tools
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) Makefile FORCE \
+		| check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
 
 # One object per assembly file, in a tree that mirrors the sources.
@@ -777,13 +812,19 @@ $(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
 $(KERNEL): $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(CONCURRENCY_LIBRARY) $(LINKER_SCRIPT) $(MEMORY_MAP_SCRIPT) Makefile FORCE
 	@$(BUILD_STEP) $(LINKER) $(LINKER_FLAGS) -o $@ $(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(CONCURRENCY_LIBRARY)
 
-# The concurrency runtime, rebuilt when the archive or the script changes. The module is written
-# beside the library, by the same run. The archive is a prerequisite only once it exists: a rule
-# for it would be run by `make -B`, and nothing can make it but a download.
-$(CONCURRENCY_LIBRARY): $(wildcard $(SWIFT_SOURCE_ARCHIVE)) $(CONCURRENCY_SCRIPT) | check-tools
+# The concurrency runtime: one step, recorded beside the library as every build step is, rerun
+# when the archive, the script, the toolchain or the SDK changes, and when the library or the module
+# is missing (CONCURRENCY_STEP_MODE). The module is written beside the library by the same run, so
+# its own rule makes nothing. The archive is required on every build; it is a prerequisite only
+# once it exists, because a rule for it would be run by `make -B` and nothing can make it but a
+# download.
+$(CONCURRENCY_LIBRARY): $(wildcard $(SWIFT_SOURCE_ARCHIVE)) $(CONCURRENCY_SCRIPT) FORCE | check-tools
 	@if [ ! -f $(SWIFT_SOURCE_ARCHIVE) ]; then \
 		echo "error: $(SWIFT_SOURCE_ARCHIVE) is missing; download it from $(SWIFT_SOURCE_URL) (37 MB)" >&2; \
 		exit 1; \
 	fi
-	bash $(CONCURRENCY_SCRIPT) $(SWIFT_SOURCE_ARCHIVE) $(SWIFT_SOURCE_DIR) $(TOOLCHAIN_BIN) "$(MACOS_SDK)" \
+	@bash Tools/build-step.sh "$@" $(CONCURRENCY_STEP_MODE) $(filter-out FORCE,$^) -- \
+		bash $(CONCURRENCY_SCRIPT) $(SWIFT_SOURCE_ARCHIVE) $(SWIFT_SOURCE_DIR) $(TOOLCHAIN_BIN) "$(MACOS_SDK)" \
 		$(CONCURRENCY_DIR)
+
+$(CONCURRENCY_MODULE): $(CONCURRENCY_LIBRARY) ;

@@ -38,6 +38,11 @@ MISSING_SOURCE_ERROR="cannot find 'panic' in scope"
 CORE_STEP='-module-name Core'
 LINK_STEP='ld.lld'
 
+# The concurrency runtime's module, written beside its library by one step, and what make prints
+# for that step.
+CONCURRENCY_MODULE=build/concurrency/module/_Concurrency.swiftmodule/aarch64-none-none-elf.swiftmodule
+CONCURRENCY_STEP='build-concurrency.sh'
+
 # Build directories `clean` must refuse.
 REFUSED_BUILD_DIRS='. / Kernel .. ../build /build ./build build/.. build/../Kernel buildx'
 
@@ -137,6 +142,14 @@ same_time_edit_rebuilds() {
     scratch_make build && printed "$CORE_STEP" && printed "$LINK_STEP"
 }
 check "same-timestamp edits rebuild Core and link" same_time_edit_rebuilds
+check "then a build runs nothing" build_does_nothing
+
+# The module is no step's output, so its absence must force the step that writes it.
+deleted_module_rebuilds() {
+    rm "$scratch/$CONCURRENCY_MODULE"
+    scratch_make build && printed "$CONCURRENCY_STEP" && [ -f "$scratch/$CONCURRENCY_MODULE" ]
+}
+check "deleting the concurrency module rebuilds the runtime" deleted_module_rebuilds
 check "then a build runs nothing" build_does_nothing
 force_build() { scratch_make -B build && printed "$CORE_STEP" && printed "$LINK_STEP"; }
 check "make -B forces a rebuild" force_build

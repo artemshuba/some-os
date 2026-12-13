@@ -152,9 +152,10 @@ arch_counter_frequency:
 
 // arch_virtual_count: returns CNTVCT_EL0, the virtual count (Arm DDI 0487 M.d, D24.10.26).
 //
-// The read may happen out of order with earlier instructions, though not before the last context
-// synchronization event (D24.1.2.2). The timer reads it only to place its first deadline a whole
-// period ahead, which tolerates that.
+// A read of the counter may happen out of order with earlier instructions, though not before the
+// last context synchronization event (D24.1.2.2). The ISB is that event: the count is read after
+// everything before the call, so a sleep's start is never read early, which would let the sleep
+// end early.
 //
 // Exception level: EL1.
 // Reads: CNTVCT_EL0. Returns: x0, its value. Clobbers: x0.
@@ -163,6 +164,7 @@ arch_counter_frequency:
     .global arch_virtual_count
     .type   arch_virtual_count, %function
 arch_virtual_count:
+    isb
     mrs     x0, cntvct_el0
     ret
     .size   arch_virtual_count, . - arch_virtual_count

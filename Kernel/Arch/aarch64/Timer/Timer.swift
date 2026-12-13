@@ -43,10 +43,6 @@ public struct Timer: ~Copyable {
     /// D24.10.28).
     private static let stoppedControl: UInt64 = 0
 
-    /// The bits of `CNTFRQ_EL0` that hold the frequency in Hz, `ClockFreq`, bits 31:0; bits 63:32
-    /// are RES0 (Arm DDI 0487 M.d, D24.10.1).
-    private static let frequencyMask: UInt64 = 0xffff_ffff
-
     // MARK: - State
 
     /// How many counts one tick lasts; zero until ``start(ticksPerSecond:)``.
@@ -58,7 +54,7 @@ public struct Timer: ~Copyable {
     /// How many times the counter advances each second, as the firmware programmed it: 62 500 000
     /// on QEMU's `virt` machine (observed).
     public var countsPerSecond: UInt64 {
-        arch_counter_frequency() & Self.frequencyMask
+        Machine.counterFrequency
     }
 
     // MARK: - Initialization

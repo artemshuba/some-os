@@ -7,38 +7,38 @@ import Testing
 @Suite struct TaskSleepersTests {
     @Test func entriesComeOutWhenDueAndNotBefore() {
         var sleepers = TaskSleepers<String>()
-        _ = sleepers.file("late", untilTick: 9)
-        _ = sleepers.file("early", untilTick: 3)
-        _ = sleepers.file("also early", untilTick: 3)
-        #expect(sleepers.nextDueTick == 3)
+        _ = sleepers.file("late", until: 9)
+        _ = sleepers.file("early", until: 3)
+        _ = sleepers.file("also early", until: 3)
+        #expect(sleepers.nextDue == 3)
 
-        let none = sleepers.takeDue(atTick: 2)
+        let none = sleepers.takeDue(at: 2)
         #expect(none.isEmpty)
-        let early = sleepers.takeDue(atTick: 5)
+        let early = sleepers.takeDue(at: 5)
         #expect(early == ["early", "also early"])
-        #expect(sleepers.nextDueTick == 9)
-        let late = sleepers.takeDue(atTick: 100)
+        #expect(sleepers.nextDue == 9)
+        let late = sleepers.takeDue(at: 100)
         #expect(late == ["late"])
         #expect(sleepers.count == 0)
-        #expect(sleepers.nextDueTick == nil)
+        #expect(sleepers.nextDue == nil)
     }
 
     @Test func aRemovedEntryNeverComesDue() {
         var sleepers = TaskSleepers<String>()
-        let cancelled = sleepers.file("cancelled", untilTick: 4)
-        _ = sleepers.file("kept", untilTick: 4)
+        let cancelled = sleepers.file("cancelled", until: 4)
+        _ = sleepers.file("kept", until: 4)
 
         let removed = sleepers.remove(cancelled)
         #expect(removed == "cancelled")
-        let due = sleepers.takeDue(atTick: 4)
+        let due = sleepers.takeDue(at: 4)
         #expect(due == ["kept"])
     }
 
     @Test func anEntryLeavesOnce() {
         var sleepers = TaskSleepers<String>()
-        let id = sleepers.file("sleeper", untilTick: 1)
+        let id = sleepers.file("sleeper", until: 1)
 
-        let due = sleepers.takeDue(atTick: 1)
+        let due = sleepers.takeDue(at: 1)
         #expect(due == ["sleeper"])
         let removedAfter = sleepers.remove(id)
         #expect(removedAfter == nil)
@@ -48,9 +48,9 @@ import Testing
 
     @Test func identitiesAreNotReused() {
         var sleepers = TaskSleepers<String>()
-        let first = sleepers.file("first", untilTick: 1)
-        _ = sleepers.takeDue(atTick: 1)
-        let second = sleepers.file("second", untilTick: 1)
+        let first = sleepers.file("first", until: 1)
+        _ = sleepers.takeDue(at: 1)
+        let second = sleepers.file("second", until: 1)
 
         #expect(first != second)
         let removed = sleepers.remove(first)

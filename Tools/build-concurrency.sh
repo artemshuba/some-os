@@ -60,7 +60,10 @@ fi
 src=$source_root/$TOP
 concurrency=$src/stdlib/public/Concurrency
 
-rm -rf "$output"
+# Only what this script writes goes: the output directory also holds the build step's record of
+# this run, which Tools/build-step.sh writes beside the library.
+rm -rf "$output/generated" "$output/gyb" "$output/objects" "$output/module" "$output/swift-flags.rsp" \
+    "$output/libswift_Concurrency.a"
 mkdir -p "$output/generated/swift/Runtime" "$output/gyb" "$output/objects" \
     "$output/module/_Concurrency.swiftmodule"
 

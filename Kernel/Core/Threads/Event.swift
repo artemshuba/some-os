@@ -21,7 +21,7 @@ final class Event {
     func wait() {
         // The running thread is read first, which checks for thread context.
         let waiter = Scheduler.current
-        Scheduler.requireMayBlock()
+        Scheduler.requireMaySwitch()
 
         if waiters.mustBlock(waiter) {
             Scheduler.block()

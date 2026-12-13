@@ -117,9 +117,11 @@ public func kernelMain() -> Never {
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()
+        #elseif SELFTEST_TASK_SWITCH
+            TaskDemonstration.switchThreadsFromATask()
+        #else
+            endBoot(writingTo: console)
         #endif
-
-        endBoot(writingTo: console)
     #endif
 }
 

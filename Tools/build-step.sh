@@ -12,9 +12,15 @@ shift 2
 inputs=("$0")
 while [[ $1 != -- ]]; do
     inputs+=("$1")
-    # Propagate a dependency's changed build settings even if its output bytes stayed the same.
+    # Propagate a dependency's changed build settings even if its output bytes stayed the same. An
+    # input another step wrote has that step's record; one written beside another output, as the
+    # concurrency runtime's module is beside its library, has none and is checked by its bytes.
     case "$1" in
-        *.o|*.swiftmodule) inputs+=("$1.inputs") ;;
+        *.o|*.a|*.swiftmodule)
+            if [[ -f $1.inputs ]]; then
+                inputs+=("$1.inputs")
+            fi
+            ;;
     esac
     shift
 done

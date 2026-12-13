@@ -29,7 +29,8 @@ final class KernelExecutor: SerialExecutor {
     /// Exempt by hand: thread context only, like `queue` in `Scheduler`.
     nonisolated(unsafe) private static var jobs: [UnownedJob] = []
 
-    /// Whether the executor thread is running a job. Exempt by hand, as ``jobs`` is.
+    /// Whether the executor thread is running a job. Exempt by hand, as ``jobs`` is. One flag for
+    /// the CPU is right because a job never switches its thread: ``Scheduler`` refuses.
     nonisolated(unsafe) private static var runningJob = false
 
     /// Signalled after each job is enqueued; the executor thread waits on it with the queue empty.
@@ -37,7 +38,8 @@ final class KernelExecutor: SerialExecutor {
     /// Exempt by hand, as ``jobs`` is.
     nonisolated(unsafe) private static let jobsArrived = Event()
 
-    /// Whether the executor thread is running a job: a task's code, which must not block its thread.
+    /// Whether the executor thread is running a job: a task's code, which must not block or switch
+    /// its thread.
     static var isRunningJob: Bool {
         // Valid by the discipline on `runningJob`: a read in thread context.
         unsafe runningJob
@@ -82,8 +84,8 @@ final class KernelExecutor: SerialExecutor {
     private static func runBatch() {
         var ran = 0
 
-        // Valid by the discipline on `jobs` and `runningJob`: thread context, and a job switches
-        // only by yielding, which leaves both as they are.
+        // Valid by the discipline on `jobs` and `runningJob`: thread context, and a job never
+        // switches its thread, which `Scheduler.requireMaySwitch()` enforces.
         while ran < jobsPerTurn, let job = unsafe jobs.first {
             unsafe jobs.removeFirst()
             unsafe runningJob = true
