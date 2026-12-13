@@ -18,6 +18,9 @@ SwiftOS: timer interrupt 27, counter at 62500000 Hz, ticking at 100 Hz
 SwiftOS: tick 1
 SwiftOS: tick 2
 SwiftOS: tick 3
+SwiftOS: heap: …
+SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
+SwiftOS: threads: both finished, stacks returned
 SwiftOS: BOOT PASS
 ```
 
@@ -31,7 +34,8 @@ interrupt come from the device tree too. Translation is on before any Swift runs
 mapped at its own addresses with the protection each part needs, and a device's registers are
 mapped when its driver claims them. Free RAM is mapped too, and a bitmap allocator hands out its
 page frames. A first-fit heap over those frames gives Swift its classes and collections once the
-devices are claimed. There are no threads.
+devices are claimed. Kernel threads take turns on it, each on a stack of its own with an unmapped
+guard below; a thread runs until it gives the CPU away, since the kernel is not preemptible.
 
 ## The boot path
 
@@ -91,7 +95,10 @@ devices are claimed. There are no threads.
 
    Then `BootTicks.wait` sleeps in `wfi` and prints a line for each tick the handler counts, until
    three, and `HeapDemonstration.run` builds a linked list of objects, an array and a dictionary,
-   copies an array, and checks that every byte came back, in four lines. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
+   copies an array, and checks that every byte came back, in four lines. Before the ticks,
+   `Scheduler.start` made the running code the boot thread; `ThreadDemonstration.run` now spawns
+   two threads that write to a shared log in turns, yields until both have finished, and checks
+   that their stacks came back, in two lines. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
    is a `panic` with the error's reason.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
    calls `PL011.write`, which puts a carriage return before a line feed, then `PL011.transmit`,
@@ -248,6 +255,11 @@ and nothing is relocated.
                the page frame bitmap, one bit per frame of RAM: 1 page for 128 MiB
                free page frames                                               read-write
 0x4800_0000  end of RAM with -m 128M
+   …         nothing; RAM and devices must lie below 511 GiB
+0x7f_c000_0000  the thread-stack region (MemoryMap.threadStacks), 1 GiB: slot n at
+             511 GiB + n × 32 KiB, a 16 KiB guard never mapped, then a 16 KiB stack
+             of four page frames, mapped when the slot is first used      read-write
+0x80_0000_0000  512 GiB: the end of level 0 entry 0, the kernel's region
 ```
 
 - **Why 2 MiB above the start of RAM.** QEMU's device tree blob is 1 MiB, and QEMU silently
@@ -259,7 +271,10 @@ and nothing is relocated.
 - **`.got` sits with the writable data** because the linker marks it writable. Nothing writes it
   at run time.
 - **Each stack has an unmapped guard page below it.** An overflow faults there instead of
-  overwriting what lies below, and the fault path, already on the fault stack, names it.
+  overwriting what lies below, and the fault path, already on the fault stack, names it. A thread's
+  guard is 16 KiB, so a frame up to that size cannot jump it, and the panic names the slot.
+- **The thread-stack region is the one part not mapped at itself.** Its stacks are page frames
+  from anywhere in RAM; `adoptMemory` and device mappings refuse anything at or above its start.
 
 ## Translation
 
@@ -316,6 +331,9 @@ it uses from below:
 | `Machine.writeDescription(to:)`, `writeTranslation(to:)` | `Arch` | architecture, level, image, stack; how code, constants and data are mapped |
 | `Machine.powerOff()` | `Arch` | PSCI `SYSTEM_OFF` |
 | `Machine.halt()` | `Arch` | masks interrupts and waits |
+| `KernelMemory.makeThreadStack()`, `returnThreadStack(_:)`, through `KernelHeap` | `Arch` | a slot of the thread-stack region, its frames mapped on first use |
+| `Machine.makeContext(on:entry:)`, `adoptBootContext()`, `switchContext(from:to:)`, `ThreadContext` | `Arch` | the context word and the switch frame of `Threads/context.S` |
+| `RunQueue`, `ThreadState`, `Schedulable` | `Support` | the scheduler's decisions, tested on the host |
 
 The bottom layer calls three symbols, C calling convention: `kernelMain`, with no arguments, and
 `kernelFault`, with the vector's number, which never return; and `kernelInterrupt`, with no
@@ -383,8 +401,37 @@ order is the same on every boot. Kernel code never calls them: it writes Swift.
   `fault_entry` and `interrupt_entry`, and fails, printing the chain of callers, if it reaches
   `posix_memalign`, `free`, or a function that calls through a register.
 - **Why the boot claims every device before the heap starts.** The heap's state takes
-  `KernelMemory` whole, the mapper with it, and getting it back out safely needs the lock M3
-  brings.
+  `KernelMemory` whole, the mapper with it, and getting it back out would need a way to lend it
+  that nothing has needed yet: the kernel is cooperative, so no lock.
+
+## Threads
+
+A thread is a `KernelThread` (`Kernel/Core/Threads`): a name, a body, a stack and a context. The
+kernel is not preemptible, so a thread leaves the CPU only when it calls `Scheduler.yield()` or
+`exit()`; an interrupt borrows the CPU and returns it to the thread it interrupted, touching no
+thread on the way.
+
+- **The stacks.** The last gigabyte of the kernel's 512 GiB, `MemoryMap.threadStacks`, is cut into
+  32 KiB slots (`ThreadStackLayout`, `Support`): a 16 KiB guard that is never mapped, then a 16 KiB
+  stack. `ThreadStackRegion` tracks the slots in a 4 KiB bitmap held inline, so the bookkeeping
+  never allocates; slots go out lowest first. The first time a slot is used, `KernelMemory` maps
+  four new page frames there; a slot given back keeps them, and the next thread gets it as it is.
+  Nothing is ever unmapped, so there is still no TLB maintenance. An overflow faults in the guard,
+  and `Fault` reports `overflow of a thread's stack` with the slot.
+- **The switch.** A resting thread is a context word, one 64-bit word holding its stack pointer;
+  below it lies the switch frame. `arch_switch_context` (`Kernel/Arch/aarch64/Threads/context.S`)
+  pushes what a function call must preserve under AAPCS64, `x19`–`x30` and `d8`–`d15`, stores
+  `sp` in the running thread's word, loads the other thread's, pops its frame and returns into it.
+  Nothing else needs saving, because a thread leaves the CPU only by calling the switch. A new
+  thread's word sits at the top of its stack, over a frame `arch_make_context` writes, whose `x30`
+  is `arch_thread_start` and whose `x19` is the entry; the boot thread's word is in `.bss`.
+- **The scheduler.** `RunQueue` (`Support`) decides: a thread that gives way joins the end of the
+  ready queue and the front one runs; a finished thread goes to a list. `Scheduler` (`Core`)
+  applies the decision: it reads both contexts, lets go of the threads, then switches, so no
+  reference survives on a finished thread's stack. A thread cannot give back the stack it runs on,
+  so whichever thread runs next takes the finished threads' stacks back to `KernelHeap`. The run
+  queue is the kernel's third hand-exempted variable: thread context only, which each entry point
+  checks, and never across a switch.
 
 ## Device registers
 
@@ -460,14 +507,17 @@ apart.
 | The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
 | The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
 | The heap never shrinks and cannot be torn down, though each region records its frames. | Typed domains with heaps of their own (M4). |
-| The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | The first preemption (M3). |
+| The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
+| Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
+| A thread stack is 16 KiB, fixed, and its slot's frames are never given back to the frame allocator. | Many short-lived threads, or one that needs a deep stack. |
+| The boot thread's stack is the boot stack, and it has no slot. | Never, unless the boot thread ends. |
 | Out of memory is a panic, for Swift's implicit allocations and every other. | A subsystem that wants an allocation that can fail. |
 | The hash seed is constant. | Untrusted keys in a kernel dictionary. |
 | The call-graph check allows `br`, which jump tables use; an indirect tail call would escape it, and the run-time check catches it instead. | An indirect tail call in a handler. |
 | Only the first memory node is used, and the window and the image are carved out of it as one stretch with anything between them. | A board with several memory banks or reserved regions. |
 | No mapping is ever removed or changed, so there is no TLB maintenance after boot. | The first unmap: a domain torn down (M4). |
 | Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
-| No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt. | Threads with small stacks (M3); measured interrupt latency. |
+| No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt, 800 bytes on the interrupted thread's 16 KiB stack. | Smaller thread stacks; measured interrupt latency. |
 | One interrupt source, no dispatch table: the handler compares with the timer's line. The handler's devices are one hand-exempted variable. | The second interrupt source; a second CPU. |
 | GICv2 only, private interrupts only, one priority, no trigger written. | The console's receive interrupt, virtio (M6), a GICv3 board. |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
@@ -503,7 +553,9 @@ apart.
 | Claiming devices from the device tree | `Kernel/Drivers/Discovery` | `DeviceInventory.swift`, `Device.swift` |
 | Reading the device tree from RAM, the firmware conduit | `Kernel/Arch/aarch64/Machine` | `DeviceTreeBlob.swift`, `PSCI.swift` |
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
-| First Swift code, fault entry, the boot's ticks, the heap's demonstration | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift` |
+| First Swift code, fault entry, the boot's ticks, the demonstrations | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift`, `ThreadDemonstration.swift` |
+| Threads and the scheduler | `Kernel/Core/Threads`, `Kernel/Support/Threads` | `Scheduler.swift`, `KernelThread.swift`, `RunQueue.swift` |
+| Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |
 | Whether an exception is being handled | `Kernel/Core/Interrupts` | `ExceptionContext.swift` |
 | The root of hardware rights | `Kernel/Support/Authority` | `BootAuthority.swift` |
