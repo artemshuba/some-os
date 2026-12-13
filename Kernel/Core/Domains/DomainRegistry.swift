@@ -1,39 +1,58 @@
-/// The typed domains whose arenas exist, and the slots their capabilities name.
+import Support
+
+/// The domains, typed and hardware, and the slots of every capability.
 ///
-/// The allocation hooks find the arena a freed pointer lies in here, and the executor the domain a
-/// job belongs to; a console capability's operation finds its channel.
+/// The allocation hooks find the arena a freed pointer lies in here, and the executor the typed
+/// domain a job belongs to. Every capability's operation looks its slot up here, for the holder
+/// acting, and a domain's end closes every slot it held.
 ///
-/// - Context: Thread; nothing here may be used in any other.
+/// - Context: Thread, as kernel code; nothing here may be used in any other.
 enum DomainRegistry {
-    /// One console slot: where the capability's lines go, and the domain that holds it.
-    private struct Slot {
-        /// Where the lines go; nil once the slot is closed.
-        var channel: ConsoleChannel?
-
-        /// Who holds the capability.
-        let holder: TypedDomain
-    }
-
     /// What the registry holds.
     private struct State {
-        /// The domains whose arenas exist.
+        /// The typed domains whose arenas exist.
         var live: [TypedDomain] = []
 
-        /// The console slots, by number.
-        var slots: [Slot] = []
+        /// The slots of every capability.
+        var slots = SlotTable<SlotContent>()
+
+        /// The number the next domain is given as a holder of slots.
+        var nextHolderNumber: UInt32 = 1
+
+        /// The id the next channel wait is given.
+        var nextWaitID: UInt64 = 1
     }
+
+    /// The most slots a domain may hold: what its capabilities cost the kernel is bounded.
+    static let maximumSlotsPerHolder = 64
 
     /// The registry's state.
     ///
     /// The fourth variable the compiler cannot see is safe, exempted by hand. Its discipline:
     ///
-    /// - only thread context touches it, through this type's functions;
+    /// - only thread context touches it, through this type's functions, each a single access that
+    ///   calls out to nothing that comes back here;
     /// - there is one CPU and kernel code is not preempted, so thread context never overlaps itself;
     /// - it is changed only by kernel code, so its arrays' storage is the kernel heap's, never an
     ///   arena's.
     ///
     /// Each use says which part makes it valid.
     nonisolated(unsafe) private static var state = State()
+
+    /// How many slots are open, of every holder.
+    static var openSlotCount: Int {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.slots.openCount
+    }
+
+    // MARK: - Domains
+
+    /// A holder number for a new domain, never given before.
+    static func newHolder() -> SlotHolder {
+        // Valid by the discipline on `state`: thread context, in kernel code.
+        defer { unsafe state.nextHolderNumber += 1 }
+        return unsafe .domain(state.nextHolderNumber)
+    }
 
     /// Adds `domain`, whose arena now exists.
     static func add(_ domain: TypedDomain) {
@@ -47,7 +66,7 @@ enum DomainRegistry {
         unsafe state.live.removeAll { $0 === domain }
     }
 
-    /// The domain whose arena holds `address`, or nil.
+    /// The typed domain whose arena holds `address`, or nil.
     static func owner(ofAddress address: UInt) -> TypedDomain? {
         // Valid by the discipline on `state`: a read in thread context.
         for domain in unsafe state.live where domain.arena?.addresses.contains(address) == true {
@@ -57,25 +76,91 @@ enum DomainRegistry {
         return nil
     }
 
-    /// A new console slot, whose lines go to `channel`, held by `holder`; returns its number.
-    static func addConsoleSlot(writingTo channel: ConsoleChannel, heldBy holder: TypedDomain) -> Int {
-        // Valid by the discipline on `state`: thread context, in kernel code.
-        unsafe state.slots.append(Slot(channel: channel, holder: holder))
-        return unsafe state.slots.count - 1
-    }
+    // MARK: - Slots
 
-    /// The channel of console slot `slot`, or nil once it is closed.
-    static func channel(ofConsoleSlot slot: Int) -> ConsoleChannel? {
+    /// Opens a slot reaching `content`, held by `holder`, for a domain's own operation; returns nil
+    /// when the domain already holds ``maximumSlotsPerHolder``.
+    static func mint(_ content: SlotContent, heldBy holder: SlotHolder) -> SlotID? {
         // Valid by the discipline on `state`: a read in thread context.
-        unsafe state.slots[slot].channel
+        let held = unsafe state.slots.count(heldBy: holder)
+
+        guard holder == .kernel || held < maximumSlotsPerHolder else {
+            return nil
+        }
+
+        return mintForGrant(content, heldBy: holder)
     }
 
-    /// Closes every slot `holder` held, so the channels' readers stop.
-    static func closeSlots(heldBy holder: TypedDomain) {
+    /// Opens a slot reaching `content`, held by `holder`, whatever it holds: the kernel gives a domain
+    /// what it starts with.
+    static func mintForGrant(_ content: SlotContent, heldBy holder: SlotHolder) -> SlotID {
         // Valid by the discipline on `state`: thread context, in kernel code.
-        for index in unsafe state.slots.indices where unsafe state.slots[index].holder === holder {
-            unsafe state.slots[index].channel?.close()
-            unsafe state.slots[index].channel = nil
+        unsafe state.slots.mint(content, heldBy: holder)
+    }
+
+    /// What `slot` reaches, when `holder` holds it.
+    static func content(of slot: SlotID, heldBy holder: SlotHolder) -> SlotContent? {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.slots.content(of: slot, heldBy: holder)
+    }
+
+    /// What `slot` reaches, whoever holds it: for a cancellation, which the kernel or the domain may
+    /// ask for, and which only takes out a waiter by its id.
+    static func content(ofAnyHolder slot: SlotID) -> SlotContent? {
+        // Valid by the discipline on `state`: reads in thread context.
+        guard let holder = unsafe state.slots.holder(of: slot) else {
+            return nil
+        }
+
+        return unsafe state.slots.content(of: slot, heldBy: holder)
+    }
+
+    /// Hands `slot` from `holder` to `newHolder`, when `holder` holds it.
+    static func move(_ slot: SlotID, from holder: SlotHolder, to newHolder: SlotHolder) {
+        // Valid by the discipline on `state`: thread context, in kernel code.
+        unsafe state.slots.move(slot, from: holder, to: newHolder)
+    }
+
+    /// Closes `slot` when `holder` holds it, and what it reached: a console channel closes, a
+    /// channel loses an end, and the slots of messages nobody will receive close too.
+    static func close(_ slot: SlotID, heldBy holder: SlotHolder) {
+        // Valid by the discipline on `state`: thread context, in kernel code. The access ends
+        // before what the slot reached is told, which may close more slots.
+        let content = unsafe state.slots.close(slot, heldBy: holder)
+        content.map(closeEndpoint)
+    }
+
+    /// Ends `holder`'s part in every channel: forgets its waiting tasks, then closes every slot it
+    /// held, waking the other ends.
+    ///
+    /// A domain's end calls it before its arena goes: after it, no kernel record points into the
+    /// arena.
+    static func end(_ holder: SlotHolder) {
+        // Valid by the discipline on `state`: reads and a change in thread context, in kernel code;
+        // each access ends before the channels are told.
+        for slot in unsafe state.slots.slots(heldBy: holder) {
+            content(of: slot, heldBy: holder)?.channel?.dropWaiters(heldBy: holder)
+        }
+
+        for content in unsafe state.slots.closeAll(heldBy: holder) {
+            closeEndpoint(content)
+        }
+    }
+
+    /// A new id for a channel wait.
+    static func newWaitID() -> UInt64 {
+        // Valid by the discipline on `state`: thread context, in kernel code.
+        defer { unsafe state.nextWaitID += 1 }
+        return unsafe state.nextWaitID
+    }
+
+    /// Tells what a closed slot reached, and closes the slots of the messages that will now never be
+    /// received, which the kernel held.
+    private static func closeEndpoint(_ content: SlotContent) {
+        for envelope in content.endpointClosed() {
+            for slot in envelope.slots {
+                close(slot, heldBy: .kernel)
+            }
         }
     }
 }

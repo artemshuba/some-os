@@ -133,7 +133,7 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # or Programs/standard/<name>.c, linked with the C library and its port (Programs/libc/). The
 # bundle's table is made from this list too, so a name has its row and its image or the build fails.
 BUNDLED_PROGRAMS := first intruder hijacker stackrunner undefined sandbox spinner twin hello grower \
-	writablecode recycler primes fpstate heapedge
+	writablecode recycler primes fpstate heapedge flooder
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
@@ -202,7 +202,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds SwiftOS and the concurrency runtime, nothing else.
-DOMAINS := Greeter
+DOMAINS := Greeter Ping Pong
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -537,6 +537,8 @@ BOX_SANDBOX_UNMAPPED_LINE := SwiftOS: box sandbox: a buffer past the end of the 
 BOX_SANDBOX_CALL_LINE := SwiftOS: box sandbox: call 99 refused, as there is none
 BOX_SANDBOX_EXIT_LINE := SwiftOS: box sandbox: exited with 0
 BOX_SPINNER_LINE := SwiftOS: box spinner: stopped by its parent
+BOX_FLOODER_LINE := SwiftOS: box flooder: stopped by its parent
+BOX_FLOODER_WAIT_LINE := SwiftOS: box flooder: was waiting for room in its console, and ended within a tick of the stop
 BOX_LEFT_ROUND_LINE := SwiftOS: box left: round 3, my word still mine
 BOX_RIGHT_ROUND_LINE := SwiftOS: box right: round 3, my word still mine
 BOX_LEFT_EXIT_LINE := SwiftOS: box left: exited with 0
@@ -550,6 +552,14 @@ DOMAIN_GREETER_LINE := SwiftOS: domain greeter: hello from a typed domain: 512 n
 DOMAIN_GREETER_END_LINE := SwiftOS: domain greeter: finished
 DOMAIN_GREETER_OWN_LINE := SwiftOS: domain greeter: its objects lived in its own heap, all freed by its end, and its \
 	jobs ran on its own thread
+DOMAIN_PING_LINE := SwiftOS: domain ping: 1000 round trips with pong over a channel of 4, each answered on the \
+	sender it carried
+DOMAIN_PING_CANCEL_LINE := SwiftOS: domain ping: a wait cancelled with its task threw cancelled
+DOMAIN_PONG_LINE := SwiftOS: domain pong: answered 1000 requests on the console ping handed it
+DOMAIN_PING_END_LINE := SwiftOS: domain ping: finished
+DOMAIN_PONG_END_LINE := SwiftOS: domain pong: finished
+DOMAIN_CHANNELS_LINE := SwiftOS: domains ping and pong: every capability closed, no job left or woken late, and \
+	the task ping left waiting forgotten with its heap
 
 # The boot test's arguments for every line above, in $(1), the kernel image.
 box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
@@ -568,11 +578,15 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(BOX_SANDBOX_HANDLE_LINE)' --expect-line-start '$(BOX_SANDBOX_KERNEL_LINE)' \
 	--expect-line-start '$(BOX_SANDBOX_UNMAPPED_LINE)' --expect-line-start '$(BOX_SANDBOX_CALL_LINE)' \
 	--expect-line-start '$(BOX_SANDBOX_EXIT_LINE)' --expect-line-start '$(BOX_SPINNER_LINE)' \
+	--expect-line-start '$(BOX_FLOODER_LINE)' --expect-line-start '$(BOX_FLOODER_WAIT_LINE)' \
 	--expect-line-start '$(BOX_LEFT_ROUND_LINE)' --expect-line-start '$(BOX_RIGHT_ROUND_LINE)' \
 	--expect-line-start '$(BOX_LEFT_EXIT_LINE)' --expect-line-start '$(BOX_RIGHT_EXIT_LINE)' \
 	--expect-line-start '$(BOX_TWINS_LINE)' --expect-line-start '$(BOX_TURNOVER_LINE)' \
 	--expect-line-start '$(DOMAIN_GREETER_LINE)' --expect-line-start '$(DOMAIN_GREETER_END_LINE)' \
-	--expect-line-start '$(DOMAIN_GREETER_OWN_LINE)'
+	--expect-line-start '$(DOMAIN_GREETER_OWN_LINE)' \
+	--expect-line-start '$(DOMAIN_PING_LINE)' --expect-line-start '$(DOMAIN_PING_CANCEL_LINE)' \
+	--expect-line-start '$(DOMAIN_PONG_LINE)' --expect-line-start '$(DOMAIN_PING_END_LINE)' \
+	--expect-line-start '$(DOMAIN_PONG_END_LINE)' --expect-line-start '$(DOMAIN_CHANNELS_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept

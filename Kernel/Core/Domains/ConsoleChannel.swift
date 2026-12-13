@@ -1,13 +1,15 @@
 import Drivers
 import Support
 
-/// The way a box's writes reach the console: a bounded buffer the box's thread fills and the thread
-/// that owns the console drains, line by line under the box's name.
+/// The way a domain's writes reach the console: a bounded buffer the writer's thread fills and the
+/// thread that owns the console drains, line by line under the channel's name.
 ///
-/// The box never touches the console's registers, and the console's owner never runs a box's code;
-/// the channel is all they share. When the buffer is full the box's thread waits, not the kernel.
+/// A box or a typed domain writes to it through a console capability, a slot that reaches it; the
+/// writer never touches the console's registers, and the console's owner never runs the writer's
+/// code. When the buffer is full the writer's thread waits, not the kernel; a box being stopped is
+/// woken from that wait (``interruptWriter()``).
 ///
-/// A class: the box's capability and the console's owner share one channel.
+/// A class: the slot and the console's owner share one channel.
 ///
 /// - Context: Thread, both sides.
 final class ConsoleChannel {
@@ -15,9 +17,9 @@ final class ConsoleChannel {
     private static let capacity = 256
 
     /// The byte that ends a line.
-    private static let lineFeed = UInt8(ascii: "\n")
+    static let lineFeed = UInt8(ascii: "\n")
 
-    /// The box's name, which starts every line it writes.
+    /// The channel's name, which starts every line written to it.
     let name: StaticString
 
     /// Bytes written and not yet drained, oldest first.
@@ -36,18 +38,32 @@ final class ConsoleChannel {
         self.name = name
     }
 
-    /// Adds the bytes of `chunk` to the channel, waiting for the reader whenever the buffer is full.
-    func write<Chunk: ByteSource>(_ chunk: Chunk) {
-        for offset in 0..<chunk.byteCount {
+    /// Adds the bytes of `chunk` to the channel, waiting for the reader whenever the buffer is full;
+    /// returns how many it added. Whenever it would wait, it asks `shouldStop` first, and stops there
+    /// when it says so.
+    @discardableResult
+    func write(_ chunk: Span<UInt8>, stoppingWhen shouldStop: () -> Bool = { false }) -> Int {
+        for offset in chunk.indices {
             while bytes.count == Self.capacity {
                 filled.signal()
+
+                guard !shouldStop() else {
+                    return offset
+                }
+
                 drained.wait()
             }
 
-            bytes.append(chunk.byte(at: offset))
+            bytes.append(chunk[offset])
         }
 
         filled.signal()
+        return chunk.count
+    }
+
+    /// Wakes a writer waiting for room, so that it asks again whether to stop.
+    func interruptWriter() {
+        drained.signal()
     }
 
     /// Says nothing more will be written. The reader drains what is left and stops.

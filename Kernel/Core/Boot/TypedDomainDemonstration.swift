@@ -27,7 +27,7 @@ enum TypedDomainDemonstration {
     static func run(writingTo console: inout Drivers.Console) {
         let channel = ConsoleChannel(name: Greeter.name)
         let greeter = TypedDomain(name: Greeter.name)
-        let capability = DomainServices.mintConsole(writingTo: channel, heldBy: greeter)
+        let capability = DomainServices.mintConsole(writingTo: channel, heldBy: greeter.holder)
         greeter.start(Greeter.self, granting: capability)
         channel.drain(into: &console, lineStart: lineStart)
 

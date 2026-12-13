@@ -28,7 +28,7 @@ PLATFORM_IMPORTS='Support'
 ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
 # Core imports SwiftOS and the typed domains, which it starts: each folder of Domains/ is one.
-CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(ls Domains 2>/dev/null)"
+CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(echo $(ls Domains 2>/dev/null))"
 SWIFTOS_IMPORTS='_Concurrency'
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
@@ -166,7 +166,8 @@ Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
 Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift \
-Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift"
+Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift Kernel/SwiftOS/TaskWaker.swift \
+Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.

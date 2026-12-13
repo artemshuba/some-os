@@ -18,8 +18,9 @@ import _Concurrency
 ///   structured or not, and its actors' turns all run on its thread, and no domain code runs on the
 ///   kernel's executor.
 ///
-/// The domain has finished when its first task returns; its arena and its thread then go back, and
-/// its capabilities close.
+/// The domain has finished when its first task returns. Its waiting tasks are then dropped from
+/// every channel, its capabilities close, and only then do its arena and its thread go back: once
+/// they have, no kernel record points into the arena.
 ///
 /// A class: the domain's thread, whoever joins it, the allocation hooks and the registry share one.
 ///
@@ -36,6 +37,9 @@ final class TypedDomain {
 
     /// The domain's name, for its thread and its lines.
     let name: StaticString
+
+    /// The domain as a holder of slots: its capabilities' slots are held under this.
+    let holder = DomainRegistry.newHolder()
 
     /// The domain's executor, which its jobs run on.
     private let executor = DomainExecutor()
@@ -55,6 +59,9 @@ final class TypedDomain {
     /// Whether the domain's first task has returned.
     private var isRootFinished = false
 
+    /// Whether the domain's thread has stopped running its jobs.
+    private var hasStoppedServing = false
+
     /// The domain's thread, from ``start(_:granting:)`` on.
     private var thread: KernelThread?
 
@@ -73,6 +80,10 @@ final class TypedDomain {
     /// How many jobs were still queued when the domain finished, and were dropped.
     private(set) var droppedJobCount = 0
 
+    /// How many jobs reached the domain after it stopped running them: a task woken that should have
+    /// been forgotten. Refused, and counted.
+    private(set) var lateJobCount = 0
+
     /// The domain whose own code is running now, whose arena allocations come from; nil in kernel
     /// code, and before the scheduler starts.
     static var allocatingDomain: TypedDomain? {
@@ -81,6 +92,12 @@ final class TypedDomain {
         }
 
         return domain
+    }
+
+    /// Who acts in a capability's operation called now: the domain whose own code runs, or else the
+    /// kernel.
+    static var actingHolder: SlotHolder {
+        allocatingDomain?.holder ?? .kernel
     }
 
     /// A domain named `name`, not yet started: capabilities can be minted for it.
@@ -124,20 +141,32 @@ final class TypedDomain {
     ///
     /// Every kernel entry a domain's code can reach goes through it: the capabilities' services, the
     /// job hook.
-    static func asKernel<Result>(_ body: () -> Result) -> Result {
-        guard let domain = Scheduler.currentIfStarted?.domain else {
-            return body()
-        }
+    static func asKernel<Result, Failure: Error>(_ body: () throws(Failure) -> Result) throws(Failure) -> Result {
+        enterKernel()
+        defer { leaveKernel() }
+        return try body()
+    }
 
-        domain.depth += 1
-        defer { domain.depth -= 1 }
-        return body()
+    /// Raises the running domain's depth, as ``asKernel(_:)`` does around its body; for SwiftOS, which
+    /// cannot pass its generic work through a closure of the kernel's.
+    static func enterKernel() {
+        Scheduler.currentIfStarted?.domain?.depth += 1
+    }
+
+    /// Lowers the depth ``enterKernel()`` raised.
+    static func leaveKernel() {
+        Scheduler.currentIfStarted?.domain?.depth -= 1
     }
 
     /// Puts `job` at the end of the domain's queue and wakes its thread.
     ///
     /// - Precondition: called by ``KernelExecutor/enqueue(_:)``, as kernel code.
     func enqueue(_ job: UnownedJob) {
+        guard !hasStoppedServing else {
+            lateJobCount += 1
+            return
+        }
+
         jobs.append(job)
         jobsArrived.signal()
     }
@@ -155,7 +184,7 @@ final class TypedDomain {
         do {
             arena = try KernelHeap.makeArena(pageCount: Self.arenaPageCount)
         } catch {
-            DomainRegistry.closeSlots(heldBy: self)
+            DomainRegistry.end(holder)
             return .notStarted(error)
         }
 
@@ -165,10 +194,10 @@ final class TypedDomain {
         runOwnCode(startRoot)
         serve()
 
+        DomainRegistry.end(holder)
         Scheduler.current.domain = nil
         DomainRegistry.remove(self)
         endArena()
-        DomainRegistry.closeSlots(heldBy: self)
         return .finished
     }
 
@@ -186,6 +215,7 @@ final class TypedDomain {
             runOwnCode { KernelExecutor.run(job, on: executor) }
         }
 
+        hasStoppedServing = true
         droppedJobCount = jobs.count
         jobs.removeAll()
     }

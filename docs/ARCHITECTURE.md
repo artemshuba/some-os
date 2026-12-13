@@ -639,12 +639,17 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
 - **Starting and stopping.** A box starts with one word in x0: its parent's, or the program's own
   (`BundledProgram.argument`; the programs that attack the kernel get the address of its first
   page, which only `Arch` knows). `stop()` asks a box to end; it ends with `stopped` when it next
-  leaves the CPU, within a tick. A box records the ticks it started and ended at and how often an
+  leaves the CPU, within a tick, or at once from a console write that waits for room: the stop
+  wakes that wait, and the write returns with what it wrote. A box records the ticks it started and ended at and how often an
   interrupt took the CPU from it.
-- **Capabilities.** A handle is the index, from 1, of a capability the box was handed when it was
-  made; there is no other way to name anything. The one kind today is a console endpoint: a
-  `ConsoleChannel`, a bounded buffer the box's thread fills and the console's owner drains, each
-  line under the box's name. A full channel makes the box's thread wait.
+- **Capabilities.** Each capability a box is handed when it is made becomes a slot the box holds,
+  in the same table as typed domains' capabilities (`DomainRegistry`); handle `n` names the slot of
+  the `n`-th, from 1, and there is no other way to name anything. A write looks the slot up for the
+  box, so a slot that closed answers `badHandle`; the box's end closes all its slots. The one kind
+  today is a console endpoint: a `ConsoleChannel`, a bounded buffer the box's thread fills and the
+  console's owner drains, each line under the channel's name. A full channel makes the box's
+  thread wait. The kernel reads the bytes as a `Span<UInt8>` over its own map of the box's frames,
+  which cannot outlive the call.
 - **A box's memory, read by the kernel.** The kernel never dereferences a box's address. It
   looks the range up in the box's own record of what it mapped (`BoxMappings`), takes the page
   frames behind it, and reads them through its own map of RAM (`MappedBytes`), whichever tree is
@@ -731,13 +736,37 @@ the domains.
   gives a job whose address lies in an arena to that domain's queue, and the domain's thread runs it
   on the domain's executor. Child tasks, unstructured tasks and actors all follow without an
   executor preference.
-- **Its end.** The domain has finished when its first task returns. Its thread drops the jobs left,
-  leaves the registry, gives the arena's frames back whole with whatever it still held
-  (`Heap.end`), closes every slot it held, and ends; `join` says `finished`.
-- **Its capabilities.** `DomainServices` is `SwiftOS`'s `KernelServices`: `Console.write` reaches it
-  with the slot number, and the slot, in `DomainRegistry`, names the console channel and the domain
-  that holds it. The line is copied to the kernel's heap and goes through the channel, as a box's
-  does.
+- **Its end.** The domain has finished when its first task returns. Its thread drops the jobs left
+  and refuses, and counts, any that reach it later; drops its waiting tasks from every channel it
+  holds a slot of, so that none is woken into a freed arena; closes every slot it held; leaves the
+  registry; gives the arena's frames back whole with whatever it still held (`Heap.end`); and ends.
+  `join` says `finished`.
+- **Slots.** A capability (`Console`, `Sender`, `Receiver`) holds a slot name, an index and a
+  generation. The slot, in `DomainRegistry`'s one `SlotTable` (`Support/Exchange`), records what
+  it reaches and who holds it: a domain, by its holder number, or the kernel. Every operation reads
+  who acts first (`TypedDomain.actingHolder`: the domain whose own code runs, else the kernel) and
+  finds only that holder's slots, so a name a domain read from another is worthless to it.
+  Closing a slot moves its generation on, so a stale name finds nothing. A capability closes its
+  slot in its `deinit`; a domain holds at most 64 slots of its own making, and the kernel mints a
+  grant's past that.
+- **Channels.** `makeChannel(of:capacity:)` gives a `Pair` of a `Sender` and a `Receiver` of one
+  message type. Only a `Transferable` message travels: plain data (`BitwiseCopyable`), the
+  capabilities, and `Pair`s of them. Its witness, which only `SwiftOS` can make, names the slots a
+  message carries, so a message type that holds a reference into the sender's heap does not
+  conform. `send` consumes the message: `SwiftOS` names its slots, moves it into a `MessageBox` made
+  on the kernel heap (between `enterKernel` and `leaveKernel`), and the kernel's `Channel` queues
+  the box with its slots, which pass from the sender to the kernel; `receive` passes them on to the
+  receiver and moves the message out. A capability sent is gone from the sender, which the
+  compiler checks (`used after consume`). Below `SwiftOS` nothing is generic: the channel holds
+  `AnyObject` boxes and checks the message type by a token, and `Receiver` casts with
+  `unsafeDowncast`, since a cast to a generic class crashes the compiler today.
+- **Waits.** A full channel's sender and an empty one's receiver suspend their task, not the
+  thread: the continuation goes to the channel as a `TaskWaker`, and the job it resumes is routed to
+  the domain by its address. A task's cancellation removes its waiter and the wait throws
+  `cancelled`. Closing every sender ends a receiver's wait with `closed`; closing the receiver ends
+  the senders' and closes the slots of the messages it never took.
+- **Its console.** `Console.write` reaches `DomainServices` with the slot name; the line goes
+  through the slot's console channel as a box's does, and a closed slot writes nothing.
 
 ## Device registers
 
@@ -817,7 +846,8 @@ apart.
 | The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
 | The heap never shrinks; a domain's arena is torn down whole, by its regions' frames. | A heap that must give frames back while it lives. |
 | A typed domain has one thread and a fixed arena of 64 frames; out of arena memory is a panic. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
-| A domain's console write blocks its thread on the channel; there are no channels between domains yet. | M5 stage 2. |
+| A domain's console write blocks its thread on the console channel. | A domain that must not stall when the console is slow. |
+| Slots a message carries count against no quota while the kernel holds them, nor when they arrive. A receiver sent into its own channel, or a cycle of them, is never closed. | A domain that floods another with capabilities; a reference count, or a check of what a receiver carries. |
 | A domain that never awaits keeps its thread, and the CPU; a fault in a domain is a kernel panic. | M5 stages 3 and 4. |
 | The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
@@ -885,6 +915,7 @@ apart.
 | Programs that run in boxes, the trap interface's header, the C start | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `include/Trap.h`, `runtime/start.c`, `hello.c`, `bundle.S`, `BundledProgram.swift` |
 | The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
 | Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains`, `Tools` | `TypedDomain.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
+| Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |

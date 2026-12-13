@@ -14,8 +14,9 @@ import Support
 /// or running the kernel's pages, running their own stack and running an undefined instruction,
 /// and the kernel goes on; the sandbox asks for what it was not given and
 /// is refused each time; the spinner never calls and is stopped by its parent, which could only run
-/// because the box gave way at every tick. Then two boxes at once (``TwinDemonstration``) and
-/// hundreds in turn (``BoxTurnoverDemonstration``).
+/// because the box gave way at every tick; the flooder fills a console nobody reads and is stopped
+/// while it waits for room. Then two boxes at once (``TwinDemonstration``) and hundreds in turn
+/// (``BoxTurnoverDemonstration``).
 ///
 /// Each box's lines start with its name, then comes a line on how it ended; the boot test requires
 /// them.
@@ -30,6 +31,14 @@ enum DomainDemonstration {
 
     /// How many ticks the spinner's parent sleeps before it stops the spinner.
     private static let spinnerTicks: UInt64 = 5
+
+    /// How many ticks the flooder's parent sleeps before it stops the flooder: time enough to fill its
+    /// console channel, a few hundred bytes, and wait.
+    private static let flooderTicks: UInt64 = 2
+
+    /// The most ticks a stopped box may take to end: it ends at its next interrupt, or at once from
+    /// a wait.
+    private static let stopLatencyTicks: UInt64 = 1
 
     /// Runs the demonstration and writes its lines.
     static func run(writingTo console: inout Console) {
@@ -46,6 +55,7 @@ enum DomainDemonstration {
         runToEnd("undefined", running: .undefined, withConsole: false, writingTo: &console)
         runToEnd("sandbox", running: .sandbox, withConsole: true, writingTo: &console)
         stopSpinner(writingTo: &console)
+        stopFlooder(writingTo: &console)
         TwinDemonstration.run(writingTo: &console)
         BoxTurnoverDemonstration.run(writingTo: &console)
     }
@@ -86,5 +96,26 @@ enum DomainDemonstration {
         Scheduler.sleep(ticks: spinnerTicks)
         spinner.stop()
         writeEnding(of: spinner, to: &console)
+    }
+
+    /// Starts the flooder with a console nobody reads, sleeps while it fills the channel, and stops
+    /// it; says whether it was waiting in its write then and ended within a tick. Before slots, a
+    /// stop could not wake that wait.
+    private static func stopFlooder(writingTo console: inout Console) {
+        let channel = ConsoleChannel(name: "flooder")
+        let flooder = HardwareDomain.start("flooder", running: .flooder, handing: [.console(channel)])
+        Scheduler.sleep(ticks: flooderTicks)
+
+        let stopTick = InterruptPath.tickCount
+        flooder.stop()
+        writeEnding(of: flooder, to: &console)
+
+        let endedInTime = flooder.endTick.map { $0 - stopTick <= stopLatencyTicks } ?? false
+        console.write(lineStart)
+        console.write(flooder.name)
+        console.write(
+            flooder.wasWritingWhenStopped && endedInTime
+                ? ": was waiting for room in its console, and ended within a tick of the stop\n"
+                : ": was not stopped in its wait, or ended late\n")
     }
 }

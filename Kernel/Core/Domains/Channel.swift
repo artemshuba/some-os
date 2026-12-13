@@ -1,0 +1,111 @@
+import Support
+import SwiftOS
+
+/// A typed domains' channel, as the kernel holds it: its bookkeeping, its message type, and the
+/// waking of its waiting tasks.
+///
+/// Its slots reach it: one per sender and one for its receiver (``SlotContent``). It lives in the
+/// kernel's heap, as do the boxes it queues, so it points into no domain's arena; the waiting tasks'
+/// wakers are the exception, and a domain's end drops its own before its arena goes.
+///
+/// - Context: Thread, as kernel code.
+final class Channel {
+    private static let mismatchReason: StaticString = "a channel was used with another message type"
+
+    /// The token of the message boxes it queues (SwiftOS's `MessageBox.messageType`).
+    private let messageType: ObjectIdentifier
+
+    /// The queue, the ends and the waiters.
+    private var state: ChannelState<Envelope, TaskWaker>
+
+    /// A channel of `capacity` messages whose boxes have the token `messageType`, with one sender
+    /// and its receiver.
+    init(capacity: Int, messageType: ObjectIdentifier) {
+        self.messageType = messageType
+        state = ChannelState(capacity: capacity)
+    }
+
+    /// Panics unless `messageType` is this channel's: a capability of another message type cannot
+    /// reach it unless the kernel made one wrong.
+    func requireMessageType(_ messageType: ObjectIdentifier) {
+        guard messageType == self.messageType else {
+            panic(Self.mismatchReason)
+        }
+    }
+
+    // MARK: - Messages
+
+    /// Queues `envelope`, waking a waiting receiver.
+    func send(_ envelope: Envelope) -> SendResult {
+        switch state.send(envelope) {
+        case .sent(let waking):
+            waking?.wake()
+            return .sent
+
+        case .full:
+            return .full
+
+        case .closed:
+            return .closed
+        }
+    }
+
+    /// Takes the oldest envelope, waking a sender that waits for room.
+    func receive() -> ChannelReceiveOutcome<Envelope, TaskWaker> {
+        let outcome = state.receive()
+
+        if case .received(_, let waking) = outcome {
+            waking?.wake()
+        }
+
+        return outcome
+    }
+
+    // MARK: - Ends
+
+    /// Counts a duplicated sender.
+    func addSender() {
+        state.addSender()
+    }
+
+    /// Counts a closed sender; the last one wakes the waiting receivers.
+    func removeSender() {
+        for waker in state.removeSender() {
+            waker.wake()
+        }
+    }
+
+    /// Closes the receiver: wakes the waiting senders, and returns the envelopes nobody will
+    /// receive, whose slots the caller closes.
+    func closeReceiver() -> [Envelope] {
+        let closing = state.closeReceiver()
+
+        for waker in closing.waking {
+            waker.wake()
+        }
+
+        return closing.undelivered
+    }
+
+    // MARK: - Waiting
+
+    /// Registers a task of `holder` waiting on `side`.
+    func wait(_ waker: TaskWaker, id: UInt64, heldBy holder: SlotHolder, _ side: WaitSide) {
+        let waiter = ChannelWaiter(id: id, holder: holder, waiter: waker)
+
+        switch side {
+        case .send: state.waitToSend(waiter)
+        case .receive: state.waitToReceive(waiter)
+        }
+    }
+
+    /// Wakes the waiting task `id`, taken out of its queue; does nothing when it was woken already.
+    func cancelWait(id: UInt64) {
+        state.cancelWait(id: id)?.wake()
+    }
+
+    /// Forgets the waiting tasks of `holder`, which has ended, without waking them.
+    func dropWaiters(heldBy holder: SlotHolder) {
+        state.dropWaiters(heldBy: holder)
+    }
+}

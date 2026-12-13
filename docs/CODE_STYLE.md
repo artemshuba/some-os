@@ -157,7 +157,9 @@ by hand, it may not:
 - a global or static constant has a literal value; shared state is an actor's, never a global
   `var`;
 - its entry type conforms to `DomainProgram`, and it reaches the kernel only through the
-  capabilities it was granted.
+  capabilities it was granted or received;
+- what it sends conforms to `Transferable`: a type of its own is plain data (`BitwiseCopyable`),
+  and capabilities travel as themselves or in a `Pair`, never inside a type of its own.
 
 `Tools/check-domain.sh` refuses the first three before the compiler runs; the compiler refuses the
 rest. A new rule lands with a source in `Tests/Build/Rejected/Domain/` that it refuses.

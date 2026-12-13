@@ -57,6 +57,9 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// Grows its heap past a table line with the last of its budget: `Programs/heapedge.c`.
     case heapedge
 
+    /// Writes to its console for ever, until it waits for room: `Programs/flooder.c`.
+    case flooder
+
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 
     /// The word the program starts with in x0 when its parent gives none.
@@ -67,7 +70,7 @@ public enum BundledProgram: UInt64, CaseIterable {
         switch self {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
-            .fpstate, .heapedge:
+            .fpstate, .heapedge, .flooder:
             0
         }
     }

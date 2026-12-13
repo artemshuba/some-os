@@ -76,8 +76,12 @@ public enum Machine {
 
     /// Asks the firmware to power the machine off, and halts if the firmware returns.
     ///
+    /// Interrupts are masked first: QEMU takes the power-off as a request and stops the machine a
+    /// little later, and a tick taken in between would run kernel code after the last call.
+    ///
     /// - Context: Any. Never returns.
     public static func powerOff() -> Never {
+        maskInterrupts()
         PSCI.systemOff()
         halt()
     }

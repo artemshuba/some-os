@@ -32,6 +32,15 @@ public struct MappedBytes: ByteSource {
         return unsafe start.load(fromByteOffset: offset, as: UInt8.self)
     }
 
+    /// Calls `body` with the bytes as a span, which cannot outlive the call.
+    public func withSpan(_ body: (Span<UInt8>) -> Void) {
+        // Valid because the bytes are mapped and the holder's while this runs (the type's rule), and
+        // the span, bound to the buffer here, cannot escape `body`.
+        let buffer = unsafe UnsafeBufferPointer(start: start.assumingMemoryBound(to: UInt8.self), count: byteCount)
+        let span = unsafe Span(_unsafeElements: buffer)
+        body(span)
+    }
+
     /// Writes the bytes of `source` at the start and zeroes the rest.
     ///
     /// - Important: Traps when `source` has more bytes than these.

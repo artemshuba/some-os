@@ -49,3 +49,30 @@ public enum Allowed: DomainProgram {
         _ = body
     }
 }
+
+/// Plain data a domain sends: it says it is transferable, and the compiler proves it holds no
+/// reference.
+struct Reading: Transferable, BitwiseCopyable {
+    var sensor: Int
+    var value: Double
+}
+
+/// Channels a domain makes and uses: a request with its answer's sender, split and answered.
+enum Exchange {
+    /// Sends a reading with a sender to answer on, answers it, and receives the answer.
+    static func roundTrip() async throws(ChannelError) -> Int {
+        let requests = try makeChannel(of: Pair<Reading, Sender<Int>>.self, capacity: 2)
+        let answers = try makeChannel(of: Int.self, capacity: 1)
+        let requestSender = requests.first
+        let requestReceiver = requests.second
+        let answerSender = answers.first
+        let answerReceiver = answers.second
+
+        try await requestSender.send(Pair(Reading(sensor: 1, value: 0.5), try answerSender.duplicate()))
+        let request = try await requestReceiver.receive()
+        let reading = request.first
+        let replyTo = request.second
+        try await replyTo.send(reading.sensor)
+        return try await answerReceiver.receive()
+    }
+}

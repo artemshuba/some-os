@@ -8,7 +8,8 @@ import Support
 /// runs it and serves its calls, all in thread context. Its calls may wait: the thread blocks, the
 /// kernel does not. A fault ends the box, never the kernel. Every interrupt that stops the box makes
 /// its thread give way, so a box that never calls still lets the rest run. When the box ends, every
-/// page frame and its address space identifier go back, and its console channels close.
+/// page frame and its address space identifier go back, and its slots close, and with them its
+/// console channels.
 ///
 /// A class: the box's thread and whoever joins it share one.
 ///
@@ -40,14 +41,23 @@ final class HardwareDomain {
     /// How many times an interrupt took the CPU from the box.
     private(set) var interruptionCount = 0
 
+    /// Whether the box was waiting in a console write when its parent asked it to stop.
+    private(set) var wasWritingWhenStopped = false
+
     /// What the box runs.
     private let program: BundledProgram
 
     /// The word the box starts with in x0.
     private let argument: UInt64
 
-    /// What the box may use; handle `n` is element `n - 1`.
-    private let capabilities: [Capability]
+    /// The box as a holder of slots.
+    private let holder = DomainRegistry.newHolder()
+
+    /// The slots of what the box may use; handle `n` is element `n - 1`.
+    private var handles: [SlotID] = []
+
+    /// The console channel a write of the box waits on, while it does.
+    private var writingTo: ConsoleChannel?
 
     /// The box's thread, from ``start(_:running:argument:handing:)`` on.
     private var thread: KernelThread?
@@ -61,11 +71,10 @@ final class HardwareDomain {
     /// The end of the box's heap: the first page above its program, until `growHeap` maps more.
     private var heapEnd = BoxLayout.programBase
 
-    private init(name: StaticString, program: BundledProgram, argument: UInt64, capabilities: [Capability]) {
+    private init(name: StaticString, program: BundledProgram, argument: UInt64) {
         self.name = name
         self.program = program
         self.argument = argument
-        self.capabilities = capabilities
     }
 
     /// A box named `name` that runs `program` with `capabilities` and nothing else, started on a
@@ -76,16 +85,20 @@ final class HardwareDomain {
         argument: UInt64? = nil,
         handing capabilities: [Capability]
     ) -> HardwareDomain {
-        let domain = HardwareDomain(
-            name: name, program: program, argument: argument ?? program.argument, capabilities: capabilities)
+        let domain = HardwareDomain(name: name, program: program, argument: argument ?? program.argument)
+
+        domain.handles = capabilities.map { DomainRegistry.mintForGrant($0.slotContent, heldBy: domain.holder) }
         domain.thread = Scheduler.spawn(name) { domain.ending = domain.live() }
         return domain
     }
 
     /// Asks the box to stop. It ends with ``DomainEnd/stopped`` when it next leaves the CPU: at the
-    /// next interrupt, which comes within a tick, or when a call it waits in returns.
+    /// next interrupt, which comes within a tick, or at once from a write waiting for room in a
+    /// console channel.
     func stop() {
         isStopRequested = true
+        wasWritingWhenStopped = writingTo != nil
+        writingTo?.interruptWriter()
     }
 
     /// Blocks until the box has ended, and says how.
@@ -103,7 +116,7 @@ final class HardwareDomain {
 
     /// Makes the box, runs it to its end, and gives back what it had.
     private func live() -> DomainEnd {
-        defer { closeChannels() }
+        defer { DomainRegistry.end(holder) }
 
         var space: BoxAddressSpace
 
@@ -203,12 +216,16 @@ final class HardwareDomain {
             return status
 
         case .write(let handle, let buffer):
-            guard case .console(let channel) = capability(named: handle) else {
+            guard let channel = console(named: handle) else {
                 registers[general: Self.resultRegister] = TrapError.badHandle.registerValue
                 return nil
             }
 
-            let written = space.withBytes(of: buffer, for: .read) { channel.write($0) }
+            writingTo = channel
+            let written = space.withBytes(of: buffer, for: .read) { bytes in
+                channel.write(bytes) { self.isStopRequested }
+            }
+            writingTo = nil
             registers[general: Self.resultRegister] = written.map { UInt64($0) } ?? TrapError.badAddress.registerValue
             return nil
 
@@ -243,19 +260,15 @@ final class HardwareDomain {
         return heapEnd.rawValue
     }
 
-    /// The capability `handle` names, or nil when it names none.
-    private func capability(named handle: UInt64) -> Capability? {
-        guard handle >= 1, handle <= UInt64(capabilities.count) else {
+    /// The console channel the slot of `handle` reaches, or nil when the handle names no slot the box
+    /// holds, or one that is not a console.
+    private func console(named handle: UInt64) -> ConsoleChannel? {
+        guard handle >= 1, handle <= UInt64(handles.count),
+            case .console(let channel)? = DomainRegistry.content(of: handles[Int(handle - 1)], heldBy: holder)
+        else {
             return nil
         }
 
-        return capabilities[Int(handle - 1)]
-    }
-
-    /// Closes every console channel the box held, so their readers stop.
-    private func closeChannels() {
-        for case .console(let channel) in capabilities {
-            channel.close()
-        }
+        return channel
     }
 }

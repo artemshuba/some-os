@@ -1,10 +1,18 @@
-/// Something a box may use, named in its calls by a handle: the box's whole reach.
+/// Something a box is handed when it is made: the box's whole reach.
 ///
-/// A box gets its capabilities when it is made, from whoever makes it, and never any other way:
-/// there is no global name, no path and no call that finds one. Handle `n` names the `n`-th
-/// capability handed in, from 1, so a zeroed register names nothing.
+/// A box gets its capabilities from whoever makes it, and never any other way: there is no global
+/// name, no path and no call that finds one. Each becomes a slot the box holds, in the same table as
+/// typed domains' capabilities; handle `n` names the slot of the `n`-th capability handed in, from
+/// 1, so a zeroed register names nothing.
 enum Capability {
     /// A console endpoint: what the box writes goes to the channel, and from there to the console,
-    /// under the box's name.
+    /// under the channel's name.
     case console(ConsoleChannel)
+
+    /// What the box's slot reaches.
+    var slotContent: SlotContent {
+        switch self {
+        case .console(let channel): .console(channel)
+        }
+    }
 }

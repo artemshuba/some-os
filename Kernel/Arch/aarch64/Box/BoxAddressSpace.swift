@@ -127,16 +127,17 @@ public struct BoxAddressSpace: ~Copyable {
         map(frames, at: address, for: use)
     }
 
-    /// Calls `body` with the bytes of `range`, in order, a piece per stretch of frames, when the box
+    /// Calls `body` with the bytes of `range`, in order, a span per stretch of frames, when the box
     /// has all of `range` mapped for `access`. Returns the byte count, or nil when it is not mapped
     /// so; nothing is called then.
     ///
     /// The bytes are read through the kernel's map of the frames, never through the box's
-    /// addresses, so it does not matter which tree is active.
+    /// addresses, so it does not matter which tree is active. A span cannot outlive the call that
+    /// gets it, so nothing keeps a view of the box's memory past this one.
     public func withBytes(
         of range: Range<VirtualAddress>,
         for access: BoxMappings.Access,
-        _ body: (MappedBytes) -> Void
+        _ body: (Span<UInt8>) -> Void
     ) -> Int? {
         guard let backing = mappings.backing(of: range, for: access) else {
             return nil
@@ -147,7 +148,7 @@ public struct BoxAddressSpace: ~Copyable {
         for frames in backing {
             let bytes = MappedBytes(addresses: frames)
             byteCount += bytes.byteCount
-            body(bytes)
+            bytes.withSpan(body)
         }
 
         return byteCount

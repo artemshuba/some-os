@@ -1,0 +1,138 @@
+/// A channel's bookkeeping: its queued messages, its senders, its receiver, and the tasks waiting
+/// on each side, without the waiting.
+///
+/// Many senders, one receiver. A send into a full channel and a receive from an empty one are
+/// refused, and the caller decides to wait: it registers its task with ``waitToSend(_:)`` or
+/// ``waitToReceive(_:)``, and whoever changes the channel so that the task can go on gets it back
+/// to wake. A woken task tries again. The channel is closed for receiving once no sender is left
+/// and no message is queued, and closed for sending once the receiver is gone.
+///
+/// - Context: Thread, one caller at a time. The state allocates, as arrays do.
+public struct ChannelState<Message, Waiter> {
+    /// The messages sent and not yet received.
+    private var ring: MessageRing<Message>
+
+    /// Tasks waiting for room to send, first to wait first.
+    private var sendWaiters: [ChannelWaiter<Waiter>] = []
+
+    /// Tasks waiting for a message, first to wait first.
+    private var receiveWaiters: [ChannelWaiter<Waiter>] = []
+
+    /// How many senders are open: one when made, then one per duplicate, less one per close.
+    public private(set) var senderCount = 1
+
+    /// Whether the receiver is open.
+    public private(set) var isReceiverOpen = true
+
+    /// How many messages are queued.
+    public var messageCount: Int { ring.count }
+
+    /// How many tasks wait, on both sides.
+    public var waiterCount: Int { sendWaiters.count + receiveWaiters.count }
+
+    /// A channel with one sender and one receiver that queues `capacity` messages.
+    ///
+    /// - Precondition: `capacity` is at least 1.
+    public init(capacity: Int) {
+        ring = MessageRing(capacity: capacity)
+    }
+
+    // MARK: - Messages
+
+    /// Queues `message` when there is room and the receiver is open, and hands back the receiver
+    /// waiting longest, if one waits.
+    public mutating func send(_ message: Message) -> ChannelSendOutcome<Waiter> {
+        guard isReceiverOpen else {
+            return .closed
+        }
+
+        guard ring.push(message) else {
+            return .full
+        }
+
+        return .sent(waking: receiveWaiters.isEmpty ? nil : receiveWaiters.removeFirst().waiter)
+    }
+
+    /// Takes the oldest message, and hands back the sender waiting longest for room, if one waits.
+    public mutating func receive() -> ChannelReceiveOutcome<Message, Waiter> {
+        guard let message = ring.pop() else {
+            return senderCount == 0 ? .closed : .empty
+        }
+
+        return .received(message, waking: sendWaiters.isEmpty ? nil : sendWaiters.removeFirst().waiter)
+    }
+
+    // MARK: - Ends
+
+    /// Counts one more sender, a duplicate.
+    public mutating func addSender() {
+        senderCount += 1
+    }
+
+    /// Counts one sender fewer; when it was the last, hands back every waiting receiver, which will
+    /// find the channel closed once it is empty.
+    public mutating func removeSender() -> [Waiter] {
+        senderCount -= 1
+
+        guard senderCount == 0 else {
+            return []
+        }
+
+        return Self.takeAll(&receiveWaiters)
+    }
+
+    /// Closes the receiver: takes every queued message, which nobody will receive, and hands back
+    /// every waiting sender, which will find the channel closed.
+    public mutating func closeReceiver() -> (undelivered: [Message], waking: [Waiter]) {
+        isReceiverOpen = false
+        var undelivered: [Message] = []
+
+        while let message = ring.pop() {
+            undelivered.append(message)
+        }
+
+        return (undelivered, Self.takeAll(&sendWaiters))
+    }
+
+    // MARK: - Waiting
+
+    /// Registers a task waiting for room to send.
+    public mutating func waitToSend(_ waiter: ChannelWaiter<Waiter>) {
+        sendWaiters.append(waiter)
+    }
+
+    /// Registers a task waiting for a message.
+    public mutating func waitToReceive(_ waiter: ChannelWaiter<Waiter>) {
+        receiveWaiters.append(waiter)
+    }
+
+    /// Takes the waiter with id `id` out of either queue and hands it back, or nil when none has it:
+    /// it was woken already.
+    public mutating func cancelWait(id: UInt64) -> Waiter? {
+        if let index = sendWaiters.firstIndex(where: { $0.id == id }) {
+            return sendWaiters.remove(at: index).waiter
+        }
+
+        if let index = receiveWaiters.firstIndex(where: { $0.id == id }) {
+            return receiveWaiters.remove(at: index).waiter
+        }
+
+        return nil
+    }
+
+    /// Forgets every waiter of `holder`, without handing it back: the holder has ended, and its
+    /// tasks will never run again. Returns how many there were.
+    @discardableResult
+    public mutating func dropWaiters(heldBy holder: SlotHolder) -> Int {
+        let before = waiterCount
+        sendWaiters.removeAll { $0.holder == holder }
+        receiveWaiters.removeAll { $0.holder == holder }
+        return before - waiterCount
+    }
+
+    /// Empties `queue` and returns its waiters, first to wait first.
+    private static func takeAll(_ queue: inout [ChannelWaiter<Waiter>]) -> [Waiter] {
+        defer { queue.removeAll() }
+        return queue.map { $0.waiter }
+    }
+}
