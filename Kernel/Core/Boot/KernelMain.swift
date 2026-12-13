@@ -119,6 +119,7 @@ public func kernelMain() -> Never {
         TypedDomainDemonstration.run(writingTo: &console)
         ChannelDemonstration.run(writingTo: &console)
         ContainmentDemonstration.run(writingTo: &console)
+        SupervisionDemonstration.run(writingTo: &console)
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()

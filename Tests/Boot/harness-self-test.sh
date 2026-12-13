@@ -91,6 +91,14 @@ BOX_LOG="$BOX_ENTRY_LOG$BOX_CALL_LOG$BOX_ENTRY_LOG$IRQ_FROM_EL0_LOG$BOX_ENTRY_LO
 DOMAIN_OVERFLOW_LOG='Taking exception 4 [Data Abort] on CPU 0\n...from EL1 to EL1\n...with ESR 0x25/0x96000047\n'
 DOMAIN_OVERFLOW_LOG="$DOMAIN_OVERFLOW_LOG"'...with FAR 0x7fc002bff0\n...with SPSR 0x20000345\n'
 
+# A tick that preempts a typed domain: the IRQ returns to the preemption point, which returns to the
+# preempted code later; and one whose domain is stopped, so the point never returns.
+PREEMPTION_POINT=0x0000000040201190
+RETURN_TO_POINT_LOG='Exception return from AArch64 EL1 to AArch64 EL1 PC 0x40201190\n'
+PREEMPTED_LOG="$IRQ_ENTRY_LOG$RETURN_TO_POINT_LOG"'Exception return from AArch64 EL1 to AArch64 EL1 PC 0x402049c0\n'
+STOPPED_LOG="$IRQ_ENTRY_LOG$RETURN_TO_POINT_LOG"
+STRAY_RETURN_LOG='Exception return from AArch64 EL1 to AArch64 EL1 PC 0x40200244\n'
+
 # How many IRQs the interrupt cases require before the power-off.
 REQUIRED_INTERRUPTS=3
 
@@ -333,6 +341,22 @@ log_case domain-faults-with-the-quiet-mode-are-refused 2 'usage:' \
     "$work/domain-faults.log" none --domain-faults 2
 log_case zero-domain-faults-are-refused 2 'usage:' \
     "$work/domain-faults.log" power-off --domain-faults 0
+
+# Preemption: one more return per return to the preemption point is allowed, and none is needed.
+write_log "$work/preemptions.log" "$IRQ_LOG$PREEMPTED_LOG$IRQ_LOG$STOPPED_LOG$PSCI_LOG"
+log_case preemptions-are-counted 0 'EXCEPTION LOG: clean' \
+    "$work/preemptions.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --preemption-point "$PREEMPTION_POINT"
+log_case preemptions-without-the-option-fail 1 'EXCEPTION LOG: expected 4 returns from EL1 to EL1, one per IRQ, found 5' \
+    "$work/preemptions.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+log_case no-preemption-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/interrupts.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --preemption-point "$PREEMPTION_POINT"
+write_log "$work/stray-return.log" "$IRQ_LOG$PREEMPTED_LOG$IRQ_LOG$STRAY_RETURN_LOG$PSCI_LOG"
+log_case a-return-past-the-preemptions-fails 1 'EXCEPTION LOG: expected 3 to 4 returns from EL1 to EL1' \
+    "$work/stray-return.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --preemption-point "$PREEMPTION_POINT"
+log_case a-point-without-0x-is-refused 2 'usage:' \
+    "$work/preemptions.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --preemption-point 40201190
+log_case a-point-without-interrupts-is-refused 2 'usage:' \
+    "$work/preemptions.log" power-off --preemption-point "$PREEMPTION_POINT"
 
 # MARK: - Report
 

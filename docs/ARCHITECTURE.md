@@ -71,6 +71,14 @@ SwiftOS: domain overflow: stopped by a fault: a run-time check failed at 0x…
 SwiftOS: domain recursion: stopped by a fault: its stack overflowed at 0x…
 SwiftOS: domain hog: stopped by a fault: its heap ran out, asking for 8224 bytes
 SwiftOS: domains: 200 faulted in turn; every page frame, heap byte, thread stack and capability came back, and no task leaked into another thread
+SwiftOS: domain spinner: life 1 stopped by its parent
+SwiftOS: domain spinner: spun without awaiting for ticks, while other domains ran their jobs beside it
+SwiftOS: domain client: asked the counter 10 times, got 10 answers across 1 restart
+SwiftOS: domain counter: life 1 stopped by a fault: a run-time check failed at 0x…
+SwiftOS: domain counter: life 2 finished
+…
+SwiftOS: domain crasher: its supervisor gave up after 3 restarts in 100 ticks
+SwiftOS: domains under supervision: every capability and thread stack came back
 SwiftOS: BOOT PASS
 ```
 
@@ -86,12 +94,15 @@ mapped at its own addresses with the protection each part needs, and a device's 
 mapped when its driver claims them. Free RAM is mapped too, and a bitmap allocator hands out its
 page frames. A first-fit heap over those frames gives Swift its classes and collections once the
 devices are claimed. Kernel threads take turns on it, each on a stack of its own with an unmapped
-guard below; a thread runs until it gives the CPU away, since the kernel is not preemptible.
+guard below; a thread runs until it gives the CPU away, since the kernel is not preemptible (a
+typed domain's own code is, at every tick).
 Swift's tasks and actors run on one of those threads, the executor, with the concurrency runtime
 built from Swift's sources. A program can run in a box, a hardware domain: at EL0, in an address
 space of its own, reaching the kernel only through `svc` and only with the capabilities it was
 handed. A Swift module can run as a typed domain: in the kernel's address space, on a thread and
-in a heap of its own, kept to its capabilities by the compiler, and ended alone when it faults.
+in a heap of its own, kept to its capabilities by the compiler, ended alone when it faults,
+preempted when it does not await, and restarted by a supervisor with the capabilities it was
+granted.
 
 ## The boot path
 
@@ -502,7 +513,9 @@ order is the same on every boot. Kernel code never calls them: it writes Swift.
 A thread is a `KernelThread` (`Kernel/Core/Threads`): a name, a body, a stack and a context. The
 kernel is not preemptible, so a thread leaves the CPU only when it yields, sleeps, waits, joins or
 returns from its body; an interrupt borrows the CPU and returns it to the thread it interrupted, touching no
-thread on the way.
+thread on the way. The one exception is a typed domain's own code, which a tick preempts (see "Typed
+domains"): its thread then yields as kernel code, so every discipline the kernel keeps by hand still
+holds.
 
 - **The stacks.** The last gigabyte of the kernel's 512 GiB, `MemoryMap.threadStacks`, is cut into
   32 KiB slots (`ThreadStackLayout`, `Support`): a 16 KiB guard that is never mapped, then a 16 KiB
@@ -780,13 +793,38 @@ the domains.
   example, `stopped by a fault: a run-time check failed at 0x…`. Its runtime state still names the
   faulted task, but the thread runs no task again. A fault anywhere else, in kernel code a domain
   called included, stops the kernel as before.
-- **Its end.** The domain has finished when its first task returns, or a fault has ended one of its
-  jobs. Its thread drops the jobs left
+- **Preemption.** `kernelInterrupt` returns whether to preempt: a tick, while the interrupted
+  thread runs a domain's own code inside a job (`OwnCode.isPreemptible`: the heap word set, the
+  depth 0, a resume point). `interrupt_entry` then leaves the interrupt frame where it is and
+  returns, with every class masked, to `arch_preempted` (`Exceptions/Vectors.S`) instead of to the
+  interrupted instruction: the exception is over, and the thread is in its own context below the
+  frame. `arch_preempted` calls `kernelPreempted`, which raises the depth, unmasks, and calls
+  `Scheduler.yield()` as kernel code; back on the CPU, it masks, lowers the depth and returns, and
+  `arch_preempted` restores the frame and returns to the instruction. Kernel code is never
+  preempted, so nothing the kernel keeps by hand changes; a domain's arena changes run with
+  interrupts masked, as another thread's kernel code may free into the same arena. A channel wait
+  may be preempted between finding the channel full or empty and registering, so the registration
+  checks again and wakes the task at once when the channel changed (`ChannelState.waitToSend`).
+- **Stop.** `TypedDomain.stop()` asks the domain to stop, for good: its thread looks between jobs,
+  after every preemption (where it abandons the running job as a fault does), and in a console
+  write that waits for room (`ConsoleChannel.write(_:stoppingWhen:)`). The domain then ends
+  `stopped by its parent`.
+- **Restart and supervision.** `startRestartable` snapshots the slots the domain holds, its grant's,
+  as lent: every life's end closes all its other slots but spares these (`SlotTable.closeAll(heldBy:
+  sparing:)`), and `restart()` starts a new life, on a new thread and arena, lent the same grant.
+  `dismiss()` closes the lent slots and lets the grant go. A `Supervisor` watches one domain from a
+  kernel thread: it restarts it after a fault while its `RestartBudget` (`Support/Supervision`, 3
+  restarts within 100 ticks) allows, and otherwise, or after a finish or a stop, dismisses it.
+  Messages queued in a lent channel are held by the kernel, so the next life receives them; a reply
+  sender the dead life had received closes with it, and the asker sees `.closed`.
+- **Its end.** The domain has finished when its first task returns, or a fault or a stop has ended
+  one of its jobs, or a stop came between them. Its thread drops the jobs left
   and refuses, and counts, any that reach it later; drops its waiting tasks from every channel it
   holds a slot of, so that none is woken into a freed arena; closes every slot it held; leaves the
   registry; gives the arena's frames back whole with whatever it still held (`Heap.end`, which reads
   only the region's header, never written after the region is added, so a job abandoned in the
-  middle of an allocation cannot mislead it); and ends. `join` says `finished`, or the fault.
+  middle of an allocation cannot mislead it); and ends. `join` says `finished`, the fault, or
+  `stopped by its parent`. A restartable domain's end spares its lent slots.
 - **Slots.** A capability (`Console`, `Sender`, `Receiver`) holds a slot name, an index and a
   generation. The slot, in `DomainRegistry`'s one `SlotTable` (`Support/Exchange`), records what
   it reaches and who holds it: a domain, by its holder number, or the kernel. Every operation reads
@@ -876,8 +914,11 @@ boxes, every exception taken from EL0 is the box's: there must be a supervisor c
 and they and the returns to EL0 are set aside before the kernel's own exceptions are checked. Any
 exception from EL0 fails the other boots. With `--domain-faults <n>`, used for the boots that run
 every demonstration, exactly `n` breakpoints and data aborts taken from EL1 to EL1 are the typed
-domains' contained faults and are set aside too. `check-fault.sh` reads the last fault the kernel
-took at EL1, after any box's exceptions and any domain's contained faults.
+domains' contained faults and are set aside too. A tick that preempts a typed domain returns to
+`arch_preempted`, which returns once more to the preempted code unless the domain was stopped; with
+`--preemption-point <address>`, the address of `arch_preempted` in the image, the returns from EL1
+to EL1 may number up to one more per return to that address. `check-fault.sh` reads the last fault
+the kernel took at EL1, after any box's exceptions and any domain's contained faults.
 
 The serial output is judged as bytes, whatever the locale, so a byte that is not UTF-8 cannot hide
 a panic behind it. `make test` first runs `harness-self-test.sh`, which feeds the boot test chosen
@@ -897,9 +938,11 @@ apart.
 | A typed domain has one thread and a fixed arena of 64 frames; a full arena ends the domain. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
 | A domain's console write blocks its thread on the console channel. | A domain that must not stall when the console is slow. |
 | Slots a message carries count against no quota while the kernel holds them, nor when they arrive. A receiver sent into its own channel, or a cycle of them, is never closed. | A domain that floods another with capabilities; a reference count, or a check of what a receiver carries. |
-| A domain that never awaits keeps its thread, and the CPU. | M5 stage 4. |
+| Only a domain's own code inside a job is preempted; kernel code, a domain's included, runs until it gives the CPU away. | A kernel whose own work must share the CPU on time. |
+| The preemption point and the kernel's work at a tick run on the domain's stack: a tick that lands in the last 1.5 to 2 KiB of it overflows in kernel code, and the kernel stops. A domain can therefore stop the kernel by recursing to just above its guard. | Own code that runs on a stack of its own (`SP_EL0`), so that an exception switches to the kernel's. The window existed in stage 3 for `kernelInterrupt` alone, narrower. |
+| A supervisor watches one domain, with a fixed budget of 3 restarts in 100 ticks; a stop is for good; the slots lent to every life are those its grant held at the first start. | Supervision trees, restart strategies over several children, a grant that changes between lives. |
 | Only failed run-time checks, overflows of the domain's stack and a full arena are contained; a domain cannot cause another fault in its own code without `unsafe`. A fault while the domain holds a received message's box leaks that box on the kernel heap. A fault in the middle of a runtime operation on shared state, such as a `swift_once`, is not undone. | A domain that faults while it receives, or a runtime with shared state a domain's code drives. |
-| The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
+| The kernel heap has no lock: one CPU, no preemption of kernel code, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
 | A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
 | An event remembers one signal, not a count; it wakes one waiter per signal. | A semaphore's count, or a broadcast. |
@@ -966,6 +1009,7 @@ apart.
 | The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
 | Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains`, `Tools` | `TypedDomain.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
 | Typed domains: faults contained, the resume point, thread-local words | `Kernel/Core/Domains`, `Kernel/Core/Boot`, `Kernel/Arch/aarch64/Threads`, `Domains` | `OwnCode.swift`, `DomainFault.swift`, `KernelFault.swift`, `abandon.S`, `Machine+Abandon.swift`, `ContainmentDemonstration.swift`, `Faulter/Faulter.swift` |
+| Typed domains: preemption, stop, restart and supervision | `Kernel/Arch/aarch64/Exceptions`, `Kernel/Core/Interrupts`, `Kernel/Core/Domains`, `Kernel/Support/Supervision`, `Kernel/Core/Boot`, `Domains` | `Vectors.S`, `InterruptPath.swift`, `KernelPreempted.swift`, `OwnCode.swift`, `TypedDomain.swift`, `Supervisor.swift`, `RestartBudget.swift`, `SupervisionDemonstration.swift`, `Spinner/Spinner.swift`, `Counter/Counter.swift`, `Client/Client.swift` |
 | Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |

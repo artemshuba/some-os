@@ -138,10 +138,12 @@ CONCURRENCY_RUNTIME_NAME_FILES='Kernel/Core/Concurrency/RuntimeSupport.swift'
 SILGEN_NAME='@_silgen_name'
 SILGEN_NAME_FILES='Kernel/Core/Concurrency/KernelExecutor.swift'
 
-# Interrupts are unmasked in one place, after the handler has its devices: defined by `Machine`,
-# called by the interrupt path.
+# Interrupts are first unmasked in one place, after the handler has its devices: defined by
+# `Machine`, called by the interrupt path. After that only a typed domain's own code masks them for a
+# span and unmasks them after it: around its arena's changes, and at a preemption while it yields.
 UNMASK_INTERRUPTS='(^|[^A-Za-z0-9_])unmaskInterrupts([^A-Za-z0-9_]|$)'
-UNMASK_INTERRUPTS_FILES='Kernel/Arch/aarch64/Machine/Machine.swift Kernel/Core/Interrupts/InterruptPath.swift'
+UNMASK_INTERRUPTS_FILES="Kernel/Arch/aarch64/Machine/Machine.swift Kernel/Core/Interrupts/InterruptPath.swift \
+Kernel/Core/Domains/OwnCode.swift"
 
 # The interrupt handler's entry point runs only when the CPU takes an interrupt: the vector table
 # calls it, and no Swift code but its definition names it. Called from thread context, the handler
@@ -394,8 +396,9 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue, the clock's sleepers, the domains' registry, a domain's last fault and SwiftOS's kernel link are exempted with nonisolated(unsafe)"
-check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
+    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue, the clock's sleepers, the domains' registry, how a domain's job was abandoned and SwiftOS's kernel link are exempted with nonisolated(unsafe)"
+check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" \
+    "only the interrupt path unmasks interrupts, and a domain's own code after a span it masked"
 check_confined "$SWITCH_ROUTINES" "$SWITCH_ROUTINES_FILES" \
     "only Machine calls the context routines" confined_swift_files
 check_confined "$SWITCH_CONTEXT" "$SWITCH_CONTEXT_FILES" \

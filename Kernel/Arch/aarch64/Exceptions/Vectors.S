@@ -10,7 +10,9 @@
 // at 0x280.
 //
 // - Entry 5 branches to `interrupt_entry`, which saves the interrupted code's registers on its own
-//   stack, calls `kernelInterrupt`, restores them and returns to the interrupted instruction.
+//   stack, calls `kernelInterrupt`, restores them and returns to the interrupted instruction; or,
+//   when `kernelInterrupt` says to preempt, returns to `arch_preempted` instead, which gives the CPU
+//   away in thread context and then returns to the interrupted instruction.
 // - Entries 8 and 9, a box's exceptions and interrupts at EL0, branch to `box_exit` in BoxEntry.S,
 //   which returns to the box's kernel thread.
 // - Every other entry is a fault, never returned from. It puts its own index in x0 and branches to
@@ -71,6 +73,21 @@
     .error  "the SIMD registers of the interrupt frame must start 16-byte aligned"
     .endif
 
+// return_through_frame: restores the interrupt frame at SP and returns to the instruction it names.
+// The system registers come first, while x0 and x1 are still free to carry them; the exception
+// return restores PSTATE, interrupt masks included, from SPSR_EL1. Every class must be masked.
+    .macro  return_through_frame
+    ldp     x0, x1, [sp, #FRAME_FLOATING_POINT_STATE]
+    msr     fpcr, x0
+    msr     fpsr, x1
+    ldp     x0, x1, [sp, #FRAME_EXCEPTION_STATE]
+    msr     elr_el1, x0
+    msr     spsr_el1, x1
+    frame_registers ldp, ldr
+    add     sp, sp, #FRAME_SIZE
+    eret
+    .endm
+
 // fault_vector: one entry of the table that hands its index to the fault path.
     .macro  fault_vector index
     .balign VECTOR_SIZE
@@ -88,8 +105,9 @@
     .endm
 
 // frame_registers: every general-purpose and SIMD register of the interrupt frame, each at its
-// offset. `interrupt_entry` expands it with `stp, str` to save them and with `ldp, ldr` to restore
-// them, so the two lists cannot disagree. `pair` takes two registers, `single` one.
+// offset. `interrupt_entry` expands it with `stp, str` to save them, and `return_through_frame`
+// with `ldp, ldr` to restore them, so the two lists cannot disagree. `pair` takes two registers,
+// `single` one.
     .macro  frame_registers pair, single
     \pair   x0, x1, [sp, #(FRAME_GENERAL + 0 * GENERAL_REGISTER_BYTES)]
     \pair   x2, x3, [sp, #(FRAME_GENERAL + 2 * GENERAL_REGISTER_BYTES)]
@@ -230,23 +248,42 @@ interrupt_entry:
     mrs     x1, fpsr
     stp     x0, x1, [sp, #FRAME_FLOATING_POINT_STATE]
 
-    // Serve the interrupt in Swift, with interrupts still masked.
+    // Serve the interrupt in Swift, with interrupts still masked. It returns whether to preempt the
+    // interrupted code.
     bl      kernelInterrupt
+    cbnz    w0, 1f
+    return_through_frame
 
-    // Restore the same state from the same offsets, the system registers first, while x0 and x1
-    // are still free to carry them.
-    ldp     x0, x1, [sp, #FRAME_FLOATING_POINT_STATE]
-    msr     fpcr, x0
-    msr     fpsr, x1
-    ldp     x0, x1, [sp, #FRAME_EXCEPTION_STATE]
+    // Preempt: end the exception, but return to `arch_preempted`, in thread context with every
+    // class masked and the frame left where it is; it returns to the interrupted code later.
+1:  adr     x0, arch_preempted
     msr     elr_el1, x0
+    ldr     x1, [sp, #(FRAME_EXCEPTION_STATE + GENERAL_REGISTER_BYTES)]
+    orr     x1, x1, #DAIF_BITS
     msr     spsr_el1, x1
-    frame_registers ldp, ldr
-    add     sp, sp, #FRAME_SIZE
-
-    // Return to the interrupted instruction with its PSTATE, which unmasks interrupts again.
     eret
     .size   interrupt_entry, . - interrupt_entry
+
+// arch_preempted: gives the CPU away from preempted code, then returns to it.
+//
+// Reached only by the exception return of `interrupt_entry`, never called: the exception has
+// ended, so this is the preempted thread's own context, on its stack, below the interrupt frame.
+// No AArch64 code keeps data below SP, so nothing of the preempted code lies there.
+//
+// Exception level: EL1, thread context, entered with every interrupt class masked.
+// Reads: the interrupt frame at SP. Calls `kernelPreempted` with every class masked; it unmasks
+//   them only while it is kernel code, which no tick preempts, so a tick cannot preempt the code
+//   again before this returns to it. It may switch threads, or never return: it abandons the
+//   preempted job when the domain is being stopped.
+// Returns to the interrupted instruction through ERET, with everything the frame holds, interrupt
+//   masks included.
+    .section .text.arch_preempted, "ax"
+    .global arch_preempted
+    .type   arch_preempted, %function
+arch_preempted:
+    bl      kernelPreempted
+    return_through_frame
+    .size   arch_preempted, . - arch_preempted
 
 // Whether a fault is being reported: zero until the first fault, FAULT_IN_PROGRESS after, and zero
 // again when a contained fault abandons a domain's code (`Threads/abandon.S`). In `.bss`, so `_start`

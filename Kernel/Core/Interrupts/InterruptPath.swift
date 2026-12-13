@@ -2,18 +2,24 @@ import Arch
 import Drivers
 import Synchronization
 
-/// Called by the bottom layer each time the CPU takes an interrupt.
+/// Called by the bottom layer each time the CPU takes an interrupt; returns whether to preempt the
+/// interrupted code.
 ///
 /// The bottom layer saves every register of the interrupted code before the call and restores them
 /// after it returns, so this is an ordinary Swift function. It serves one interrupt; if another is
 /// pending, the CPU takes it again as soon as the interrupted code runs.
 ///
+/// A tick preempts a typed domain's own code (``OwnCode/isPreemptible``): the bottom layer then
+/// returns to `kernelPreempted`, in thread context, before the interrupted code. Nothing else is
+/// ever preempted, so kernel code still runs until it gives the CPU away.
+///
 /// - Context: Interrupt, with interrupts masked, on the interrupted code's stack. Returns.
 @c(kernelInterrupt)
-public func kernelInterrupt() {
+public func kernelInterrupt() -> Bool {
     ExceptionContext.enter()
-    InterruptPath.handle()
+    let ticked = InterruptPath.handle()
     ExceptionContext.leave()
+    return ticked && OwnCode.isPreemptible
 }
 
 /// What the interrupt handler owns, and what it tells the rest of the kernel.
@@ -100,7 +106,7 @@ enum InterruptPath {
     }
 
     /// Serves one interrupt: takes it from the controller, acknowledges the timer's tick and counts
-    /// it, and completes it at the controller.
+    /// it, and completes it at the controller; returns whether it was a tick.
     ///
     /// The timer moves its deadline before the interrupt is completed, because its interrupt is
     /// level-sensitive: completed first, it would still be asserted and be taken again at once.
@@ -109,7 +115,7 @@ enum InterruptPath {
     /// interrupt: called from thread context, it would race the handler for `devices`.
     ///
     /// - Context: Interrupt.
-    fileprivate static func handle() {
+    fileprivate static func handle() -> Bool {
         // Valid by the second half of the discipline on `devices`: this is the handler, the only
         // code that touches it once the path has started, and it cannot interrupt itself.
         guard unsafe devices != nil else {
@@ -118,7 +124,7 @@ enum InterruptPath {
 
         // Valid for the same reason. Nil here is a withdrawn interrupt, which needs no completion.
         guard let interrupt = unsafe devices?.controller.acknowledge() else {
-            return
+            return false
         }
 
         if unsafe interrupt.id == devices?.timerLine.id {
@@ -136,5 +142,6 @@ enum InterruptPath {
 
         // Valid for the same reason: still inside the handler.
         unsafe devices?.controller.complete(interrupt)
+        return true
     }
 }

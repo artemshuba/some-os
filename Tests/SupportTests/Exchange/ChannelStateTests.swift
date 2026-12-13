@@ -10,7 +10,7 @@ import Testing
 
     @Test func aSendWakesTheReceiverWaitingLongest() {
         var channel = ChannelState<Int, String>(capacity: 2)
-        channel.waitToReceive(ChannelWaiter(id: 1, holder: ponger, waiter: "first"))
+        #expect(channel.waitToReceive(ChannelWaiter(id: 1, holder: ponger, waiter: "first")) == nil)
         channel.waitToReceive(ChannelWaiter(id: 2, holder: ponger, waiter: "second"))
 
         guard case .sent(let woken) = channel.send(5) else {
@@ -31,7 +31,7 @@ import Testing
             return
         }
 
-        channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "sender"))
+        #expect(channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "sender")) == nil)
 
         guard case .received(let message, let woken) = channel.receive() else {
             Issue.record("a queued message is received")
@@ -42,17 +42,24 @@ import Testing
         #expect(woken == "sender")
     }
 
-    @Test func anEmptyChannelIsClosedOnlyOnceTheLastSenderIsGone() {
+    @Test func theLastSenderLeavingWakesTheWaitingReceiver() {
         var channel = ChannelState<Int, String>(capacity: 2)
         channel.addSender()
-        _ = channel.send(9)
-        channel.waitToReceive(ChannelWaiter(id: 1, holder: ponger, waiter: "receiver"))
+        #expect(channel.waitToReceive(ChannelWaiter(id: 1, holder: ponger, waiter: "receiver")) == nil)
 
         let wokenByFirst = channel.removeSender()
         #expect(wokenByFirst.isEmpty)
 
         let wokenByLast = channel.removeSender()
         #expect(wokenByLast == ["receiver"])
+    }
+
+    @Test func anEmptyChannelIsClosedOnlyOnceTheLastSenderIsGone() {
+        var channel = ChannelState<Int, String>(capacity: 2)
+        channel.addSender()
+        _ = channel.send(9)
+        _ = channel.removeSender()
+        _ = channel.removeSender()
 
         guard case .received(let message, _) = channel.receive() else {
             Issue.record("a message sent before the last sender left is still received")
@@ -71,7 +78,7 @@ import Testing
         var channel = ChannelState<Int, String>(capacity: 2)
         _ = channel.send(1)
         _ = channel.send(2)
-        channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "sender"))
+        #expect(channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "sender")) == nil)
 
         let closing = channel.closeReceiver()
         #expect(closing.undelivered == [1, 2])
@@ -86,7 +93,7 @@ import Testing
 
     @Test func aCancelledWaiterIsTakenOutOnce() {
         var channel = ChannelState<Int, String>(capacity: 1)
-        channel.waitToReceive(ChannelWaiter(id: 4, holder: ponger, waiter: "receiver"))
+        #expect(channel.waitToReceive(ChannelWaiter(id: 4, holder: ponger, waiter: "receiver")) == nil)
 
         #expect(channel.cancelWait(id: 4) == "receiver")
         #expect(channel.cancelWait(id: 4) == nil)
@@ -96,7 +103,7 @@ import Testing
     @Test func anEndedHoldersWaitersAreDroppedAndNobodyElses() {
         var channel = ChannelState<Int, String>(capacity: 1)
         _ = channel.send(1)
-        channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "pinger"))
+        #expect(channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "pinger")) == nil)
         channel.waitToSend(ChannelWaiter(id: 2, holder: ponger, waiter: "ponger"))
 
         #expect(channel.dropWaiters(heldBy: pinger) == 1)
@@ -107,5 +114,31 @@ import Testing
         }
 
         #expect(woken == "ponger")
+    }
+
+    @Test func aWaitForRoomThatHasComeIsHandedBack() {
+        var channel = ChannelState<Int, String>(capacity: 1)
+
+        #expect(channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "sender")) == "sender")
+        #expect(channel.waiterCount == 0)
+    }
+
+    @Test func aWaitForAMessageThatHasComeIsHandedBack() {
+        var channel = ChannelState<Int, String>(capacity: 1)
+        _ = channel.send(1)
+
+        #expect(channel.waitToReceive(ChannelWaiter(id: 1, holder: ponger, waiter: "receiver")) == "receiver")
+        #expect(channel.waiterCount == 0)
+    }
+
+    @Test func aWaitOnAClosedSideIsHandedBack() {
+        var channel = ChannelState<Int, String>(capacity: 1)
+        _ = channel.send(1)
+        _ = channel.closeReceiver()
+        _ = channel.removeSender()
+
+        #expect(channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "sender")) == "sender")
+        #expect(channel.waitToReceive(ChannelWaiter(id: 2, holder: ponger, waiter: "receiver")) == "receiver")
+        #expect(channel.waiterCount == 0)
     }
 }

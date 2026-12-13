@@ -9,8 +9,9 @@ package enum ChannelWait {
         let services = KernelLink.services
         let id = services.newWaitID()
 
-        // Nothing runs between the caller finding the channel full or empty and the registration:
-        // one CPU, and no domain's code is preempted.
+        // A tick may preempt the domain between the caller finding the channel full or empty and
+        // the registration, and another may change the channel meanwhile: the kernel then wakes the
+        // task at once, and the caller tries again.
         await withTaskCancellationHandler {
             unsafe await withUnsafeContinuation { (continuation: UnsafeContinuation<Void, Never>) in
                 let waker = unsafe TaskWaker(continuation)

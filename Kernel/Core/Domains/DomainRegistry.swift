@@ -21,6 +21,9 @@ enum DomainRegistry {
 
         /// The id the next channel wait is given.
         var nextWaitID: UInt64 = 1
+
+        /// How many jobs typed domains have run, all of them together.
+        var jobsRun = 0
     }
 
     /// The most slots a domain may hold: what its capabilities cost the kernel is bounded.
@@ -38,6 +41,12 @@ enum DomainRegistry {
     ///
     /// Each use says which part makes it valid.
     nonisolated(unsafe) private static var state = State()
+
+    /// How many jobs typed domains have run, all of them together.
+    static var jobsRun: Int {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.jobsRun
+    }
 
     /// How many slots are open, of every holder.
     static var openSlotCount: Int {
@@ -77,6 +86,18 @@ enum DomainRegistry {
     }
 
     // MARK: - Slots
+
+    /// Counts a job a typed domain runs.
+    static func countJob() {
+        // Valid by the discipline on `state`: thread context, in kernel code.
+        unsafe state.jobsRun += 1
+    }
+
+    /// The slots `holder` holds.
+    static func slots(heldBy holder: SlotHolder) -> [SlotID] {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.slots.slots(heldBy: holder)
+    }
 
     /// Opens a slot reaching `content`, held by `holder`, for a domain's own operation; returns nil
     /// when the domain already holds ``maximumSlotsPerHolder``.
@@ -131,18 +152,18 @@ enum DomainRegistry {
     }
 
     /// Ends `holder`'s part in every channel: forgets its waiting tasks, then closes every slot it
-    /// held, waking the other ends.
+    /// held but those in `lent`, waking the other ends.
     ///
     /// A domain's end calls it before its arena goes: after it, no kernel record points into the
-    /// arena.
-    static func end(_ holder: SlotHolder) {
+    /// arena, as no waiter is left, on a lent slot either.
+    static func end(_ holder: SlotHolder, sparing lent: [SlotID] = []) {
         // Valid by the discipline on `state`: reads and a change in thread context, in kernel code;
         // each access ends before the channels are told.
         for slot in unsafe state.slots.slots(heldBy: holder) {
             content(of: slot, heldBy: holder)?.channel?.dropWaiters(heldBy: holder)
         }
 
-        for content in unsafe state.slots.closeAll(heldBy: holder) {
+        for content in unsafe state.slots.closeAll(heldBy: holder, sparing: lent) {
             closeEndpoint(content)
         }
     }

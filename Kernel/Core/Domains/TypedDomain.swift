@@ -21,10 +21,17 @@ import _Concurrency
 /// - **Faults.** A job runs as code a fault can abandon. A failed run-time check, an overflow of the
 ///   thread's stack or a full arena in the domain's own code ends the domain alone, with
 ///   ``DomainEnd/faultedInCode(_:)``; its thread goes on in the kernel and ends it as below.
+/// - **Preemption and stop.** A tick preempts the domain's own code (``OwnCode``), so a domain that
+///   never awaits keeps nobody from the CPU. ``stop()`` ends it between jobs, at a preemption, or in
+///   a console write it waits in.
 ///
 /// The domain has finished when its first task returns. Its waiting tasks are then dropped from
 /// every channel, its capabilities close, and only then do its arena and its thread go back: once
 /// they have, no kernel record points into the arena.
+///
+/// A supervisor may start it again with the same grant (``startRestartable(_:granting:)``,
+/// ``restart()``): it keeps its holder, and the slots it was first started with are lent to every
+/// life, closed only by ``dismiss()``. What a life gained itself closes at that life's end.
 ///
 /// A class: the domain's thread, whoever joins it, the allocation hooks and the registry share one.
 ///
@@ -34,6 +41,8 @@ final class TypedDomain {
     private static let arenaPageCount = 64
 
     private static let unendedReason: StaticString = "a joined typed domain has no ending"
+    private static let notRestartableReason: StaticString = "a typed domain was restarted that cannot be"
+    private static let stillLivingReason: StaticString = "a typed domain was restarted or dismissed while it lives"
 
     /// The domain's name, for its thread and its lines.
     let name: StaticString
@@ -59,11 +68,26 @@ final class TypedDomain {
     /// Whether the domain's thread has stopped running its jobs.
     private var hasStoppedServing = false
 
-    /// The domain's thread, from ``start(_:granting:)`` on.
+    /// The domain's thread, from ``start(_:granting:)`` on: its current life's.
     private var thread: KernelThread?
 
-    /// How the domain ended, once it has.
+    /// How the domain's current life ended, once it has.
     private var ending: DomainEnd?
+
+    /// What starts the first task of a life, lent the grant; nil once the grant has gone.
+    private var startRoot: (() -> Void)?
+
+    /// The kernel's record of the grant, a ``LentGrant``, kept while a life may borrow it.
+    private var lent: AnyObject?
+
+    /// The slots lent to every life, when the domain may be restarted; nil when its end closes all.
+    private var lentSlots: [SlotID]?
+
+    /// Whether the domain is to stop: its thread ends it at the next point it looks. Never cleared.
+    private(set) var isStopRequested = false
+
+    /// The console channel a write of the domain's waits in for room, if one does.
+    private var writingTo: ConsoleChannel?
 
     /// The most bytes the domain held in its arena at once, headers included.
     private(set) var peakArenaBytes = 0
@@ -87,6 +111,11 @@ final class TypedDomain {
         OwnCode.actingHolder
     }
 
+    /// Whether the domain whose thread runs is to stop.
+    static var isRunningDomainStopping: Bool {
+        Scheduler.current.domain?.isStopRequested ?? false
+    }
+
     /// A domain named `name`, not yet started: capabilities can be minted for it.
     init(name: StaticString) {
         self.name = name
@@ -95,25 +124,58 @@ final class TypedDomain {
     // MARK: - Starting and joining
 
     /// Starts the domain on a thread of its own: makes its arena, and runs `Program.run` as its first
-    /// task, lent `grant`.
+    /// task, lent `grant`. Its end closes every slot it holds, and the grant goes.
     func start<Program: DomainProgram>(_ program: Program.Type, granting grant: consuming Program.Grant) {
-        DomainServices.install()
+        keep(grant, for: Program.self)
+        live()
+    }
 
-        let lent = LentGrant(grant)
-        let lease = lent.lease
+    /// Starts the domain as ``start(_:granting:)`` does, so that it can be started again: the slots it
+    /// holds now, its grant's, stay open across its ends until ``dismiss()``.
+    func startRestartable<Program: DomainProgram>(_ program: Program.Type, granting grant: consuming Program.Grant) {
+        lentSlots = DomainRegistry.slots(heldBy: holder)
+        keep(grant, for: Program.self)
+        live()
+    }
 
-        thread = Scheduler.spawn(name) {
-            // The task, in the arena, holds the grant's lease and no reference: the kernel keeps the
-            // grant, `lent`, until the domain has ended.
-            withExtendedLifetime(lent) {
-                self.ending = self.live {
-                    Task {
-                        await lease.borrow { grant in await Program.run(grant) }
-                        TypedDomain.finishRoot()
-                    }
-                }
-            }
+    /// Starts a new life of a restartable domain whose last life has ended and been joined: a new
+    /// thread and arena, the same holder, lent the same grant.
+    func restart() {
+        guard lentSlots != nil else {
+            panic(Self.notRestartableReason)
         }
+
+        guard ending != nil else {
+            panic(Self.stillLivingReason)
+        }
+
+        ending = nil
+        isRootFinished = false
+        hasStoppedServing = false
+        live()
+    }
+
+    /// Ends a restartable domain for good, once its last life has ended and been joined: closes the
+    /// slots lent to its lives, and lets the grant go.
+    func dismiss() {
+        guard ending != nil else {
+            panic(Self.stillLivingReason)
+        }
+
+        DomainRegistry.end(holder)
+        letGrantGo()
+    }
+
+    /// Asks the domain to stop: between its jobs, at its next preemption, which comes within a tick
+    /// while its own code runs, or at once from a console write waiting for room. It then ends
+    /// ``DomainEnd/stopped``. Nothing happens to a domain that has ended.
+    ///
+    /// A stop is for good: a life started after it stops before its first job, so a stop that comes
+    /// between a life's end and a restart is not lost.
+    func stop() {
+        isStopRequested = true
+        jobsArrived.signal()
+        writingTo?.interruptWriter()
     }
 
     /// Blocks until the domain has ended, and says how.
@@ -152,6 +214,15 @@ final class TypedDomain {
         Machine.leaveKernel()
     }
 
+    /// Writes `bytes` to `channel` for the domain whose thread runs, giving up when it is to stop
+    /// while it waits for room.
+    static func write(_ bytes: Span<UInt8>, to channel: ConsoleChannel) {
+        let domain = Scheduler.current.domain
+        domain?.writingTo = channel
+        _ = channel.write(bytes) { domain?.isStopRequested ?? false }
+        domain?.writingTo = nil
+    }
+
     /// Puts `job` at the end of the domain's queue and wakes its thread.
     ///
     /// - Precondition: called by ``KernelExecutor/enqueue(_:)``, as kernel code.
@@ -172,15 +243,52 @@ final class TypedDomain {
         asKernel { Scheduler.current.domain?.isRootFinished = true }
     }
 
-    /// Makes the arena, starts the first task with `startRoot`, runs the domain's jobs until that
-    /// task returns or a fault ends one, and gives everything back.
-    private func live(startingRootWith startRoot: () -> Void) -> DomainEnd {
+    /// Keeps `grant` for the domain's lives, and what starts `Program` lent it.
+    private func keep<Program: DomainProgram>(_ grant: consuming Program.Grant, for program: Program.Type) {
+        DomainServices.install()
+
+        let kept = LentGrant(grant)
+        let lease = kept.lease
+        lent = kept
+
+        // The task, in the arena, holds the grant's lease and no reference: the kernel keeps the
+        // grant, `lent`, while a life may borrow it.
+        startRoot = {
+            Task {
+                await lease.borrow { grant in await Program.run(grant) }
+                TypedDomain.finishRoot()
+            }
+        }
+    }
+
+    /// Starts a life on a new thread.
+    private func live() {
+        thread = Scheduler.spawn(name) {
+            self.ending = self.liveOnThread()
+
+            if self.lentSlots == nil {
+                self.letGrantGo()
+            }
+        }
+    }
+
+    /// Lets the grant go: no life may borrow it again.
+    private func letGrantGo() {
+        startRoot = nil
+        lent = nil
+        lentSlots = nil
+    }
+
+    /// Makes the arena, starts the first task, runs the domain's jobs until that task returns, a
+    /// fault or a stop ends one, or a stop comes between them, and gives back everything but the lent
+    /// slots.
+    private func liveOnThread() -> DomainEnd {
         let made: DomainArena
 
         do {
             made = try KernelHeap.makeArena(pageCount: Self.arenaPageCount)
         } catch {
-            DomainRegistry.end(holder)
+            DomainRegistry.end(holder, sparing: lentSlots ?? [])
             return .notStarted(error)
         }
 
@@ -188,22 +296,26 @@ final class TypedDomain {
         DomainRegistry.add(self)
         Scheduler.current.domain = self
 
-        OwnCode.runUnabandonable(arena: made, holder: holder, startRoot)
-        let fault = serve(in: made)
+        if let startRoot {
+            OwnCode.runUnabandonable(arena: made, holder: holder, startRoot)
+        }
 
-        DomainRegistry.end(holder)
+        let end = serve(in: made)
+
+        DomainRegistry.end(holder, sparing: lentSlots ?? [])
         Scheduler.current.domain = nil
         DomainRegistry.remove(self)
         endArena()
-        return fault.map { .faultedInCode($0) } ?? .finished
+        return end
     }
 
     /// Runs the domain's jobs, oldest first, waiting when there is none, until its first task has
-    /// returned or a fault has ended a job; drops the jobs left then, and returns that fault.
-    private func serve(in arena: DomainArena) -> DomainFault? {
-        var fault: DomainFault?
+    /// returned, a job was abandoned, or a stop was asked for; drops the jobs left then, and returns
+    /// how the life ended.
+    private func serve(in arena: DomainArena) -> DomainEnd {
+        var abandoned: DomainEnd?
 
-        while !isRootFinished, fault == nil {
+        while abandoned == nil, !isRootFinished, !isStopRequested {
             guard !jobs.isEmpty else {
                 jobsArrived.wait()
                 continue
@@ -211,13 +323,14 @@ final class TypedDomain {
 
             let job = jobs.removeFirst()
             jobCount += 1
-            fault = OwnCode.run(job, on: executor, arena: arena, holder: holder)
+            DomainRegistry.countJob()
+            abandoned = OwnCode.run(job, on: executor, arena: arena, holder: holder)
         }
 
         hasStoppedServing = true
         droppedJobCount = jobs.count
         jobs.removeAll()
-        return fault
+        return abandoned ?? (isRootFinished ? .finished : .stopped)
     }
 
     /// Records what the arena held, and gives its frames back.

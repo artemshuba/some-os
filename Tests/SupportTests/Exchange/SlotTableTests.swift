@@ -78,6 +78,46 @@ import Testing
         #expect(table.openCount == 1)
     }
 
+    @Test func closingAllSparesTheNamedSlots() {
+        var table = SlotTable<String>()
+        let a1 = table.mint("a1", heldBy: alice)
+        let a2 = table.mint("a2", heldBy: alice)
+        let a3 = table.mint("a3", heldBy: alice)
+
+        let closed = table.closeAll(heldBy: alice, sparing: [a2])
+
+        #expect(closed == ["a1", "a3"])
+        #expect(table.content(of: a1, heldBy: alice) == nil)
+        #expect(table.content(of: a2, heldBy: alice) == "a2")
+        #expect(table.content(of: a3, heldBy: alice) == nil)
+        #expect(table.openCount == 1)
+    }
+
+    @Test func aStaleNameSparesNothing() {
+        var table = SlotTable<String>()
+        let old = table.mint("old", heldBy: alice)
+        _ = table.close(old, heldBy: alice)
+        let reused = table.mint("new", heldBy: alice)
+
+        let closed = table.closeAll(heldBy: alice, sparing: [old])
+
+        #expect(reused.index == old.index)
+        #expect(closed == ["new"])
+        #expect(table.openCount == 0)
+    }
+
+    @Test func anotherHoldersNameSparesNothingOfThisOne() {
+        var table = SlotTable<String>()
+        let b1 = table.mint("b1", heldBy: bob)
+        let a1 = table.mint("a1", heldBy: alice)
+
+        let closed = table.closeAll(heldBy: alice, sparing: [b1])
+
+        #expect(closed == ["a1"])
+        #expect(table.content(of: a1, heldBy: alice) == nil)
+        #expect(table.content(of: b1, heldBy: bob) == "b1")
+    }
+
     @Test func aNameFromNowhereFindsNothing() {
         let table = SlotTable<String>()
 

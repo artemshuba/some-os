@@ -4,7 +4,11 @@
 /// Many senders, one receiver. A send into a full channel and a receive from an empty one are
 /// refused, and the caller decides to wait: it registers its task with ``waitToSend(_:)`` or
 /// ``waitToReceive(_:)``, and whoever changes the channel so that the task can go on gets it back
-/// to wake. A woken task tries again. The channel is closed for receiving once no sender is left
+/// to wake. A woken task tries again.
+///
+/// The refusal and the registration are two calls, and the waiting domain's code between them may
+/// be preempted while another changes the channel. So a registration finds out for itself whether
+/// the task must still wait, and hands it back at once when not: no change is lost between them. The channel is closed for receiving once no sender is left
 /// and no message is queued, and closed for sending once the receiver is gone.
 ///
 /// - Context: Thread, one caller at a time. The state allocates, as arrays do.
@@ -96,14 +100,26 @@ public struct ChannelState<Message, Waiter> {
 
     // MARK: - Waiting
 
-    /// Registers a task waiting for room to send.
-    public mutating func waitToSend(_ waiter: ChannelWaiter<Waiter>) {
+    /// Registers a task waiting for room to send; hands it back to wake now instead, when a send
+    /// would no longer be refused as full: there is room, or the receiver is gone.
+    public mutating func waitToSend(_ waiter: ChannelWaiter<Waiter>) -> Waiter? {
+        guard isReceiverOpen, ring.isFull else {
+            return waiter.waiter
+        }
+
         sendWaiters.append(waiter)
+        return nil
     }
 
-    /// Registers a task waiting for a message.
-    public mutating func waitToReceive(_ waiter: ChannelWaiter<Waiter>) {
+    /// Registers a task waiting for a message; hands it back to wake now instead, when a receive
+    /// would no longer be refused as empty: a message is queued, or no sender is left.
+    public mutating func waitToReceive(_ waiter: ChannelWaiter<Waiter>) -> Waiter? {
+        guard ring.isEmpty, senderCount > 0 else {
+            return waiter.waiter
+        }
+
         receiveWaiters.append(waiter)
+        return nil
     }
 
     /// Takes the waiter with id `id` out of either queue and hands it back, or nil when none has it:

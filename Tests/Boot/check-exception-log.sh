@@ -2,7 +2,7 @@
 # Checks QEMU's exception log of a boot test: which exceptions the kernel took.
 #
 # Usage: check-exception-log.sh --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]
-#                                [--domain-faults <n>] <qemu.log>
+#                                [--domain-faults <n>] [--preemption-point <address>] <qemu.log>
 #
 # The log is the one `boot-test.sh` writes with `-d int,guest_errors`. What it must hold:
 #
@@ -31,6 +31,13 @@
 # to EL1, never returned from. With `--domain-faults <n>` (n from 1 to 9999, not with none) there
 # must be exactly <n> of them, which are set aside like a box's: the first <n>, as a kernel's own
 # fault, if any, ends its boot.
+#
+# A tick preempts a typed domain's code by returning from the IRQ to the preemption point,
+# `arch_preempted` (Kernel/Arch/aarch64/Exceptions/Vectors.S), not to the interrupted instruction;
+# the point returns to that instruction later, unless the domain was stopped meanwhile. With
+# `--preemption-point <address>` (the point's address, "0x" and up to 16 hexadecimal digits, only
+# with `--interrupts`) the returns from EL1 to EL1 number at least one per IRQ and at most one more
+# per return to the point; any number of ticks may preempt, none included.
 #
 # No line may report a PL011 guest error. With power-off, no line may report a data abort or an
 # undefined instruction either: such a fault would have panicked, so it means the kernel is lost.
@@ -67,6 +74,9 @@ RETURN_TO_KERNEL='Exception return from AArch64 EL1 to AArch64 EL1 PC '
 
 # The most digits `--interrupts` may have, so the count stays far inside the shell's arithmetic.
 MAX_INTERRUPT_DIGITS=4
+
+# The most hexadecimal digits of `--preemption-point`: a 64-bit address.
+MAX_ADDRESS_DIGITS=16
 
 # The line QEMU writes right after an exception's first line when a box takes it at EL0 (QEMU 11.1.4
 # target/arm/helper.c, arm_cpu_do_interrupt_aarch64; observed after a box's `svc`).
@@ -111,7 +121,7 @@ DATA_ABORT='[Data Abort]'
 
 usage() {
     echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]" >&2
-    echo "       [--domain-faults <n>] <qemu.log>" >&2
+    echo "       [--domain-faults <n>] [--preemption-point <address>] <qemu.log>" >&2
     exit 2
 }
 
@@ -125,12 +135,17 @@ minimum_interrupts=''
 boxes=0
 domain_faults=''
 
+# The preemption point's address as QEMU writes it, without leading zeros; empty without
+# --preemption-point.
+preemption_point=''
+
 while [ $# -gt 1 ]; do
     case "$1" in
         --expect) [ $# -gt 2 ] && [ -z "$expected" ] || usage; expected="$2"; shift 2 ;;
         --interrupts) [ $# -gt 2 ] && [ -z "$minimum_interrupts" ] || usage; minimum_interrupts="$2"; shift 2 ;;
         --boxes) [ "$boxes" -eq 0 ] || usage; boxes=1; shift ;;
         --domain-faults) [ $# -gt 2 ] && [ -z "$domain_faults" ] || usage; domain_faults="$2"; shift 2 ;;
+        --preemption-point) [ $# -gt 2 ] && [ -z "$preemption_point" ] || usage; preemption_point="$2"; shift 2 ;;
         *) usage ;;
     esac
 done
@@ -161,6 +176,21 @@ if [ -n "$domain_faults" ]; then
         '' | *[!0-9]* | 0*) usage ;;
     esac
     [ "${#domain_faults}" -le "$MAX_INTERRUPT_DIGITS" ] && [ "$expected" != none ] || usage
+fi
+
+if [ -n "$preemption_point" ]; then
+    case "$preemption_point" in
+        0x*) ;;
+        *) usage ;;
+    esac
+    digits="${preemption_point#0x}"
+    case "$digits" in
+        '' | *[!0-9a-f]*) usage ;;
+    esac
+    [ "${#digits}" -le "$MAX_ADDRESS_DIGITS" ] && [ -n "$minimum_interrupts" ] || usage
+    digits=$(printf '%s' "$digits" | sed 's/^0*//')
+    [ -n "$digits" ] || usage
+    preemption_point="0x$digits"
 fi
 
 # The exception a fault:<name> log must start with; empty in the other modes.
@@ -273,8 +303,18 @@ check_interrupts() {
         index($0, prefix) == 1 { count++ }
         END { print count + 0 }
     ' "$kernel_log")
-    [ "$return_count" -eq "$interrupt_count" ] ||
-        fail "expected $interrupt_count returns from EL1 to EL1, one per IRQ, found $return_count"
+
+    if [ -z "$preemption_point" ]; then
+        [ "$return_count" -eq "$interrupt_count" ] ||
+            fail "expected $interrupt_count returns from EL1 to EL1, one per IRQ, found $return_count"
+        return
+    fi
+
+    # A preempting IRQ returns to the point, and the point returns once more, to the preempted
+    # code, unless its domain was stopped.
+    preemption_count=$(grep -cxF "$RETURN_TO_KERNEL$preemption_point" "$kernel_log")
+    [ "$return_count" -ge "$interrupt_count" ] && [ "$return_count" -le $((interrupt_count + preemption_count)) ] ||
+        fail "expected $interrupt_count to $((interrupt_count + preemption_count)) returns from EL1 to EL1, one per IRQ and at most one more per preemption, found $return_count"
 }
 
 if [ "$expected" = none ]; then

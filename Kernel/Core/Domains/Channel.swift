@@ -93,10 +93,15 @@ final class Channel {
     func wait(_ waker: TaskWaker, id: UInt64, heldBy holder: SlotHolder, _ side: WaitSide) {
         let waiter = ChannelWaiter(id: id, holder: holder, waiter: waker)
 
+        let wakeNow: TaskWaker?
+
         switch side {
-        case .send: state.waitToSend(waiter)
-        case .receive: state.waitToReceive(waiter)
+        case .send: wakeNow = state.waitToSend(waiter)
+        case .receive: wakeNow = state.waitToReceive(waiter)
         }
+
+        // The channel changed after the task found it full or empty: it tries again at once.
+        wakeNow?.wake()
     }
 
     /// Wakes the waiting task `id`, taken out of its queue; does nothing when it was woken already.

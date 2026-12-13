@@ -98,12 +98,15 @@ public struct SlotTable<Content> {
         return closeEntry(at: index)
     }
 
-    /// Closes every slot `holder` holds, and returns what they reached, by index.
-    public mutating func closeAll(heldBy holder: SlotHolder) -> [Content] {
+    /// Closes every slot `holder` holds but those named in `spared`, and returns what they reached, by
+    /// index. A name in `spared` that is stale, or another holder's, spares nothing.
+    public mutating func closeAll(heldBy holder: SlotHolder, sparing spared: [SlotID] = []) -> [Content] {
         var closed: [Content] = []
 
         for index in entries.indices where entries[index].content != nil && entries[index].holder == holder {
-            if let content = closeEntry(at: index) {
+            let name = SlotID(index: UInt32(index), generation: entries[index].generation)
+
+            if !spared.contains(name), let content = closeEntry(at: index) {
                 closed.append(content)
             }
         }

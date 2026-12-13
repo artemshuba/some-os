@@ -13,4 +13,8 @@
 // are bits 9:6 of DAIF (C5.2.3).
     .equ    DAIF_ALL_MASKED, 0xf
 
+// The DAIF bits of SPSR_EL1 and of the DAIF register, 9:6 (Arm DDI 0487 M.d, C5.2.3 and
+// C5.2.18): a saved PSTATE with these set returns with every class masked.
+    .equ    DAIF_BITS, 0x3c0
+
 #endif

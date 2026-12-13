@@ -17,7 +17,12 @@ import _Concurrency
 /// the arena through the thread's word, unretained. Allocation routing and the acting holder read
 /// only the words, so a fault anywhere in own code abandons nothing counted.
 ///
-/// - Context: Thread, but ``contain(_:)``, which is the fault path's.
+/// A tick preempts own code inside a job (``isPreemptible``): the thread gives the CPU away and comes
+/// back to it, or, when its domain is being stopped, abandons the job the same way. Kernel code is
+/// never preempted, so the kernel's hand-kept disciplines still hold.
+///
+/// - Context: Thread, but ``contain(_:)``, which is the fault path's, and ``isPreemptible``, which
+///   the interrupt path reads.
 enum OwnCode {
     /// A job to run as own code: two unowned words, which a frame may hold and be abandoned with.
     @safe private struct JobCall {
@@ -52,19 +57,28 @@ enum OwnCode {
     private static let kernelHolderReason: StaticString = "the kernel was asked to run as a domain"
     private static let noArenaReason: StaticString = "a typed domain's arena was asked for outside its code"
 
-    /// The fault that ended the running domain's own code: written just before the thread abandons
-    /// it, by the fault path or the allocation hook, and read by the same thread just after, in
-    /// ``run(_:on:arena:holder:)``.
+    /// How the running domain's job was abandoned: a fault, or a stop. Written just before the thread
+    /// abandons it, by the fault path, the allocation hook or the preemption point, and read by the
+    /// same thread just after, in ``run(_:on:arena:holder:)``.
     ///
-    /// Exempt by hand: one CPU, and nothing else runs between the write and the read, the fault path
-    /// with interrupts masked and the hook with no switch.
-    nonisolated(unsafe) private static var lastFault: DomainFault?
+    /// Exempt by hand: one CPU, and nothing else runs between the write and the read. Every writer
+    /// runs with interrupts masked or at a raised depth, so nothing preempts it; the reader runs
+    /// after the abandon, with no resume point, so nothing preempts it either.
+    nonisolated(unsafe) private static var lastAbandon: DomainEnd?
 
     /// Whether the running thread runs a domain's own code.
     ///
     /// - Context: Any, a fault's included.
     static var isRunning: Bool {
         unsafe Machine.threadHeap != nil && Machine.kernelDepth == 0
+    }
+
+    /// Whether a tick may preempt the running thread: it runs a domain's own code inside a job, with
+    /// a resume point to abandon it to.
+    ///
+    /// - Context: Any, the interrupt path's included: it reads no object.
+    static var isPreemptible: Bool {
+        isRunning && Machine.canAbandon
     }
 
     /// Who acts now: the domain whose own code runs, or else the kernel.
@@ -84,15 +98,15 @@ enum OwnCode {
 
     // MARK: - Running own code
 
-    /// Runs `job` on `executor` as the own code of the domain that holds `arena` as `holder`, a fault
-    /// in which ends only the job; returns that fault, or nil when the job ran to its next
+    /// Runs `job` on `executor` as the own code of the domain that holds `arena` as `holder`, which a
+    /// fault or a stop may end; returns how it ended the domain, or nil when the job ran to its next
     /// suspension.
     static func run(
         _ job: UnownedJob,
         on executor: DomainExecutor,
         arena: DomainArena,
         holder: SlotHolder
-    ) -> DomainFault? {
+    ) -> DomainEnd? {
         var call = unsafe JobCall(job: job, executor: executor.asUnownedSerialExecutor())
         enter(arena: arena, holder: holder)
 
@@ -101,7 +115,7 @@ enum OwnCode {
         }
 
         leave()
-        return abandoned ? takeLastFault() : nil
+        return abandoned ? takeLastAbandon() : nil
     }
 
     /// Runs `body`, kernel code that makes the domain's objects, as the own code of the domain that
@@ -131,8 +145,38 @@ enum OwnCode {
             panic(arenaFullReason)
         }
 
-        // Valid by the discipline on `lastFault`: thread context, and no switch before the read.
-        unsafe lastFault = .heapExhausted(byteCount: byteCount)
+        // Valid by the discipline on `lastAbandon`: the raised depth keeps a tick from preempting
+        // the write; the abandon puts the depth back.
+        Machine.enterKernel()
+        unsafe lastAbandon = .faultedInCode(.heapExhausted(byteCount: byteCount))
+        Machine.abandon()
+    }
+
+    // MARK: - Preemption
+
+    /// Gives the CPU away from the own code a tick preempted, as kernel code, and comes back to it;
+    /// or, when the domain is being stopped, abandons its job instead.
+    ///
+    /// Interrupts are unmasked only at the raised depth, where no tick preempts, as every thread runs
+    /// with them unmasked. They are masked again before the depth comes down, so the code is not
+    /// preempted again before it runs.
+    ///
+    /// - Context: Thread, the preempted domain's, from `kernelPreempted`, with interrupts masked;
+    ///   returns with them masked.
+    static func yieldPreempted() {
+        Machine.enterKernel()
+        Machine.unmaskInterrupts()
+        Scheduler.yield()
+
+        guard TypedDomain.isRunningDomainStopping else {
+            Machine.maskInterrupts()
+            Machine.leaveKernel()
+            return
+        }
+
+        // Valid by the discipline on `lastAbandon`: the depth is still raised; the abandon puts it
+        // back.
+        unsafe lastAbandon = .stopped
         Machine.abandon()
     }
 
@@ -166,8 +210,8 @@ enum OwnCode {
             return
         }
 
-        // Valid by the discipline on `lastFault`: interrupts stay masked until the thread reads it.
-        unsafe lastFault = domainFault
+        // Valid by the discipline on `lastAbandon`: interrupts stay masked until the abandon.
+        unsafe lastAbandon = .faultedInCode(domainFault)
         ExceptionContext.leave()
         Machine.abandon()
     }
@@ -203,15 +247,21 @@ enum OwnCode {
             panic(noArenaReason)
         }
 
+        // With interrupts masked, no tick preempts the arena halfway through a change: another
+        // thread's kernel code may free into the same arena meanwhile. A fault in `body` abandons the
+        // job, which restores the masks of its resume point.
+        Machine.maskInterrupts()
+        defer { Machine.unmaskInterrupts() }
+
         // Valid: the word holds the arena while own code runs, and the arena outlives the span, as
         // its domain holds it until after `leave()`.
         return unsafe Unmanaged<DomainArena>.fromOpaque(heap)._withUnsafeGuaranteedRef(body)
     }
 
-    /// Takes the fault the running thread's own code was abandoned for.
-    private static func takeLastFault() -> DomainFault? {
-        // Valid by the discipline on `lastFault`: the same thread wrote it just before the abandon.
-        defer { unsafe lastFault = nil }
-        return unsafe lastFault
+    /// Takes how the running thread's own code was abandoned.
+    private static func takeLastAbandon() -> DomainEnd? {
+        // Valid by the discipline on `lastAbandon`: the same thread wrote it just before the abandon.
+        defer { unsafe lastAbandon = nil }
+        return unsafe lastAbandon
     }
 }

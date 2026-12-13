@@ -117,7 +117,8 @@ public enum Machine {
     /// An interrupt that is already pending is taken at once, so the handler must have its devices
     /// before this is called.
     ///
-    /// - Context: Thread, once, after the interrupt handler has its devices.
+    /// - Context: Thread, after the interrupt handler has its devices: first to start taking them, then
+    ///   to end a span that masked them.
     public static func unmaskInterrupts() {
         arch_unmask_interrupts()
     }

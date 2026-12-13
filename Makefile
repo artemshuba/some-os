@@ -202,7 +202,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds SwiftOS and the concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -572,15 +572,37 @@ DOMAIN_WATCHER_END_LINE := SwiftOS: domain watcher: finished
 DOMAIN_TURNOVER_LINE := SwiftOS: domains: 200 faulted in turn; every page frame, heap byte, thread stack and \
 	capability came back, and no task leaked into another thread
 
+# The supervised domains' lines (Kernel/Core/Boot/SupervisionDemonstration.swift, Domains/Spinner,
+# Domains/Counter and Domains/Client): the spinner stopped while the others ran, the counter
+# restarted with its receiver, the client answered across the restart, the crasher given up on.
+DOMAIN_SPINNER_END_LINE := SwiftOS: domain spinner: life 1 stopped by its parent
+DOMAIN_SPINNER_BESIDE_LINE := SwiftOS: domain spinner: spun without awaiting for ticks, while other domains ran \
+	their jobs beside it
+DOMAIN_CLIENT_LINE := SwiftOS: domain client: asked the counter 10 times, got 10 answers across 1 restart
+DOMAIN_COUNTER_FAULT_LINE := SwiftOS: domain counter: life 1 stopped by a fault: a run-time check failed at 0x
+DOMAIN_COUNTER_END_LINE := SwiftOS: domain counter: life 2 finished
+DOMAIN_CLIENT_END_LINE := SwiftOS: domain client: life 1 finished
+DOMAIN_CRASHER_LAST_LINE := SwiftOS: domain crasher: life 4 stopped by a fault: a run-time check failed at 0x
+DOMAIN_CRASHER_GAVE_UP_LINE := SwiftOS: domain crasher: its supervisor gave up after 3 restarts in 100 ticks
+DOMAIN_SUPERVISED_LINE := SwiftOS: domains under supervision: every capability and thread stack came back
+
 # How many faults the typed domains of a boot take at EL1 and the kernel contains: three of the four
 # ways of ContainmentDemonstration.swift fault the CPU (the fourth, a full heap, is noticed by the
-# heap), shown once and warmed up once, then 50 times each in its turnover of 200. The exception-log
-# check sets exactly these aside.
-DOMAIN_CPU_FAULTS := 156
+# heap), shown once and warmed up once, then 50 times each in its turnover of 200: 156. Then
+# SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts.
+# The exception-log check sets exactly these aside.
+DOMAIN_CPU_FAULTS := 161
 
-# The exception-log check's options for a boot that runs every demonstration: its ticks, its boxes'
-# exceptions and its typed domains' contained faults.
-DEMONSTRATIONS_LOG_FLAGS := --interrupts $(TICK_INTERRUPTS) --boxes --domain-faults $(DOMAIN_CPU_FAULTS)
+# preemption-point: the exception-log check's option naming where a tick that preempts a typed
+# domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
+# the image is built by an earlier line of the same recipe.
+preemption-point = --preemption-point "$$($(LLVM_NM) $(1) | awk '$$3 == "arch_preempted" { print "0x" $$1 }')"
+
+# demonstrations-log-flags: the exception-log check's options for a boot of the image $(1) that runs
+# every demonstration: its ticks, its boxes' exceptions, its typed domains' contained faults and
+# their preemptions.
+demonstrations-log-flags = --interrupts $(TICK_INTERRUPTS) --boxes --domain-faults $(DOMAIN_CPU_FAULTS) \
+	$(call preemption-point,$(1))
 
 # The boot test's arguments for every line above, in $(1), the kernel image.
 box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
@@ -611,7 +633,12 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_WATCHER_LINE)' --expect-line-start '$(DOMAIN_OVERFLOW_END_LINE)' \
 	--expect-line-start '$(DOMAIN_INDEX_END_LINE)' --expect-line-start '$(DOMAIN_RECURSION_END_LINE)' \
 	--expect-line-start '$(DOMAIN_HOG_END_LINE)' --expect-line-start '$(DOMAIN_WATCHER_END_LINE)' \
-	--expect-line-start '$(DOMAIN_TURNOVER_LINE)'
+	--expect-line-start '$(DOMAIN_TURNOVER_LINE)' \
+	--expect-line-start '$(DOMAIN_SPINNER_END_LINE)' --expect-line-start '$(DOMAIN_SPINNER_BESIDE_LINE)' \
+	--expect-line-start '$(DOMAIN_CLIENT_LINE)' --expect-line-start '$(DOMAIN_COUNTER_FAULT_LINE)' \
+	--expect-line-start '$(DOMAIN_COUNTER_END_LINE)' --expect-line-start '$(DOMAIN_CLIENT_END_LINE)' \
+	--expect-line-start '$(DOMAIN_CRASHER_LAST_LINE)' --expect-line-start '$(DOMAIN_CRASHER_GAVE_UP_LINE)' \
+	--expect-line-start '$(DOMAIN_SUPERVISED_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
@@ -837,7 +864,8 @@ test-boot: $(KERNEL)
 		$(call box-line-arguments,$(KERNEL)) \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(DEMONSTRATIONS_LOG_FLAGS) $(BUILD_DIR)/boot-test/pass/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
+		$(BUILD_DIR)/boot-test/pass/qemu.log
 
 # test-boot-max: boots the normal kernel on QEMU's `max` CPU, and expects what test-boot expects: the
 # boot stub's registers suit a CPU with more addresses, the 52-bit form of the granule and the
@@ -846,7 +874,8 @@ test-boot-max: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' --expect-line-start '$(LAST_TICK_LINE)' \
 		--qemu-arg -cpu --qemu-arg $(MAX_CPU) $(KERNEL) $(BUILD_DIR)/boot-test/max
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(DEMONSTRATIONS_LOG_FLAGS) $(BUILD_DIR)/boot-test/max/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
+		$(BUILD_DIR)/boot-test/max/qemu.log
 
 # test-panic: boots a kernel built to panic on purpose after its ticks, and expects that panic, the
 # timer's interrupts before it and its power-off.
@@ -854,7 +883,9 @@ test-panic:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-panic SELFTEST_DEFINES=-DSELFTEST_PANIC
 	sh $(BOOT_TEST) --expect panic --expect-reason '$(SELFTEST_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-panic/kernel.elf $(BUILD_DIR)/boot-test/panic
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(DEMONSTRATIONS_LOG_FLAGS) $(BUILD_DIR)/boot-test/panic/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-panic/kernel.elf) \
+		$(BUILD_DIR)/boot-test/panic/qemu.log
 
 # test-hang: boots a kernel built to halt on purpose, and expects a hang after the banner with no
 # exception taken.
@@ -910,7 +941,8 @@ test-thread-overflow:
 		SELFTEST_DEFINES=-DSELFTEST_THREAD_OVERFLOW
 	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf $(BUILD_DIR)/boot-test/thread-overflow
-	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(DEMONSTRATIONS_LOG_FLAGS) \
+	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-thread-overflow/kernel.elf) \
 		$(BUILD_DIR)/boot-test/thread-overflow/qemu.log
 	sh Tests/Boot/check-fault.sh thread-overflow $(BUILD_DIR)/boot-test/thread-overflow \
 		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
@@ -924,6 +956,7 @@ test-domain-kernel-trap:
 	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf $(BUILD_DIR)/boot-test/domain-kernel-trap
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) --boxes \
+		$(call preemption-point,$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf) \
 		$(BUILD_DIR)/boot-test/domain-kernel-trap/qemu.log
 	sh Tests/Boot/check-fault.sh domain-kernel-trap $(BUILD_DIR)/boot-test/domain-kernel-trap \
 		$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
@@ -937,7 +970,8 @@ test-task-switch:
 	sh $(BOOT_TEST) --expect panic --expect-reason '$(TASK_SWITCH_PANIC_REASON)' \
 		--expect-line-start '$(TASK_SWITCH_PANIC_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-task-switch/kernel.elf $(BUILD_DIR)/boot-test/task-switch
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(DEMONSTRATIONS_LOG_FLAGS) \
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-task-switch/kernel.elf) \
 		$(BUILD_DIR)/boot-test/task-switch/qemu.log
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
@@ -947,7 +981,8 @@ test-memory: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(LARGER_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(LARGER_RAM_END))' \
 		--qemu-arg -m --qemu-arg $(LARGER_MEMORY) $(KERNEL) $(BUILD_DIR)/boot-test/memory
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(DEMONSTRATIONS_LOG_FLAGS) $(BUILD_DIR)/boot-test/memory/qemu.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
+		$(BUILD_DIR)/boot-test/memory/qemu.log
 
 # test-second-owner: boots a kernel built to claim its console a second time, and expects the
 # inventory's refusal as a panic, then the power-off.

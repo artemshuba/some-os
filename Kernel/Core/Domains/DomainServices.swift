@@ -70,7 +70,7 @@ final class DomainServices: KernelServices, Sendable {
             }
 
             let bytes = Array(line.utf8) + [ConsoleChannel.lineFeed]
-            channel.write(bytes.span)
+            TypedDomain.write(bytes.span, to: channel)
         }
     }
 
