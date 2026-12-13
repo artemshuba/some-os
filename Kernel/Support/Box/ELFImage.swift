@@ -183,16 +183,25 @@ public struct ELFImage: Equatable, Sendable {
             throw .needsDynamicLinking
         }
 
-        let memoryByteCount = bytes.littleEndian(UInt64.self, at: offset + segmentMemorySizeOffset)
+        guard type == loadType else {
+            return nil
+        }
 
-        guard type == loadType, memoryByteCount > 0 else {
+        let memoryByteCount = bytes.littleEndian(UInt64.self, at: offset + segmentMemorySizeOffset)
+        let fileByteCount = bytes.littleEndian(UInt64.self, at: offset + segmentFileSizeOffset)
+
+        // Before an empty segment is skipped: one that loads nothing has no file bytes either.
+        guard fileByteCount <= memoryByteCount else {
+            throw .segmentLargerInFile
+        }
+
+        guard memoryByteCount > 0 else {
             return nil
         }
 
         let flags = bytes.littleEndian(UInt32.self, at: offset + segmentFlagsOffset)
         let address = bytes.littleEndian(UInt64.self, at: offset + segmentAddressOffset)
         let fileOffset = bytes.littleEndian(UInt64.self, at: offset + segmentFileOffsetOffset)
-        let fileByteCount = bytes.littleEndian(UInt64.self, at: offset + segmentFileSizeOffset)
 
         guard flags & executableFlag == 0 || flags & writableFlag == 0 else {
             throw .writableAndExecutable
@@ -206,10 +215,6 @@ public struct ELFImage: Equatable, Sendable {
             memoryByteCount <= area.upperBound.rawValue - address
         else {
             throw .segmentOutsideArea
-        }
-
-        guard fileByteCount <= memoryByteCount else {
-            throw .segmentLargerInFile
         }
 
         guard fileOffset <= UInt64(bytes.byteCount), fileByteCount <= UInt64(bytes.byteCount) - fileOffset else {

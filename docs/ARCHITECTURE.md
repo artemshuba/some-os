@@ -36,10 +36,15 @@ SwiftOS: box grower: 4 pages of heap, zero and writable
 SwiftOS: box grower: 1000 more pages refused, as the budget holds fewer
 SwiftOS: box grower: a heap past the stack refused
 SwiftOS: box grower: exited with 0
+SwiftOS: box heapedge: the most its budget holds, across a table line, after refusals that changed nothing
+SwiftOS: box heapedge: exited with 0
 SwiftOS: box primes: 2 3 5 7 11 13 17 19 23 29 … 967 971 977 983 991 997
 SwiftOS: box primes: 168 primes below 1000, sorted, 4 checks passed
 SwiftOS: box primes: the exit handler ran, unflushed
 SwiftOS: box primes: exited with 0
+SwiftOS: box fpstate: kept its rounding mode, flags and thread word through calls and ticks
+SwiftOS: box fpstate: exited with 0
+SwiftOS: box fpstate: the kernel kept its own floating-point control, flags and thread word
 SwiftOS: box writablecode: not started: a segment is both writable and executable
 SwiftOS: box intruder: stopped by a fault: write at 0x0000000040200000
 SwiftOS: box hijacker: stopped by a fault: execute at 0x0000000040200000
@@ -422,8 +427,9 @@ arguments, which returns to the interrupted code.
   module among its inputs, by its bytes (see "Tasks").
 - **picolibc is built first too, once.** `Tools/build-picolibc.sh` checks the archive's SHA-256,
   unpacks it into `build/picolibc-source/` and runs picolibc's own CMake build with the
-  toolchain's `clang` for the kernel's target, into `build/picolibc/`: `libc.a` and the headers.
-  One build step, like the runtime's; only the programs in `Programs/standard/` use it.
+  toolchain's `clang` for the kernel's target, into `build/picolibc/`: `libc.a` and the headers,
+  with the headers' digests. One build step, like the runtime's, forced when a header is gone or
+  changed; only the programs in `Programs/standard/` use it.
 - **Each build step checks the command and input contents.** `Tools/build-step.sh` records
   the arguments, SHA-256 digests and a generation beside each successful output in `.inputs`.
   Dependents also check that record. This catches edits within one second on GNU Make 3.81,
@@ -585,10 +591,17 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   the entry in an executable one; anything else ends the box before a page is mapped, `not started`
   with the reason. Each segment is mapped for what its flags allow, `boxCode`, `boxConstants` or
   `boxData`, filled with its file bytes and zeroes after them, `.bss` included.
+- **A mapping is whole or nothing.** `BoxAddressSpace.load` checks everything before it takes a
+  frame or writes an entry: that the pages lie in the region (`BoxLayout.pages`, which refuses a
+  count or an address before any arithmetic on it could overflow), that none is mapped, and that
+  the budget holds the pages and every table their mapping needs
+  (`TranslationTables.newTableCount`, counted on the tree as it is). Nothing between the checks and
+  the mapping yields the CPU, so the mapping cannot fail halfway; a refusal leaves the box as it
+  was, free to ask again.
 - **The heap.** It starts empty on the page above the last segment. `growHeap(pages)` maps that many
   pages of zeroes at its end and returns the new end; zero pages returns the end as it is; a count
-  that would reach the stack's guard, or that the budget cannot give, is refused with `noMemory`
-  before any arithmetic on it can overflow.
+  that would reach the stack's guard, or that the budget cannot give with its tables, is refused
+  with `noMemory`, and the heap's end stays where it was.
 - **Into EL0 and back.** The box's thread calls `Machine.runBox`, and `arch_run_box` pushes the
   thread's callee-saved registers and its interrupt mask, masks interrupts, puts the box's table
   and identifier in `TTBR0_EL1`, loads the box's registers from its frame (`BoxRegisters`, laid out
@@ -597,7 +610,10 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   takes an exception, vector 8 or 9 pushes its x0 and x1 on `SP_EL1`, which still points at what
   `arch_run_box` saved, and `box_exit` stores every register of the box in the frame, with
   `ESR_EL1` and `FAR_EL1`, restores the thread's registers and mask, and returns from
-  `arch_run_box`. So no Swift runs in exception context on the way out of a box, and the exception
+  `arch_run_box`. `FPCR`, `FPSR` and `TPIDR_EL0`, which a box sets at EL0 and of which the CPU has
+  one each, are kept the same way: the kernel's values are saved on the way in and given back on
+  the way out, so a box's rounding mode, flags or thread word never reach kernel code
+  (`SharedRegisters`). So no Swift runs in exception context on the way out of a box, and the exception
   paths stay the two of the kernel's own.
 - **Interrupts while a box runs.** The box's vector does not serve an interrupt: it leaves it
   pending. When `box_exit` restores the thread's mask, the CPU takes it again, now from EL1,
@@ -628,12 +644,15 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
 - **A fault ends the box, not the kernel.** `BoxException` decodes the syndrome: a call, or a
   `BoxFault` with what the box did and where, which its maker reports.
 - **What the boot shows** (`Core/Boot/DomainDemonstration.swift`, `TwinDemonstration.swift`,
-  `BoxTurnoverDemonstration.swift`). A C program writes its line; another grows its heap and is
-  refused past its budget and past its stack; a C program on the C library prints 642 characters
-  on one line, more than its console channel holds, and they arrive as one line; a program whose
-  code is writable never starts. Boxes
-  that store to and branch into the kernel's first page,
-  run their own stack and run an undefined instruction each end with that fault; the sandbox's
+  `BoxTurnoverDemonstration.swift`, `SharedRegisterDemonstration.swift`). A C program writes its
+  line; another grows its heap and is refused past its budget and past its stack; one whose heap
+  starts on the last page before a table line asks for its whole budget and then a page less each
+  time, and gets the most the budget holds with the table, from the heap's end as it was; a C
+  program on the C library prints 642 characters on one line, more than its console channel holds,
+  and they arrive as one line; a box sets its rounding mode, flags and thread word and keeps them
+  through calls and ticks while its parent finds the kernel's own unchanged; a program whose code
+  is writable never starts. Boxes that store to and branch into the kernel's first page, run their
+  own stack and run an undefined instruction each end with that fault; the sandbox's
   requests for a handle it was never given, kernel memory, a buffer past its end and a call that
   does not exist are each refused; a box that never calls is stopped by its parent, who could only
   wake because the box gave way; two boxes run the same program at once, each keeping a word of its
@@ -648,8 +667,13 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   `Programs/box.ld`, which gives code, constants and data pages of their own and so a segment
   each. C is compiled freestanding, with no library: `Programs/runtime/start.c` is `_start`, which
   calls `main` with the box's word and exits with its result; the kernel has already set the stack
-  and zeroed `.bss`. `Box/bundle.S` puts the executables in the kernel's constants with `.incbin`
-  (`BundledProgram`).
+  and zeroed `.bss`. The Makefile's `BUNDLED_PROGRAMS` lists the programs the kernel carries, in
+  the order of `BundledProgram`'s cases, which a host test compares (`BundleListTests`, which also
+  finds every source listed); the build makes each image from it, fails for a name with no source
+  even when an old image is left, and writes the list as `bundled-programs.h`, from which
+  `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
+  reads, whose length is checked against the cases. `heapedge` adds one section to the layout
+  with a script of its own, `Programs/heapedge.ld`.
 - **The C library.** The programs in `Programs/standard/` are compiled against picolibc and
   linked with it and with its port, `Programs/libc/`: everything picolibc asks of an operating
   system, over the trap interface. `start.c` is `_start`, which runs the constructors, then `main`,
@@ -755,7 +779,6 @@ apart.
 | A box has one thread, a fixed budget of 64 frames and a fixed 64 KiB stack; its heap only grows; programs come from the bundle, static executables only. | A C library's `malloc` that wants memory back, threads in a box, programs from storage, shared libraries. |
 | The C library's port gives `_exit`, `sbrk` and one console stream; `stdin` reads nothing; there are no files, no time and no `main` arguments. | A program that opens a file, reads input or asks the time: the POSIX personality. |
 | picolibc is built with no thread-local storage and no locks, as a box has one thread. | Threads in a box. |
-| A `growHeap` the budget refuses halfway may keep frames it took, unmapped, until the box ends. | A box that recovers from `noMemory` and asks again many times. |
 | A stopped box ends at its next interrupt or call; one blocked in a full channel waits for its reader first. | A parent that must end a box at once, whatever it waits for. |
 | `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
 | A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |

@@ -44,6 +44,13 @@ PROGRAM_SOURCE=Programs/first.S
 PROGRAM_STEP='-T Programs/box.ld -o build/programs/first.elf'
 BUNDLE_STEP='Box/bundle.S'
 
+# What make prints when a bundled program has no source.
+SOURCELESS_PROGRAM_ERROR='the bundled program first has no source'
+
+# A header picolibc's step installs, and what make prints for that step.
+PICOLIBC_HEADER=build/picolibc/install/include/stdio.h
+PICOLIBC_STEP='build-picolibc.sh'
+
 # The concurrency runtime's module, written beside its library by one step, and what make prints
 # for that step.
 CONCURRENCY_MODULE=build/concurrency/module/_Concurrency.swiftmodule/aarch64-none-none-elf.swiftmodule
@@ -158,6 +165,27 @@ program_edit_rebuilds_bundle() {
     scratch_make build && printed "$PROGRAM_STEP" && printed "$BUNDLE_STEP" && printed "$LINK_STEP"
 }
 check "editing a program rebuilds its image, the bundle and the link" program_edit_rebuilds_bundle
+check "then a build runs nothing" build_does_nothing
+
+# The program's old image is still in build/: the bundle must not carry it.
+deleted_program_fails() {
+    mv "$scratch/$PROGRAM_SOURCE" "$scratch/program-source.S"
+    ! scratch_make build && printed "$SOURCELESS_PROGRAM_ERROR"
+}
+restored_program_builds() {
+    mv "$scratch/program-source.S" "$scratch/$PROGRAM_SOURCE"
+    scratch_make build
+}
+check "deleting a bundled program's source fails the build, though its image is left" deleted_program_fails
+check "restoring it succeeds" restored_program_builds
+check "then a build runs nothing" build_does_nothing
+
+# The headers are no step's output, so a missing one must force the step that installs them.
+deleted_header_rebuilds() {
+    rm "$scratch/$PICOLIBC_HEADER"
+    scratch_make build && printed "$PICOLIBC_STEP" && [ -f "$scratch/$PICOLIBC_HEADER" ]
+}
+check "deleting an installed picolibc header rebuilds picolibc" deleted_header_rebuilds
 check "then a build runs nothing" build_does_nothing
 
 # The module is no step's output, so its absence must force the step that writes it.

@@ -76,29 +76,45 @@ public struct BoxAddressSpace: ~Copyable {
     /// The frames come from the budget, the tables the mapping needs too. Code is made fetchable:
     /// the data cache is cleaned over it and the instruction cache invalidated.
     ///
+    /// Every check comes before the first frame is taken or the first entry written, so a failure
+    /// changes nothing and the box may ask again: the budget must hold the pages and every table
+    /// their mapping needs (``TranslationTables/newTableCount(toMapPagesOf:)``). Nothing between
+    /// the checks and the mapping yields the CPU, so nothing else changes the tree meanwhile.
+    ///
     /// - Throws: ``BoxError/outsideRegion`` when the pages are not whole, or not all inside the
     ///   box's region; ``BoxError/contentTooLarge`` when `content` does not fit them;
-    ///   ``BoxError/outOfFrames`` when the budget cannot give the frames or the tables. Frames taken
-    ///   before a failure stay the box's until it ends.
+    ///   ``BoxError/alreadyMapped`` when one of them is mapped; ``BoxError/outOfFrames`` when the
+    ///   budget cannot give the frames and the tables.
     public mutating func load<Content: ByteSource>(
         _ content: Content,
         at address: VirtualAddress,
         pageCount: Int,
         for use: MemoryUse
     ) throws(BoxError) {
-        let byteCount = UInt64(pageCount) * PageGeometry.pageByteCount
-
-        guard pageCount > 0, PageGeometry.isPageAligned(address.rawValue), address >= BoxLayout.region.lowerBound,
-            byteCount <= BoxLayout.region.upperBound.rawValue - address.rawValue
-        else {
+        guard let pages = BoxLayout.pages(at: address, count: pageCount) else {
             throw .outsideRegion
         }
 
-        guard content.byteCount <= Int(byteCount) else {
+        let byteCount = pages.upperBound.rawValue - pages.lowerBound.rawValue
+
+        guard UInt64(content.byteCount) <= byteCount else {
             throw .contentTooLarge
         }
 
-        guard let frames = budget.take(pageCount: pageCount) else {
+        // The page count first: it bounds the walk that counts the tables.
+        guard pageCount <= budget.remainingPageCount else {
+            throw .outOfFrames
+        }
+
+        guard
+            let tableCount = TranslationTables(root: root, memory: IdentityTableMemory()).newTableCount(
+                toMapPagesOf: pages)
+        else {
+            throw .alreadyMapped
+        }
+
+        guard tableCount <= budget.remainingPageCount - pageCount, let frames = budget.take(pageCount: pageCount)
+        else {
             throw .outOfFrames
         }
 
@@ -108,7 +124,7 @@ public struct BoxAddressSpace: ~Copyable {
             arch_synchronize_instruction_fetch(frames.lowerBound.rawValue, byteCount)
         }
 
-        try map(frames, at: address, for: use)
+        map(frames, at: address, for: use)
     }
 
     /// Calls `body` with the bytes of `range`, in order, a piece per stretch of frames, when the box
@@ -150,21 +166,19 @@ public struct BoxAddressSpace: ~Copyable {
     }
 
     /// Maps `frames` at `address` for `use` in the box's tree, and records them.
-    private mutating func map(_ frames: Range<PhysicalAddress>, at address: VirtualAddress, for use: MemoryUse)
-        throws(BoxError)
-    {
+    ///
+    /// - Precondition: `load` checked the range, that none of it is mapped, and that the budget
+    ///   holds the tables, so the mapping cannot fail.
+    private mutating func map(_ frames: Range<PhysicalAddress>, at address: VirtualAddress, for use: MemoryUse) {
         var tables = TranslationTables(root: root, memory: IdentityTableMemory())
-
-        // Visible to the walker and to later instructions whether or not the mapping was completed,
-        // as for the kernel's own tables.
-        defer { arch_synchronize_tables() }
 
         do {
             try tables.map(frames, at: address, for: use, tablesFrom: &budget)
         } catch {
-            throw .outOfFrames
+            preconditionFailure("a box mapping checked beforehand failed")
         }
 
+        arch_synchronize_tables()
         mappings.record(frames, at: address, for: use)
     }
 }

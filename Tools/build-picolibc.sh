@@ -12,6 +12,8 @@
 # Writes, under output:
 #   libc.a            the library, libm's functions included
 #   install/include   the library's headers, with picolibc.h as this configuration made it
+#   headers.sha256    the headers' digests, paths from install/include, which the Makefile checks
+#                     to rerun this script when one went missing or changed
 #
 # picolibc's CMake build is the one its sources describe besides meson; this script gives it a
 # toolchain file for the target and the configuration below, and builds the library alone: no
@@ -53,7 +55,7 @@ fi
 
 # Only what this script writes goes: the output directory also holds the build step's record of
 # this run, which Tools/build-step.sh writes beside the library.
-rm -rf "$output/cmake" "$output/install" "$output/toolchain.cmake" "$output/libc.a"
+rm -rf "$output/cmake" "$output/install" "$output/toolchain.cmake" "$output/libc.a" "$output/headers.sha256"
 mkdir -p "$output"
 
 # CMake reads the toolchain file and writes the build from its own directory: full paths.
@@ -99,4 +101,6 @@ unset MAKEFLAGS MFLAGS MAKELEVEL
 "$cmake" --build "$output/cmake" --parallel "$(sysctl -n hw.ncpu)" > "$output/build.log"
 "$cmake" --install "$output/cmake" > "$output/install.log"
 mv "$output/install/lib/libc.a" "$output/libc.a"
+(cd "$output/install/include" && find . -type f | LC_ALL=C sort | xargs /usr/bin/shasum -a 256) \
+    > "$output/headers.sha256"
 echo "PICOLIBC: built $output/libc.a for $TARGET"

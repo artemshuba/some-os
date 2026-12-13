@@ -173,7 +173,60 @@ struct TranslationTablesTests {
         #expect(tree.tables.translation(of: VirtualAddress(0x4020_0000)) == nil, "a writable executable page")
     }
 
+    // MARK: - Planning
+
+    @Test func aPageInAnEmptyTreeNeedsThreeTables() {
+        let tree = Tree()
+
+        #expect(tree.tables.newTableCount(toMapPagesOf: Self.pages(0x4020_0000, count: 1)) == 3)
+    }
+
+    @Test func thePageNextToAMappedOneNeedsNoTable() throws {
+        var tree = Tree()
+        try Self.identityMap(0x4020_0000, Self.kibibytes4, .data, into: &tree)
+
+        #expect(tree.tables.newTableCount(toMapPagesOf: Self.pages(0x4020_1000, count: 4)) == 0)
+    }
+
+    @Test func pagesPastATwoMebibyteLineNeedATableOfTheirOwn() throws {
+        var tree = Tree()
+        try Self.identityMap(0x401F_F000, Self.kibibytes4, .data, into: &tree)
+        let countBefore = tree.source.given.count
+
+        let planned = tree.tables.newTableCount(toMapPagesOf: Self.pages(0x4020_0000, count: 2))
+        try Self.identityMap(0x4020_0000, 2 * Self.kibibytes4, .data, into: &tree)
+
+        #expect(planned == 1, "one level 3 table for the next 2 MiB")
+        #expect(tree.source.given.count - countBefore == planned, "the mapping took as many as planned")
+    }
+
+    @Test func aRangeAcrossAGibibyteLineInAnEmptyTreeCountsEveryLevel() {
+        let tree = Tree()
+
+        // Level 1 once; levels 2 and 3 on each side of the line.
+        #expect(tree.tables.newTableCount(toMapPagesOf: Self.pages(0x7FFF_F000, count: 2)) == 5)
+    }
+
+    @Test func aRangeWithAMappedPageIsRefused() throws {
+        var tree = Tree()
+        try Self.identityMap(0x4020_3000, Self.kibibytes4, .data, into: &tree)
+
+        #expect(tree.tables.newTableCount(toMapPagesOf: Self.pages(0x4020_0000, count: 8)) == nil)
+    }
+
+    @Test func aRangeInsideABlockIsRefused() throws {
+        var tree = Tree()
+        try Self.identityMap(0x4000_0000, Self.mebibytes2, .data, into: &tree)
+
+        #expect(tree.tables.newTableCount(toMapPagesOf: Self.pages(0x4010_0000, count: 1)) == nil)
+    }
+
     // MARK: - Helpers
+
+    /// The addresses of `count` pages from `start`.
+    private static func pages(_ start: UInt64, count: UInt64) -> Range<VirtualAddress> {
+        VirtualAddress(start)..<VirtualAddress(start + count * kibibytes4)
+    }
 
     /// A tree with an empty root, the storage behind it, and a source of frames for new tables.
     private struct Tree: ~Copyable {

@@ -17,6 +17,15 @@
 /// Clobbers x0.
 uint64_t arch_current_el(void);
 
+/// Returns FPCR, the floating-point control register. Reads no memory, uses no stack.
+uint64_t arch_read_floating_point_control(void);
+
+/// Returns FPSR, the floating-point status register. Reads no memory, uses no stack.
+uint64_t arch_read_floating_point_status(void);
+
+/// Returns TPIDR_EL0, the thread word EL0 can write. Reads no memory, uses no stack.
+uint64_t arch_read_thread_word(void);
+
 /// Executes HVC #0 with x0...x3 as given and returns x0. May clobber x0-x17.
 uint64_t arch_hvc(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3);
 

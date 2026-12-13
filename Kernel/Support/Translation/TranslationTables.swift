@@ -63,6 +63,80 @@ public struct TranslationTables<Memory: TableMemory & ~Copyable>: ~Copyable {
             tablesFrom: &source)
     }
 
+    // MARK: - Planning
+
+    /// How many new tables mapping the pages of `range` would take, or nil when part of `range` is
+    /// mapped already.
+    ///
+    /// Counted as a mapping page by page needs them: one for each table the range's pages reach
+    /// that the tree lacks. A mapping with blocks needs no more. So a caller that has this many
+    /// frames for tables, and changes the tree by nothing else before it maps, knows
+    /// ``map(_:at:for:tablesFrom:)`` will not run out of them halfway. Reads every page's walk:
+    /// bound the range first.
+    ///
+    /// - Precondition: `range` starts and ends on a page, below 2^48.
+    public func newTableCount(toMapPagesOf range: Range<VirtualAddress>) -> Int? {
+        let byteCount = range.upperBound.rawValue - range.lowerBound.rawValue
+
+        precondition(
+            PageGeometry.isPageAligned(range.lowerBound.rawValue) && PageGeometry.isPageAligned(byteCount)
+                && TranslationGeometry.isTranslated(range.lowerBound.rawValue, byteCount: byteCount),
+            "a range of whole pages the tree translates")
+
+        for offset in stride(from: 0, to: byteCount, by: Int(PageGeometry.pageByteCount)) {
+            if translation(of: range.lowerBound.advanced(by: offset)) != nil {
+                return nil
+            }
+        }
+
+        var count = 0
+
+        for level in TranslationGeometry.rootLevel..<TranslationGeometry.pageLevel {
+            let span = Self.tableByteCount(belowLevel: level)
+            var address = range.lowerBound.rawValue & ~(span - 1)
+
+            while address < range.upperBound.rawValue {
+                if lacksTable(below: VirtualAddress(address), atLevel: level) {
+                    count += 1
+                }
+
+                address += span
+            }
+        }
+
+        return count
+    }
+
+    /// Whether the walk to `address` finds no table linked from its entry at `level`: an invalid
+    /// entry on the way, or at `level` itself. A block or page on the way needs no table; mapping
+    /// over it is the caller's error.
+    private func lacksTable(below address: VirtualAddress, atLevel level: Int) -> Bool {
+        var table = root
+
+        for walked in TranslationGeometry.rootLevel...level {
+            let raw = memory.entry(TranslationGeometry.index(of: address, atLevel: walked), ofTableAt: table)
+
+            switch TranslationDescriptor(rawValue: raw, level: walked) {
+            case .table(let next):
+                table = next
+
+            case .invalid:
+                return true
+
+            case .block, .page, .unrecognized:
+                return false
+            }
+        }
+
+        return false
+    }
+
+    /// The addresses one table at `level + 1` covers, which its link at `level` stands for: 512 GiB
+    /// below level 0, 1 GiB below level 1, 2 MiB below level 2.
+    private static func tableByteCount(belowLevel level: Int) -> UInt64 {
+        (TranslationGeometry.blockByteCount(atLevel: level + 1) ?? 0) * UInt64(TranslationGeometry.entriesPerTable)
+    }
+
     // MARK: - Walking
 
     /// What `address` translates to, walking the tree as the CPU would, or nil when the walk

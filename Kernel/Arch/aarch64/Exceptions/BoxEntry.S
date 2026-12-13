@@ -22,13 +22,22 @@
 //   80   x29, x30                  16 bytes
 //   96   d8 ... d15, in pairs      64 bytes
 //   160  the frame's address, DAIF 16 bytes
-//   176  the end
+//   176  FPCR, FPSR                16 bytes
+//   192  TPIDR_EL0                  8 bytes, then 8 bytes unused
+//   208  the end
+//
+// FPCR, FPSR and TPIDR_EL0 are the registers a box sets at EL0 that the kernel has too: one
+// register each for the whole CPU, which neither the exception entry nor the thread switch touches.
+// The box's values go to its frame and the kernel's come back, so a box's rounding mode, flags or
+// thread word never reach kernel code, nor another box.
     .equ    SAVED_X19, 0
     .equ    SAVED_X29, 80
     .equ    SAVED_D8, 96
     .equ    SAVED_FRAME, 160
     .equ    SAVED_MASKS, 168
-    .equ    SAVED_SIZE, 176
+    .equ    SAVED_FLOATING_POINT, 176
+    .equ    SAVED_THREAD_WORD, 192
+    .equ    SAVED_SIZE, 208
 
 // The two registers the vector entries push below the saved area before branching to `box_exit`,
 // one pair, which keeps SP 16-byte aligned.
@@ -112,7 +121,7 @@
 //   switch is still mapped.
 // Returns: x0, BOX_STOPPED_SYNCHRONOUS or BOX_STOPPED_INTERRUPT, with the frame holding the box's
 //   registers at that moment and, for a synchronous exception, ESR_EL1 and FAR_EL1. TTBR0_EL1 still
-//   names the box's tables. The interrupt mask is the caller's again.
+//   names the box's tables. FPCR, FPSR, TPIDR_EL0 and the interrupt mask are the caller's again.
 // Clobbers: every register the C calling convention lets a call change.
 // Stack: SAVED_SIZE bytes, and SCRATCH_SIZE below them while `box_exit` runs.
     .section .text.arch_run_box, "ax"
@@ -123,6 +132,11 @@ arch_run_box:
     kernel_saved stp
     mrs     x9, daif
     stp     x0, x9, [sp, #SAVED_FRAME]
+    mrs     x9, fpcr
+    mrs     x10, fpsr
+    stp     x9, x10, [sp, #SAVED_FLOATING_POINT]
+    mrs     x9, tpidr_el0
+    str     x9, [sp, #SAVED_THREAD_WORD]
 
     // Nothing may interrupt between loading the box's registers and ERET: the exception return
     // registers and SP_EL0 must reach EL0 as loaded.
@@ -180,8 +194,14 @@ box_exit:
     str     x2, [x1, #BOX_FRAME_THREAD_WORD]
     box_vectors stp, x1
 
-    // Back to the caller of `arch_run_box`, with its registers and its interrupt mask. An interrupt
-    // left pending at EL0 is taken at the MSR, at EL1, through `interrupt_entry`.
+    // Back to the caller of `arch_run_box`, with its registers, its floating-point control and
+    // status, its thread word and its interrupt mask. An interrupt left pending at EL0 is taken at
+    // the MSR of DAIF, at EL1, through `interrupt_entry`, with the kernel's values already back.
+    ldp     x9, x10, [sp, #SAVED_FLOATING_POINT]
+    msr     fpcr, x9
+    msr     fpsr, x10
+    ldr     x9, [sp, #SAVED_THREAD_WORD]
+    msr     tpidr_el0, x9
     kernel_saved ldp
     ldr     x9, [sp, #SAVED_MASKS]
     add     sp, sp, #SAVED_SIZE

@@ -149,6 +149,14 @@ struct ELFImageTests {
         #expect(Self.refusal(of: builder) == .segmentLargerInFile)
     }
 
+    @Test func fileBytesForASegmentOfNoMemoryAreRefused() {
+        var builder = ELFImageBuilder()
+        builder.segments.append(
+            .init(flags: 6, address: ELFImageBuilder.base + 0x4000, fileByteCount: 8, memoryByteCount: 0))
+
+        #expect(Self.refusal(of: builder) == .segmentLargerInFile)
+    }
+
     @Test func fileBytesPastTheEndAreTruncated() {
         var builder = ELFImageBuilder()
         builder.segments[1].fileOffset = 1 << 40

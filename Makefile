@@ -124,27 +124,41 @@ DRIVERS_MODULE := $(DRIVERS_MODULE_DIR)/Drivers.swiftmodule
 CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
 ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 
-# The programs boxes run, built apart from the kernel and carried in its image (the bundle): one
-# ELF executable per assembly or C file in Programs/, the C ones linked with Programs/runtime/, and
-# one per C file in Programs/standard/, linked with the C library and its port (Programs/libc/).
+# The programs boxes run, built apart from the kernel and carried in its image (the bundle), in the
+# order of `BundledProgram`'s cases, which a host test compares (BundleListTests). Each is one ELF
+# executable from one source: Programs/<name>.S; Programs/<name>.c, linked with Programs/runtime/;
+# or Programs/standard/<name>.c, linked with the C library and its port (Programs/libc/). The
+# bundle's table is made from this list too, so a name has its row and its image or the build fails.
+BUNDLED_PROGRAMS := first intruder hijacker stackrunner undefined sandbox spinner twin hello grower \
+	writablecode recycler primes fpstate heapedge
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
 PROGRAM_HEADERS := $(PROGRAM_INCLUDE_DIR)/Trap.h
-PROGRAM_ASSEMBLY_SOURCES := $(sort $(wildcard Programs/*.S))
-PROGRAM_C_SOURCES := $(sort $(wildcard Programs/*.c))
 PROGRAM_RUNTIME_SOURCES := $(sort $(wildcard Programs/runtime/*.c))
 PROGRAM_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(PROGRAM_RUNTIME_SOURCES))
-ASSEMBLY_PROGRAM_IMAGES := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.elf,$(PROGRAM_ASSEMBLY_SOURCES))
-C_PROGRAM_IMAGES := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.elf,$(PROGRAM_C_SOURCES))
-STANDARD_PROGRAM_SOURCES := $(sort $(wildcard Programs/standard/*.c))
-STANDARD_PROGRAM_OBJECTS := $(patsubst Programs/standard/%.c,$(PROGRAM_DIR)/standard/%.o,$(STANDARD_PROGRAM_SOURCES))
-STANDARD_PROGRAM_IMAGES := $(patsubst Programs/standard/%.c,$(PROGRAM_DIR)/%.elf,$(STANDARD_PROGRAM_SOURCES))
+
+# The source of bundled program $(1), or nothing when it has none.
+program-source = $(firstword $(wildcard Programs/$(1).S Programs/$(1).c Programs/standard/$(1).c))
+
+# The images of the bundled programs whose source matches the pattern $(1).
+program-images = $(foreach program,$(BUNDLED_PROGRAMS),$(if $(filter $(1),$(call program-source,$(program))),$(PROGRAM_DIR)/$(program).elf))
+
+ASSEMBLY_PROGRAM_IMAGES := $(call program-images,Programs/%.S)
+STANDARD_PROGRAM_IMAGES := $(call program-images,Programs/standard/%.c)
+C_PROGRAM_IMAGES := $(filter-out $(STANDARD_PROGRAM_IMAGES),$(call program-images,Programs/%.c))
+STANDARD_PROGRAM_OBJECTS := $(patsubst $(PROGRAM_DIR)/%.elf,$(PROGRAM_DIR)/standard/%.o,$(STANDARD_PROGRAM_IMAGES))
+SOURCELESS_PROGRAM_IMAGES := $(foreach program,$(BUNDLED_PROGRAMS),$(if $(call program-source,$(program)),,$(PROGRAM_DIR)/$(program).elf))
+
+# The bundle's list, made from BUNDLED_PROGRAMS: `BUNDLED_PROGRAMS(row)` expands to `row(name,
+# "name.elf")` for each program, in order, which `Box/bundle.S` uses for its labels and its table.
+BUNDLE_LIST := $(PROGRAM_DIR)/bundled-programs.h
+BUNDLE_LIST_TEXT := \#define BUNDLED_PROGRAMS(row) $(foreach program,$(BUNDLED_PROGRAMS),row($(program), "$(program).elf"))
 LIBC_PORT_DIR := Programs/libc
 LIBC_PORT_SOURCES := $(sort $(wildcard $(LIBC_PORT_DIR)/*.c))
 LIBC_PORT_HEADERS := $(sort $(wildcard $(LIBC_PORT_DIR)/*.h))
 LIBC_PORT_OBJECTS := $(patsubst $(LIBC_PORT_DIR)/%.c,$(PROGRAM_DIR)/libc/%.o,$(LIBC_PORT_SOURCES))
-PROGRAM_IMAGES := $(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES) $(STANDARD_PROGRAM_IMAGES)
+PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(BUNDLED_PROGRAMS))
 PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS) \
 	$(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
 
@@ -158,6 +172,7 @@ PICOLIBC_SCRIPT := Tools/build-picolibc.sh
 PICOLIBC_DIR := build/picolibc
 PICOLIBC_LIBRARY := $(PICOLIBC_DIR)/libc.a
 PICOLIBC_INCLUDE_DIR := $(PICOLIBC_DIR)/install/include
+PICOLIBC_HEADER_DIGESTS := $(PICOLIBC_DIR)/headers.sha256
 
 # How a C program is compiled: for the kernel's target, freestanding, with no position-independent
 # code (it runs where it is linked), no stack protector (no runtime to report it), and every warning
@@ -250,6 +265,11 @@ CONCURRENCY_DIR := build/concurrency
 CONCURRENCY_LIBRARY := $(CONCURRENCY_DIR)/libswift_Concurrency.a
 CONCURRENCY_MODULE_DIR := $(CONCURRENCY_DIR)/module
 CONCURRENCY_MODULE := $(CONCURRENCY_MODULE_DIR)/_Concurrency.swiftmodule/$(TARGET).swiftmodule
+
+# How picolibc's step runs: forced by `make -B`, and when a header the same step installed beside
+# the library is missing or changed, which its digests show.
+PICOLIBC_STEP_MODE = $(if $(or $(findstring B,$(SHORT_FLAGS)),$(shell cd $(PICOLIBC_INCLUDE_DIR) 2>/dev/null \
+	&& /usr/bin/shasum -a 256 --status -c $(CURDIR)/$(PICOLIBC_HEADER_DIGESTS) 2>/dev/null || echo changed)),force,auto)
 
 # How the runtime's step runs: forced by `make -B`, and when the module, which the same step
 # writes beside the library, is missing.
@@ -463,6 +483,8 @@ BOX_HEAP_LINE := SwiftOS: box grower: 4 pages of heap, zero and writable
 BOX_HEAP_REFUSED_LINE := SwiftOS: box grower: 1000 more pages refused, as the budget holds fewer
 BOX_HEAP_PAST_STACK_LINE := SwiftOS: box grower: a heap past the stack refused
 BOX_HEAP_EXIT_LINE := SwiftOS: box grower: exited with 0
+BOX_HEAP_EDGE_LINE := SwiftOS: box heapedge: the most its budget holds, across a table line, after refusals that changed nothing
+BOX_HEAP_EDGE_EXIT_LINE := SwiftOS: box heapedge: exited with 0
 BOX_WRITABLE_CODE_LINE := SwiftOS: box writablecode: not started: a segment is both writable and executable
 # What primes prints on its one long line: the primes below 1000, longer than the console
 # channel holds, which must still arrive as one line. Make joins the continued lines with a space.
@@ -477,6 +499,9 @@ BOX_PRIMES_LINE := SwiftOS: box primes: $(PRIMES_BELOW_1000)
 BOX_PRIMES_SUMMARY_LINE := SwiftOS: box primes: 168 primes below 1000, sorted, 4 checks passed
 BOX_PRIMES_GOODBYE_LINE := SwiftOS: box primes: the exit handler ran, unflushed
 BOX_PRIMES_EXIT_LINE := SwiftOS: box primes: exited with 0
+BOX_FPSTATE_LINE := SwiftOS: box fpstate: kept its rounding mode, flags and thread word through calls and ticks
+BOX_FPSTATE_EXIT_LINE := SwiftOS: box fpstate: exited with 0
+BOX_SHARED_REGISTERS_LINE := SwiftOS: box fpstate: the kernel kept its own floating-point control, flags and thread word
 BOX_INTRUDER_LINE_START := SwiftOS: box intruder: stopped by a fault: write at
 BOX_HIJACKER_LINE_START := SwiftOS: box hijacker: stopped by a fault: execute at
 BOX_STACKRUNNER_LINE := SwiftOS: box stackrunner: stopped by a fault: execute at 0x000000fffffffff0
@@ -499,8 +524,11 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(BOX_C_HELLO_LINE)' --expect-line-start '$(BOX_C_EXIT_LINE)' \
 	--expect-line-start '$(BOX_HEAP_LINE)' --expect-line-start '$(BOX_HEAP_REFUSED_LINE)' \
 	--expect-line-start '$(BOX_HEAP_PAST_STACK_LINE)' --expect-line-start '$(BOX_HEAP_EXIT_LINE)' \
+	--expect-line-start '$(BOX_HEAP_EDGE_LINE)' --expect-line-start '$(BOX_HEAP_EDGE_EXIT_LINE)' \
 	--expect-line-start '$(BOX_PRIMES_LINE)' --expect-line-start '$(BOX_PRIMES_SUMMARY_LINE)' \
 	--expect-line-start '$(BOX_PRIMES_GOODBYE_LINE)' --expect-line-start '$(BOX_PRIMES_EXIT_LINE)' \
+	--expect-line-start '$(BOX_FPSTATE_LINE)' --expect-line-start '$(BOX_FPSTATE_EXIT_LINE)' \
+	--expect-line-start '$(BOX_SHARED_REGISTERS_LINE)' \
 	--expect-line-start '$(BOX_WRITABLE_CODE_LINE)' \
 	--expect-line-start '$(BOX_INTRUDER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
 	--expect-line-start '$(BOX_HIJACKER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
@@ -968,7 +996,7 @@ $(STANDARD_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/standard/%.o $(
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(LIBC_PORT_OBJECTS) $(PICOLIBC_LIBRARY)
 
 # picolibc: one step, recorded beside the library, rerun when the archive, the script or the
-# toolchain changes. The archive is a prerequisite only once it exists, as the Swift one is, so a
+# toolchain changes, or a header it installed is gone or changed (PICOLIBC_STEP_MODE). The archive is a prerequisite only once it exists, as the Swift one is, so a
 # missing one is named here, with CMake, which only this step runs.
 $(PICOLIBC_LIBRARY): $(wildcard $(PICOLIBC_ARCHIVE)) $(PICOLIBC_SCRIPT) FORCE | check-tools
 	@if [ ! -f $(PICOLIBC_ARCHIVE) ]; then \
@@ -979,11 +1007,24 @@ $(PICOLIBC_LIBRARY): $(wildcard $(PICOLIBC_ARCHIVE)) $(PICOLIBC_SCRIPT) FORCE | 
 		echo "error: $(CMAKE) not found. Install CMake, or point CMAKE at it: make CMAKE=/path/to/cmake" >&2; \
 		exit 1; \
 	fi
-	@$(BUILD_STEP) bash $(PICOLIBC_SCRIPT) $(PICOLIBC_ARCHIVE) $(PICOLIBC_SOURCE_DIR) $(TOOLCHAIN_BIN) \
-		$(CMAKE) $(PICOLIBC_DIR)
+	@bash Tools/build-step.sh "$@" $(PICOLIBC_STEP_MODE) $(filter-out FORCE,$^) -- \
+		bash $(PICOLIBC_SCRIPT) $(PICOLIBC_ARCHIVE) $(PICOLIBC_SOURCE_DIR) $(TOOLCHAIN_BIN) $(CMAKE) $(PICOLIBC_DIR)
+
+# heapedge is linked with a second script, which adds its `.edge` section to box.ld's layout.
+$(PROGRAM_DIR)/heapedge.elf: Programs/heapedge.ld
+$(PROGRAM_DIR)/heapedge.elf: PROGRAM_LINK_FLAGS += -T Programs/heapedge.ld
+
+# A bundled program without a source fails the build, even with an image left from an earlier one.
+$(SOURCELESS_PROGRAM_IMAGES): FORCE
+	@echo "error: the bundled program $(basename $(notdir $@)) has no source in Programs/" >&2
+	@exit 1
+
+# The bundle's list, rewritten only when the list changed.
+$(BUNDLE_LIST): Makefile FORCE | check-tools
+	@$(BUILD_STEP) sh -c 'printf "%s\n" "$$1" > "$$2"' bundle-list '$(BUNDLE_LIST_TEXT)' $@
 
 # The bundle's object finds the programs' bytes through the include path.
-$(BUNDLE_OBJECT): $(PROGRAM_IMAGES)
+$(BUNDLE_OBJECT): $(PROGRAM_IMAGES) $(BUNDLE_LIST)
 
 # A program's object is an intermediate of a chain of pattern rules, which make would delete.
 .SECONDARY: $(PROGRAM_OBJECTS)

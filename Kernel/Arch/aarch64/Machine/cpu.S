@@ -36,6 +36,36 @@ arch_current_el:
     ret
     .size   arch_current_el, . - arch_current_el
 
+// arch_read_floating_point_control, arch_read_floating_point_status, arch_read_thread_word: return
+// FPCR, FPSR and TPIDR_EL0, the registers a box can set that the kernel has too.
+//
+// Exception level: EL1, with FP and SIMD enabled at EL1 (CPACR_EL1.FPEN).
+// Reads: the register. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_read_floating_point_control, "ax"
+    .global arch_read_floating_point_control
+    .type   arch_read_floating_point_control, %function
+arch_read_floating_point_control:
+    mrs     x0, fpcr
+    ret
+    .size   arch_read_floating_point_control, . - arch_read_floating_point_control
+
+    .section .text.arch_read_floating_point_status, "ax"
+    .global arch_read_floating_point_status
+    .type   arch_read_floating_point_status, %function
+arch_read_floating_point_status:
+    mrs     x0, fpsr
+    ret
+    .size   arch_read_floating_point_status, . - arch_read_floating_point_status
+
+    .section .text.arch_read_thread_word, "ax"
+    .global arch_read_thread_word
+    .type   arch_read_thread_word, %function
+arch_read_thread_word:
+    mrs     x0, tpidr_el0
+    ret
+    .size   arch_read_thread_word, . - arch_read_thread_word
+
 // arch_hvc: makes a hypervisor call with up to three arguments and returns the first result.
 //
 // Exception level: EL1. On QEMU's `virt` machine without EL2, QEMU handles the call itself as

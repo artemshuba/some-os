@@ -6,7 +6,11 @@ import Support
 /// The Makefile builds each from `Programs/` into an ELF executable and links its bytes into the
 /// kernel's constants (`Box/bundle.S`). The hosted layer will give files instead; until then this
 /// list is every program a box can run.
-public enum BundledProgram: UInt64 {
+///
+/// The cases are the Makefile's BUNDLED_PROGRAMS, in its order, which the bundle's table follows: a
+/// host test compares the two lists (BundleListTests), and the table's length is checked against
+/// the cases before any program is read.
+public enum BundledProgram: UInt64, CaseIterable {
     /// Writes one line and exits with 0: `Programs/first.S`.
     case first
 
@@ -46,6 +50,13 @@ public enum BundledProgram: UInt64 {
     /// Sieves, prints, sorts and copies with the C library: `Programs/standard/primes.c`.
     case primes
 
+    /// Sets the registers it shares with the kernel and checks they stay its own:
+    /// `Programs/fpstate.c`.
+    case fpstate
+
+    /// Grows its heap past a table line with the last of its budget: `Programs/heapedge.c`.
+    case heapedge
+
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 
     /// The word the program starts with in x0 when its parent gives none.
@@ -55,13 +66,15 @@ public enum BundledProgram: UInt64 {
     public var argument: UInt64 {
         switch self {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
-        case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes: 0
+        case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
+            .fpstate, .heapedge:
+            0
         }
     }
 
     /// The program's bytes, in the kernel's constants, read-only.
     public var bytes: MappedBytes {
-        precondition(rawValue < arch_bundle_program_count(), Self.tableMismatchReason)
+        precondition(arch_bundle_program_count() == UInt64(Self.allCases.count), Self.tableMismatchReason)
 
         let start = arch_bundle_program_start(rawValue)
         let end = start + arch_bundle_program_size(rawValue)

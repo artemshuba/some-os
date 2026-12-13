@@ -6,10 +6,13 @@ import Support
 /// handed.
 ///
 /// One box at a time: the first box writes a line from EL0 through its console and exits; a C
-/// program does the same, and another grows its heap until its budget refuses more; a C program on
-/// the C library prints a line longer than its console channel holds; a program with a writable
-/// and executable segment is refused before it starts; four boxes fault, by writing or running the kernel's pages, running their own stack and running an
-/// undefined instruction, and the kernel goes on; the sandbox asks for what it was not given and
+/// program does the same, and another grows its heap until its budget refuses more, and one more
+/// takes the last of its budget past a table line after refusals that changed nothing; a C program on
+/// the C library prints a line longer than its console channel holds; a box changes the registers
+/// it shares with the kernel and both keep their own (``SharedRegisterDemonstration``); a program
+/// with a writable and executable segment is refused before it starts; four boxes fault, by writing
+/// or running the kernel's pages, running their own stack and running an undefined instruction,
+/// and the kernel goes on; the sandbox asks for what it was not given and
 /// is refused each time; the spinner never calls and is stopped by its parent, which could only run
 /// because the box gave way at every tick. Then two boxes at once (``TwinDemonstration``) and
 /// hundreds in turn (``BoxTurnoverDemonstration``).
@@ -33,7 +36,9 @@ enum DomainDemonstration {
         runToEnd("first", running: .first, withConsole: true, writingTo: &console)
         runToEnd("hello", running: .hello, withConsole: true, writingTo: &console)
         runToEnd("grower", running: .grower, withConsole: true, writingTo: &console)
+        runToEnd("heapedge", running: .heapedge, withConsole: true, writingTo: &console)
         runToEnd("primes", running: .primes, withConsole: true, writingTo: &console)
+        SharedRegisterDemonstration.run(writingTo: &console)
         runToEnd("writablecode", running: .writablecode, withConsole: false, writingTo: &console)
         runToEnd("intruder", running: .intruder, withConsole: false, writingTo: &console)
         runToEnd("hijacker", running: .hijacker, withConsole: false, writingTo: &console)

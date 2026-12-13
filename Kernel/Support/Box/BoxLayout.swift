@@ -36,4 +36,23 @@ public enum BoxLayout {
     /// Where a program's segments and then its heap may lie: from the start of the region up to the
     /// stack's guard.
     public static let programArea = programBase..<stackGuard.lowerBound
+
+    /// The addresses of `pageCount` pages from `address`, or nil unless there is at least one,
+    /// `address` starts a page, and all of them lie in the region.
+    ///
+    /// Checked in that order, and the count against the pages left above `address` before any
+    /// multiplication, so no count or address a caller passes can overflow the arithmetic.
+    public static func pages(at address: VirtualAddress, count pageCount: Int) -> Range<VirtualAddress>? {
+        guard pageCount > 0, PageGeometry.isPageAligned(address.rawValue), region.contains(address) else {
+            return nil
+        }
+
+        let pagesLeft = (region.upperBound.rawValue - address.rawValue) / PageGeometry.pageByteCount
+
+        guard UInt64(pageCount) <= pagesLeft else {
+            return nil
+        }
+
+        return address..<address.advanced(by: UInt64(pageCount) * PageGeometry.pageByteCount)
+    }
 }
