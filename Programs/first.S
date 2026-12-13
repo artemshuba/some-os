@@ -5,9 +5,7 @@
 // its stack, which must be mapped writable at EL0, and the registers a call must leave as they were,
 // all but x0. When a check fails it exits with BROKEN instead, which the boot test refuses.
 
-// The call numbers of the trap interface.
-    .equ    CALL_WRITE, 1
-    .equ    CALL_EXIT, 2
+#include "Trap.h"
 
 // The handle the boot hands this program its console under.
     .equ    CONSOLE_HANDLE, 1
@@ -27,7 +25,7 @@ _start:
     mov     x0, #CONSOLE_HANDLE
     adr     x1, message
     mov     x2, #(message_end - message)
-    mov     x8, #CALL_WRITE
+    mov     x8, #TRAP_CALL_WRITE
     svc     #0
 
     // The call wrote every byte, and changed no register but x0.
@@ -38,7 +36,7 @@ _start:
     b.ne    broken
     cmp     x2, #(message_end - message)
     b.ne    broken
-    cmp     x8, #CALL_WRITE
+    cmp     x8, #TRAP_CALL_WRITE
     b.ne    broken
     cmp     x19, #SENTINEL
     b.ne    broken
@@ -51,7 +49,7 @@ broken:
     mov     x0, #BROKEN
 
 exit:
-    mov     x8, #CALL_EXIT
+    mov     x8, #TRAP_CALL_EXIT
     svc     #0
 
     // `exit` does not return; if it did, this stops the box with a fault its parent reports.

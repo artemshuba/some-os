@@ -123,6 +123,17 @@ enum KernelHeap {
         }
     }
 
+    /// How many address space identifiers boxes hold; zero before ``start(with:)``.
+    ///
+    /// - Context: Thread.
+    static var boxIdentifiersInUse: Int {
+        // Valid by the discipline on `state`: a read in thread context.
+        switch unsafe state {
+        case .some(let current): current.memory.boxIdentifiersInUse
+        case .none: 0
+        }
+    }
+
     /// Moves `memory` in, adds the first region, and makes allocation legal.
     ///
     /// - Context: Thread, once, after the devices are claimed and before interrupts are unmasked.

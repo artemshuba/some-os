@@ -14,6 +14,11 @@ public struct AddressSpaceIdentifiers {
     /// One bit per identifier, set while it is held; four words cover 0 to 255.
     private var held: (UInt64, UInt64, UInt64, UInt64) = (1, 0, 0, 0)
 
+    /// How many identifiers boxes hold, the kernel's not counted.
+    public var heldCount: Int {
+        held.0.nonzeroBitCount + held.1.nonzeroBitCount + held.2.nonzeroBitCount + held.3.nonzeroBitCount - 1
+    }
+
     /// None held but the kernel's.
     public init() {}
 

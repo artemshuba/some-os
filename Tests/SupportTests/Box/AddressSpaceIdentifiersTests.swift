@@ -33,4 +33,17 @@ struct AddressSpaceIdentifiersTests {
         #expect(identifiers.take() == 130)
         #expect(identifiers.take() == 201)
     }
+
+    @Test func theHeldCountLeavesOutTheKernelsAndFollowsEveryWord() {
+        var identifiers = AddressSpaceIdentifiers()
+        #expect(identifiers.heldCount == 0)
+
+        while identifiers.take() != nil {}
+        #expect(identifiers.heldCount == 255)
+
+        identifiers.release(1)
+        identifiers.release(64)
+        identifiers.release(255)
+        #expect(identifiers.heldCount == 252)
+    }
 }

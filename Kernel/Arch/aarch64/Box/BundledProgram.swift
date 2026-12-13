@@ -10,7 +10,42 @@ public enum BundledProgram: UInt64 {
     /// Writes one line and exits with 0: `Programs/first.S`.
     case first
 
+    /// Exits with 0 at once: `Programs/empty.S`.
+    case empty
+
+    /// Stores to the kernel's first page, and faults: `Programs/intruder.S`.
+    case intruder
+
+    /// Branches to the kernel's first page, and faults: `Programs/hijacker.S`.
+    case hijacker
+
+    /// Branches to instructions it copied to its stack, and faults: `Programs/stackrunner.S`.
+    case stackrunner
+
+    /// Runs an undefined instruction, and faults: `Programs/undefined.S`.
+    case undefined
+
+    /// Asks for what it was not given, and checks each refusal: `Programs/sandbox.S`.
+    case sandbox
+
+    /// Branches to itself for ever: `Programs/spinner.S`.
+    case spinner
+
+    /// Keeps the word it starts with through three rounds of spinning: `Programs/twin.S`.
+    case twin
+
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
+
+    /// The word the program starts with in x0 when its parent gives none.
+    ///
+    /// The programs that test the kernel's protection get the address of the kernel's first page,
+    /// which only the bottom layer knows; the rest get zero.
+    public var argument: UInt64 {
+        switch self {
+        case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
+        case .first, .empty, .stackrunner, .undefined, .spinner, .twin: 0
+        }
+    }
 
     /// The program's bytes, in the kernel's constants, read-only.
     public var bytes: MappedBytes {

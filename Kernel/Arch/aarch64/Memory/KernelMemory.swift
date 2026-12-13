@@ -34,6 +34,9 @@ public struct KernelMemory: ~Copyable, DeviceMemoryMapper {
     /// How many thread stacks are handed out and not yet given back.
     public var threadStacksInUse: Int { threadStacks.slotsInUse }
 
+    /// How many address space identifiers boxes hold.
+    public var boxIdentifiersInUse: Int { boxIdentifiers.heldCount }
+
     init(frames: consuming PageFrameAllocator) {
         self.frames = frames
     }

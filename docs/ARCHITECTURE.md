@@ -30,6 +30,23 @@ SwiftOS: tasks: cancelled 41 sleepers
 SwiftOS: tasks: a sleeper woke while the queue stayed full
 SwiftOS: box first: hello from EL0
 SwiftOS: box first: exited with 0
+SwiftOS: box intruder: stopped by a fault: write at 0x0000000040200000
+SwiftOS: box hijacker: stopped by a fault: execute at 0x0000000040200000
+SwiftOS: box stackrunner: stopped by a fault: execute at 0x000000fffffffff0
+SwiftOS: box undefined: stopped by a fault: undefined instruction at 0x0000008000000000
+SwiftOS: box sandbox: handle 7 refused, as it was never granted
+SwiftOS: box sandbox: kernel memory refused as a buffer
+SwiftOS: box sandbox: a buffer past the end of the box refused
+SwiftOS: box sandbox: call 99 refused, as there is none
+SwiftOS: box sandbox: exited with 0
+SwiftOS: box spinner: stopped by its parent
+SwiftOS: box left: round 1, my word still mine
+…
+SwiftOS: box right: round 3, my word still mine
+SwiftOS: box left: exited with 0
+SwiftOS: box right: exited with 0
+SwiftOS: boxes left and right: ran interleaved, each keeping its own word at the same address
+SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
 SwiftOS: BOOT PASS
 ```
 
@@ -564,7 +581,13 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   a negated `TrapError`, comes back in x0. `TrapCall` decodes the registers into a typed request,
   in `Support`, tested on the host. Today there are two calls, `write(handle, address, length)` and
   `exit(status)`. A call runs on the box's thread in thread context, so it may block; the kernel
-  does not.
+  does not. A program includes `Programs/include/Trap.h` for the numbers, and a host test
+  (`TrapHeaderTests`) fails when the header and the Swift enums differ.
+- **Starting and stopping.** A box starts with one word in x0: its parent's, or the program's own
+  (`BundledProgram.argument`; the programs that attack the kernel get the address of its first
+  page, which only `Arch` knows). `stop()` asks a box to end; it ends with `stopped` when it next
+  leaves the CPU, within a tick. A box records the ticks it started and ended at and how often an
+  interrupt took the CPU from it.
 - **Capabilities.** A handle is the index, from 1, of a capability the box was handed when it was
   made; there is no other way to name anything. The one kind today is a console endpoint: a
   `ConsoleChannel`, a bounded buffer the box's thread fills and the console's owner drains, each
@@ -576,14 +599,23 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   with `badAddress`.
 - **A fault ends the box, not the kernel.** `BoxException` decodes the syndrome: a call, or a
   `BoxFault` with what the box did and where, which its maker reports.
+- **What the boot shows** (`Core/Boot/DomainDemonstration.swift`, `TwinDemonstration.swift`,
+  `BoxTurnoverDemonstration.swift`). Boxes that store to and branch into the kernel's first page,
+  run their own stack and run an undefined instruction each end with that fault; the sandbox's
+  requests for a handle it was never given, kernel memory, a buffer past its end and a call that
+  does not exist are each refused; a box that never calls is stopped by its parent, who could only
+  wake because the box gave way; two boxes run the same program at once, each keeping a word of its
+  own at the same address through rounds in which the other runs; and 300 boxes, more than there
+  are identifiers, run in turn and leave the kernel's frames, heap, thread stacks and identifiers
+  as they were.
 - **The end.** On the box's thread, after its last run: `TTBR0_EL1` back to the kernel's tree
   (`arch_kernel_translation_table`, identifier zero), `TLBI ASIDE1IS` for the box's identifier,
   then the frames and the identifier go back, and its channels close.
 - **Programs.** `Programs/` holds what boxes run, built apart from the kernel with the same
   toolchain and linked at the start of a box's region by `Programs/box.ld`. The Makefile writes
   each as flat bytes, and `Box/bundle.S` puts them in the kernel's constants with `.incbin`
-  (`BundledProgram`). Stage 1's program is a few instructions of assembly; an ELF loader and C
-  come next.
+  (`BundledProgram`). Today's programs are a few instructions of assembly each; an ELF loader and
+  C come next.
 
 ## Device registers
 
@@ -677,6 +709,8 @@ apart.
 | Only the first memory node is used, and the window and the image are carved out of it as one stretch with anything between them. | A board with several memory banks or reserved regions. |
 | No kernel mapping is ever removed or changed, so the kernel's tree needs no TLB maintenance; a box's tree is never changed either, only dropped whole with its identifier's TLB entries. | An unmap within a live box, such as `munmap`. |
 | A box has one thread, a fixed budget of 64 frames, a fixed 64 KiB stack, and programs come from the bundle as flat bytes. | The ELF loader and C (M4 stage 3), threads in a box, programs from storage. |
+| A stopped box ends at its next interrupt or call; one blocked in a full channel waits for its reader first. | A parent that must end a box at once, whatever it waits for. |
+| `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
 | A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |
 | The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
 | Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
@@ -716,12 +750,12 @@ apart.
 | Claiming devices from the device tree | `Kernel/Drivers/Discovery` | `DeviceInventory.swift`, `Device.swift` |
 | Reading the device tree from RAM, the firmware conduit | `Kernel/Arch/aarch64/Machine` | `DeviceTreeBlob.swift`, `PSCI.swift` |
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
-| First Swift code, fault entry, the boot's ticks, the demonstrations | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift`, `ThreadDemonstration.swift` |
+| First Swift code, fault entry, the boot's ticks, the demonstrations | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift`, `ThreadDemonstration.swift`, `DomainDemonstration.swift` |
 | Threads, the scheduler, events | `Kernel/Core/Threads`, `Kernel/Support/Threads` | `Scheduler.swift`, `KernelThread.swift`, `Event.swift`, `RunQueue.swift`, `WaitQueue.swift` |
 | Tasks: the executor, the clock, the runtime's C names | `Kernel/Core/Concurrency`, `Kernel/Support/Threads`, `Kernel/Support/Time`, `Kernel/Arch/aarch64/Timer` | `KernelExecutor.swift`, `KernelClock.swift`, `Task+KernelClock.swift`, `RuntimeSupport.swift`, `TaskSleepers.swift`, `CounterSpan.swift`, `Machine+Counter.swift` |
 | Building the concurrency runtime | `Tools` | `build-concurrency.sh` |
 | Boxes: the address space, entry to EL0 and back, calls, capabilities | `Kernel/Core/Domains`, `Kernel/Arch/aarch64/Box`, `Kernel/Arch/aarch64/Exceptions`, `Kernel/Support/Box` | `HardwareDomain.swift`, `BoxAddressSpace.swift`, `Machine+Box.swift`, `BoxEntry.S`, `TrapCall.swift`, `BoxException.swift` |
-| Programs that run in boxes | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `first.S`, `bundle.S`, `BundledProgram.swift` |
+| Programs that run in boxes, the trap interface's header | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `include/Trap.h`, `first.S`, `bundle.S`, `BundledProgram.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |
 | Whether an exception is being handled | `Kernel/Core/Interrupts` | `ExceptionContext.swift` |

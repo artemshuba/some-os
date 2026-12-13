@@ -15,6 +15,38 @@
 arch_program_first:
     .incbin "first.bin"
 arch_program_first_end:
+    .balign 4096
+arch_program_empty:
+    .incbin "empty.bin"
+arch_program_empty_end:
+    .balign 4096
+arch_program_intruder:
+    .incbin "intruder.bin"
+arch_program_intruder_end:
+    .balign 4096
+arch_program_hijacker:
+    .incbin "hijacker.bin"
+arch_program_hijacker_end:
+    .balign 4096
+arch_program_stackrunner:
+    .incbin "stackrunner.bin"
+arch_program_stackrunner_end:
+    .balign 4096
+arch_program_undefined:
+    .incbin "undefined.bin"
+arch_program_undefined_end:
+    .balign 4096
+arch_program_sandbox:
+    .incbin "sandbox.bin"
+arch_program_sandbox_end:
+    .balign 4096
+arch_program_spinner:
+    .incbin "spinner.bin"
+arch_program_spinner_end:
+    .balign 4096
+arch_program_twin:
+    .incbin "twin.bin"
+arch_program_twin_end:
 
 // The bundle's table: for each program, its address and its byte count, two words, in the order
 // of `BundledProgram`'s cases.
@@ -23,6 +55,14 @@ arch_program_first_end:
     .balign 8
 bundle_table:
     .quad   arch_program_first, arch_program_first_end - arch_program_first
+    .quad   arch_program_empty, arch_program_empty_end - arch_program_empty
+    .quad   arch_program_intruder, arch_program_intruder_end - arch_program_intruder
+    .quad   arch_program_hijacker, arch_program_hijacker_end - arch_program_hijacker
+    .quad   arch_program_stackrunner, arch_program_stackrunner_end - arch_program_stackrunner
+    .quad   arch_program_undefined, arch_program_undefined_end - arch_program_undefined
+    .quad   arch_program_sandbox, arch_program_sandbox_end - arch_program_sandbox
+    .quad   arch_program_spinner, arch_program_spinner_end - arch_program_spinner
+    .quad   arch_program_twin, arch_program_twin_end - arch_program_twin
 bundle_table_end:
 
 // arch_bundle_program_count: returns how many programs the table holds.

@@ -124,6 +124,8 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # The programs boxes run, built apart from the kernel and carried in its image (the bundle).
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
+PROGRAM_INCLUDE_DIR := Programs/include
+PROGRAM_HEADERS := $(PROGRAM_INCLUDE_DIR)/Trap.h
 PROGRAM_SOURCES := $(shell find Programs -name '*.S' 2>/dev/null | sort)
 PROGRAM_OBJECTS := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.o,$(PROGRAM_SOURCES))
 PROGRAM_IMAGES := $(patsubst Programs/%.S,$(PROGRAM_DIR)/%.bin,$(PROGRAM_SOURCES))
@@ -392,12 +394,50 @@ TASK_GROUP_LINE := SwiftOS: tasks: group sum 5050
 TASK_SLEEP_LINE := SwiftOS: tasks: slept 3 ticks
 TASK_DURATION_LINE := SwiftOS: tasks: slept 10 ms from three points of a tick
 TASK_CANCEL_LINE := SwiftOS: tasks: cancelled 41 sleepers
+TASK_QUEUE_LINE := SwiftOS: tasks: a sleeper woke while the queue stayed full
 
-# The lines of the boxes' demonstration (Kernel/Core/Boot/DomainDemonstration.swift): the first box's
-# line, written at EL0 through its console capability, and how it ended.
+# The lines of the boxes' demonstrations (Kernel/Core/Boot/DomainDemonstration.swift, with
+# TwinDemonstration and BoxTurnoverDemonstration), each with how its box ended:
+# - the first box's line, written at EL0 through its console capability;
+# - four boxes stopped by a fault: a write and a fetch at the kernel's first page, whose address the
+#   recipe reads from the image, a fetch from the box's stack 16 bytes below its top
+#   (BoxLayout.stack), and an undefined instruction, the first of the box's program
+#   (BoxLayout.programBase);
+# - the sandbox's four refusals (Programs/sandbox.S);
+# - the spinner, stopped by its parent;
+# - the twins' last rounds, their endings and that they ran interleaved;
+# - the boxes that ran in turn and gave everything back.
+# The recipes quote each line with single quotes, so no line may hold an apostrophe.
 BOX_HELLO_LINE := SwiftOS: box first: hello from EL0
 BOX_EXIT_LINE := SwiftOS: box first: exited with 0
-TASK_QUEUE_LINE := SwiftOS: tasks: a sleeper woke while the queue stayed full
+BOX_INTRUDER_LINE_START := SwiftOS: box intruder: stopped by a fault: write at
+BOX_HIJACKER_LINE_START := SwiftOS: box hijacker: stopped by a fault: execute at
+BOX_STACKRUNNER_LINE := SwiftOS: box stackrunner: stopped by a fault: execute at 0x000000fffffffff0
+BOX_UNDEFINED_LINE := SwiftOS: box undefined: stopped by a fault: undefined instruction at 0x0000008000000000
+BOX_SANDBOX_HANDLE_LINE := SwiftOS: box sandbox: handle 7 refused, as it was never granted
+BOX_SANDBOX_KERNEL_LINE := SwiftOS: box sandbox: kernel memory refused as a buffer
+BOX_SANDBOX_UNMAPPED_LINE := SwiftOS: box sandbox: a buffer past the end of the box refused
+BOX_SANDBOX_CALL_LINE := SwiftOS: box sandbox: call 99 refused, as there is none
+BOX_SANDBOX_EXIT_LINE := SwiftOS: box sandbox: exited with 0
+BOX_SPINNER_LINE := SwiftOS: box spinner: stopped by its parent
+BOX_LEFT_ROUND_LINE := SwiftOS: box left: round 3, my word still mine
+BOX_RIGHT_ROUND_LINE := SwiftOS: box right: round 3, my word still mine
+BOX_LEFT_EXIT_LINE := SwiftOS: box left: exited with 0
+BOX_RIGHT_EXIT_LINE := SwiftOS: box right: exited with 0
+BOX_TWINS_LINE := SwiftOS: boxes left and right: ran interleaved, each keeping its own word at the same address
+BOX_TURNOVER_LINE := SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
+
+# The boot test's arguments for every line above, in $(1), the kernel image.
+box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
+	--expect-line-start '$(BOX_INTRUDER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
+	--expect-line-start '$(BOX_HIJACKER_LINE_START) $(call probe-address,$(1),__kernel_start)' \
+	--expect-line-start '$(BOX_STACKRUNNER_LINE)' --expect-line-start '$(BOX_UNDEFINED_LINE)' \
+	--expect-line-start '$(BOX_SANDBOX_HANDLE_LINE)' --expect-line-start '$(BOX_SANDBOX_KERNEL_LINE)' \
+	--expect-line-start '$(BOX_SANDBOX_UNMAPPED_LINE)' --expect-line-start '$(BOX_SANDBOX_CALL_LINE)' \
+	--expect-line-start '$(BOX_SANDBOX_EXIT_LINE)' --expect-line-start '$(BOX_SPINNER_LINE)' \
+	--expect-line-start '$(BOX_LEFT_ROUND_LINE)' --expect-line-start '$(BOX_RIGHT_ROUND_LINE)' \
+	--expect-line-start '$(BOX_LEFT_EXIT_LINE)' --expect-line-start '$(BOX_RIGHT_EXIT_LINE)' \
+	--expect-line-start '$(BOX_TWINS_LINE)' --expect-line-start '$(BOX_TURNOVER_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
@@ -587,8 +627,8 @@ test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) | 
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
 # pass marker, the memory, translation and page lines, the timer line, the last tick, the heap's
-# four lines, the threads' six, the tasks' six and the first box's two, then checks the exception log
-# for the timer's interrupts and the box's own exceptions at EL0.
+# four lines, the threads' six, the tasks' six and the boxes' lines, then checks the exception log
+# for the timer's interrupts and the boxes' own exceptions at EL0.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
@@ -602,7 +642,7 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(TASK_ACTOR_LINE)' --expect-line-start '$(TASK_GROUP_LINE)' \
 		--expect-line-start '$(TASK_SLEEP_LINE)' --expect-line-start '$(TASK_QUEUE_LINE)' \
 		--expect-line-start '$(TASK_DURATION_LINE)' --expect-line-start '$(TASK_CANCEL_LINE)' \
-		--expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
+		$(call box-line-arguments,$(KERNEL)) \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) --boxes $(BUILD_DIR)/boot-test/pass/qemu.log
@@ -826,8 +866,8 @@ $(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools
 
 # The programs the bundle carries (Kernel/Arch/aarch64/Box/bundle.S): each assembled from
 # `Programs/`, linked at the start of a box's region by `Programs/box.ld`, and written as flat bytes.
-$(PROGRAM_DIR)/%.o: Programs/%.S Makefile FORCE | check-tools
-	@$(BUILD_STEP) $(CLANG) -target $(TARGET) -g -c -o $@ $<
+$(PROGRAM_DIR)/%.o: Programs/%.S $(PROGRAM_HEADERS) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) -target $(TARGET) -g -I $(PROGRAM_INCLUDE_DIR) -c -o $@ $<
 
 $(PROGRAM_DIR)/%.bin: $(PROGRAM_DIR)/%.o $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) -static -nostdlib -T $(PROGRAM_LINKER_SCRIPT) --oformat binary -o $@ $<

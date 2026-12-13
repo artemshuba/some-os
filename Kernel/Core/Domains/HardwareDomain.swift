@@ -6,8 +6,9 @@ import Support
 ///
 /// A box runs on a kernel thread of its own, which makes its address space, loads its program,
 /// runs it and serves its calls, all in thread context. Its calls may wait: the thread blocks, the
-/// kernel does not. A fault ends the box, never the kernel. When the box ends, every page frame and
-/// its address space identifier go back, and its console channels close.
+/// kernel does not. A fault ends the box, never the kernel. Every interrupt that stops the box makes
+/// its thread give way, so a box that never calls still lets the rest run. When the box ends, every
+/// page frame and its address space identifier go back, and its console channels close.
 ///
 /// A class: the box's thread and whoever joins it share one.
 ///
@@ -22,39 +23,66 @@ final class HardwareDomain {
     /// The register that holds a call's result: x0.
     private static let resultRegister = 0
 
+    /// The register that holds the word the box starts with: x0, as the first argument of a call.
+    private static let argumentRegister = 0
+
     private static let unendedReason: StaticString = "a joined box has no ending"
 
     /// The box's name, for its thread and its lines.
     let name: StaticString
 
+    /// The tick at which the box first ran; nil until it has.
+    private(set) var startTick: UInt64?
+
+    /// The tick at which the box last left the CPU for good; nil until it has.
+    private(set) var endTick: UInt64?
+
+    /// How many times an interrupt took the CPU from the box.
+    private(set) var interruptionCount = 0
+
     /// What the box runs.
     private let program: BundledProgram
+
+    /// The word the box starts with in x0.
+    private let argument: UInt64
 
     /// What the box may use; handle `n` is element `n - 1`.
     private let capabilities: [Capability]
 
-    /// The box's thread, from ``start(_:running:handing:)`` on.
+    /// The box's thread, from ``start(_:running:argument:handing:)`` on.
     private var thread: KernelThread?
 
     /// How the box ended, once it has.
     private var ending: DomainEnd?
 
-    private init(name: StaticString, program: BundledProgram, capabilities: [Capability]) {
+    /// Whether the parent asked the box to stop (``stop()``).
+    private var isStopRequested = false
+
+    private init(name: StaticString, program: BundledProgram, argument: UInt64, capabilities: [Capability]) {
         self.name = name
         self.program = program
+        self.argument = argument
         self.capabilities = capabilities
     }
 
     /// A box named `name` that runs `program` with `capabilities` and nothing else, started on a
-    /// thread of its own.
+    /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`).
     static func start(
         _ name: StaticString,
         running program: BundledProgram,
+        argument: UInt64? = nil,
         handing capabilities: [Capability]
     ) -> HardwareDomain {
-        let domain = HardwareDomain(name: name, program: program, capabilities: capabilities)
+        let domain = HardwareDomain(
+            name: name, program: program, argument: argument ?? program.argument, capabilities: capabilities)
         domain.thread = Scheduler.spawn(name) { domain.ending = domain.live() }
         return domain
+    }
+
+    /// Asks the box to stop. It ends with ``DomainEnd/stopped`` when it next leaves the CPU: at the
+    /// next interrupt, which comes within a tick, or when a call it waits in returns.
+    func stop() {
+        isStopRequested = true
     }
 
     /// Blocks until the box has ended, and says how.
@@ -103,13 +131,18 @@ final class HardwareDomain {
             EmptyBytes(), at: BoxLayout.stack.lowerBound, pageCount: BoxLayout.stackPageCount, for: .boxData)
     }
 
-    /// Runs the box until it exits or faults, serving its calls and giving way at every interrupt.
+    /// Runs the box until it exits, faults or is stopped, serving its calls and giving way at every
+    /// interrupt.
     private func serve(_ space: borrowing BoxAddressSpace) -> DomainEnd {
         let registers = BoxRegisters(entry: BoxLayout.programBase, stackTop: BoxLayout.stack.upperBound)
+        registers[general: Self.argumentRegister] = argument
+        startTick = InterruptPath.tickCount
+        defer { endTick = InterruptPath.tickCount }
 
-        while true {
+        while !isStopRequested {
             switch Machine.runBox(space, from: registers) {
             case .interrupt:
+                interruptionCount += 1
                 Scheduler.yield()
 
             case .fault(let fault):
@@ -121,6 +154,8 @@ final class HardwareDomain {
                 }
             }
         }
+
+        return .stopped
     }
 
     // MARK: - Calls
