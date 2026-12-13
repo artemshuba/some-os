@@ -1,0 +1,34 @@
+import Support
+
+/// Something one thread waits for and another says has happened.
+///
+/// ``wait()`` blocks until ``signal()``; a signal with nobody waiting is kept for the next wait,
+/// once. Each signal wakes one waiter, the one that waited longest. The bookkeeping is
+/// ``WaitQueue``'s; this type blocks and wakes through the scheduler.
+///
+/// A class: the threads that share an event share one object.
+///
+/// - Context: Thread; both operations panic in any other. A handler never signals: it publishes
+///   through atomics, and a thread reads them.
+final class Event {
+    /// The waiting threads, and a signal nobody was waiting for.
+    private var waiters = WaitQueue<KernelThread>()
+
+    /// Blocks the running thread until ``signal()`` is called; returns at once, taking the signal,
+    /// if one came since the last wait.
+    func wait() {
+        // The running thread is read first, which checks for thread context.
+        if waiters.mustBlock(Scheduler.current) {
+            Scheduler.block()
+        }
+    }
+
+    /// Wakes the thread that waited longest, or keeps the signal for the next wait.
+    func signal() {
+        Scheduler.requireThreadContext()
+
+        if let waiter = waiters.signal() {
+            Scheduler.makeReady(waiter)
+        }
+    }
+}

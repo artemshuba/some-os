@@ -5,10 +5,13 @@ import Support
 ///
 /// A class: the scheduler's queues hold it, and its identity is the thread's. Made by
 /// ``Scheduler/spawn(_:_:)``, or by ``Scheduler/start()`` for the boot thread, which runs
-/// `kernelMain` on the boot stack and so has neither a body nor a stack of its own.
+/// `kernelMain` on the boot stack and so has neither a body nor a stack of its own, and for the
+/// idle thread.
 ///
 /// - Context: Thread.
 final class KernelThread: Schedulable {
+    private static let selfJoinReason: StaticString = "a thread cannot join itself"
+
     /// The thread's name, for whoever reads about it.
     let name: StaticString
 
@@ -25,10 +28,31 @@ final class KernelThread: Schedulable {
     /// nil for the boot thread.
     var stack: ThreadStack?
 
+    /// The threads blocked in ``join()`` until this one finishes, first to join first.
+    var joiners: [KernelThread] = []
+
     init(name: StaticString, context: ThreadContext, stack: consuming ThreadStack?, body: (() -> Void)?) {
         self.name = name
         self.context = context
         self.stack = stack
         self.body = body
+    }
+
+    /// Blocks the running thread until this one has finished; returns at once if it has.
+    ///
+    /// - Context: Thread; panics in any other, and when a thread joins itself.
+    func join() {
+        let joiner = Scheduler.current
+
+        guard state != .finished else {
+            return
+        }
+
+        guard joiner !== self else {
+            panic(Self.selfJoinReason)
+        }
+
+        joiners.append(joiner)
+        Scheduler.block()
     }
 }

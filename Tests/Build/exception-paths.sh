@@ -1,16 +1,21 @@
 #!/bin/sh
-# Proves at build time that no exception handler can allocate: walks the kernel's call graph from
-# the two routines the vector table branches to, `fault_entry` and `interrupt_entry`, and fails if
-# it reaches `posix_memalign` or `free`, the heap's hooks, or a function that calls through a
-# register (`blr`), whose target the walk cannot know. Prints the chain of callers on a failure.
+# Proves at build time that no exception handler can allocate or touch a thread: walks the kernel's
+# call graph from the two routines the vector table branches to, `fault_entry` and
+# `interrupt_entry`, and fails if it reaches `posix_memalign` or `free`, the heap's hooks; the
+# scheduler, which is `arch_switch_context` and every function of `Scheduler`, `Event`,
+# `KernelThread`, `RunQueue` and `WaitQueue`; or a function that calls through a register (`blr`),
+# whose target the walk cannot know. Prints the chain of callers on a failure.
 #
 # A node is a function symbol (`F` in the symbol table); a label inside a function belongs to it.
 # An edge is a direct branch from one function to another: b, bl, b.<cond>, cbz, cbnz, tbz, tbnz.
 # `br` is allowed: the compiler's jump tables use it. An indirect tail call is the limit this
 # leaves, and the heap's run-time check covers it.
 #
-# The hooks must be branched to somewhere in the image, or the walk could not reach them and would
-# pass for the wrong reason: a hook folded into its callers, or a toolchain that calls other names.
+# The hooks and the switch must be branched to somewhere in the image, or the walk could not reach
+# them and would pass for the wrong reason: a hook folded into its callers, or a toolchain that
+# calls other names. The scheduler's Swift functions are found by their demangled names, so any of
+# them the compiler inlined is covered by the function it was inlined into, and every switch goes
+# through `arch_switch_context`, which assembly defines and nothing inlines.
 #
 # Usage: exception-paths.sh kernel.elf llvm-objdump swift-demangle scratch-directory
 set -eu
@@ -22,15 +27,32 @@ demangle=$3
 scratch=$4
 
 ROOTS="fault_entry interrupt_entry"
-FORBIDDEN="posix_memalign free"
+HEAP_HOOKS="posix_memalign free"
+SWITCH=arch_switch_context
+
+# The scheduler's types, as their demangled names start: a function whose demangled name holds one,
+# a specialization or a closure of theirs included, is the scheduler's.
+SCHEDULER_TYPES='Core\.(Scheduler|Event|KernelThread)|Support\.(RunQueue|WaitQueue)'
 
 mkdir -p "$scratch"
 "$objdump" -t "$elf" > "$scratch/symbols"
 "$objdump" -d --no-show-raw-insn "$elf" > "$scratch/disassembly"
 
+# The scheduler's functions, by name, one per line.
+awk '/ F \.text/ { print $NF }' "$scratch/symbols" > "$scratch/function-names"
+"$demangle" < "$scratch/function-names" > "$scratch/demangled-names"
+paste "$scratch/function-names" "$scratch/demangled-names" |
+    awk -F '\t' -v pattern="$SCHEDULER_TYPES" '$2 ~ pattern { print $1 }' > "$scratch/scheduler-names"
+[ -s "$scratch/scheduler-names" ] || {
+    echo "EXCEPTION PATHS: the image has no function of the scheduler, so the check would pass for the wrong reason" >&2
+    exit 1
+}
+
 # The symbol table first, then the disassembly; the walk runs at the end.
-if ! awk -F '\t' -v roots="$ROOTS" -v forbidden="$FORBIDDEN" '
-    FILENAME == ARGV[1] {
+if ! awk -F '\t' -v roots="$ROOTS" -v forbidden="$HEAP_HOOKS $SWITCH" -v switch_name="$SWITCH" '
+    FILENAME == ARGV[1] { scheduler_function[$1] = 1; next }
+
+    FILENAME == ARGV[2] {
         if ($0 ~ / F \.text/) { name = $NF; sub(/^.* /, "", name); function_symbol[name] = 1 }
         next
     }
@@ -102,7 +124,8 @@ if ! awk -F '\t' -v roots="$ROOTS" -v forbidden="$FORBIDDEN" '
         failed = 0
         for (node in reached) {
             reason = ""
-            if (node in is_forbidden) reason = "reaches the heap"
+            if (node == switch_name || node in scheduler_function) reason = "reaches the scheduler"
+            else if (node in is_forbidden) reason = "reaches the heap"
             else if (node in indirect) reason = "calls through a register:" indirect[node]
             if (reason == "") continue
             chain = node
@@ -112,9 +135,9 @@ if ! awk -F '\t' -v roots="$ROOTS" -v forbidden="$FORBIDDEN" '
         }
 
         if (failed) exit 1
-        print "EXCEPTION PATHS: " tail " functions reached from " roots "; none reaches posix_memalign or free, none calls through a register"
+        print "EXCEPTION PATHS: " tail " functions reached from " roots "; none reaches posix_memalign, free or the scheduler, none calls through a register"
     }
-' "$scratch/symbols" "$scratch/disassembly" > "$scratch/result"; then
+' "$scratch/scheduler-names" "$scratch/symbols" "$scratch/disassembly" > "$scratch/result"; then
     "$demangle" --simplified < "$scratch/result" >&2
     echo "EXCEPTION PATHS: failed" >&2
     exit 1

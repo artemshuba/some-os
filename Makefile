@@ -328,11 +328,15 @@ HEAP_COLLECTIONS_LINE := SwiftOS: heap: list sum 5050, array count 100, squares[
 HEAP_COPY_LINE := SwiftOS: heap: a changed copy left its original alone
 HEAP_RETURNED_LINE := SwiftOS: heap: all memory of the demonstration was returned
 
-# The two lines of the threads' demonstration, which the normal boot prints after the heap's: the
+# The five lines of the threads' demonstration, which the normal boot prints after the heap's: the
 # text of `lineStart` and the lines' words in Kernel/Core/Boot/ThreadDemonstration.swift, whose two
-# threads write three rounds each, taking turns. test-boot requires both.
+# threads write three rounds each, taking turns, whose boot thread sleeps `sleepTicks`, 5, and
+# whose producer hands `roundCount`, 3, numbers to the consumer. test-boot requires all five.
 THREAD_ORDER_LINE := SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
 THREAD_END_LINE := SwiftOS: threads: both finished, stacks returned
+THREAD_SLEEP_LINE := SwiftOS: threads: slept 5 ticks, woke at tick 5 or later
+THREAD_EVENT_LINE := SwiftOS: threads: consumer took 1, 2, 3 from the producer
+THREAD_JOIN_LINE := SwiftOS: threads: joined
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
@@ -518,7 +522,7 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
 # pass marker, the memory, translation and page lines, the timer line, the last tick, the heap's
-# four lines and the threads' two, then checks the exception log for the timer's interrupts.
+# four lines and the threads' five, then checks the exception log for the timer's interrupts.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
@@ -527,6 +531,8 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(HEAP_REGION_LINE)' --expect-line-start '$(HEAP_COLLECTIONS_LINE)' \
 		--expect-line-start '$(HEAP_COPY_LINE)' --expect-line-start '$(HEAP_RETURNED_LINE)' \
 		--expect-line-start '$(THREAD_ORDER_LINE)' --expect-line-start '$(THREAD_END_LINE)' \
+		--expect-line-start '$(THREAD_SLEEP_LINE)' --expect-line-start '$(THREAD_EVENT_LINE)' \
+		--expect-line-start '$(THREAD_JOIN_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log

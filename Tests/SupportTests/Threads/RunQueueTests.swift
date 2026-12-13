@@ -53,7 +53,8 @@ import Testing
         let boot = FakeThread("boot")
         var queue = RunQueue(running: boot)
 
-        #expect(queue.switchAway(leaving: .staysReady) == nil)
+        let next1 = queue.switchAway(leaving: .staysReady)
+        #expect(next1 == nil)
         #expect(queue.running === boot)
         #expect(boot.state == .running)
     }
@@ -91,6 +92,95 @@ import Testing
         #expect(finished.first === worker)
         #expect(queue.takeFinished().isEmpty)
         #expect(queue.readyCount == 0)
+    }
+
+    @Test func sleepersWakeInTheOrderTheyAreDueAndNotBefore() {
+        let boot = FakeThread("boot")
+        let late = FakeThread("late")
+        let early = FakeThread("early")
+        let alsoEarly = FakeThread("alsoEarly")
+        var queue = RunQueue(running: boot)
+        queue.makeReady(late)
+        queue.makeReady(early)
+        queue.makeReady(alsoEarly)
+
+        // Each of the three runs in turn and falls asleep; the boot thread runs again last.
+        _ = queue.switchAway(leaving: .staysReady)
+        _ = queue.switchAway(leaving: .sleeps(untilTick: 9))
+        _ = queue.switchAway(leaving: .sleeps(untilTick: 5))
+        _ = queue.switchAway(leaving: .sleeps(untilTick: 5))
+        #expect(queue.running === boot)
+        #expect(late.state == .sleeping)
+        #expect(queue.sleepingCount == 3)
+        #expect(queue.nextWakeTick == 5)
+
+        queue.wakeSleepers(atTick: 4)
+        #expect(queue.readyCount == 0)
+
+        queue.wakeSleepers(atTick: 5)
+        #expect(queue.readyCount == 2)
+        #expect(early.state == .ready)
+        let next1 = queue.switchAway(leaving: .staysReady)
+        #expect(next1 === early)
+        let next2 = queue.switchAway(leaving: .staysReady)
+        #expect(next2 === alsoEarly)
+
+        queue.wakeSleepers(atTick: 100)
+        #expect(queue.nextWakeTick == nil)
+        #expect(late.state == .ready)
+        #expect(queue.readyCount == 3)
+    }
+
+    @Test func theIdleThreadRunsOnlyWhenNobodyIsReady() {
+        let boot = FakeThread("boot")
+        let idle = FakeThread("idle")
+        let worker = FakeThread("worker")
+        var queue = RunQueue(running: boot)
+        queue.adoptIdle(idle)
+        let next1 = queue.switchAway(leaving: .staysReady)
+        #expect(next1 == nil)
+
+        // The boot thread blocks with nobody ready: the idle thread runs.
+        let next2 = queue.switchAway(leaving: .waits)
+        #expect(next2 === idle)
+        #expect(boot.state == .waiting)
+        let next3 = queue.switchAway(leaving: .staysReady)
+        #expect(next3 == nil)
+
+        // Work arrives: the idle thread gives way and does not join the line.
+        queue.makeReady(boot)
+        queue.makeReady(worker)
+        let next4 = queue.switchAway(leaving: .staysReady)
+        #expect(next4 === boot)
+        #expect(idle.state == .ready)
+        #expect(queue.readyCount == 1)
+        let next5 = queue.switchAway(leaving: .staysReady)
+        #expect(next5 === worker)
+        let next6 = queue.switchAway(leaving: .finishes)
+        #expect(next6 === boot)
+        let next7 = queue.switchAway(leaving: .sleeps(untilTick: 1))
+        #expect(next7 === idle)
+    }
+
+    @Test func aWaitingThreadRunsOnlyOnceMadeReady() {
+        let boot = FakeThread("boot")
+        let idle = FakeThread("idle")
+        let waiter = FakeThread("waiter")
+        var queue = RunQueue(running: boot)
+        queue.adoptIdle(idle)
+        queue.makeReady(waiter)
+
+        let next1 = queue.switchAway(leaving: .staysReady)
+        #expect(next1 === waiter)
+        let next2 = queue.switchAway(leaving: .waits)
+        #expect(next2 === boot)
+        let next3 = queue.switchAway(leaving: .staysReady)
+        #expect(next3 == nil)
+
+        queue.makeReady(waiter)
+        #expect(waiter.state == .ready)
+        let next4 = queue.switchAway(leaving: .staysReady)
+        #expect(next4 === waiter)
     }
 
     /// The boot's demonstration with the switch pretended: two threads take turns writing, each
