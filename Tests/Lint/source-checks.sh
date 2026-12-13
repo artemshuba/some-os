@@ -40,8 +40,8 @@ IMPORT_KIND='(typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+'
 # assumptions, so a second bottom layer can stand under it unchanged: it names `Console` and
 # `InterruptController`, not the drivers behind them. `Platform` also covers the types nested in it,
 # such as `Platform.FirmwareConduit`.
-CORE_FORBIDDEN_WORDS='PL011 GICv2 MMIORegion Register PSCI ExceptionLevel Platform TranslationTables \
-TranslationDescriptor VirtualAddress PageFrameAllocator'
+CORE_FORBIDDEN_WORDS="PL011 GICv2 MMIORegion Register PSCI ExceptionLevel Platform TranslationTables \
+TranslationDescriptor VirtualAddress PageFrameAllocator"
 
 # The prefix every assembly routine and linker address carries, as the start of a word; none of
 # them may appear in Core.

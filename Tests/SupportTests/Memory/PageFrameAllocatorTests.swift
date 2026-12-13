@@ -21,7 +21,7 @@ import Testing
         withAllocator { allocator in
             #expect(allocator.frameCount == Self.frameCount)
             #expect(allocator.freeFrameCount == 0)
-            #expect(throws: PageFrameError.outOfMemory) { try allocator.allocate(count: 1) }
+            #expect(throws: PageFrameError.outOfMemory) { _ = try allocator.allocate(count: 1).relinquish() }
         }
     }
 
@@ -78,7 +78,7 @@ import Testing
             allocator.release(Self.frames(0..<5))
             allocator.release(Self.frames(6..<10))
 
-            #expect(throws: PageFrameError.outOfMemory) { try allocator.allocate(count: 6) }
+            #expect(throws: PageFrameError.outOfMemory) { _ = try allocator.allocate(count: 6).relinquish() }
             #expect(allocator.freeFrameCount == 9)
 
             let run = try allocator.allocate(count: 5)
@@ -91,9 +91,11 @@ import Testing
         withAllocator { allocator in
             allocator.release(Self.memory)
 
-            #expect(throws: PageFrameError.invalidCount) { try allocator.allocate(count: 0) }
-            #expect(throws: PageFrameError.invalidCount) { try allocator.allocate(count: -1) }
-            #expect(throws: PageFrameError.invalidCount) { try allocator.allocate(count: Self.frameCount + 1) }
+            #expect(throws: PageFrameError.invalidCount) { _ = try allocator.allocate(count: 0).relinquish() }
+            #expect(throws: PageFrameError.invalidCount) { _ = try allocator.allocate(count: -1).relinquish() }
+            #expect(throws: PageFrameError.invalidCount) {
+                _ = try allocator.allocate(count: Self.frameCount + 1).relinquish()
+            }
             #expect(allocator.freeFrameCount == Self.frameCount)
         }
     }
@@ -135,8 +137,8 @@ import Testing
 
     /// Random allocations and frees, checked after each step against a model that knows which
     /// frames are free: every run is the lowest free stretch long enough, and the counts agree.
-    @Test func randomUseMatchesAModel() throws {
-        try withAllocator { allocator in
+    @Test func randomUseMatchesAModel() {
+        withAllocator { allocator in
             allocator.release(Self.memory)
 
             var model = [Bool](repeating: true, count: Self.frameCount)

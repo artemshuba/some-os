@@ -142,8 +142,8 @@ import Testing
         }
     }
 
-    @Test func randomUseMatchesAModel() throws {
-        try withHeap(regions: 3) { heap in
+    @Test func randomUseMatchesAModel() {
+        withHeap(regions: 3) { heap in
             var live: [LiveBlock] = []
             var random = SplitMix(seed: 0x4ea9)
             var nextFill: UInt8 = 1
