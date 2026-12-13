@@ -181,6 +181,34 @@ public struct Fault {
         }
     }
 
+    /// Whether a run-time check failed: Swift's `brk #1`.
+    public var isRunTimeCheckFailure: Bool {
+        if case .runTimeCheckFailed = kind {
+            return true
+        }
+
+        return false
+    }
+
+    /// Whether a kernel thread's stack overflowed into its guard.
+    public var isThreadStackOverflow: Bool {
+        if case .stackOverflow(stack: .thread) = kind {
+            return true
+        }
+
+        return false
+    }
+
+    /// The address of the instruction the exception was taken from.
+    public var instructionAddress: UInt64 {
+        programCounter
+    }
+
+    /// The address whose access faulted, when the CPU recorded one.
+    public var accessAddress: UInt64? {
+        address
+    }
+
     // MARK: - Making one
 
     /// Reads the fault the CPU has just taken through the vector with index `vector`.

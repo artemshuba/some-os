@@ -52,6 +52,13 @@ GUARD_SIZE = PAGE_SIZE;
  */
 STACK_ALIGNMENT = 16;
 
+/*
+ * The control block at the start of every thread's thread-local block, which TPIDR_EL1 points at:
+ * 16 bytes, after which the variables start when their alignment is at most 16 (AArch64 TLS
+ * variant 1; the offset lld gives a local-exec variable is its offset in `.tbss` plus 16).
+ */
+THREAD_CONTROL_BLOCK_SIZE = 16;
+
 /* The size of each of the two probe words of the zeroed data in `cpu.S`: 8 bytes. */
 ZEROED_DATA_PROBE_SIZE = 8;
 
@@ -95,6 +102,12 @@ ASSERT(__boot_tables_start % PAGE_SIZE == 0, "the boot tables must start on a pa
 ASSERT(__stack_bottom % PAGE_SIZE == 0 && __stack_top % PAGE_SIZE == 0, "the boot stack must start and end on a page")
 ASSERT(__fault_stack_bottom % PAGE_SIZE == 0 && __fault_stack_top % PAGE_SIZE == 0,
        "the fault stack must start and end on a page")
+
+/* A thread's block: its control block, then the variables, rounded to keep the stack below aligned. */
+THREAD_BLOCK_SIZE = THREAD_CONTROL_BLOCK_SIZE + ALIGN(SIZEOF(.tbss), STACK_ALIGNMENT);
+__thread_block_size = THREAD_BLOCK_SIZE;
+ASSERT(SIZEOF(.tdata) == 0, "thread-local variables must start zero: a thread's block is zeroed, never copied")
+ASSERT(ALIGNOF(.tbss) <= THREAD_CONTROL_BLOCK_SIZE, "thread-local variables must follow the control block directly")
 
 /* The probe words of the zeroed data are its first and last words (see `.bss` below). */
 ASSERT(arch_zeroed_data_first_probe == __bss_start, "the first probe word must start .bss")
@@ -168,6 +181,23 @@ SECTIONS
     }
 
     /*
+     * The template of every thread's thread-local variables: the concurrency runtime's per-thread
+     * words and the kernel's own (`Threads/abandon.S`). It takes no address space; nothing reads
+     * it at its link address. Each thread has a block of THREAD_BLOCK_SIZE bytes, its control
+     * block and then the variables, zeroed when the thread is made: at the top of its stack
+     * (`Threads/context.S`), or for the boot thread `__boot_thread_block` below, which `boot.S`
+     * puts in TPIDR_EL1. The variables all start zero, so `.tdata`, which would need copying into
+     * each block, must stay empty; the assertions after this block check it.
+     */
+    .tdata : {
+        *(.tdata .tdata.*)
+    }
+
+    .tbss : {
+        *(.tbss .tbss.*)
+    }
+
+    /*
      * Zeroed data. Takes no file space; `boot.S` clears it from `__bss_start` up to `__bss_end`,
      * both 16-byte aligned. The two probe words of `cpu.S`, `arch_zeroed_data_first_probe` and
      * `arch_zeroed_data_last_probe`, are its first and last words: their sections have names the
@@ -181,6 +211,9 @@ SECTIONS
         KEEP(*(.bss_first_probe))
         *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(STACK_ALIGNMENT);
+        __boot_thread_block = .;
+        . += THREAD_BLOCK_SIZE;
         . = ALIGN(. + ZEROED_DATA_PROBE_SIZE, STACK_ALIGNMENT) - ZEROED_DATA_PROBE_SIZE;
         KEEP(*(.bss_last_probe))
         __bss_end = .;

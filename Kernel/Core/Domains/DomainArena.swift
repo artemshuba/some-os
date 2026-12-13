@@ -4,7 +4,9 @@ import Support
 /// domain makes, and nothing anybody else made.
 ///
 /// Nothing outside the domain points into it, so when the domain ends the run goes back whole, with
-/// whatever is still in use (``KernelHeap/endArena(_:)``). The allocation hooks send a domain's
+/// whatever is still in use (``KernelHeap/endArena(_:)``). Ending reads only the region's header,
+/// which nothing writes after the region is added: a fault that abandons the domain's code in the
+/// middle of an allocation may leave the blocks' headers half changed, never that one. The allocation hooks send a domain's
 /// allocations here, and free into it by address (``KernelHeap``).
 ///
 /// A class: the domain and the hooks share one, and the registry finds it by address.

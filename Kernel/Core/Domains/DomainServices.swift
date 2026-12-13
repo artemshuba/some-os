@@ -59,6 +59,12 @@ final class DomainServices: KernelServices, Sendable {
         let actor = TypedDomain.actingHolder
 
         TypedDomain.asKernel {
+            #if SELFTEST_DOMAIN_KERNEL_TRAP
+                // A failed run-time check in kernel code a domain called, on the domain's thread: the
+                // kernel must stop, not only the domain. Every line a domain writes has a character.
+                precondition(line.isEmpty, "deliberate trap in kernel code a typed domain called")
+            #endif
+
             guard case .console(let channel)? = DomainRegistry.content(of: SlotID(slot), heldBy: actor) else {
                 return
             }

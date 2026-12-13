@@ -5,12 +5,17 @@
 // for its caller (Arm AAPCS64, release 2026Q3, "General-purpose registers" and "SIMD and
 // Floating-Point registers"): x19 to x28, the frame pointer x29, the link register x30, which is
 // where the switch returns to, and the lower 64 bits of v8 to v15, d8 to d15. Nothing else needs
-// saving: a thread leaves the CPU only by calling the switch, a function, so its caller has already
-// given up every other register. PSTATE is not saved either; every switch runs in thread context
-// with interrupts unmasked, so the thread that resumes finds them as it left them.
+// saving of what a call preserves: a thread leaves the CPU only by calling the switch, a function, so
+// its caller has already given up every other register. PSTATE is not saved either; every switch
+// runs in thread context with interrupts unmasked, so the thread that resumes finds them as it left
+// them.
 //
-// The words live where they never move: at the top of each thread's stack, and for the boot thread
-// in the kernel's data. Every routine follows the C calling convention and is declared in
+// One register is the thread's own rather than its caller's: TPIDR_EL1, the address of its
+// thread-local block, where Swift's concurrency runtime keeps the running task and the kernel keeps
+// its per-thread words (`abandon.S`). The frame carries it too.
+//
+// The words live where they never move: at the top of each thread's stack, below its thread-local
+// block, and for the boot thread in the kernel's data. Every routine follows the C calling convention and is declared in
 // `include/ArchAssembly.h`, through which only `Machine+Threads.swift` calls it.
 
 // The switch frame, from the stack pointer the context word holds. Its layout is private to this
@@ -19,12 +24,14 @@
 //   0    x19 ... x28, in pairs     80 bytes
 //   80   x29, x30                  16 bytes
 //   96   d8 ... d15, in pairs      64 bytes
-//   160  the end
+//   160  TPIDR_EL1                  8 bytes, then 8 bytes unused
+//   176  the end
     .equ    FRAME_X19, 0
     .equ    FRAME_X29, 80
     .equ    FRAME_X30, 88
     .equ    FRAME_D8, 96
-    .equ    SWITCH_FRAME_SIZE, 160
+    .equ    FRAME_THREAD_POINTER, 160
+    .equ    SWITCH_FRAME_SIZE, 176
 
 // The bytes at the top of a new thread's stack that hold its context word: one word, rounded up to
 // keep the stack pointer below it 16-byte aligned (AAPCS64, "Stack constraints at a public
@@ -45,7 +52,7 @@
 // Reads: x0, the address of the running thread's context word; x1, the address of the context word
 //   of the thread to resume, whose frame a switch or arch_make_context left.
 // Returns: in the resumed thread, to where it called this routine; the running thread returns here
-//   only when something switches back to it. Clobbers: x9 and every register the C calling
+//   only when something switches back to it. Clobbers: x9, x10 and every register the C calling
 //   convention lets a call change.
 // Stack: pushes the switch frame on the running stack, then pops the resumed thread's.
     .section .text.arch_switch_context, "ax"
@@ -63,6 +70,8 @@ arch_switch_context:
     stp     d10, d11, [sp, #(FRAME_D8 + 16)]
     stp     d12, d13, [sp, #(FRAME_D8 + 32)]
     stp     d14, d15, [sp, #(FRAME_D8 + 48)]
+    mrs     x10, tpidr_el1
+    str     x10, [sp, #FRAME_THREAD_POINTER]
 
     // The switch itself: from here on the CPU runs the other thread.
     mov     x9, sp
@@ -80,37 +89,51 @@ arch_switch_context:
     ldp     d10, d11, [sp, #(FRAME_D8 + 16)]
     ldp     d12, d13, [sp, #(FRAME_D8 + 32)]
     ldp     d14, d15, [sp, #(FRAME_D8 + 48)]
+    ldr     x10, [sp, #FRAME_THREAD_POINTER]
+    msr     tpidr_el1, x10
     add     sp, sp, #SWITCH_FRAME_SIZE
     ret
     .size   arch_switch_context, . - arch_switch_context
 
 // arch_make_context: prepares a new thread's stack so that a switch to it calls `entry`.
 //
-// Puts the context word at the top of the stack and a switch frame below it, all zero but for x19,
-// which holds `entry`, and x30, which holds arch_thread_start: the switch's `ret` goes there.
+// Puts the thread's thread-local block at the top of the stack, zeroed, with the context word below
+// it and a switch frame below that, all zero but for x19, which holds `entry`, x30, which holds
+// arch_thread_start, where the switch's `ret` goes, and the thread pointer, which names the block.
 //
 // Exception level: EL1.
 // Reads: x0, the stack's upper end, 16-byte aligned, with the stack's pages mapped read-write;
-//   x1, the entry, a C function that takes nothing and never returns.
-// Returns: x0, the address of the new context word. Clobbers: x9, x10, x11.
-// Stack: none of its caller's; writes CONTEXT_WORD_SPACE + SWITCH_FRAME_SIZE bytes below x0.
+//   x1, the entry, a C function that takes nothing and never returns; `__thread_block_size`, the
+//   linker's size of a thread-local block, a multiple of 16.
+// Returns: x0, the address of the new context word. Clobbers: x9, x10, x11, x12.
+// Stack: none of its caller's; writes the block, CONTEXT_WORD_SPACE and SWITCH_FRAME_SIZE bytes
+//   below x0.
     .section .text.arch_make_context, "ax"
     .global arch_make_context
     .type   arch_make_context, %function
 arch_make_context:
-    sub     x9, x0, #CONTEXT_WORD_SPACE
-    sub     x10, x9, #SWITCH_FRAME_SIZE
+    // The thread-local block, zeroed: its variables all start zero (`kernel.ld` checks it).
+    ldr     x12, =__thread_block_size
+    sub     x12, x0, x12
+    mov     x9, x12
+1:  cmp     x9, x0
+    b.hs    2f
+    stp     xzr, xzr, [x9], #16
+    b       1b
 
+    // The context word below the block, and the switch frame below the word.
+2:  sub     x9, x12, #CONTEXT_WORD_SPACE
+    sub     x10, x9, #SWITCH_FRAME_SIZE
     .set    offset, 0
     .rept   SWITCH_FRAME_SIZE / 16
     stp     xzr, xzr, [x10, #offset]
     .set    offset, offset + 16
     .endr
-
     str     x1, [x10, #FRAME_X19]
     adrp    x11, arch_thread_start
     add     x11, x11, :lo12:arch_thread_start
     str     x11, [x10, #FRAME_X30]
+    str     x12, [x10, #FRAME_THREAD_POINTER]
     str     x10, [x9]
     mov     x0, x9
     ret

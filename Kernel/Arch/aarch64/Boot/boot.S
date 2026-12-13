@@ -189,23 +189,32 @@ _start:
     str     xzr, [x0], #BSS_STORE_BYTES
     b       1b
 
-    // Step 5: install the exception vectors, so a fault or a Swift trap from here on is reported.
+    // Step 5: give the boot thread its thread-local block, which step 4 has just zeroed, before
+    // anything can read one: the fault path asks it whether a domain's own code was running, and
+    // Swift's concurrency runtime keeps its per-thread words in it. TPIDR_EL1 is the thread pointer
+    // of code at EL1 (Arm DDI 0487 M.d, D24.2.192); `-mtp=el1` compiles the runtime to read it, and
+    // every thread switch sets it (`Threads/context.S`).
+2:  adrp    x0, __boot_thread_block
+    add     x0, x0, :lo12:__boot_thread_block
+    msr     tpidr_el1, x0
+
+    // Step 6: install the exception vectors, so a fault or a Swift trap from here on is reported.
     // Not earlier: the fault path keeps its flag in `.bss`, which step 4 has just cleared. VBAR_EL1
     // holds the table's base for every exception taken to EL1 (Arm DDI 0487 M.d, D24.2.213); the
     // ISB makes the new value apply to the next instruction.
-2:  adrp    x0, arch_vectors
+    adrp    x0, arch_vectors
     add     x0, x0, :lo12:arch_vectors
     msr     vbar_el1, x0
     isb
 
-    // Step 6: check the granule. Without the 4 KiB granule these tables mean nothing, so the CPU
+    // Step 7: check the granule. Without the 4 KiB granule these tables mean nothing, so the CPU
     // stops here with translation untouched. There is no message: the console's driver is Swift.
     mrs     x0, id_aa64mmfr0_el1
     ubfx    x0, x0, #TGRAN4_SHIFT, #TGRAN4_WIDTH
     cmp     x0, #TGRAN4_LAST_SUPPORTED
     b.hi    arch_halt
 
-    // Step 7: build the image's tables in the first four pool pages, one per level, linked along
+    // Step 8: build the image's tables in the first four pool pages, one per level, linked along
     // the walk of the image's first address (D8.3.1.1).
     adrp    x10, __boot_tables_start
     add     x10, x10, :lo12:__boot_tables_start
@@ -242,7 +251,7 @@ _start:
     map_pages __stack_bottom, __stack_top, DATA_PAGE
     map_pages __fault_stack_bottom, __fault_stack_top, DATA_PAGE
 
-    // Step 8: program the translation regime. Each register is written whole: their fields reset
+    // Step 9: program the translation regime. Each register is written whole: their fields reset
     // to UNKNOWN values. The ISB makes them apply before translation is turned on (D24.1.2.2).
     ldr     x0, =MAIR_VALUE
     msr     mair_el1, x0
@@ -257,7 +266,7 @@ _start:
     msr     ttbr0_el1, x10
     isb
 
-    // Step 9: invalidate what may be stale. A TLB's content after reset is IMPLEMENTATION DEFINED
+    // Step 10: invalidate what may be stale. A TLB's content after reset is IMPLEMENTATION DEFINED
     // (D8.16.1, R_BQCDZ), and the instruction cache can hold instructions even while caching is
     // off (D7.5.7), so both are emptied before they are used. The data cache is the loader's duty
     // (D7.5.6; see the header).
@@ -266,13 +275,13 @@ _start:
     dsb     nsh
     isb
 
-    // Step 10: turn translation and both caches on. The next instruction is fetched through the
+    // Step 11: turn translation and both caches on. The next instruction is fetched through the
     // tables, at the same address, because the image is mapped at itself.
     ldr     x0, =SCTLR_VALUE
     msr     sctlr_el1, x0
     isb
 
-    // Step 11: enter Swift. A zero frame pointer and link register end a debugger's backtrace
+    // Step 12: enter Swift. A zero frame pointer and link register end a debugger's backtrace
     // here (Arm AAPCS64, release 2026Q3, "The Frame Pointer": address zero ends the frame chain).
     // `kernelMain` never returns; if it did, the CPU stops for good.
     mov     x29, xzr

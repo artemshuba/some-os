@@ -73,7 +73,6 @@ enum KernelHeap {
     private static let exceptionThreadStackReturnReason: StaticString = "thread stack returned in exception context"
     private static let exceptionBoxReason: StaticString = "box address space made or ended in exception context"
     private static let exceptionArenaReason: StaticString = "typed domain's arena made or ended in exception context"
-    private static let arenaFullReason: StaticString = "a typed domain's arena is out of memory"
 
     /// The heap's state; nil until ``start(with:)``.
     ///
@@ -276,14 +275,10 @@ enum KernelHeap {
             panic(exceptionAllocationReason)
         }
 
-        if let arena = TypedDomain.allocatingDomain?.arena {
-            guard
-                let pointer = unsafe arena.allocate(byteCount: byteCount, alignment: max(alignment, smallestAlignment))
-            else {
-                panic(arenaFullReason)
-            }
-
-            return unsafe pointer
+        // A domain's own code allocates from its arena, and a full arena ends that domain's job
+        // (`OwnCode`), not the kernel.
+        if OwnCode.isRunning {
+            return unsafe OwnCode.allocate(byteCount: byteCount, alignment: max(alignment, smallestAlignment))
         }
 
         // Valid by the discipline on `state`: the check above makes this thread context.
@@ -314,24 +309,34 @@ enum KernelHeap {
     /// holds it, or else the kernel's. Panics in an exception's handling and before ``start(with:)``;
     /// the heap traps on a pointer it did not give out.
     ///
+    /// A domain's own code frees its own blocks with no kernel entry. Anything else, a domain's code
+    /// releasing a block of the kernel's included, is kernel code: a fault in it stops the kernel
+    /// rather than leaving the kernel's heap half changed.
+    ///
     /// - Context: Thread; panics in any other.
     fileprivate static func deallocate(_ pointer: UnsafeMutableRawPointer) {
         guard !ExceptionContext.isActive else {
             panic(exceptionFreeReason)
         }
 
-        if let arena = DomainRegistry.owner(ofAddress: UInt(bitPattern: pointer))?.arena {
-            unsafe arena.deallocate(pointer)
+        if unsafe OwnCode.deallocate(pointer) {
             return
         }
 
-        // Valid by the discipline on `state`: the check above makes this thread context.
-        guard unsafe state != nil else {
-            panic(earlyFreeReason)
-        }
+        TypedDomain.asKernel {
+            if let arena = DomainRegistry.owner(ofAddress: UInt(bitPattern: pointer))?.arena {
+                unsafe arena.deallocate(pointer)
+                return
+            }
 
-        // Valid for the same reason.
-        unsafe state?.heap.deallocate(pointer)
+            // Valid by the discipline on `state`: the check above makes this thread context.
+            guard unsafe state != nil else {
+                panic(earlyFreeReason)
+            }
+
+            // Valid for the same reason.
+            unsafe state?.heap.deallocate(pointer)
+        }
     }
 
     /// How many pages `byteCount` bytes take.

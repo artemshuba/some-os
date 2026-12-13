@@ -86,6 +86,11 @@ BOX_FAULT_LOG='Taking exception 4 [Data Abort] on CPU 0\n...from EL0 to EL1\n...
 BOX_FAULT_LOG="$BOX_FAULT_LOG"'...with FAR 0x40210000\n...with SPSR 0x0\n...with ELR 0x8000000004\n'
 BOX_LOG="$BOX_ENTRY_LOG$BOX_CALL_LOG$BOX_ENTRY_LOG$IRQ_FROM_EL0_LOG$BOX_ENTRY_LOG$BOX_FAULT_LOG"
 
+# A typed domain's stack overflow at EL1, which the kernel contained and never returned from; with a
+# failed run-time check (FAULT_LOG), the two kinds of contained fault.
+DOMAIN_OVERFLOW_LOG='Taking exception 4 [Data Abort] on CPU 0\n...from EL1 to EL1\n...with ESR 0x25/0x96000047\n'
+DOMAIN_OVERFLOW_LOG="$DOMAIN_OVERFLOW_LOG"'...with FAR 0x7fc002bff0\n...with SPSR 0x20000345\n'
+
 # How many IRQs the interrupt cases require before the power-off.
 REQUIRED_INTERRUPTS=3
 
@@ -310,6 +315,24 @@ log_case a-kernel-fault-after-boxes-is-clean 0 'EXCEPTION LOG: clean' \
     "$work/kernel-fault-among-boxes.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS" --boxes
 log_case boxes-with-the-quiet-mode-are-refused 2 'usage:' \
     "$work/boxes.log" none --boxes
+
+# Typed domains: exactly the given number of contained faults at EL1 are set aside.
+write_log "$work/domain-faults.log" "$IRQ_LOG$FAULT_LOG$IRQ_LOG$DOMAIN_OVERFLOW_LOG$IRQ_LOG$PSCI_LOG"
+log_case a-domains-faults-are-set-aside 0 'EXCEPTION LOG: clean' \
+    "$work/domain-faults.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --domain-faults 2
+log_case a-domains-faults-without-the-option-fail 1 'EXCEPTION LOG: found 2 exception(s) other than IRQs before the power-off' \
+    "$work/domain-faults.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+log_case one-domain-fault-more-fails 1 'EXCEPTION LOG: found 1 exception(s) other than IRQs before the power-off' \
+    "$work/domain-faults.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --domain-faults 1
+log_case one-domain-fault-fewer-fails 1 'EXCEPTION LOG: expected 3 contained faults of typed domains, found 2' \
+    "$work/domain-faults.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --domain-faults 3
+write_log "$work/kernel-fault-after-domains.log" "$IRQ_LOG$FAULT_LOG$IRQ_LOG$DOMAIN_OVERFLOW_LOG$IRQ_LOG$FAULT_LOG$PSCI_LOG"
+log_case a-kernel-fault-after-domains-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/kernel-fault-after-domains.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS" --domain-faults 2
+log_case domain-faults-with-the-quiet-mode-are-refused 2 'usage:' \
+    "$work/domain-faults.log" none --domain-faults 2
+log_case zero-domain-faults-are-refused 2 'usage:' \
+    "$work/domain-faults.log" power-off --domain-faults 0
 
 # MARK: - Report
 

@@ -71,11 +71,6 @@ final class KernelExecutor: SerialExecutor {
         }
     }
 
-    /// Runs `job` to its next suspension on `executor`: a typed domain's, on the domain's thread.
-    static func run(_ job: UnownedJob, on executor: DomainExecutor) {
-        unsafe job.runSynchronously(on: executor.asUnownedSerialExecutor())
-    }
-
     /// Takes a job the runtime gives this executor directly, as it gives the global one.
     func enqueue(_ job: consuming ExecutorJob) {
         Self.enqueue(UnownedJob(job))

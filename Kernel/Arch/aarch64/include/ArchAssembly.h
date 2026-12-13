@@ -130,17 +130,41 @@ uint64_t arch_bundle_program_size(uint64_t index);
 // Defined in Threads/context.S. A context word is the 64-bit word that holds a resting thread's
 // stack pointer; these take and give its address as a number.
 
-/// Pushes x19-x30 and d8-d15 on the running stack, stores SP in the word at `save`, loads SP from
-/// the word at `load`, pops the same registers from there and returns into the thread they belong
-/// to. Thread context, interrupts unmasked.
+/// Pushes x19-x30, d8-d15 and TPIDR_EL1 on the running stack, stores SP in the word at `save`,
+/// loads SP from the word at `load`, pops the same registers from there and returns into the thread
+/// they belong to. Thread context, interrupts unmasked.
 void arch_switch_context(uint64_t save, uint64_t load);
 
-/// Writes a context word at the top of the stack that ends at `stack_top`, and below it a switch
-/// frame that, when switched to, calls `entry`, which must never return. Returns the word's address.
+/// Writes a zeroed thread-local block at the top of the stack that ends at `stack_top`, a context
+/// word below it, and below that a switch frame that, when switched to, sets TPIDR_EL1 to the block
+/// and calls `entry`, which must never return. Returns the word's address.
 uint64_t arch_make_context(uint64_t stack_top, void (*entry)(void));
 
 /// Returns the address of the boot thread's context word, in the zeroed data. Uses no stack.
 uint64_t arch_boot_context_word(void);
+
+// Defined in Threads/abandon.S.
+
+/// Calls `entry(argument)` with the running thread's depth at 0 and a resume point saved; returns 0
+/// when `entry` returns, or 1 when `arch_abandon` abandoned it. Thread context.
+uint64_t arch_run_abandonable(void (*entry)(void *), void *argument);
+
+/// Discards the running code back to the thread's resume point and returns 1 from its
+/// `arch_run_abandonable`; ends the fault being reported, if any. Thread or fault context.
+_Noreturn void arch_abandon(void);
+
+/// Returns the running thread's kernel word `index`: 0 the resume frame, 1 the depth, 3 the
+/// portable kernel's number. Any context; uses no stack.
+uint64_t arch_thread_word(uint64_t index);
+
+/// Sets the running thread's kernel word `index` to `value`. Any context; uses no stack.
+void arch_set_thread_word(uint64_t index, uint64_t value);
+
+/// Returns the running thread's word 2, the portable kernel's pointer. Any context; uses no stack.
+void *arch_thread_heap(void);
+
+/// Sets the running thread's word 2 to `heap`. Any context; uses no stack.
+void arch_set_thread_heap(void *heap);
 
 // Defined in Threads/register-check.S.
 

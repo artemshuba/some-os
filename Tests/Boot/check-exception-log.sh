@@ -2,7 +2,7 @@
 # Checks QEMU's exception log of a boot test: which exceptions the kernel took.
 #
 # Usage: check-exception-log.sh --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]
-#                                <qemu.log>
+#                                [--domain-faults <n>] <qemu.log>
 #
 # The log is the one `boot-test.sh` writes with `-d int,guest_errors`. What it must hold:
 #
@@ -25,6 +25,12 @@
 # box's, not the kernel's. With `--boxes` there must be at least one, a supervisor call; they and the
 # returns to EL0 are set aside, and every rule above is checked on the rest, the kernel's own.
 # Without it, any exception from EL0 fails the check.
+#
+# A typed domain's code runs at EL1, and the kernel contains its failed run-time checks and its stack
+# overflows (Kernel/Core/Domains/OwnCode.swift): each is a breakpoint or a data abort taken from EL1
+# to EL1, never returned from. With `--domain-faults <n>` (n from 1 to 9999, not with none) there
+# must be exactly <n> of them, which are set aside like a box's: the first <n>, as a kernel's own
+# fault, if any, ends its boot.
 #
 # No line may report a PL011 guest error. With power-off, no line may report a data abort or an
 # undefined instruction either: such a fault would have panicked, so it means the kernel is lost.
@@ -94,10 +100,18 @@ FAULT_PATTERN='Data Abort|Undefined Instruction'
 # exception over and over until the timeout, and its log can run to millions of lines.
 SHOWN_LOG_LINES=40
 
+# The names QEMU gives the exceptions a typed domain's contained faults take (QEMU 11.1.4
+# target/arm/helper.c, excnames[EXCP_BKPT] and [EXCP_DATA_ABORT]; observed as "Taking exception 7
+# [Breakpoint]" for a failed run-time check and "Taking exception 4 [Data Abort]" for a stack
+# overflow).
+BREAKPOINT='[Breakpoint]'
+DATA_ABORT='[Data Abort]'
+
 # MARK: - Check
 
 usage() {
-    echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes] <qemu.log>" >&2
+    echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]" >&2
+    echo "       [--domain-faults <n>] <qemu.log>" >&2
     exit 2
 }
 
@@ -109,12 +123,14 @@ minimum_interrupts=''
 
 # Whether boxes ran: 1 with --boxes, else 0.
 boxes=0
+domain_faults=''
 
 while [ $# -gt 1 ]; do
     case "$1" in
         --expect) [ $# -gt 2 ] && [ -z "$expected" ] || usage; expected="$2"; shift 2 ;;
         --interrupts) [ $# -gt 2 ] && [ -z "$minimum_interrupts" ] || usage; minimum_interrupts="$2"; shift 2 ;;
         --boxes) [ "$boxes" -eq 0 ] || usage; boxes=1; shift ;;
+        --domain-faults) [ $# -gt 2 ] && [ -z "$domain_faults" ] || usage; domain_faults="$2"; shift 2 ;;
         *) usage ;;
     esac
 done
@@ -140,6 +156,13 @@ if [ "$boxes" -eq 1 ]; then
     esac
 fi
 
+if [ -n "$domain_faults" ]; then
+    case "$domain_faults" in
+        '' | *[!0-9]* | 0*) usage ;;
+    esac
+    [ "${#domain_faults}" -le "$MAX_INTERRUPT_DIGITS" ] && [ "$expected" != none ] || usage
+fi
+
 # The exception a fault:<name> log must start with; empty in the other modes.
 expected_fault=''
 
@@ -163,17 +186,25 @@ fail() {
 }
 
 # The box's exceptions: each "Taking exception" line the next line says was taken from EL0, and the
-# lines about it that follow, which start with "...". The kernel's log is the rest, without the
-# returns to EL0 either.
+# lines about it that follow, which start with "...". With --domain-faults, the typed domains' too:
+# each breakpoint or data abort taken from EL1 to EL1, with the lines that follow it. The kernel's
+# log is the rest, without the returns to EL0 either.
 kernel_log="$log.kernel"
 awk -v exception="$EXCEPTION_LINE" -v from_box="$FROM_BOX_TO_KERNEL" -v to_box="$RETURN_TO_BOX" \
-    -v call="$SUPERVISOR_CALL" -v calls="$log.box-calls" -v others="$log.box-others" '
+    -v call="$SUPERVISOR_CALL" -v calls="$log.box-calls" -v others="$log.box-others" \
+    -v from_kernel="$FROM_KERNEL_TO_KERNEL" -v breakpoint="$BREAKPOINT" -v data_abort="$DATA_ABORT" \
+    -v domains="$log.domain-faults" -v with_domains="${domain_faults:-0}" '
     function flush() {
         if (held != "") { print held }
         held = ""
     }
     held != "" && $0 == from_box {
         if (index(held, call) > 0) { print held > calls } else { print held > others }
+        held = ""; in_box = 1; next
+    }
+    held != "" && with_domains && $0 == from_kernel && (index(held, breakpoint) || index(held, data_abort)) &&
+        set_aside < with_domains {
+        print held > domains; set_aside++
         held = ""; in_box = 1; next
     }
     in_box && substr($0, 1, 3) == "..." { next }
@@ -184,14 +215,20 @@ awk -v exception="$EXCEPTION_LINE" -v from_box="$FROM_BOX_TO_KERNEL" -v to_box="
     END { flush() }
 ' "$log" > "$kernel_log"
 box_call_count=$( [ -f "$log.box-calls" ] && grep -c '' "$log.box-calls" || echo 0)
+domain_fault_count=$( [ -f "$log.domain-faults" ] && grep -c '' "$log.domain-faults" || echo 0)
 box_other_count=$( [ -f "$log.box-others" ] && grep -c '' "$log.box-others" || echo 0)
-rm -f "$log.box-calls" "$log.box-others"
+rm -f "$log.box-calls" "$log.box-others" "$log.domain-faults"
 
 if [ "$boxes" -eq 1 ]; then
     [ "$box_call_count" -ge 1 ] || fail "expected a box's supervisor calls from EL0, found none"
 else
     [ $((box_call_count + box_other_count)) -eq 0 ] ||
         fail "found $((box_call_count + box_other_count)) exception(s) from EL0, where no box runs"
+fi
+
+if [ -n "$domain_faults" ]; then
+    [ "$domain_fault_count" -eq "$domain_faults" ] ||
+        fail "expected $domain_faults contained faults of typed domains, found $domain_fault_count"
 fi
 
 exception_count=$(grep -c "$EXCEPTION_LINE" "$kernel_log")

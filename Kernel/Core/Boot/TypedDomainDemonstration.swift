@@ -30,13 +30,7 @@ enum TypedDomainDemonstration {
         let capability = DomainServices.mintConsole(writingTo: channel, heldBy: greeter.holder)
         greeter.start(Greeter.self, granting: capability)
         channel.drain(into: &console, lineStart: lineStart)
-
-        let ending = greeter.join()
-        console.write(lineStart)
-        console.write(greeter.name)
-        console.write(": ")
-        ending.write(to: &console)
-        console.write("\n")
+        writeEnding(of: greeter, to: &console)
 
         let keptOwn =
             greeter.peakArenaBytes >= greeterNumberBytes && greeter.arenaBytesAtEnd == 0
@@ -47,5 +41,16 @@ enum TypedDomainDemonstration {
             keptOwn
                 ? ": its objects lived in its own heap, all freed by its end, and its jobs ran on its own thread\n"
                 : ": its heap or its jobs were not its own\n")
+    }
+
+    /// Joins `domain` and writes how it ended, as a line about it; for every demonstration of typed
+    /// domains.
+    static func writeEnding(of domain: TypedDomain, to console: inout Drivers.Console) {
+        let ending = domain.join()
+        console.write(lineStart)
+        console.write(domain.name)
+        console.write(": ")
+        ending.write(to: &console)
+        console.write("\n")
     }
 }

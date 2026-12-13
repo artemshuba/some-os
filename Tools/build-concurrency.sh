@@ -67,6 +67,24 @@ rm -rf "$output/generated" "$output/gyb" "$output/objects" "$output/module" "$ou
 mkdir -p "$output/generated/swift/Runtime" "$output/gyb" "$output/objects" \
     "$output/module/_Concurrency.swiftmodule"
 
+# MARK: - Thread-local storage
+
+# The runtime keeps three words per thread: the running task, the running job's executor record and
+# the task-local fallback. Built with no threads, `Threading/Impl/Nothreads.h` makes them plain
+# globals, which every kernel thread would share. A copy of the threading headers, found before the
+# archive's (`-I $output/generated` comes first), declares them `thread_local` instead; with
+# `-mtp=el1` below they are reached through TPIDR_EL1, which each kernel thread sets to its own block
+# (Kernel/Arch/aarch64/Threads/context.S). The archive itself is left as it was unpacked.
+readonly NO_THREADS_HEADER=swift/Threading/Impl/Nothreads.h
+readonly PLAIN_THREAD_LOCAL='#define SWIFT_THREAD_LOCAL'
+cp -R "$src/include/swift/Threading" "$output/generated/swift/Threading"
+if [[ $(grep -cx "$PLAIN_THREAD_LOCAL" "$output/generated/$NO_THREADS_HEADER") != 1 ]]; then
+    echo "CONCURRENCY: $NO_THREADS_HEADER no longer defines SWIFT_THREAD_LOCAL as this script expects" >&2
+    exit 1
+fi
+sed "s/^$PLAIN_THREAD_LOCAL\$/$PLAIN_THREAD_LOCAL thread_local/" "$src/include/$NO_THREADS_HEADER" \
+    > "$output/generated/$NO_THREADS_HEADER"
+
 # MARK: - Generated sources
 
 # The three gyb templates the CMakeLists lists, expanded by the archive's own gyb.
@@ -153,10 +171,11 @@ done < <(sed -n '/^set(SWIFT_RUNTIME_CONCURRENCY_C_SOURCES/,/^)/p' "$concurrency
 # - the CMakeLists' common C flags, with the "none" global executor's;
 # - the embedded branch's C flags;
 # - _add_target_variant_c_compile_flags for an optimized embedded build with no threads;
-# - the project's include directories.
+# - the project's include directories, the patched threading headers first;
+# - TPIDR_EL1 as the thread pointer, since the kernel runs at EL1 (see Thread-local storage).
 # The C++ files add the dialect, libc++ and no RTTI or exceptions; the one C file needs none of it.
 c_flags=(
-    -target "$TARGET"
+    -target "$TARGET" -mtp=el1
     -isystem "$sdk/usr/include/c++/v1" -isystem "$sdk/usr/include" -D__APPLE__
     -DTARGET_CPU_ARM64=1 -D__arm64__=1
     -DSWIFT_TARGET_LIBRARY_NAME=swift_Concurrency

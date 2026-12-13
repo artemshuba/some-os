@@ -106,12 +106,14 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # heap's state, written once and touched after only in thread context; the scheduler's run queue,
 # touched only in thread context and never across a switch; the executor's job queue, and the
 # clock's sleeping tasks, touched only in thread context and never across a switch; the typed domains'
-# registry, touched only in thread context by kernel code; and SwiftOS's link to the kernel, written
-# once before any domain runs.
+# registry, touched only in thread context by kernel code; the fault that ended a typed domain's
+# code, written and read by one thread around an abandon, with nothing in between; and SwiftOS's
+# link to the kernel, written once before any domain runs.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Concurrency/KernelExecutor.swift \
-Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift"
+Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift Kernel/Core/Domains/OwnCode.swift \
+Kernel/SwiftOS/KernelLink.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs; the context's own
@@ -167,7 +169,8 @@ Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
 Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift \
 Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift Kernel/SwiftOS/TaskWaker.swift \
-Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift"
+Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift Kernel/Arch/aarch64/Threads/Machine+Abandon.swift \
+Kernel/Core/Domains/OwnCode.swift Kernel/Core/Domains/LentGrant.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -391,7 +394,7 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue, the clock's sleepers, the domains' registry and SwiftOS's kernel link are exempted with nonisolated(unsafe)"
+    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue, the clock's sleepers, the domains' registry, a domain's last fault and SwiftOS's kernel link are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
 check_confined "$SWITCH_ROUTINES" "$SWITCH_ROUTINES_FILES" \
     "only Machine calls the context routines" confined_swift_files

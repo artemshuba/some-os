@@ -46,8 +46,8 @@ enum ChannelDemonstration {
 
         pingChannel.drain(into: &console, lineStart: lineStart)
         pongChannel.drain(into: &console, lineStart: lineStart)
-        writeEnding(of: ping, to: &console)
-        writeEnding(of: pong, to: &console)
+        TypedDomainDemonstration.writeEnding(of: ping, to: &console)
+        TypedDomainDemonstration.writeEnding(of: pong, to: &console)
 
         let gaveAllBack =
             DomainRegistry.openSlotCount == openSlotsBefore && pong.arenaBytesAtEnd == 0 && ping.arenaBytesAtEnd > 0
@@ -73,15 +73,5 @@ enum ChannelDemonstration {
         }
 
         return consoles.second
-    }
-
-    /// Joins `domain` and writes how it ended.
-    private static func writeEnding(of domain: TypedDomain, to console: inout Drivers.Console) {
-        let ending = domain.join()
-        console.write(lineStart)
-        console.write(domain.name)
-        console.write(": ")
-        ending.write(to: &console)
-        console.write("\n")
     }
 }

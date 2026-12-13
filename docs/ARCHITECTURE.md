@@ -66,12 +66,18 @@ SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack a
 SwiftOS: domain greeter: hello from a typed domain: 512 numbers summed to 131328 in 4 tasks
 SwiftOS: domain greeter: finished
 SwiftOS: domain greeter: its objects lived in its own heap, all freed by its end, and its jobs ran on its own thread
+…
+SwiftOS: domain overflow: stopped by a fault: a run-time check failed at 0x…
+SwiftOS: domain recursion: stopped by a fault: its stack overflowed at 0x…
+SwiftOS: domain hog: stopped by a fault: its heap ran out, asking for 8224 bytes
+SwiftOS: domains: 200 faulted in turn; every page frame, heap byte, thread stack and capability came back, and no task leaked into another thread
 SwiftOS: BOOT PASS
 ```
 
 One CPU runs. Interrupts are masked until the interrupt controller and the timer are set up, and
 then the timer interrupts the kernel 100 times a second. A CPU fault or a
-failed Swift run-time check prints its cause through `panic` and powers off. Every right to touch
+failed Swift run-time check prints its cause through `panic` and powers off, unless a typed
+domain's own code took it: then it ends that domain alone. Every right to touch
 hardware comes from one value that exists once per boot. The kernel reads the device tree QEMU
 leaves in RAM: it takes the firmware's conduit, the size of memory and the console from it, and
 each device in it can be claimed once. The interrupt controller (a GICv2) and the timer's
@@ -85,7 +91,7 @@ Swift's tasks and actors run on one of those threads, the executor, with the con
 built from Swift's sources. A program can run in a box, a hardware domain: at EL0, in an address
 space of its own, reaching the kernel only through `svc` and only with the capabilities it was
 handed. A Swift module can run as a typed domain: in the kernel's address space, on a thread and
-in a heap of its own, kept to its capabilities by the compiler.
+in a heap of its own, kept to its capabilities by the compiler, and ended alone when it faults.
 
 ## The boot path
 
@@ -104,15 +110,17 @@ in a heap of its own, kept to its capabilities by the compiler.
       in ordinary code;
    3. points the stack pointer at the top of the boot stack;
    4. zeroes `.bss` and the boot table pool after it;
-   5. installs the exception vectors (`VBAR_EL1`), after step 4 because the fault path keeps a
+   5. points `TPIDR_EL1` at the boot thread's block of thread-local storage, `__boot_thread_block`
+      in `.bss`, so thread-local variables work from the first Swift code (see "Threads");
+   6. installs the exception vectors (`VBAR_EL1`), after step 4 because the fault path keeps a
       flag in `.bss`;
-   6. halts if the CPU lacks the 4 KiB translation granule;
-   7. builds the boot tables in the first four pool pages, one per level (see "Translation");
-   8. writes `MAIR_EL1`, `TCR_EL1` and `TTBR0_EL1`;
-   9. empties the TLB and the instruction cache;
-   10. writes `SCTLR_EL1` whole: translation, both caches and WXN on. The next instruction is
+   7. halts if the CPU lacks the 4 KiB translation granule;
+   8. builds the boot tables in the first four pool pages, one per level (see "Translation");
+   9. writes `MAIR_EL1`, `TCR_EL1` and `TTBR0_EL1`;
+   10. empties the TLB and the instruction cache;
+   11. writes `SCTLR_EL1` whole: translation, both caches and WXN on. The next instruction is
        fetched through the tables at the same address;
-   11. clears the frame pointer and the link register, and calls `kernelMain`.
+   12. clears the frame pointer and the link register, and calls `kernelMain`.
 4. **`kernelMain`, in `Kernel/Core/Boot/KernelMain.swift`,** is the first Swift code. It first
    maps the early console's page (`Machine.prepareEarlyConsole()`), takes the boot authority
    (`BootAuthority.takeOnce()`), opens the early console with the authority's console grant, and
@@ -192,7 +200,11 @@ in a heap of its own, kept to its capabilities by the compiler.
    which arrives as a Breakpoint exception: `a run-time check failed: pc 0x…`.
    `llvm-symbolizer --obj=<absolute path to kernel.elf> <pc>` names the source line.
 5. **A fault never returns.** Nothing resumes after an exception until there is one that must be
-   handled and resumed: a page fault or a system call (M4).
+   handled and resumed: a page fault or a system call (M4). A fault a typed domain's own code
+   takes, when the kernel can contain it, does not return either: `kernelFault` hands it to
+   `OwnCode.contain`, which abandons the domain's job to the thread's resume point (see "Typed
+   domains"). Only when no exception was already being handled, since an interrupt's handler is
+   the kernel's whichever thread it interrupted.
 
 ## Who owns a device
 
@@ -503,9 +515,17 @@ thread on the way.
   below it lies the switch frame. `arch_switch_context` (`Kernel/Arch/aarch64/Threads/context.S`)
   pushes what a function call must preserve under AAPCS64, `x19`–`x30` and `d8`–`d15`, stores
   `sp` in the running thread's word, loads the other thread's, pops its frame and returns into it.
-  Nothing else needs saving, because a thread leaves the CPU only by calling the switch. A new
-  thread's word sits at the top of its stack, over a frame `arch_make_context` writes, whose `x30`
-  is `arch_thread_start` and whose `x19` is the entry; the boot thread's word is in `.bss`.
+  The frame also keeps `TPIDR_EL1`, the thread's pointer. Nothing else needs saving, because a
+  thread leaves the CPU only by calling the switch. A new thread's word sits below its block at
+  the top of its stack, over a frame `arch_make_context` writes, whose `x30` is `arch_thread_start`
+  and whose `x19` is the entry; the boot thread's word is in `.bss`.
+- **Thread-local storage.** Each thread has a block: a 16-byte control block, then the image's
+  `.tbss`, zeroed (`kernel.ld` sizes it as `__thread_block_size`; `.tdata` must stay empty).
+  `TPIDR_EL1` points at it, so a thread-local variable is one local-exec access from it. A new
+  thread's block is the top of its stack, which `arch_make_context` zeroes; the boot thread's is
+  `__boot_thread_block` in `.bss`. Two users today: the concurrency runtime's per-thread state
+  (see "Tasks") and the kernel's four thread words (`Threads/abandon.S`): the resume point, the
+  kernel depth, the heap the running code allocates from, and the holder whose code runs.
 - **The scheduler.** `RunQueue` (`Support`) decides: a thread that gives way joins the end of the
   ready queue and the front one runs; a finished thread goes to a list. `Scheduler` (`Core`)
   applies the decision: it reads both contexts, lets go of the threads, then switches, so no
@@ -546,6 +566,13 @@ Swift's `async` functions, tasks and actors run on the kernel's own executor
 `_Concurrency` module and the runtime's C++ half from the pinned Swift 6.4.3 source archive with
 the toolchain's own compilers, as the stdlib's CMake does for its other embedded targets; `Core`
 imports the module and the kernel links the archive.
+
+- **The runtime's state is per thread.** Built with no threads, the runtime keeps the running task,
+  the executor tracking and the task-local fallback in three variables it marks
+  `SWIFT_THREAD_LOCAL`, which it defines as nothing. The script builds against a copy of the
+  runtime's `Threading` headers that defines it as `thread_local`, and compiles with `-mtp=el1`, so
+  the three are in `.tbss` and each kernel thread has its own: a domain's thread that switches in
+  the middle of a job, and a thread abandoned in the middle of one, leave no task behind on another.
 
 - **The executor.** The runtime hands every job without an executor of its own, a new task, a task
   resumed, an actor's turn, to `swift_task_enqueueGlobalImpl`, which `KernelExecutor.swift`
@@ -725,22 +752,41 @@ the domains.
   build.
 - **Its thread and its arena.** `TypedDomain.start` spawns a kernel thread that makes the domain's
   arena, a `Heap` over one run of 64 page frames (`KernelHeap.makeArena`), registers the domain in
-  `DomainRegistry`, and starts the first task. The thread carries a kernel depth: zero while the
-  domain's own code runs, one otherwise. `KernelHeap`'s allocation hook asks
-  `TypedDomain.allocatingDomain`: on a domain's thread at depth zero, the block comes from the
-  arena; `free` finds the arena that holds a pointer by its address. Every kernel entry a domain can
-  reach (a capability's service, the job hook) runs in `TypedDomain.asKernel`, which raises the
-  depth, so what the kernel makes meanwhile comes from its own heap.
+  `DomainRegistry`, and starts the first task. Its own code (`OwnCode`) runs while the thread's
+  heap word names the arena and its depth word is zero: thread-local words, so the allocation
+  hook, the acting holder and the fault path read them without touching an object. There the
+  allocation hook takes the block from the arena, and `free` gives an arena's own block back to it
+  with no kernel entry; any other `free` is kernel code, which finds the arena that holds a pointer
+  by its address. Every kernel entry a domain can reach (a capability's service, the job hook, a
+  free of a kernel block) runs in `TypedDomain.asKernel`, which raises the depth, so what the
+  kernel makes meanwhile comes from its own heap and a fault in it stops the kernel. The first
+  task's grant stays with the kernel, in a kernel heap block; the task holds a `LentGrant.Lease`,
+  a pointer, so it counts no reference to anything of the kernel's.
 - **Its jobs.** The runtime enqueues every job through `KernelExecutor.enqueue`. A job is a pointer to
   its task, or an actor's turn to the actor, which the domain made in its arena; so the executor
   gives a job whose address lies in an arena to that domain's queue, and the domain's thread runs it
   on the domain's executor. Child tasks, unstructured tasks and actors all follow without an
   executor preference.
-- **Its end.** The domain has finished when its first task returns. Its thread drops the jobs left
+- **Its faults.** Each job runs as abandonable code: `arch_run_abandonable` (`Threads/abandon.S`)
+  pushes a resume frame of the callee-saved registers, the interrupt masks and the depth, puts its
+  SP in the thread's resume word, and calls the job's C entry with a pointer to two unowned words,
+  the job and its executor. When the domain's own code fails a run-time check (`brk #1`) or
+  overflows its thread's stack, `kernelFault` records a `DomainFault`, leaves the exception's
+  handling, and `arch_abandon` loads the resume frame's SP and returns from it, clearing the fault
+  path's flag and restoring the masks; when its arena is full, the allocation hook does the same
+  from thread context. The frames above are never returned from, so none may hold a counted
+  reference: the arena is reached through the thread's word, unretained, and the job and the
+  grant as uncounted words. The thread then ends the domain as below, and `join` says, for
+  example, `stopped by a fault: a run-time check failed at 0x…`. Its runtime state still names the
+  faulted task, but the thread runs no task again. A fault anywhere else, in kernel code a domain
+  called included, stops the kernel as before.
+- **Its end.** The domain has finished when its first task returns, or a fault has ended one of its
+  jobs. Its thread drops the jobs left
   and refuses, and counts, any that reach it later; drops its waiting tasks from every channel it
   holds a slot of, so that none is woken into a freed arena; closes every slot it held; leaves the
-  registry; gives the arena's frames back whole with whatever it still held (`Heap.end`); and ends.
-  `join` says `finished`.
+  registry; gives the arena's frames back whole with whatever it still held (`Heap.end`, which reads
+  only the region's header, never written after the region is added, so a job abandoned in the
+  middle of an allocation cannot mislead it); and ends. `join` says `finished`, or the fault.
 - **Slots.** A capability (`Console`, `Sender`, `Receiver`) holds a slot name, an index and a
   generation. The slot, in `DomainRegistry`'s one `SlotTable` (`Support/Exchange`), records what
   it reaches and who holds it: a domain, by its holder number, or the kernel. Every operation reads
@@ -828,7 +874,10 @@ must be the power-off call, and after the deliberate hang the log must be empty.
 `n` of them, each from EL1 and each returned from. With `--boxes`, used for the boots that run
 boxes, every exception taken from EL0 is the box's: there must be a supervisor call among them,
 and they and the returns to EL0 are set aside before the kernel's own exceptions are checked. Any
-exception from EL0 fails the other boots. `check-fault.sh` skips a box's exceptions too.
+exception from EL0 fails the other boots. With `--domain-faults <n>`, used for the boots that run
+every demonstration, exactly `n` breakpoints and data aborts taken from EL1 to EL1 are the typed
+domains' contained faults and are set aside too. `check-fault.sh` reads the last fault the kernel
+took at EL1, after any box's exceptions and any domain's contained faults.
 
 The serial output is judged as bytes, whatever the locale, so a byte that is not UTF-8 cannot hide
 a panic behind it. `make test` first runs `harness-self-test.sh`, which feeds the boot test chosen
@@ -845,10 +894,11 @@ apart.
 | The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
 | The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
 | The heap never shrinks; a domain's arena is torn down whole, by its regions' frames. | A heap that must give frames back while it lives. |
-| A typed domain has one thread and a fixed arena of 64 frames; out of arena memory is a panic. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
+| A typed domain has one thread and a fixed arena of 64 frames; a full arena ends the domain. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
 | A domain's console write blocks its thread on the console channel. | A domain that must not stall when the console is slow. |
 | Slots a message carries count against no quota while the kernel holds them, nor when they arrive. A receiver sent into its own channel, or a cycle of them, is never closed. | A domain that floods another with capabilities; a reference count, or a check of what a receiver carries. |
-| A domain that never awaits keeps its thread, and the CPU; a fault in a domain is a kernel panic. | M5 stages 3 and 4. |
+| A domain that never awaits keeps its thread, and the CPU. | M5 stage 4. |
+| Only failed run-time checks, overflows of the domain's stack and a full arena are contained; a domain cannot cause another fault in its own code without `unsafe`. A fault while the domain holds a received message's box leaks that box on the kernel heap. A fault in the middle of a runtime operation on shared state, such as a `swift_once`, is not undone. | A domain that faults while it receives, or a runtime with shared state a domain's code drives. |
 | The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
 | A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
@@ -915,6 +965,7 @@ apart.
 | Programs that run in boxes, the trap interface's header, the C start | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `include/Trap.h`, `runtime/start.c`, `hello.c`, `bundle.S`, `BundledProgram.swift` |
 | The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
 | Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains`, `Tools` | `TypedDomain.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
+| Typed domains: faults contained, the resume point, thread-local words | `Kernel/Core/Domains`, `Kernel/Core/Boot`, `Kernel/Arch/aarch64/Threads`, `Domains` | `OwnCode.swift`, `DomainFault.swift`, `KernelFault.swift`, `abandon.S`, `Machine+Abandon.swift`, `ContainmentDemonstration.swift`, `Faulter/Faulter.swift` |
 | Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |

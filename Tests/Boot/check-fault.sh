@@ -1,9 +1,9 @@
 #!/bin/sh
 # After check-exception-log.sh has verified the exception sequence, compare the kernel's
-# diagnosis with QEMU's first exception the kernel took itself that is not an IRQ, and the
-# corresponding instruction in this build.
-# Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow|thread-overflow
-#        log-directory kernel.elf llvm-nm llvm-symbolizer
+# diagnosis with QEMU's last exception the kernel took at EL1 that is neither an IRQ nor its
+# power-off call, and the corresponding instruction in this build.
+# Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow|thread-overflow|
+#        domain-kernel-trap log-directory kernel.elf llvm-nm llvm-symbolizer
 set -eu
 export LC_ALL=C
 
@@ -24,31 +24,34 @@ fail() {
 THREAD_SLOT_2_GUARD_START=0000007fc0010000
 THREAD_SLOT_2_GUARD_END=0000007fc0014000
 
-# The field $1 of the first exception the kernel took at EL1 that is not an IRQ: IRQs the timer
-# raised before the fault come first in the log when the fault happens after the timer started, and
-# so do the exceptions boxes took at EL0 (their next line says "...from EL0 to EL1"). Keep the fields
-# as strings. FAR may be too large for awk to represent exactly.
+# The field $1 of the last exception the kernel took at EL1 that is neither an IRQ nor the power-off
+# call, the fault that ended the boot: IRQs the timer raised come before it in the log when the fault
+# happens after the timer started, and so do the exceptions boxes took at EL0 (their next line says
+# "...from EL0 to EL1") and the faults of typed domains that the kernel contained. Keep the fields as
+# strings. FAR may be too large for awk to represent exactly.
 field() {
     awk -v name="$1" '
         /^Taking exception/ {
-            if (fault) exit
-            candidate = index($0, "[IRQ]") == 0
+            candidate = index($0, "[IRQ]") == 0 && index($0, "[Hypervisor Call]") == 0
             first_line = 1
+            fault = 0
             next
         }
         first_line {
             first_line = 0
             fault = candidate && $0 != "...from EL0 to EL1"
+            if (fault) { value = ""; invalid = 0 }
         }
         fault && $1 == "...with" && $2 == name {
             sub(/^.*\//, "", $3)
-            if ($3 !~ /^0x[0-9a-fA-F]+$/ || length($3) > 18) exit 1
-            print substr("0000000000000000", 1, 18 - length($3)) tolower(substr($3, 3))
-            found = 1
-            exit
+            invalid = $3 !~ /^0x[0-9a-fA-F]+$/ || length($3) > 18
+            value = substr("0000000000000000", 1, 18 - length($3)) tolower(substr($3, 3))
         }
-        END { if (!found) exit 1 }
-    ' "$logs/qemu.log" || fail "missing or invalid $1 in first exception"
+        END {
+            if (value == "" || invalid) exit 1
+            print value
+        }
+    ' "$logs/qemu.log" || fail "missing or invalid $1 in the last fault"
 }
 
 # The address of a symbol of the image, as 16 lower-case hex digits.
@@ -135,6 +138,17 @@ case "$kind" in
         require_inside "$address" "$THREAD_SLOT_2_GUARD_START" "$THREAD_SLOT_2_GUARD_END" "slot 2's guard"
         "$symbolizer" --obj="$elf" "0x$pc" | grep -qF descend || fail "0x$pc is not in the recursing function"
         reason="overflow of a thread's stack: address 0x$address, slot 2,"
+        ;;
+    domain-kernel-trap)
+        # A failed run-time check in kernel code a typed domain called: the kernel's own, so it
+        # panics, though the domain's thread ran it.
+        [ "$syndrome" = 00000000f2000001 ] || fail "expected BRK #1"
+        source=Kernel/Core/Domains/DomainServices.swift
+        line=$(awk '/^[[:space:]]*precondition\(.*deliberate trap/ { print NR }' "$source")
+        [ -n "$line" ] || fail "missing deliberate trap in $source"
+        "$symbolizer" --obj="$elf" "0x$pc" | grep -qF "$source:$line:" ||
+            fail "0x$pc does not point to $source:$line"
+        reason='a run-time check failed:'
         ;;
     *) fail "unknown test $kind" ;;
 esac

@@ -248,9 +248,11 @@ interrupt_entry:
     eret
     .size   interrupt_entry, . - interrupt_entry
 
-// Whether a fault is being reported: zero until the first fault, FAULT_IN_PROGRESS after. In `.bss`,
-// so `_start` clears it before the table is installed.
+// Whether a fault is being reported: zero until the first fault, FAULT_IN_PROGRESS after, and zero
+// again when a contained fault abandons a domain's code (`Threads/abandon.S`). In `.bss`, so `_start`
+// clears it before the table is installed.
     .section .bss.arch_fault_in_progress, "aw", %nobits
+    .global arch_fault_in_progress
     .balign 8
     .type   arch_fault_in_progress, %object
 arch_fault_in_progress:
