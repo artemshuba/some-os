@@ -21,6 +21,7 @@ SwiftOS: tick 3
 SwiftOS: heap: …
 SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
 SwiftOS: threads: both finished, stacks returned
+SwiftOS: threads: …
 SwiftOS: BOOT PASS
 ```
 
@@ -98,7 +99,8 @@ guard below; a thread runs until it gives the CPU away, since the kernel is not 
    copies an array, and checks that every byte came back, in four lines. Before the ticks,
    `Scheduler.start` made the running code the boot thread; `ThreadDemonstration.run` now spawns
    two threads that write to a shared log in turns, yields until both have finished, and checks
-   that their stacks came back, in two lines. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
+   that their stacks came back; sleeps five ticks while only the idle thread runs; and has a
+   producer hand three numbers to a consumer through an `Event` and joins both, in five lines. Last, `endBoot` prints the pass marker and asks `Machine` to power off. Any failure on the way
    is a `panic` with the error's reason.
 5. **One character's way out.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It
    calls `PL011.write`, which puts a carriage return before a line feed, then `PL011.transmit`,
@@ -333,7 +335,7 @@ it uses from below:
 | `Machine.halt()` | `Arch` | masks interrupts and waits |
 | `KernelMemory.makeThreadStack()`, `returnThreadStack(_:)`, through `KernelHeap` | `Arch` | a slot of the thread-stack region, its frames mapped on first use |
 | `Machine.makeContext(on:entry:)`, `adoptBootContext()`, `switchContext(from:to:)`, `ThreadContext` | `Arch` | the context word and the switch frame of `Threads/context.S` |
-| `RunQueue`, `ThreadState`, `Schedulable` | `Support` | the scheduler's decisions, tested on the host |
+| `RunQueue`, `WaitQueue`, `ThreadState`, `Schedulable` | `Support` | the scheduler's and the events' decisions, tested on the host |
 
 The bottom layer calls three symbols, C calling convention: `kernelMain`, with no arguments, and
 `kernelFault`, with the vector's number, which never return; and `kernelInterrupt`, with no
@@ -399,7 +401,8 @@ order is the same on every boot. Kernel code never calls them: it writes Swift.
   `free`). `make test-exception-paths` proves the second at build time:
   `Tests/Build/exception-paths.sh` walks the direct branches of the disassembly from
   `fault_entry` and `interrupt_entry`, and fails, printing the chain of callers, if it reaches
-  `posix_memalign`, `free`, or a function that calls through a register.
+  `posix_memalign`, `free`, the scheduler (see Threads), or a function that calls through a
+  register.
 - **Why the boot claims every device before the heap starts.** The heap's state takes
   `KernelMemory` whole, the mapper with it, and getting it back out would need a way to lend it
   that nothing has needed yet: the kernel is cooperative, so no lock.
@@ -432,6 +435,19 @@ thread on the way.
   so whichever thread runs next takes the finished threads' stacks back to `KernelHeap`. The run
   queue is the kernel's third hand-exempted variable: thread context only, which each entry point
   checks, and never across a switch.
+- **Sleeping and the idle thread.** `Scheduler.sleep(ticks:)` files the thread under the tick it is
+  due, in a list sorted by tick. The interrupt handler only counts ticks; before every switch the
+  scheduler reads the count and moves the due sleepers to the end of the ready queue. When nobody
+  is ready the idle thread runs, the one thread never in the queue: it gives way if anyone is
+  ready, and otherwise waits in `wfi` for the next interrupt. A tick that lands between its look
+  and its `wfi` is seen at the next one, so a sleeper may wake one tick late.
+- **Events and joining.** An `Event` keeps its waiters and one remembered signal in a `WaitQueue`
+  (`Support`): a wait with a signal pending takes it and goes on; otherwise the thread blocks
+  until a `signal()` makes it ready, first come first served. `join()` adds the running thread to
+  the target's joiners and blocks; `exit()` makes the joiners ready before the thread leaves.
+- **Handlers stay out.** `make test-exception-paths` refuses any path from the vector table to
+  `arch_switch_context` or to any function of `Scheduler`, `Event`, `KernelThread`, `RunQueue` or
+  `WaitQueue`, found by demangled name.
 
 ## Device registers
 
@@ -509,6 +525,8 @@ apart.
 | The heap never shrinks and cannot be torn down, though each region records its frames. | Typed domains with heaps of their own (M4). |
 | The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
+| A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
+| An event remembers one signal, not a count; it wakes one waiter per signal. | A semaphore's count, or a broadcast. |
 | A thread stack is 16 KiB, fixed, and its slot's frames are never given back to the frame allocator. | Many short-lived threads, or one that needs a deep stack. |
 | The boot thread's stack is the boot stack, and it has no slot. | Never, unless the boot thread ends. |
 | Out of memory is a panic, for Swift's implicit allocations and every other. | A subsystem that wants an allocation that can fail. |
@@ -554,7 +572,7 @@ apart.
 | Reading the device tree from RAM, the firmware conduit | `Kernel/Arch/aarch64/Machine` | `DeviceTreeBlob.swift`, `PSCI.swift` |
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
 | First Swift code, fault entry, the boot's ticks, the demonstrations | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift`, `ThreadDemonstration.swift` |
-| Threads and the scheduler | `Kernel/Core/Threads`, `Kernel/Support/Threads` | `Scheduler.swift`, `KernelThread.swift`, `RunQueue.swift` |
+| Threads, the scheduler, events | `Kernel/Core/Threads`, `Kernel/Support/Threads` | `Scheduler.swift`, `KernelThread.swift`, `Event.swift`, `RunQueue.swift`, `WaitQueue.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |
 | Whether an exception is being handled | `Kernel/Core/Interrupts` | `ExceptionContext.swift` |
