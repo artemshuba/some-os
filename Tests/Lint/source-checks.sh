@@ -1,8 +1,8 @@
 #!/bin/sh
 # Checks the rules of the source tree that the formatter cannot: which layer imports what, what the
 # portable kernel may name, who may make MMIO registers and interrupt lines, who may take the boot
-# authority, who may exempt state with `nonisolated(unsafe)`, unmask interrupts or call the
-# interrupt handler, where
+# authority, who may exempt state with `nonisolated(unsafe)`, unmask interrupts, call the interrupt
+# handler or switch threads, where
 # single-owner facts live, who may name the platform's assumptions, who may say `unsafe`, that the
 # two copies of QEMU's machine flags agree, banned words, and file length.
 #
@@ -97,11 +97,23 @@ TAKE_ONCE='(^|[^A-Za-z0-9_])takeOnce([^A-Za-z0-9_]|$)'
 TAKE_ONCE_FILES="Kernel/Support/Authority/BootAuthority.swift Kernel/Core/Boot/KernelMain.swift \
 Tests/SupportTests/Authority/BootAuthorityTests.swift"
 
-# The two exemptions from the compiler's checks of shared state: the interrupt handler's devices,
-# written once before interrupts are unmasked and touched only by the handler after; and the kernel
-# heap's state, written once and touched after only by the allocation hooks in thread context.
+# The three exemptions from the compiler's checks of shared state: the interrupt handler's devices,
+# written once before interrupts are unmasked and touched only by the handler after; the kernel
+# heap's state, written once and touched after only in thread context; and the scheduler's run
+# queue, touched only in thread context and never across a switch.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
-NONISOLATED_UNSAFE_FILES='Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift'
+NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
+Kernel/Core/Threads/Scheduler.swift"
+
+# The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
+# those only by the scheduler, whose run queue must agree with which thread runs; the context's own
+# type names them in its documentation. Checked in Swift files; the assembly that defines the
+# routines is not.
+SWITCH_ROUTINES='(^|[^A-Za-z0-9_])arch_(switch|make)_context([^A-Za-z0-9_]|$)'
+SWITCH_ROUTINES_FILES='Kernel/Arch/aarch64/Threads/Machine+Threads.swift'
+SWITCH_CONTEXT='(^|[^A-Za-z0-9_])(switchContext|makeContext|adoptBootContext)([^A-Za-z0-9_]|$)'
+SWITCH_CONTEXT_FILES="Kernel/Arch/aarch64/Threads/Machine+Threads.swift Kernel/Arch/aarch64/Threads/ThreadContext.swift \
+Kernel/Core/Threads/Scheduler.swift"
 
 # The C names Swift's runtime allocates through: defined once, by the kernel heap.
 RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
@@ -133,7 +145,7 @@ UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteS
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
-Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift"
+Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -353,8 +365,12 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices and the kernel heap's state are exempted with nonisolated(unsafe)"
+    "only the interrupt path's devices, the kernel heap's state and the run queue are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
+check_confined "$SWITCH_ROUTINES" "$SWITCH_ROUTINES_FILES" \
+    "only Machine calls the context routines" confined_swift_files
+check_confined "$SWITCH_CONTEXT" "$SWITCH_CONTEXT_FILES" \
+    "only the scheduler makes, adopts and switches thread contexts" confined_swift_files
 check_confined "$KERNEL_INTERRUPT" "$KERNEL_INTERRUPT_FILES" \
     "only the vector table calls kernelInterrupt; Swift code does not" confined_swift_files
 

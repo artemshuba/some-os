@@ -73,7 +73,7 @@ extension Machine {
             throw .ramNotDescribed
         }
 
-        guard usable.upperBound <= KernelMemory.kernelRegionEnd else {
+        guard usable.upperBound <= KernelMemory.identityRegionEnd else {
             throw .outsideKernelRegion
         }
 

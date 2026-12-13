@@ -51,15 +51,17 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// It takes the boot's one authority over the machine, opens the early console with the
 /// authority's grant for it, checks that the machine started the kernel in a state it supports,
 /// and says where it runs. Then it reads the device tree and takes from it what the machine has,
-/// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), waits for a few
-/// ticks (`BootTicks.wait`), shows the heap at work (`HeapDemonstration.run`), and ends the boot
-/// (`endBoot`): the normal kernel prints the boot test's pass marker and powers the machine off.
+/// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), becomes the boot
+/// thread (`Scheduler.start`), waits for a few ticks (`BootTicks.wait`), shows the heap and threads
+/// at work (`HeapDemonstration.run`, `ThreadDemonstration.run`), and ends the boot (`endBoot`): the
+/// normal kernel prints the boot test's pass marker and powers the machine off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
 /// check or fault the CPU after the banner, and `-D SELFTEST_FAULT_NULL`, `_WRITE`, `_EXECUTE` and
 /// `_OVERFLOW` take the other faults the kernel's mappings make; `-D SELFTEST_SECOND_OWNER` claims
-/// the console a second time; `-D SELFTEST_PANIC` panics in place of the pass marker.
+/// the console a second time; `-D SELFTEST_THREAD_OVERFLOW` overflows a thread's stack after the
+/// demonstrations; `-D SELFTEST_PANIC` panics in place of the pass marker.
 ///
 /// - Context: Early boot. Never returns.
 @c(kernelMain)
@@ -106,8 +108,15 @@ public func kernelMain() -> Never {
     #else
         console = discoverMachine(
             with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
+        Scheduler.start()
         BootTicks.wait(writingTo: &console)
         HeapDemonstration.run(writingTo: &console)
+        ThreadDemonstration.run(writingTo: &console)
+
+        #if SELFTEST_THREAD_OVERFLOW
+            ThreadDemonstration.overflowAThreadStack()
+        #endif
+
         endBoot(writingTo: console)
     #endif
 }

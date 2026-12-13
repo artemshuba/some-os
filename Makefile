@@ -328,6 +328,12 @@ HEAP_COLLECTIONS_LINE := SwiftOS: heap: list sum 5050, array count 100, squares[
 HEAP_COPY_LINE := SwiftOS: heap: a changed copy left its original alone
 HEAP_RETURNED_LINE := SwiftOS: heap: all memory of the demonstration was returned
 
+# The two lines of the threads' demonstration, which the normal boot prints after the heap's: the
+# text of `lineStart` and the lines' words in Kernel/Core/Boot/ThreadDemonstration.swift, whose two
+# threads write three rounds each, taking turns. test-boot requires both.
+THREAD_ORDER_LINE := SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
+THREAD_END_LINE := SwiftOS: threads: both finished, stacks returned
+
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
 # these panics and no other.
@@ -399,7 +405,8 @@ export QEMU QEMU_MACHINE_FLAGS
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
-.PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-memory
+.PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
+.PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
 .PHONY: test-build-system
@@ -427,6 +434,7 @@ test:
 	@$(MAKE) --no-print-directory test-fault-write
 	@$(MAKE) --no-print-directory test-fault-execute
 	@$(MAKE) --no-print-directory test-fault-overflow
+	@$(MAKE) --no-print-directory test-thread-overflow
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
@@ -509,8 +517,8 @@ test-fixture: $(LIBRARY_MODULES) | check-tools
 	done
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
-# pass marker, the memory, translation and page lines, the timer line, the last tick and the heap's
-# four lines, then checks the exception log for the timer's interrupts.
+# pass marker, the memory, translation and page lines, the timer line, the last tick, the heap's
+# four lines and the threads' two, then checks the exception log for the timer's interrupts.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
@@ -518,6 +526,7 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
 		--expect-line-start '$(HEAP_REGION_LINE)' --expect-line-start '$(HEAP_COLLECTIONS_LINE)' \
 		--expect-line-start '$(HEAP_COPY_LINE)' --expect-line-start '$(HEAP_RETURNED_LINE)' \
+		--expect-line-start '$(THREAD_ORDER_LINE)' --expect-line-start '$(THREAD_END_LINE)' \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/pass
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) $(BUILD_DIR)/boot-test/pass/qemu.log
@@ -583,6 +592,20 @@ test-fault-execute:
 
 test-fault-overflow:
 	$(call fault-test,fault-overflow,SELFTEST_FAULT_OVERFLOW,$(FAULT_EXCEPTION_NAME))
+
+# test-thread-overflow: boots a kernel built to recurse without end on a thread's stack after the
+# demonstrations, and expects the panic of an overflow in the guard of slot 1 of the thread-stack
+# region after the timer's interrupts, with the address and syndrome check-fault.sh names, then the
+# power-off.
+test-thread-overflow:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-thread-overflow \
+		SELFTEST_DEFINES=-DSELFTEST_THREAD_OVERFLOW
+	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf $(BUILD_DIR)/boot-test/thread-overflow
+	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) \
+		$(BUILD_DIR)/boot-test/thread-overflow/qemu.log
+	sh Tests/Boot/check-fault.sh thread-overflow $(BUILD_DIR)/boot-test/thread-overflow \
+		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
 # the memory line of that machine: the kernel reads its memory from the device tree. It takes the

@@ -1,8 +1,9 @@
 #!/bin/sh
 # After check-exception-log.sh has verified the exception sequence, compare the kernel's
-# diagnosis with QEMU's first exception and the corresponding instruction in this build.
-# Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow log-directory
-#        kernel.elf llvm-nm llvm-symbolizer
+# diagnosis with QEMU's first exception that is not an IRQ, and the corresponding instruction in
+# this build.
+# Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow|thread-overflow
+#        log-directory kernel.elf llvm-nm llvm-symbolizer
 set -eu
 export LC_ALL=C
 
@@ -17,11 +18,23 @@ fail() {
     exit 1
 }
 
-# Keep the fields as strings. FAR may be too large for awk to represent exactly.
+# The start and end of the guard of slot 1 of the thread-stack region: the region starts at 511 GiB
+# (`MemoryMap.threadStacks` in Kernel/Arch/aarch64/Machine/MemoryMap.swift) and a slot is a 16 KiB
+# guard below a 16 KiB stack (Kernel/Support/Threads/ThreadStackLayout.swift).
+THREAD_SLOT_1_GUARD_START=0000007fc0008000
+THREAD_SLOT_1_GUARD_END=0000007fc000c000
+
+# The field $1 of the first exception that is not an IRQ: IRQs the timer raised before the fault
+# come first in the log when the fault happens after the timer started. Keep the fields as strings.
+# FAR may be too large for awk to represent exactly.
 field() {
     awk -v name="$1" '
-        /^Taking exception/ && ++count > 1 { exit }
-        count == 1 && $1 == "...with" && $2 == name {
+        /^Taking exception/ {
+            if (fault) exit
+            fault = index($0, "[IRQ]") == 0
+            next
+        }
+        fault && $1 == "...with" && $2 == name {
             sub(/^.*\//, "", $3)
             if ($3 !~ /^0x[0-9a-fA-F]+$/ || length($3) > 18) exit 1
             print substr("0000000000000000", 1, 18 - length($3)) tolower(substr($3, 3))
@@ -106,6 +119,16 @@ case "$kind" in
         require_inside "$address" "$guard" "$bottom" "the boot stack's guard page"
         [ "$pc" = "$(symbol arch_selftest_overflow_push)" ] || fail "0x$pc does not point to arch_selftest_overflow_push"
         reason="overflow of the boot stack: address 0x$address,"
+        ;;
+    thread-overflow)
+        # A push below a thread's stack by the function that recurses without end: a translation
+        # fault at level 3, a write, in the guard of slot 1, the slot of the second thread spawned
+        # after the demonstrations.
+        require_syndrome 0000000096000047
+        address=$(field FAR)
+        require_inside "$address" "$THREAD_SLOT_1_GUARD_START" "$THREAD_SLOT_1_GUARD_END" "slot 1's guard"
+        "$symbolizer" --obj="$elf" "0x$pc" | grep -qF descend || fail "0x$pc is not in the recursing function"
+        reason="overflow of a thread's stack: address 0x$address, slot 1,"
         ;;
     *) fail "unknown test $kind" ;;
 esac

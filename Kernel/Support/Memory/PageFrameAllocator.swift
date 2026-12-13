@@ -99,13 +99,17 @@ public struct PageFrameAllocator: ~Copyable, TableFrameSource {
         free(frames: run.relinquish())
     }
 
+    /// The lowest run of `count` free frames, taken for good: nothing gives them back, so they come
+    /// as plain addresses rather than as a ``PageFrameRun``.
+    ///
+    /// - Throws: as ``allocate(count:)``; nothing is taken then.
+    public mutating func allocateForGood(count: Int) throws(PageFrameError) -> Range<PhysicalAddress> {
+        try allocate(count: count).relinquish()
+    }
+
     /// One free frame for a translation table, kept for good, or nil when none is left.
     public mutating func takeTableFrame() -> PhysicalAddress? {
-        guard let run = try? allocate(count: 1) else {
-            return nil
-        }
-
-        return run.relinquish().lowerBound
+        try? allocateForGood(count: 1).lowerBound
     }
 
     /// Marks the frames of `addresses` free. The one place frames become free, for ``release(_:)``

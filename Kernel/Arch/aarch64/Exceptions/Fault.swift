@@ -67,6 +67,9 @@ public struct Fault {
 
         /// The stack faults are reported on.
         case fault
+
+        /// The stack of the kernel thread in `slot` of the thread-stack region.
+        case thread(slot: Int)
     }
 
     // MARK: - Syndrome layout
@@ -169,6 +172,7 @@ public struct Fault {
         case .instructionAbort(status: _): "instruction abort"
         case .stackOverflow(stack: .boot): "overflow of the boot stack"
         case .stackOverflow(stack: .fault): "overflow of the fault stack"
+        case .stackOverflow(stack: .thread): "overflow of a thread's stack"
         case .misalignedStackPointer: "misaligned stack pointer"
         case .misalignedProgramCounter: "misaligned program counter"
         case .floatingPointDisabled: "floating-point instruction while disabled"
@@ -203,14 +207,20 @@ public struct Fault {
     // MARK: - Writing
 
     /// Writes where it happened, after the reason and without a line ending:
-    /// ": address 0x…, pc 0x…, syndrome 0x…". The address is there only when the CPU recorded one,
-    /// and an unexpected vector's index comes before the pc.
+    /// ": address 0x…, pc 0x…, syndrome 0x…". The address is there only when the CPU recorded one;
+    /// a thread stack's slot, and an unexpected vector's index, come before the pc.
     public func writeDetails<Sink: ByteSink & ~Copyable>(to sink: inout Sink) {
         sink.write(":")
 
         if let address {
             sink.write(" address ")
             sink.write(hex: address)
+            sink.write(",")
+        }
+
+        if case .stackOverflow(stack: .thread(let slot)) = kind {
+            sink.write(" slot ")
+            sink.write(decimal: UInt64(slot))
             sink.write(",")
         }
 
@@ -287,6 +297,7 @@ public struct Fault {
             return .fault
         }
 
-        return nil
+        let threadStacks = ThreadStackLayout(region: MemoryMap.threadStacks)
+        return threadStacks.slot(guarding: VirtualAddress(address)).map { .thread(slot: $0) }
     }
 }

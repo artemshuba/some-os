@@ -4,8 +4,9 @@
 # case is a way the harness could misjudge a run: a panic hidden after the pass marker, in the
 # middle of a line or behind a byte that is not UTF-8; a marker that is not a whole line; the wrong
 # panic reason; a missing line among several required; a hang caused by a fault; a fault other
-# than the expected one; too few interrupts before the power-off, another exception among them,
-# one taken from a lower level, or interrupts never returned from; a timeout of zero. One case shows that extra QEMU arguments
+# than the expected one, alone or after interrupts; too few interrupts before the power-off, another
+# exception among them, one taken from a lower level, or interrupts never returned from; a timeout
+# of zero. One case shows that extra QEMU arguments
 # reach QEMU as whole words, after the machine flags.
 #
 # Usage: harness-self-test.sh <work dir>
@@ -270,8 +271,16 @@ write_log "$work/interrupts-only.log" "$IRQ_LOG$IRQ_LOG$IRQ_LOG"
 log_case interrupts-without-power-off-fail 1 'EXCEPTION LOG: the last exception is not a hypervisor call' \
     "$work/interrupts-only.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
 
-log_case interrupts-with-a-fault-mode-are-refused 2 'usage:' \
-    "$work/interrupts.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS"
+# A fault after the timer started: IRQs as before, then the fault, then the power-off.
+write_log "$work/interrupts-then-fault.log" "$IRQ_LOG$IRQ_LOG$IRQ_LOG$FAULT_LOG$PSCI_LOG"
+log_case interrupts-then-fault-then-power-off-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/interrupts-then-fault.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS"
+log_case interrupts-then-other-fault-fail 1 'EXCEPTION LOG: the exception after the IRQs is not [Data Abort]' \
+    "$work/interrupts-then-fault.log" 'fault:Data Abort' --interrupts "$REQUIRED_INTERRUPTS"
+log_case fault-without-the-interrupts-fails 1 'EXCEPTION LOG: expected at least 3 IRQs before the power-off, found 0' \
+    "$work/power-off-and-fault.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS"
+log_case interrupts-with-the-quiet-mode-are-refused 2 'usage:' \
+    "$work/interrupts.log" none --interrupts "$REQUIRED_INTERRUPTS"
 log_case zero-interrupts-are-refused 2 'usage:' \
     "$work/interrupts.log" power-off --interrupts 0
 log_case too-many-interrupt-digits-are-refused 2 'usage:' \

@@ -87,6 +87,18 @@ import Testing
         }
     }
 
+    @Test func framesTakenForGoodAreTheLowestRunAndStayTaken() {
+        withAllocator { allocator in
+            allocator.release(Self.memory)
+
+            let first = try? allocator.allocateForGood(count: 4)
+            let table = allocator.takeTableFrame()
+            #expect(first == Self.frames(0..<4))
+            #expect(table == Self.address(4))
+            #expect(allocator.freeFrameCount == Self.frameCount - 5)
+        }
+    }
+
     @Test func aCountOutsideTheMemoryIsRefused() {
         withAllocator { allocator in
             allocator.release(Self.memory)

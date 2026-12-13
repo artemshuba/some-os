@@ -84,6 +84,21 @@ uint64_t arch_translation_table_base(void);
 /// Makes earlier table writes visible to the table walker and to later instructions: DSB ISH, ISB.
 void arch_synchronize_tables(void);
 
+// Defined in Threads/context.S. A context word is the 64-bit word that holds a resting thread's
+// stack pointer; these take and give its address as a number.
+
+/// Pushes x19-x30 and d8-d15 on the running stack, stores SP in the word at `save`, loads SP from
+/// the word at `load`, pops the same registers from there and returns into the thread they belong
+/// to. Thread context, interrupts unmasked.
+void arch_switch_context(uint64_t save, uint64_t load);
+
+/// Writes a context word at the top of the stack that ends at `stack_top`, and below it a switch
+/// frame that, when switched to, calls `entry`, which must never return. Returns the word's address.
+uint64_t arch_make_context(uint64_t stack_top, void (*entry)(void));
+
+/// Returns the address of the boot thread's context word, in the zeroed data. Uses no stack.
+uint64_t arch_boot_context_word(void);
+
 // Defined in Runtime/CompilerRuntime.S: `memset`, `memcpy` and `memmove` under second names. The
 // compiler knows the standard names and may fold or replace a call to them; a call to these is
 // made as written. Called only by Machine/CompilerRuntimeCheck.swift.

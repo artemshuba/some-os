@@ -3,12 +3,28 @@ import Support
 
 /// Where the device tree's window, the kernel's image, its parts and its stacks lie, as the linker
 /// placed them. The kernel maps itself at these addresses, so each is both physical and virtual.
+/// And where the thread stacks lie, the one part of the kernel's region not mapped at itself.
 ///
-/// `Boot/kernel.ld` decides the addresses and `cpu.S` stores them as data. This is the only Swift
-/// file that reads them; the rest of the kernel asks this type.
+/// `Boot/kernel.ld` decides the image's addresses and `cpu.S` stores them as data. This is the only
+/// Swift file that reads them, and the only one that names the thread-stack region's place; the
+/// rest of the kernel asks this type.
 ///
 /// - Context: Any. The values are fixed when the image is linked.
 enum MemoryMap {
+    /// The end of the region the kernel maps itself in: the 512 GiB that entry 0 of the level 0
+    /// table covers (Arm DDI 0487 M.d, D8.2, Table D8-16). The rest of the lower half is left for
+    /// other address spaces.
+    private static let kernelRegionEnd: UInt64 = 1 << 39
+
+    /// The size of the thread-stack region: one gigabyte, the last of the kernel's region.
+    private static let threadStackRegionByteCount: UInt64 = 1 << 30
+
+    /// The thread-stack region, `[511 GiB, 512 GiB)`: slots of a guard and a stack each
+    /// (``ThreadStackLayout``), whose stacks are page frames mapped there one slot at a time. RAM
+    /// and device registers, which the kernel maps at their own addresses, must lie below it.
+    static let threadStacks =
+        VirtualAddress(kernelRegionEnd - threadStackRegionByteCount)..<VirtualAddress(kernelRegionEnd)
+
     /// The memory the platform's loader leaves the device tree blob in, below the kernel image. The
     /// blob's own header says how much of it the blob fills.
     static var deviceTree: Range<PhysicalAddress> {

@@ -1,0 +1,167 @@
+import Arch
+import Support
+
+/// The kernel's threads, and whose turn it is.
+///
+/// Cooperative: the kernel is not preemptible, so a thread keeps the CPU until it calls ``yield()``
+/// or ``exit()``. An interrupt borrows the CPU and gives it back to the thread it interrupted; its
+/// handler touches no thread. The decisions are ``RunQueue``'s; this type applies them with
+/// `Machine.switchContext`, gives each thread a stack, and takes the stacks of finished threads
+/// back.
+///
+/// - Context: Thread; every entry point panics in any other.
+enum Scheduler {
+    private static let notStartedReason: StaticString = "the scheduler is used before it started"
+    private static let startedTwiceReason: StaticString = "the scheduler was started twice"
+    private static let exceptionContextReason: StaticString = "the scheduler is used in exception context"
+    private static let nothingToRunReason: StaticString = "the last ready thread exited"
+    private static let finishedThreadResumedReason: StaticString = "a finished thread was resumed"
+
+    /// The run queue; nil until ``start()``.
+    ///
+    /// The third variable the compiler cannot see is safe, exempted by hand. Its discipline:
+    ///
+    /// - only thread context touches it, which each entry point's first step makes a checked fact;
+    /// - there is one CPU and no preemption, so thread context never overlaps itself;
+    /// - no access spans a switch: each takes the queue's decision and ends, and only then does the
+    ///   CPU move to another thread, which starts its own accesses afresh.
+    ///
+    /// Each use says which part makes it valid.
+    nonisolated(unsafe) private static var queue: RunQueue<KernelThread>? = nil
+
+    /// The thread running now.
+    static var current: KernelThread {
+        requireThreadContext()
+
+        // Valid by the discipline on `queue`: a read in thread context.
+        guard let running = unsafe queue?.running else {
+            panic(notStartedReason)
+        }
+
+        return running
+    }
+
+    /// Makes the running code the boot thread, the only thread there is.
+    ///
+    /// - Context: Thread, once, after `KernelHeap.start(with:)` and with interrupts unmasked, which
+    ///   every thread then finds them.
+    static func start() {
+        requireThreadContext()
+
+        // Valid by the discipline on `queue`: its one write from nil, in thread context.
+        guard unsafe queue == nil else {
+            panic(startedTwiceReason)
+        }
+
+        let boot = KernelThread(name: "boot", context: Machine.adoptBootContext(), stack: nil, body: nil)
+        unsafe queue = RunQueue(running: boot)
+    }
+
+    /// A new thread that runs `body`, then finishes. It waits for its turn behind every thread that
+    /// is ready now.
+    ///
+    /// Panics when no stack can be made for it.
+    @discardableResult
+    static func spawn(_ name: StaticString, _ body: @escaping () -> Void) -> KernelThread {
+        requireStarted()
+
+        let stack = KernelHeap.makeThreadStack()
+        let context = Machine.makeContext(on: stack) { Scheduler.runCurrentThread() }
+        let thread = KernelThread(name: name, context: context, stack: stack, body: body)
+
+        // Valid by the discipline on `queue`: thread context, and no switch until the call ends.
+        unsafe queue?.makeReady(thread)
+        return thread
+    }
+
+    /// Gives the CPU to the next ready thread, if any, and returns when this thread's turn comes
+    /// again. With no other thread ready it returns at once.
+    static func yield() {
+        requireStarted()
+        switchAway(leaving: .staysReady)
+    }
+
+    /// Ends the running thread. The next thread that runs takes its stack back.
+    ///
+    /// Panics when no other thread is ready, since nothing would be left to run.
+    static func exit() -> Never {
+        requireStarted()
+
+        // Valid by the discipline on `queue`: a read in thread context.
+        guard unsafe queue?.readyCount ?? 0 > 0 else {
+            panic(nothingToRunReason)
+        }
+
+        switchAway(leaving: .finishes)
+        panic(finishedThreadResumedReason)
+    }
+
+    // MARK: - Switching
+
+    /// Applies the run queue's decision for the running thread's `departure`: switches to the
+    /// thread the queue names, if it names one, and on return, which is this thread's next turn,
+    /// takes back what finished meanwhile.
+    ///
+    /// Only the two contexts cross the switch; the references to the threads end before it, so a
+    /// thread that finishes here leaves none behind on its stack.
+    private static func switchAway(leaving departure: RunQueue<KernelThread>.Departure) {
+        let from = current.context
+
+        // Valid by the discipline on `queue`: the access ends with this statement, before the switch.
+        guard let to = unsafe queue?.switchAway(leaving: departure)?.context else {
+            return
+        }
+
+        Machine.switchContext(from: from, to: to)
+        reclaimFinished()
+    }
+
+    /// What a new thread runs first, on its own stack: takes back what finished before its first
+    /// turn, runs its body, and ends it.
+    private static func runCurrentThread() -> Never {
+        reclaimFinished()
+        runBody()
+        exit()
+    }
+
+    /// Runs the running thread's body. A call of its own, so the references it takes end when the
+    /// body returns, before ``exit()``.
+    private static func runBody() {
+        current.body?()
+    }
+
+    /// Gives the stacks of the threads that finished back to the kernel heap's memory. None of them
+    /// is running: the queue hands a thread over only after it left the CPU.
+    private static func reclaimFinished() {
+        // Valid by the discipline on `queue`: thread context, and no switch until the call ends.
+        guard let finished = unsafe queue?.takeFinished() else {
+            return
+        }
+
+        for thread in finished {
+            if let stack = thread.stack.take() {
+                KernelHeap.returnThreadStack(stack)
+            }
+        }
+    }
+
+    // MARK: - Checks
+
+    /// Panics unless this is thread context.
+    private static func requireThreadContext() {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionContextReason)
+        }
+    }
+
+    /// Panics unless this is thread context and the scheduler has started.
+    private static func requireStarted() {
+        requireThreadContext()
+
+        // Valid by the discipline on `queue`: a read in thread context, which the check above made
+        // sure of.
+        guard unsafe queue != nil else {
+            panic(notStartedReason)
+        }
+    }
+}

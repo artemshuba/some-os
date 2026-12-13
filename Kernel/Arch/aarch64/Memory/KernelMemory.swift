@@ -1,7 +1,7 @@
 import Support
 
-/// The machine's memory as the kernel owns it: its page frames, and its address space, in which
-/// drivers map their registers.
+/// The machine's memory as the kernel owns it: its page frames, its address space, in which drivers
+/// map their registers, and the thread-stack region.
 ///
 /// Made once, by ``Machine/adoptMemory(_:ram:)``, and owned by `kernelMain`, which lends it to the
 /// drivers it brings up. Holding it is the right to add mappings to the kernel's live tables and to
@@ -11,18 +11,25 @@ import Support
 /// - Context: Thread context or early boot, one caller at a time. Never interrupt context.
 @safe
 public struct KernelMemory: ~Copyable, DeviceMemoryMapper {
-    /// The end of the region the kernel maps itself in.
-    static var kernelRegionEnd: PhysicalAddress { LiveTranslation.kernelRegionEnd }
+    /// The end of the part of the kernel's region where RAM and devices are mapped at themselves.
+    static var identityRegionEnd: PhysicalAddress { LiveTranslation.identityRegionEnd }
 
     /// The frames of the RAM the device tree describes, with those the kernel, its device tree
-    /// window and the allocator's own bitmap use taken for good. New tables come from here too.
+    /// window and the allocator's own bitmap use taken for good. New tables and thread stacks come
+    /// from here too.
     private var frames: PageFrameAllocator
+
+    /// Which slots of the thread-stack region hold a stack, and which have their pages mapped.
+    private var threadStacks = ThreadStackRegion(layout: ThreadStackLayout(region: MemoryMap.threadStacks))
 
     /// How many page frames the RAM holds, free or not.
     public var pageCount: Int { frames.frameCount }
 
     /// How many page frames are free.
     public var freePageCount: Int { frames.freeFrameCount }
+
+    /// How many thread stacks are handed out and not yet given back.
+    public var threadStacksInUse: Int { threadStacks.slotsInUse }
 
     init(frames: consuming PageFrameAllocator) {
         self.frames = frames
@@ -51,6 +58,35 @@ public struct KernelMemory: ~Copyable, DeviceMemoryMapper {
         frames.free(run)
     }
 
+    /// A stack for a new thread: the lowest free slot of the thread-stack region. A slot used before
+    /// comes with its pages still mapped; a new one takes four page frames and maps them read-write,
+    /// never executable, above the slot's guard, with new tables from the frames.
+    ///
+    /// Only invalid entries and new tables are written, so no TLB entry goes stale and none is
+    /// invalidated, as for every other mapping the kernel makes.
+    ///
+    /// - Throws: ``MemoryError/noFreeThreadStackSlot``, ``MemoryError/outOfPageFrames`` or
+    ///   ``MemoryError/mapping(_:)``; no slot is taken then.
+    public mutating func makeThreadStack() throws(MemoryError) -> ThreadStack {
+        guard let slot = threadStacks.lowestFreeSlot() else {
+            throw .noFreeThreadStackSlot
+        }
+
+        let addresses = threadStacks.layout.stack(ofSlot: slot)
+
+        if !threadStacks.isMapped(slot) {
+            try mapThreadStack(at: addresses.lowerBound)
+        }
+
+        threadStacks.take(slot)
+        return ThreadStack(slot: slot, addresses: addresses)
+    }
+
+    /// Takes `stack`'s slot back. Its pages stay mapped, for the next thread to get as they are.
+    public mutating func returnThreadStack(_ stack: consuming ThreadStack) {
+        threadStacks.release(stack.slot)
+    }
+
     /// The bytes of `run`, which the kernel can read and write. Valid until the run is given back.
     ///
     /// - Important: Using the buffer after the run is returned is a use after free that nothing
@@ -62,6 +98,27 @@ public struct KernelMemory: ~Copyable, DeviceMemoryMapper {
         // their own addresses, and frames are never at address zero on any board this kernel runs.
         return unsafe UnsafeMutableRawBufferPointer(
             start: UnsafeMutableRawPointer(bitPattern: UInt(run.first.rawValue)), count: byteCount)
+    }
+
+    /// Maps a thread stack's worth of new page frames at `address` and up, for data.
+    ///
+    /// The frames stay the slot's for as long as the kernel runs, mapped or not: a mapping that fails
+    /// half-way may have mapped some of them, and a frame mapped twice would let a thread's stack and
+    /// whatever got the frame next write each other.
+    private mutating func mapThreadStack(at address: VirtualAddress) throws(MemoryError) {
+        let physical: Range<PhysicalAddress>
+
+        do {
+            physical = try frames.allocateForGood(count: ThreadStackLayout.stackPageCount)
+        } catch {
+            throw .outOfPageFrames
+        }
+
+        do {
+            try LiveTranslation.map(physical, at: address, for: .data, tablesFrom: &frames)
+        } catch {
+            throw .mapping(error)
+        }
     }
 
     /// An allocator for the frames of `ram`, every one taken, with its bitmap of `wordCount` words

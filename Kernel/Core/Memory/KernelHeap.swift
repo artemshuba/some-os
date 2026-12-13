@@ -2,7 +2,8 @@ import Arch
 import Support
 
 /// The kernel's heap and the memory it grows from. From ``start(with:)`` on it owns the machine's
-/// memory: the page frames, and the address space drivers map their registers in.
+/// memory: the page frames, the address space drivers map their registers in, and the thread-stack
+/// region, from which it hands out thread stacks (``makeThreadStack()``).
 ///
 /// Swift allocates through three C functions, the whole of the runtime's demand on the kernel for
 /// classes, arrays, dictionaries and sets. They are defined here and nowhere else:
@@ -67,6 +68,9 @@ enum KernelHeap {
     private static let outOfMemoryReason: StaticString = "the kernel heap is out of memory"
     private static let upperHalfReason: StaticString = "Swift heap objects must lie in the lower half"
     private static let startedTwiceReason: StaticString = "the kernel heap was started twice"
+    private static let earlyThreadStackReason: StaticString = "thread stack wanted before the kernel heap exists"
+    private static let exceptionThreadStackReason: StaticString = "thread stack wanted in exception context"
+    private static let exceptionThreadStackReturnReason: StaticString = "thread stack returned in exception context"
 
     /// The heap's state; nil until ``start(with:)``.
     ///
@@ -74,11 +78,14 @@ enum KernelHeap {
     ///
     /// - it is written once, by ``start(with:)``, in thread context;
     /// - after that only the two hooks touch it, through ``allocate(byteCount:alignment:)`` and
-    ///   ``deallocate(_:)``, and the readers of the statistics, all in thread context;
-    /// - the hooks run only in thread context, which their first step makes a checked fact;
+    ///   ``deallocate(_:)``, the thread stacks' ``makeThreadStack()`` and ``returnThreadStack(_:)``,
+    ///   and the readers of the statistics, all in thread context;
+    /// - the hooks and the thread stacks' calls run only in thread context, which their first step
+    ///   makes a checked fact;
     /// - there is one CPU and no preemption, so thread context never overlaps itself.
     ///
-    /// M3 replaces the last clause with a lock. Each use says which part makes it valid.
+    /// Threads keep the last clause true: the kernel is not preemptible, so a thread leaves the CPU
+    /// only where it asks to, never inside the heap. Each use says which part makes it valid.
     nonisolated(unsafe) private static var state: State? = nil
 
     /// How much memory the heap has and uses; all zero before ``start(with:)``.
@@ -104,6 +111,17 @@ enum KernelHeap {
         }
     }
 
+    /// How many thread stacks are handed out and not yet given back; zero before ``start(with:)``.
+    ///
+    /// - Context: Thread.
+    static var threadStacksInUse: Int {
+        // Valid by the discipline on `state`: a read in thread context.
+        switch unsafe state {
+        case .some(let current): current.memory.threadStacksInUse
+        case .none: 0
+        }
+    }
+
     /// Moves `memory` in, adds the first region, and makes allocation legal.
     ///
     /// - Context: Thread, once, after the devices are claimed and before interrupts are unmasked.
@@ -116,6 +134,44 @@ enum KernelHeap {
         var fresh = State(heap: Heap(), memory: memory)
         fresh.grow(pageCount: pagesPerGrowth)
         unsafe state = consume fresh
+    }
+
+    /// A stack for a new thread, from the thread-stack region of the memory the heap owns. Panics
+    /// before ``start(with:)``, in an exception's handling, and when no stack can be made.
+    ///
+    /// - Context: Thread; panics in any other.
+    static func makeThreadStack() -> ThreadStack {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionThreadStackReason)
+        }
+
+        let stack: ThreadStack?
+
+        do {
+            // Valid by the discipline on `state`: the check above makes this thread context.
+            stack = try unsafe state?.memory.makeThreadStack()
+        } catch {
+            panic(error.reason)
+        }
+
+        guard let stack else {
+            panic(earlyThreadStackReason)
+        }
+
+        return stack
+    }
+
+    /// Takes `stack` back for the next thread. Panics in an exception's handling.
+    ///
+    /// - Context: Thread; panics in any other.
+    static func returnThreadStack(_ stack: consuming ThreadStack) {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionThreadStackReturnReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context. A stack
+        // exists only once the heap has started, so `state` is not nil.
+        unsafe state?.memory.returnThreadStack(stack)
     }
 
     /// A payload of `byteCount` bytes at a multiple of `alignment`, growing the heap when no free

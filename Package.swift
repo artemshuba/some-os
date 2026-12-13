@@ -6,11 +6,12 @@ import PackageDescription
 ///
 /// The kernel itself is built by the Makefile for bare metal and is not a product of this package.
 /// `Support` is compiled here from the same sources, with strict memory safety as an error, as in
-/// the kernel build. macOS 15 is the first to have the `Synchronization` module the kernel's
-/// atomics come from.
+/// the kernel build. macOS 26 is the first whose standard library has `InlineArray`, which the
+/// thread-stack region's bitmap is; the `Synchronization` module the kernel's atomics come from is
+/// older.
 let package = Package(
     name: "SwiftOS",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v26)],
     targets: [
         .target(
             name: "Support",

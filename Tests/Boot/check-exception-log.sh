@@ -13,7 +13,10 @@
 #                 took its timer's interrupts on the way;
 #   fault:<name>  exactly two "Taking exception" lines: the first names the exception <name> in
 #                 QEMU's words ("Breakpoint", "Data Abort"), the second is that power-off call: a
-#                 kernel that faulted on purpose and reported the fault through `panic`;
+#                 kernel that faulted on purpose and reported the fault through `panic`. With
+#                 `--interrupts <n>`, the fault and the call are the last two of the lines, and the
+#                 lines before them are IRQs as for power-off: a kernel that faulted on purpose
+#                 after its timer started;
 #   none          an empty log, so no "Taking exception" line and no guest error at all: a kernel
 #                 that halted on purpose, and did not hang because it faulted.
 #
@@ -95,7 +98,10 @@ if [ $# -eq 5 ]; then
         '' | *[!0-9]* | 0*) usage ;;
     esac
     [ "${#minimum_interrupts}" -le "$MAX_INTERRUPT_DIGITS" ] || usage
-    [ "$expected" = power-off ] || usage
+    case "$expected" in
+        power-off | fault:?*) ;;
+        *) usage ;;
+    esac
 fi
 
 # The exception a fault:<name> log must start with; empty in the other modes.
@@ -127,30 +133,37 @@ exception_line() {
     grep "$EXCEPTION_LINE" "$log" | sed -n "$1p"
 }
 
-# Checks a log of IRQs and then the power-off: the power-off's call is the last exception, every
-# one before it is an IRQ taken from EL1 to EL1, and there are at least $minimum_interrupts of them.
+# Checks a log of IRQs and then $1 more exceptions, the last of them the power-off's call: every
+# exception before those is an IRQ taken from EL1 to EL1, there are at least $minimum_interrupts of
+# them, and each returned. The caller checks the exceptions between the IRQs and the call.
 check_interrupts() {
-    [ "$exception_count" -ge 1 ] || fail "expected the power-off's hypervisor call, found no exception"
+    trailing=$1
+    [ "$exception_count" -ge "$trailing" ] ||
+        fail "expected at least $trailing exception(s) after the IRQs, found $exception_count"
     exception_line "$exception_count" | grep -qF "$HYPERVISOR_CALL" ||
         fail "the last exception is not a hypervisor call"
 
-    interrupt_count=$(grep "$EXCEPTION_LINE" "$log" | grep -cF "$INTERRUPT")
-    other_count=$((exception_count - 1 - interrupt_count))
+    leading=$((exception_count - trailing))
+    interrupt_count=$(grep "$EXCEPTION_LINE" "$log" | head -n "$leading" | grep -cF "$INTERRUPT")
+    other_count=$((leading - interrupt_count))
     [ "$other_count" -eq 0 ] || fail "found $other_count exception(s) other than IRQs before the power-off"
     [ "$interrupt_count" -ge "$minimum_interrupts" ] ||
         fail "expected at least $minimum_interrupts IRQs before the power-off, found $interrupt_count"
 
-    # Count the IRQ lines that the next line says were taken from the kernel's own level.
+    # Count the IRQ lines among the leading exceptions that the next line says were taken from the
+    # kernel's own level.
     from_kernel_count=$(awk -v exception="$EXCEPTION_LINE" -v interrupt="$INTERRUPT" \
-        -v from_kernel="$FROM_KERNEL_TO_KERNEL" '
+        -v from_kernel="$FROM_KERNEL_TO_KERNEL" -v leading="$leading" '
         after_interrupt && $0 == from_kernel { count++ }
-        { after_interrupt = $0 ~ exception && index($0, interrupt) > 0 }
+        $0 ~ exception { seen++ }
+        { after_interrupt = $0 ~ exception && index($0, interrupt) > 0 && seen <= leading }
         END { print count + 0 }
     ' "$log")
     [ "$from_kernel_count" -eq "$interrupt_count" ] ||
         fail "$((interrupt_count - from_kernel_count)) IRQ(s) were not taken from EL1 to EL1"
 
-    # Every IRQ must end in a return to the kernel's own level; the power-off's call has none.
+    # Every IRQ must end in a return to the kernel's own level; a fault and the power-off's call
+    # have none.
     return_count=$(awk -v prefix="$RETURN_TO_KERNEL" '
         index($0, prefix) == 1 { count++ }
         END { print count + 0 }
@@ -164,7 +177,7 @@ if [ "$expected" = none ]; then
     [ ! -s "$log" ] || fail "expected an empty log"
 elif [ "$expected" = power-off ]; then
     if [ -n "$minimum_interrupts" ]; then
-        check_interrupts
+        check_interrupts 1
     else
         [ "$exception_count" -eq 1 ] || fail "expected exactly one exception, found $exception_count"
         exception_line 1 | grep -qF "$HYPERVISOR_CALL" || fail "the one exception is not a hypervisor call"
@@ -173,6 +186,11 @@ elif [ "$expected" = power-off ]; then
     if grep -qE "$FAULT_PATTERN" "$log"; then
         fail "the log reports a fault"
     fi
+elif [ -n "$minimum_interrupts" ]; then
+    check_interrupts 2
+    exception_line $((exception_count - 1)) | grep -qF "[$expected_fault]" ||
+        fail "the exception after the IRQs is not [$expected_fault]"
+    grep -qxF "$HANDLED_AS_PSCI" "$log" || fail "the hypervisor call was not handled as PSCI"
 else
     [ "$exception_count" -eq 2 ] || fail "expected exactly two exceptions, found $exception_count"
     exception_line 1 | grep -qF "[$expected_fault]" || fail "the first exception is not [$expected_fault]"
