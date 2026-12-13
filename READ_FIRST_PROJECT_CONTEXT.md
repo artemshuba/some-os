@@ -59,6 +59,11 @@ owner first, naming the package, its source and its size.
 - **Xcode's Swift is 6.4.2,** and it is what a bare `swift` runs. Its toolchain carries no
   Embedded Swift standard library for bare-metal targets, so it cannot build the kernel. Xcode's
   `lldb` is the debugger; it attaches to QEMU's debugger stub.
+- **The Swift 6.4.3 source archive,** downloaded with the owner's approval on 2026-12-13:
+  `build/swift-source/swift-6.4.3-RELEASE.tar.gz` (37 MB, from
+  `codeload.github.com/swiftlang/swift/tar.gz/refs/tags/swift-6.4.3-RELEASE`, SHA-256 pinned in
+  `Tools/build-concurrency.sh`). `make clean` deletes it with the rest of `build/`; the Makefile
+  then names the URL to fetch it from again.
 - Not installed and not needed: `swiftly`, a separate `lld`, `gdb`.
 - **Arm's documents,** downloaded by the owner, are in `artifacts/reference/` (git-ignored, never
   committed): the Arm ARM (DDI 0487 M.d), GICv3/v4 (IHI 0069 H.b), GICv2 (IHI 0048 B.b), PSCI
@@ -95,6 +100,8 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/` beside the Makefile, wherever make was started. It refuses a `BUILD_DIR` that is not `build` or a relative path below it. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree: an up-to-date tree builds nothing, a deleted, added or restored source and a changed flag rebuild, and `clean` refuses what it must. Not part of `make test`, because it builds the kernel several times. |
+| `make concurrency` | Builds Swift's embedded concurrency runtime for the kernel's target into `build/concurrency/`, from the source archive (see Toolchain), with `Tools/build-concurrency.sh`: the `_Concurrency` module and `libswift_Concurrency.a`. |
+| `make test-concurrency-probe` | Builds the runtime, then boots a kernel with `Tests/Boot/Probes/ConcurrencyProbe.swift` compiled into `Core` and the runtime linked, and expects `SwiftOS: concurrency probe: actor counted 1000, group sum 5050, continuation resumed with 7`. Not part of `make test` while it needs the downloaded archive. |
 | `make host` | Not defined until the hosted track. |
 
 A boot test leaves its logs in `build/boot-test/<name>/`, named after its target without `test-` (`pass` for `test-boot`): `serial.log`
@@ -123,6 +130,13 @@ Traps:
   conform to 'Copyable'"). Read the value into a copyable local, or through a small helper, first.
   The same goes for a mutating call: `#expect(queue.signal() == nil)` does not compile ("cannot use
   mutating member on immutable value"); call it into a local, then check the local.
+- **The toolchain ships no concurrency for this target.** No `_Concurrency` module or runtime
+  for `aarch64-none-none-elf` (swiftlang/swift#89835: the stdlib's CMake filters target names for
+  `arm64`). `make concurrency` builds both from the 6.4.3 sources; code that uses them needs
+  `import _Concurrency` written out, since the compiler's implicit import looks only in the
+  toolchain. The C++ half compiles against the macOS SDK's libc++ and C headers with `__arm64__`
+  defined, as the toolchain's build does for its other non-Darwin targets; that is why the archive
+  asks for `_fputs` and `__stderrp`, Darwin's names, on its error paths.
 - **Unsafe code must be marked.** `-strict-memory-safety` is an error. An unsafe operation needs
   the `unsafe` keyword and a comment saying what makes it valid, and `make lint` refuses the word
   in code outside the files `UNSAFE_FILES` in `Tests/Lint/source-checks.sh` lists. In `Arch`,
@@ -269,13 +283,14 @@ Built:
   tables as pure logic).
 - `Tests/SupportTests` — host unit tests, in folders that mirror `Kernel/Support`.
 - `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome; its
-  self-test and the fake QEMU it runs against.
+  self-test and the fake QEMU it runs against; `Probes/`, sources a probe variant compiles into
+  `Core`.
 - `Tests/Build` — `Rejected/`, sources that must fail to compile with the kernel's flags, each
   for the reason its first line names; `exception-paths.sh`, the call-graph check of the exception
   handlers; and the test of the build itself.
 - `Tests/Lint` — the source checks `make lint` runs.
 - `Tools` — `build-step.sh`, which runs one build step only when its command or the contents of
-  its inputs changed.
+  its inputs changed; `build-concurrency.sh`, which builds the embedded concurrency runtime.
 - `Makefile` — the build, and every entry point above.
 - `Package.swift` — the host tests only. The kernel is not a package product.
 - `build/`, `.build/` — build output and boot-test logs; git-ignored.
@@ -369,7 +384,8 @@ for any kernel; the concept in `docs/VISION.md` starts to shape the work at M4.
   claimed; stage 2, page frames; stage 3, the kernel heap.
 - **M3 Threads:** kernel threads, context switch, a scheduler that serves as the executor for Swift
   concurrency, sleeping and waking. Built: stage 1, threads that take turns, with guarded stacks
-  and the switch; stage 2, sleeping, events, joining and the idle thread.
+  and the switch; stage 2, sleeping, events, joining and the idle thread; stage 3a, the embedded
+  concurrency runtime built from source, proved by a probe kernel that runs a task.
 - **M4 Hardware domains:** unprivileged code behind its own page tables, the trap interface, a
   program loader, a ported C library; a C program runs in its box.
 - **M5 Typed domains:** Swift modules isolated by the type system, capabilities as values, typed
