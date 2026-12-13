@@ -383,16 +383,17 @@ them here when the owner or the code says otherwise.
 ## Milestones
 
 The order is **(default)**; it follows what each step needs from the one before. M0–M3 are the same
-for any kernel; the concept in `docs/VISION.md` starts to shape the work at M4.
+for any kernel; the concept in `docs/VISION.md` starts to shape the work at M4. M0–M3 are done
+(owner, 2026-12-13); M4 is next.
 
-- **M0 Boot:** toolchain, build, QEMU launch, a boot stub that reaches Swift, a line on the serial
+- **M0 Boot (done):** toolchain, build, QEMU launch, a boot stub that reaches Swift, a line on the serial
   port, a headless boot test.
-- **M1 Exceptions:** exception vectors, faults and Swift traps that print through `panic`, the
+- **M1 Exceptions (done):** exception vectors, faults and Swift traps that print through `panic`, the
   device tree, the interrupt controller, a timer tick.
-- **M2 Memory:** page-frame allocator, page tables and the MMU, a kernel heap (classes and
+- **M2 Memory (done):** page-frame allocator, page tables and the MMU, a kernel heap (classes and
   collections work from here on). Built: stage 1, translation on, with devices mapped when
   claimed; stage 2, page frames; stage 3, the kernel heap.
-- **M3 Threads:** kernel threads, context switch, a scheduler that serves as the executor for Swift
+- **M3 Threads (done):** kernel threads, context switch, a scheduler that serves as the executor for Swift
   concurrency, sleeping and waking. Built: stage 1, threads that take turns, with guarded stacks
   and the switch; stage 2, sleeping, events, joining and the idle thread; stage 3a, the embedded
   concurrency runtime built from source; stage 3b, the kernel's executor for Swift's tasks, on a
@@ -406,7 +407,7 @@ for any kernel; the concept in `docs/VISION.md` starts to shape the work at M4.
   composed from the same tree.
 
 **Hosted track** (owner, 2026-12-11; its timing is **(default)**): it starts after M3, when the
-bottom layer's interface covers memory, time and threads. Its first step is the system up to the
+bottom layer's interface covers memory, time and threads; with M3 done, it can start. Its first step is the system up to the
 scheduler running in a Mac application with a console window. From then on every milestone above
 the bottom layer runs both on a machine and hosted.
 

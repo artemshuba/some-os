@@ -588,7 +588,7 @@ apart.
 | One interrupt source, no dispatch table: the handler compares with the timer's line. The handler's devices are one hand-exempted variable. | The second interrupt source; a second CPU. |
 | GICv2 only, private interrupts only, one priority, no trigger written. | The console's receive interrupt, virtio (M6), a GICv3 board. |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
-| The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping (M3). |
+| The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
 | `panic` assumes one CPU. | A second CPU. |
 | The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence; the discovered port is not reprogrammed. | On a real UART: QEMU's model cannot tell a right sequence from a wrong one. |
 | Device tree: the root's children only, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
