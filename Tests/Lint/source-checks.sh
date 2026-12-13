@@ -27,7 +27,9 @@ SUPPORT_IMPORTS='Synchronization'
 PLATFORM_IMPORTS='Support'
 ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
-CORE_IMPORTS='Arch Drivers Support Synchronization _Concurrency'
+# Core imports SwiftOS and the typed domains, which it starts: each folder of Domains/ is one.
+CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(ls Domains 2>/dev/null)"
+SWIFTOS_IMPORTS='_Concurrency'
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
 # modifiers (`public`, `internal`, `package`) before the keyword.
@@ -103,11 +105,13 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # written once before interrupts are unmasked and touched only by the handler after; the kernel
 # heap's state, written once and touched after only in thread context; the scheduler's run queue,
 # touched only in thread context and never across a switch; the executor's job queue, and the
-# clock's sleeping tasks, touched only in thread context and never across a switch.
+# clock's sleeping tasks, touched only in thread context and never across a switch; the typed domains'
+# registry, touched only in thread context by kernel code; and SwiftOS's link to the kernel, written
+# once before any domain runs.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Concurrency/KernelExecutor.swift \
-Kernel/Core/Concurrency/KernelClock.swift"
+Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs; the context's own
@@ -161,7 +165,8 @@ Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAll
 Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
-Kernel/Arch/aarch64/Box/BoxRegisters.swift"
+Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift \
+Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -338,6 +343,7 @@ import_violations=$(
     check_imports Kernel/Arch "$ARCH_IMPORTS"
     check_imports Kernel/Drivers "$DRIVERS_IMPORTS"
     check_imports Kernel/Core "$CORE_IMPORTS"
+    check_imports Kernel/SwiftOS "$SWIFTOS_IMPORTS"
 )
 if [ -n "$import_violations" ]; then
     echo "$import_violations"
@@ -384,7 +390,7 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue and the clock's sleepers are exempted with nonisolated(unsafe)"
+    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue, the clock's sleepers, the domains' registry and SwiftOS's kernel link are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" "only the interrupt path unmasks interrupts"
 check_confined "$SWITCH_ROUTINES" "$SWITCH_ROUTINES_FILES" \
     "only Machine calls the context routines" confined_swift_files

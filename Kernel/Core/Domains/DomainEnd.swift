@@ -1,9 +1,12 @@
 import Support
 
-/// How a box ended.
+/// How a domain ended: a box or a typed domain.
 enum DomainEnd {
     /// The box called `exit` with this status.
     case exited(status: Int64)
+
+    /// The typed domain's first task returned.
+    case finished
 
     /// The CPU stopped the box for what it did.
     case faulted(BoxFault)
@@ -14,13 +17,16 @@ enum DomainEnd {
     /// Its parent stopped it (``HardwareDomain/stop()``).
     case stopped
 
-    /// Writes how the box ended, without a line ending: "exited with 0", "stopped by a fault: write
+    /// Writes how the domain ended, without a line ending: "exited with 0", "finished", "stopped by a fault: write
     /// at 0x…", "not started: out of page frames", or "stopped by its parent".
     func write<Sink: ByteSink & ~Copyable>(to sink: inout Sink) {
         switch self {
         case .exited(let status):
             sink.write("exited with ")
             sink.write(decimal: status)
+
+        case .finished:
+            sink.write("finished")
 
         case .faulted(let fault):
             sink.write("stopped by a fault: ")

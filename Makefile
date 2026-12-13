@@ -106,6 +106,7 @@ SUPPORT_SOURCES := $(shell find Kernel/Support -name '*.swift' 2>/dev/null | sor
 PLATFORM_SOURCES := $(shell find $(PLATFORM_DIR) -name '*.swift' 2>/dev/null | sort)
 ARCH_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.swift' 2>/dev/null | sort)
 DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sort)
+SWIFTOS_SOURCES := $(shell find Kernel/SwiftOS -name '*.swift' 2>/dev/null | sort)
 CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort)
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/module.modulemap
@@ -121,6 +122,8 @@ SUPPORT_MODULE := $(SUPPORT_MODULE_DIR)/Support.swiftmodule
 PLATFORM_MODULE := $(PLATFORM_MODULE_DIR)/Platform.swiftmodule
 ARCH_MODULE := $(ARCH_MODULE_DIR)/Arch.swiftmodule
 DRIVERS_MODULE := $(DRIVERS_MODULE_DIR)/Drivers.swiftmodule
+SWIFTOS_MODULE_DIR := $(BUILD_DIR)/modules/SwiftOS
+SWIFTOS_MODULE := $(SWIFTOS_MODULE_DIR)/SwiftOS.swiftmodule
 CORE_OBJECT := $(BUILD_DIR)/objects/Core.o
 ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 
@@ -193,7 +196,20 @@ STANDARD_C_FLAGS := -target $(TARGET) -std=c11 -nostdlibinc -isystem $(PICOLIBC_
 BUNDLE_OBJECT := $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Box/bundle.o
 
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
-LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE))
+LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE)) \
+	$(SWIFTOS_MODULE)
+
+# The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
+# Core, which starts them. A domain's module file goes into a directory every domain shares, which
+# only Core sees: a domain's own search path holds SwiftOS and the concurrency runtime, nothing else.
+DOMAINS := Greeter
+DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
+DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
+DOMAIN_CHECK := Tools/check-domain.sh
+
+# The package Core and SwiftOS share: what SwiftOS declares `package`, such as a capability's
+# initializer, Core may use and a domain, built without it, may not.
+KERNEL_PACKAGE_FLAGS := -package-name SwiftOSKernel
 
 # Every step checks its command and input contents, including the records of dependencies.
 # Make still orders the steps. Do not rely on its timestamp comparison, even for the final link.
@@ -316,16 +332,21 @@ SWIFT_FLAGS := \
 # - Platform sees Support.
 # - Arch sees Support, Platform and its own assembly's Clang module, ArchAssembly.
 # - Drivers sees Support and Platform. `_Volatile` comes with the toolchain.
-# - Core sees Support, Arch and Drivers. It also needs the directories of Platform and of
-#   ArchAssembly: Embedded Swift compiles the code of Arch and Drivers inside Core's build, and that
-#   code uses both. Lint keeps Core from importing either itself. Core alone sees `_Concurrency`,
-#   which the build makes (see the concurrency runtime below).
+# - SwiftOS, what typed domains import, sees only `_Concurrency`.
+# - Core sees Support, Arch, Drivers, SwiftOS and the domains. It also needs the directories of
+#   Platform and of ArchAssembly: Embedded Swift compiles the code of Arch and Drivers inside Core's
+#   build, and that code uses both. Lint keeps Core from importing either itself. Core, SwiftOS and
+#   the domains see `_Concurrency`, which the build makes (see the concurrency runtime below).
+# - A domain sees SwiftOS and `_Concurrency` and nothing of the kernel's.
 SUPPORT_SEARCH_PATHS :=
 PLATFORM_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
 ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
 DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR)
+SWIFTOS_SEARCH_PATHS := -I $(CONCURRENCY_MODULE_DIR)
 CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
-	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR)
+	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR) -I $(SWIFTOS_MODULE_DIR) \
+	-I $(DOMAIN_MODULE_DIR)
+DOMAIN_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
 
 # The assembler's flags: the same target, with debug line information for the debugger, the
 # directory of CPUState.h and BoxFrame.h, the constants the assembly files share, and the directory
@@ -357,7 +378,11 @@ SOURCE_CHECKS := Tests/Lint/source-checks.sh
 # with a line `// expect-error: <text>`, and test-fixture requires the compiler to fail with <text>.
 REJECTED_SOURCES_DIR := Tests/Build/Rejected
 REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift $(REJECTED_SOURCES_DIR)/Drivers/*.swift \
-	$(REJECTED_SOURCES_DIR)/Core/*.swift))
+	$(REJECTED_SOURCES_DIR)/Core/*.swift $(REJECTED_SOURCES_DIR)/Domain/*.swift))
+
+# Sources a typed domain may hold, which must build as a domain does: the domain rules must not refuse
+# what a domain needs.
+ACCEPTED_DOMAIN_SOURCES := $(sort $(wildcard Tests/Build/Accepted/Domain/*.swift))
 
 # The panic a task gives when its code switches its thread: the text of `taskSwitchesReason` in
 # Kernel/Core/Threads/Scheduler.swift. test-task-switch requires it, raised in that file.
@@ -519,6 +544,13 @@ BOX_RIGHT_EXIT_LINE := SwiftOS: box right: exited with 0
 BOX_TWINS_LINE := SwiftOS: boxes left and right: ran interleaved, each keeping its own word at the same address
 BOX_TURNOVER_LINE := SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
 
+# The typed domains' lines (Kernel/Core/Boot/TypedDomainDemonstration.swift, Domains/): greeter's own
+# line, its ending, and the kernel's check that its heap and its jobs were its own.
+DOMAIN_GREETER_LINE := SwiftOS: domain greeter: hello from a typed domain: 512 numbers summed to 131328 in 4 tasks
+DOMAIN_GREETER_END_LINE := SwiftOS: domain greeter: finished
+DOMAIN_GREETER_OWN_LINE := SwiftOS: domain greeter: its objects lived in its own heap, all freed by its end, and its \
+	jobs ran on its own thread
+
 # The boot test's arguments for every line above, in $(1), the kernel image.
 box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
 	--expect-line-start '$(BOX_C_HELLO_LINE)' --expect-line-start '$(BOX_C_EXIT_LINE)' \
@@ -538,7 +570,9 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(BOX_SANDBOX_EXIT_LINE)' --expect-line-start '$(BOX_SPINNER_LINE)' \
 	--expect-line-start '$(BOX_LEFT_ROUND_LINE)' --expect-line-start '$(BOX_RIGHT_ROUND_LINE)' \
 	--expect-line-start '$(BOX_LEFT_EXIT_LINE)' --expect-line-start '$(BOX_RIGHT_EXIT_LINE)' \
-	--expect-line-start '$(BOX_TWINS_LINE)' --expect-line-start '$(BOX_TURNOVER_LINE)'
+	--expect-line-start '$(BOX_TWINS_LINE)' --expect-line-start '$(BOX_TURNOVER_LINE)' \
+	--expect-line-start '$(DOMAIN_GREETER_LINE)' --expect-line-start '$(DOMAIN_GREETER_END_LINE)' \
+	--expect-line-start '$(DOMAIN_GREETER_OWN_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
@@ -666,7 +700,7 @@ debug: $(KERNEL)
 
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Tests Package.swift
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Domains Tests Package.swift
 	sh $(SOURCE_CHECKS)
 
 # tools: prints the path and version of every tool the build uses. Installs nothing.
@@ -698,8 +732,10 @@ test-host: check-tools
 # the kernel's modules, and requires each to fail with the error its first line names. Each is
 # compiled as far as SIL, since ownership errors are found after type checking. Drivers fixtures
 # are compiled inside that module so they see the same internal declarations as a real driver, and
-# Core fixtures inside Core, with the concurrency runtime's module, for the same reason.
-test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) | check-tools
+# Core fixtures inside Core, with the concurrency runtime's module, for the same reason. Domain
+# fixtures are built as a typed domain is: the domain rules first, then the compiler against
+# SwiftOS alone; and the accepted domain sources must build that way.
+test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) $(DOMAIN_CHECK) | check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
 	@for source in $(REJECTED_SOURCES); do \
@@ -710,12 +746,15 @@ test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) | 
 			echo "REJECTED SOURCE: $$source must start with \"$(EXPECTED_ERROR_PREFIX) <text>\""; exit 1; \
 		fi; \
 		case "$$source" in \
-			*/Drivers/*) set -- $(DRIVERS_SEARCH_PATHS) -module-name Drivers $(DRIVERS_SOURCES) ;; \
-			*/Core/*) set -- $(CORE_SEARCH_PATHS) -module-name Core $(CORE_SOURCES) ;; \
-			*) set -- $(CORE_SEARCH_PATHS) -module-name "$$name" ;; \
+			*/Domain/*) set -- sh $(DOMAIN_CHECK) $(SWIFTC) "$$source" -- \
+				$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name "$$name" ;; \
+			*/Drivers/*) set -- $(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
+				$(DRIVERS_SOURCES) ;; \
+			*/Core/*) set -- $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name Core \
+				$(CORE_SOURCES) ;; \
+			*) set -- $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name "$$name" ;; \
 		esac; \
-		if $(SWIFTC) $(SWIFT_FLAGS) "$$@" -emit-sil -o /dev/null \
-			"$$source" > "$$log" 2>&1; then \
+		if "$$@" -emit-sil -o /dev/null "$$source" > "$$log" 2>&1; then \
 			echo "REJECTED SOURCE: $$source compiled, but the kernel's flags must reject it"; exit 1; \
 		fi; \
 		if ! grep -F ": error: " "$$log" | grep -qF -e "$$expected"; then \
@@ -724,6 +763,17 @@ test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) | 
 		fi; \
 		grep -F -e "$$expected" "$$log" | head -n 1; \
 		echo "REJECTED SOURCE: $$source rejected with \"$$expected\""; \
+	done
+	@if [ -z "$(ACCEPTED_DOMAIN_SOURCES)" ]; then echo "ACCEPTED SOURCES: none in Tests/Build/Accepted/Domain"; exit 1; fi
+	@for source in $(ACCEPTED_DOMAIN_SOURCES); do \
+		name=$$(basename "$$source" .swift); \
+		log="$(BUILD_DIR)/fixture/accepted-$$name.log"; \
+		if ! sh $(DOMAIN_CHECK) $(SWIFTC) "$$source" -- $(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) \
+			-module-name "$$name" -emit-sil -o /dev/null "$$source" > "$$log" 2>&1; then \
+			cat "$$log"; \
+			echo "ACCEPTED SOURCE: $$source did not build as a typed domain"; exit 1; \
+		fi; \
+		echo "ACCEPTED SOURCE: $$source built as a typed domain"; \
 	done
 
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
@@ -959,10 +1009,26 @@ $(DRIVERS_MODULE): $(DRIVERS_SOURCES) $(SUPPORT_MODULE) $(PLATFORM_MODULE) Makef
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 		-emit-module -emit-module-path $@ $(DRIVERS_SOURCES)
 
-# Embedded Swift generates the code of every imported module here.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) Makefile FORCE \
-		| check-tools
-	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name Core -c -o $@ $(CORE_SOURCES)
+$(SWIFTOS_MODULE): $(SWIFTOS_SOURCES) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(SWIFTOS_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name SwiftOS \
+		-emit-module -emit-module-path $@ $(SWIFTOS_SOURCES)
+
+# Each domain: its sources must pass the domain rules, then compile against SwiftOS alone, without
+# the kernel's package name. One step does both, so a refused source never leaves a module behind.
+define domain-rule
+$(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Domains/$(1)/*.swift)) $(SWIFTOS_MODULE) $(DOMAIN_CHECK) \
+		$(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) $(SWIFTC) $(sort $(wildcard Domains/$(1)/*.swift)) -- \
+		$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
+		$(sort $(wildcard Domains/$(1)/*.swift))
+endef
+$(foreach domain,$(DOMAINS),$(eval $(call domain-rule,$(domain))))
+
+# Embedded Swift generates the code of every imported module here, the domains' included.
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \
+		Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name Core -c -o $@ \
+		$(CORE_SOURCES)
 
 # One object per assembly file, in a tree that mirrors the sources.
 $(BUILD_DIR)/objects/%.o: %.S $(ASSEMBLY_HEADERS) Makefile FORCE | check-tools

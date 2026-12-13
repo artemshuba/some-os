@@ -46,6 +46,13 @@ enum Scheduler {
         return running
     }
 
+    /// The thread running now, or nil before ``start()``: for the allocation hooks, which run before
+    /// the scheduler too. Unlike ``current``, it does not check the context; its callers have.
+    static var currentIfStarted: KernelThread? {
+        // Valid by the discipline on `queue`: a read, in thread context by the caller's check.
+        unsafe queue?.running
+    }
+
     /// Makes the running code the boot thread, and makes the idle thread, which runs when nobody is
     /// ready.
     ///

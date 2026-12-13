@@ -63,6 +63,9 @@ SwiftOS: box left: exited with 0
 SwiftOS: box right: exited with 0
 SwiftOS: boxes left and right: ran interleaved, each keeping its own word at the same address
 SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
+SwiftOS: domain greeter: hello from a typed domain: 512 numbers summed to 131328 in 4 tasks
+SwiftOS: domain greeter: finished
+SwiftOS: domain greeter: its objects lived in its own heap, all freed by its end, and its jobs ran on its own thread
 SwiftOS: BOOT PASS
 ```
 
@@ -81,7 +84,8 @@ guard below; a thread runs until it gives the CPU away, since the kernel is not 
 Swift's tasks and actors run on one of those threads, the executor, with the concurrency runtime
 built from Swift's sources. A program can run in a box, a hardware domain: at EL0, in an address
 space of its own, reaching the kernel only through `svc` and only with the capabilities it was
-handed.
+handed. A Swift module can run as a typed domain: in the kernel's address space, on a thread and
+in a heap of its own, kept to its capabilities by the compiler.
 
 ## The boot path
 
@@ -415,6 +419,11 @@ arguments, which returns to the interrupted code.
   `Drivers` import `Support` and `Platform`, and `Core` imports `Support`, `Arch` and `Drivers`,
   and `_Concurrency`, never `Platform`. Each is compiled with only its dependencies on its search
   path.
+- **Typed domains add a module each, over one more.** `SwiftOS` imports only `_Concurrency` and is
+  built with the kernel's package name, `SwiftOSKernel`, as `Core` is. A domain in `Domains/` is
+  built after it, with `SwiftOS` and the runtime's module alone on its search path and without the
+  package name, and only after `Tools/check-domain.sh` passed its sources (see "Typed domains").
+  `Core` imports each domain, to start it.
 - **Embedded Swift generates all code in the last step.** `Support`, `Arch` and `Drivers` are
   emitted as module files only. `Core` is compiled last into the one Swift object, which then
   holds the code of all five modules and of the standard library parts they use.
@@ -685,6 +694,51 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   weak symbols' addresses share the data segment. A function picolibc needs and the port lacks
   fails the link, by name.
 
+## Typed domains
+
+A typed domain is a Swift module that runs in the kernel's address space, kept apart by the
+compiler instead of the MMU (VISION, principle 3). `Kernel/Core/Domains/TypedDomain.swift` is the
+domain as the kernel sees it; `Kernel/SwiftOS` is all a domain sees of the kernel; `Domains/` holds
+the domains.
+
+- **What a domain is built from.** A domain imports `SwiftOS` and nothing else. `SwiftOS` re-exports
+  `_Concurrency`, and gives `DomainProgram`, which the domain's entry type conforms to
+  (`static func run(_ grant: borrowing Grant) async`), and its capabilities. A capability is a
+  `~Copyable, Sendable` struct that holds a slot number, made by a `package` initializer: a domain is
+  built without the kernel's package name, so it cannot make one, nor reach `KernelLink`, the
+  package-only way from a capability's operation to the kernel's services. The compiler checks the
+  rest with the kernel's flags: strict memory safety as an error, and Swift 6's checks of shared
+  state, which refuse a global or static `var`.
+- **The domain rules.** What the compiler would allow when written, a domain may not write.
+  `Tools/check-domain.sh` refuses, before the compiler runs: the word `unsafe` in any form,
+  `nonisolated(unsafe)` included; every attribute but a few safe ones (`@unchecked`,
+  `@preconcurrency`, `@_silgen_name`, `@c`, global actors…); an import of anything but `SwiftOS`; a
+  global or static `let` whose value is not a literal, which would run code at an unknown first
+  use. It reads the text for the word and the imports, and the compiler's parse
+  (`swiftc -frontend -dump-parse`) for attributes and constants. `Tests/Build/Rejected/Domain/` has a
+  source for each rule and for the compiler's own refusals; `Tests/Build/Accepted/Domain/` must
+  build.
+- **Its thread and its arena.** `TypedDomain.start` spawns a kernel thread that makes the domain's
+  arena, a `Heap` over one run of 64 page frames (`KernelHeap.makeArena`), registers the domain in
+  `DomainRegistry`, and starts the first task. The thread carries a kernel depth: zero while the
+  domain's own code runs, one otherwise. `KernelHeap`'s allocation hook asks
+  `TypedDomain.allocatingDomain`: on a domain's thread at depth zero, the block comes from the
+  arena; `free` finds the arena that holds a pointer by its address. Every kernel entry a domain can
+  reach (a capability's service, the job hook) runs in `TypedDomain.asKernel`, which raises the
+  depth, so what the kernel makes meanwhile comes from its own heap.
+- **Its jobs.** The runtime enqueues every job through `KernelExecutor.enqueue`. A job is a pointer to
+  its task, or an actor's turn to the actor, which the domain made in its arena; so the executor
+  gives a job whose address lies in an arena to that domain's queue, and the domain's thread runs it
+  on the domain's executor. Child tasks, unstructured tasks and actors all follow without an
+  executor preference.
+- **Its end.** The domain has finished when its first task returns. Its thread drops the jobs left,
+  leaves the registry, gives the arena's frames back whole with whatever it still held
+  (`Heap.end`), closes every slot it held, and ends; `join` says `finished`.
+- **Its capabilities.** `DomainServices` is `SwiftOS`'s `KernelServices`: `Console.write` reaches it
+  with the slot number, and the slot, in `DomainRegistry`, names the console channel and the domain
+  that holds it. The line is copied to the kernel's heap and goes through the channel, as a box's
+  does.
+
 ## Device registers
 
 - **`MMIORegion`** is the right to touch one device's registers: a range of physical addresses
@@ -761,7 +815,10 @@ apart.
 | All free RAM is mapped at once, so a wild pointer into a free frame does not fault. | When mapping frames only while they are allocated is worth table changes, and TLB maintenance, on every allocation. |
 | The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
 | The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
-| The heap never shrinks and cannot be torn down, though each region records its frames. | Typed domains with heaps of their own (M4). |
+| The heap never shrinks; a domain's arena is torn down whole, by its regions' frames. | A heap that must give frames back while it lives. |
+| A typed domain has one thread and a fixed arena of 64 frames; out of arena memory is a panic. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
+| A domain's console write blocks its thread on the channel; there are no channels between domains yet. | M5 stage 2. |
+| A domain that never awaits keeps its thread, and the CPU; a fault in a domain is a kernel panic. | M5 stages 3 and 4. |
 | The kernel heap has no lock: one CPU, no preemption, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
 | A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
@@ -827,6 +884,7 @@ apart.
 | Boxes: the address space, entry to EL0 and back, calls, capabilities | `Kernel/Core/Domains`, `Kernel/Arch/aarch64/Box`, `Kernel/Arch/aarch64/Exceptions`, `Kernel/Support/Box` | `HardwareDomain.swift`, `BoxAddressSpace.swift`, `Machine+Box.swift`, `BoxEntry.S`, `TrapCall.swift`, `BoxException.swift` |
 | Programs that run in boxes, the trap interface's header, the C start | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `include/Trap.h`, `runtime/start.c`, `hello.c`, `bundle.S`, `BundledProgram.swift` |
 | The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
+| Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains`, `Tools` | `TypedDomain.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |

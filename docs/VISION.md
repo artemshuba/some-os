@@ -90,7 +90,9 @@ Bottom layer    machine: Arch (boot, exceptions, MMU, context switch), device tr
   built together from source, and the boundary between separately loaded domains uses concrete
   types. Loading a typed domain at run time needs a loader we write ourselves.
 - **Killing a typed domain** without harming the rest needs a heap and resource accounting per
-  domain.
+  domain. M5 builds it: each domain's objects, tasks and actors live in an arena of its own, which
+  is freed whole when it ends (stage 1), and messages carry only data and capabilities (stage 2),
+  so nothing outside points into it.
 - **The hosted system has no hardware domains**, so ported C software runs only on a machine until
   those domains are mapped onto macOS processes. Preemption, timing and memory pressure also differ
   from a machine, so a concurrency or resource bug can show in one and not in the other.

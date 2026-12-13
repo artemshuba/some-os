@@ -142,6 +142,32 @@ import Testing
         }
     }
 
+    @Test func endingGivesBackEveryRegionsFramesWithBlocksInUse() {
+        let memory = (0..<2).map { _ in
+            UnsafeMutableRawPointer.allocate(byteCount: Self.regionBytes, alignment: Self.regionAlignment)
+        }
+        defer { for region in memory { region.deallocate() } }
+
+        var heap = Heap()
+
+        for region in memory {
+            let first = PhysicalAddress(UInt64(UInt(bitPattern: region)))
+            let run = PageFrameRun(first: first, count: Self.regionBytes / Self.regionAlignment)
+            heap.addRegion(UnsafeMutableRawBufferPointer(start: region, count: Self.regionBytes), backedBy: run)
+        }
+
+        let block = heap.allocate(byteCount: 100, alignment: 16)
+        #expect(block != nil)
+        var given: [Range<PhysicalAddress>] = []
+        heap.end { run in given.append(run.relinquish()) }
+
+        let expected = memory.reversed().map { region in
+            let first = PhysicalAddress(UInt64(UInt(bitPattern: region)))
+            return first..<first.advanced(by: UInt64(Self.regionBytes))
+        }
+        #expect(given == expected)
+    }
+
     @Test func randomUseMatchesAModel() {
         withHeap(regions: 3) { heap in
             var live: [LiveBlock] = []

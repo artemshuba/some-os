@@ -118,6 +118,22 @@ public struct Heap: ~Copyable {
         byteCount += usableBytes
     }
 
+    /// Ends the heap and hands `give` the page frames of each region, most recent first, as the runs
+    /// ``addRegion(_:backedBy:)`` was given. Blocks still in use go with their regions: the caller
+    /// knows that nothing refers to them any more, as for a typed domain's arena once the domain has
+    /// ended.
+    public consuming func end(givingFramesTo give: (consuming PageFrameRun) -> Void) {
+        var candidate = unsafe firstRegion
+
+        while let region = unsafe candidate {
+            // Read the header before the frames go: the next owner may write over them.
+            unsafe candidate = region.load(fromByteOffset: Self.nextRegionOffset, as: UnsafeMutableRawPointer?.self)
+            let first = PhysicalAddress(unsafe Self.load(at: region, Self.firstFrameOffset))
+            let count = Int(unsafe Self.load(at: region, Self.frameCountOffset))
+            give(PageFrameRun(first: first, count: count))
+        }
+    }
+
     // MARK: - Allocating
 
     /// A payload of at least `byteCount` bytes at a multiple of `alignment`, or nil when no free

@@ -72,6 +72,8 @@ enum KernelHeap {
     private static let exceptionThreadStackReason: StaticString = "thread stack wanted in exception context"
     private static let exceptionThreadStackReturnReason: StaticString = "thread stack returned in exception context"
     private static let exceptionBoxReason: StaticString = "box address space made or ended in exception context"
+    private static let exceptionArenaReason: StaticString = "typed domain's arena made or ended in exception context"
+    private static let arenaFullReason: StaticString = "a typed domain's arena is out of memory"
 
     /// The heap's state; nil until ``start(with:)``.
     ///
@@ -217,14 +219,71 @@ enum KernelHeap {
         unsafe state?.memory.endBoxAddressSpace(space)
     }
 
-    /// A payload of `byteCount` bytes at a multiple of `alignment`, growing the heap when no free
-    /// block fits. Panics instead of failing: before ``start(with:)``, in an exception's handling,
-    /// and when the memory is gone.
+    /// An arena for a typed domain: a heap of its own over one run of `pageCount` page frames of the
+    /// memory the heap owns. Panics in an exception's handling.
+    ///
+    /// - Throws: ``BoxError/outOfFrames`` when no run is free, also before ``start(with:)``.
+    /// - Context: Thread; panics in any other.
+    static func makeArena(pageCount: Int) throws(BoxError) -> DomainArena {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionArenaReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context.
+        guard let run = try? unsafe state?.memory.takePages(pageCount) else {
+            throw .outOfFrames
+        }
+
+        guard run.first.rawValue & upperHalfBit == 0 else {
+            panic(upperHalfReason)
+        }
+
+        // Valid for the same reason; the run is the arena's alone from here on.
+        let bytes = unsafe state?.memory.memory(of: run)
+
+        guard let bytes = unsafe bytes, let base = bytes.baseAddress else {
+            panic(earlyAllocationReason)
+        }
+
+        let addresses = UInt(bitPattern: base)..<UInt(bitPattern: base) + UInt(bytes.count)
+        var heap = Heap()
+        unsafe heap.addRegion(bytes, backedBy: run)
+        return DomainArena(heap: heap, addresses: addresses)
+    }
+
+    /// Ends `arena` and takes its page frames back, with whatever it still held. Panics in an
+    /// exception's handling.
+    ///
+    /// - Context: Thread, the domain's own, once nothing refers to the arena; panics in any other.
+    static func endArena(_ arena: DomainArena) {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionArenaReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context. An arena
+        // exists only once the heap has started, so `state` is not nil.
+        arena.end { run in unsafe state?.memory.returnPages(run) }
+    }
+
+    /// A payload of `byteCount` bytes at a multiple of `alignment`, from the arena of the typed
+    /// domain whose code is running, or else from the kernel's heap, growing it when no free block
+    /// fits. Panics instead of failing: before ``start(with:)``, in an exception's handling, and when
+    /// the memory is gone.
     ///
     /// - Context: Thread; panics in any other.
     fileprivate static func allocate(byteCount: Int, alignment: Int) -> UnsafeMutableRawPointer {
         guard !ExceptionContext.isActive else {
             panic(exceptionAllocationReason)
+        }
+
+        if let arena = TypedDomain.allocatingDomain?.arena {
+            guard
+                let pointer = unsafe arena.allocate(byteCount: byteCount, alignment: max(alignment, smallestAlignment))
+            else {
+                panic(arenaFullReason)
+            }
+
+            return unsafe pointer
         }
 
         // Valid by the discipline on `state`: the check above makes this thread context.
@@ -251,13 +310,19 @@ enum KernelHeap {
         return unsafe pointer
     }
 
-    /// Gives the block at `pointer` back to the heap. Panics in an exception's handling and before
-    /// ``start(with:)``; the heap traps on a pointer it did not give out.
+    /// Gives the block at `pointer` back to the heap it came from: a typed domain's arena when one
+    /// holds it, or else the kernel's. Panics in an exception's handling and before ``start(with:)``;
+    /// the heap traps on a pointer it did not give out.
     ///
     /// - Context: Thread; panics in any other.
     fileprivate static func deallocate(_ pointer: UnsafeMutableRawPointer) {
         guard !ExceptionContext.isActive else {
             panic(exceptionFreeReason)
+        }
+
+        if let arena = DomainRegistry.owner(ofAddress: UInt(bitPattern: pointer))?.arena {
+            unsafe arena.deallocate(pointer)
+            return
         }
 
         // Valid by the discipline on `state`: the check above makes this thread context.

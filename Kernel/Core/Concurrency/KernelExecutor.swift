@@ -52,13 +52,28 @@ final class KernelExecutor: SerialExecutor {
         Scheduler.spawn("executor") { serve() }
     }
 
-    /// Puts `job` at the end of the queue and wakes the executor thread if it waits.
+    /// Puts `job` at the end of the queue of the typed domain whose arena holds it, or else at the end
+    /// of this executor's, and wakes the thread that runs it. A kernel entry for a domain's code,
+    /// which reaches it whenever a task is made or resumed (``TypedDomain/asKernel(_:)``).
     static func enqueue(_ job: UnownedJob) {
         Scheduler.requireThreadContext()
 
-        // Valid by the discipline on `jobs`: thread context, and no switch until the call ends.
-        unsafe jobs.append(job)
-        unsafe jobsArrived.signal()
+        TypedDomain.asKernel {
+            // A job is a pointer to the task or the actor it runs, which lives in its maker's heap.
+            if let domain = DomainRegistry.owner(ofAddress: unsafe unsafeBitCast(job, to: UInt.self)) {
+                domain.enqueue(job)
+                return
+            }
+
+            // Valid by the discipline on `jobs`: thread context, and no switch until the call ends.
+            unsafe jobs.append(job)
+            unsafe jobsArrived.signal()
+        }
+    }
+
+    /// Runs `job` to its next suspension on `executor`: a typed domain's, on the domain's thread.
+    static func run(_ job: UnownedJob, on executor: DomainExecutor) {
+        unsafe job.runSynchronously(on: executor.asUnownedSerialExecutor())
     }
 
     /// Takes a job the runtime gives this executor directly, as it gives the global one.

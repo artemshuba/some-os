@@ -146,6 +146,22 @@ with fixes for what does not, and not yet confirmed by the owner.
   makes it true.
 - A callback's doc comment names the context it is called in.
 
+## Typed domains
+
+Code in `Domains/` is a typed domain's, and follows the rest of this guide; what the kernel may do
+by hand, it may not:
+
+- it imports `SwiftOS` and nothing else;
+- it never says `unsafe`, in any form, and uses no attribute but `@discardableResult`,
+  `@inlinable`, `@inline`, `@frozen`, `@Sendable`, `@escaping`, `@autoclosure` and `@available`;
+- a global or static constant has a literal value; shared state is an actor's, never a global
+  `var`;
+- its entry type conforms to `DomainProgram`, and it reaches the kernel only through the
+  capabilities it was granted.
+
+`Tools/check-domain.sh` refuses the first three before the compiler runs; the compiler refuses the
+rest. A new rule lands with a source in `Tests/Build/Rejected/Domain/` that it refuses.
+
 ## Assembly, linker scripts and Makefiles
 
 - A file opens with a comment that says what it is for; these files have no doc comments to carry
@@ -182,7 +198,8 @@ A rule that can be checked by a program is checked by one, and the check lands w
 - a boundary test that reads the source tree: which layer imports what, and which identifiers must
   not appear outside the bottom layer;
 - layout tests, for every structure shared with assembly or hardware;
-- a size check, for files past the limit.
+- a size check, for files past the limit;
+- the domain rules (`Tools/check-domain.sh`), for code in `Domains/`.
 
 ## Commits
 

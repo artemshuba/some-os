@@ -32,6 +32,9 @@ final class KernelThread: Schedulable {
     /// The threads blocked in ``join()`` until this one finishes, first to join first.
     var joiners: [KernelThread] = []
 
+    /// The typed domain whose thread this is, while the domain lives; nil for every other thread.
+    var domain: TypedDomain?
+
     init(name: StaticString, context: ThreadContext, stack: consuming ThreadStack?, body: (() -> Void)?) {
         self.name = name
         self.context = context

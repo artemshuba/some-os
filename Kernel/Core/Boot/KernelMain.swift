@@ -116,6 +116,7 @@ public func kernelMain() -> Never {
         ThreadDemonstration.run(writingTo: &console)
         TaskDemonstration.run(writingTo: &console)
         DomainDemonstration.run(writingTo: &console)
+        TypedDomainDemonstration.run(writingTo: &console)
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()
