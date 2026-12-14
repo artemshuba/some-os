@@ -1,4 +1,5 @@
 import ArchAssembly
+import Support
 
 extension Machine {
     /// The index of the depth among the thread's words (`abandon.S`).
@@ -46,20 +47,37 @@ extension Machine {
         set { arch_set_thread_word(holderWord, newValue) }
     }
 
-    /// Calls `entry(argument)` so that a fault in it can be abandoned: saves a resume point, runs
-    /// `entry` at depth 0, and returns false when it returns, or true when ``abandon()`` discarded
-    /// it. Either way this is one ordinary return, with every register a call keeps as it was.
+    /// Calls `entry(argument)` so that a fault in it can be abandoned, on `stack`: saves a resume
+    /// point on the thread's stack, runs `entry` at depth 0 on `stack`, and returns false when it
+    /// returns, or true when ``abandon()`` discarded it. Either way this is one ordinary return, on
+    /// the thread's stack, with every register a call keeps as it was.
     ///
     /// Every frame `entry` made is discarded unreturned from when it is abandoned: whatever they
     /// held is never released. So `entry` must hold no counted reference to anything that outlives
-    /// it, which is why it is a C function of one pointer.
+    /// it, which is why it is a C function of one pointer. Its frames are on `stack`, and every
+    /// exception it takes and every call it makes through ``onKernelStack(_:)`` runs on the thread's
+    /// stack, so however deep it goes the kernel keeps its own stack.
     ///
-    /// - Context: Thread.
+    /// - Precondition: `stack` is used by nothing else while `entry` runs, and starts each call
+    ///   empty.
+    /// - Context: Thread, on the thread's stack.
     public static func runAbandonable(
         _ entry: @convention(c) (UnsafeMutableRawPointer?) -> Void,
-        argument: UnsafeMutableRawPointer
+        argument: UnsafeMutableRawPointer,
+        on stack: borrowing ThreadStack
     ) -> Bool {
-        unsafe arch_run_abandonable(entry, argument) == abandonedResult
+        unsafe arch_run_abandonable(entry, argument, stack.addresses.upperBound.rawValue) == abandonedResult
+    }
+
+    /// Runs `body` on the thread's stack: from code ``runAbandonable(_:argument:on:)`` runs, it
+    /// leaves that code's stack for the call and comes back to it after; anywhere else it is a plain
+    /// call. Every kernel entry from abandonable code goes through it, so that the kernel's frames
+    /// are never on a stack the abandonable code may have filled. It allocates nothing, as a kernel
+    /// entry that allocated would free through another.
+    ///
+    /// - Context: Thread.
+    public static func onKernelStack(_ body: () -> Void) {
+        callClosureOnKernelStack(body)
     }
 
     /// Discards the running code back to the thread's resume point, which then returns true. From a
@@ -87,3 +105,8 @@ extension Machine {
         arch_set_thread_word(depthWord, kernelDepth - 1)
     }
 }
+
+/// Calls `body` on the thread's kernel stack (`abandon.S`). Declared here, as it follows Swift's
+/// calling convention for its closure, which C cannot declare.
+@_silgen_name("arch_call_closure_on_kernel_stack")
+private func callClosureOnKernelStack(_ body: () -> Void)

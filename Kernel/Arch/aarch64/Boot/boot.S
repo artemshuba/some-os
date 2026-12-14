@@ -21,10 +21,6 @@
     .equ    CPACR_EL1_FPEN_NO_TRAP, 0x3
     .equ    CPACR_EL1_FP_ENABLED, CPACR_EL1_FPEN_NO_TRAP << CPACR_EL1_FPEN_SHIFT
 
-// The SPSel immediate that makes SP name SP_ELx, the current level's own stack pointer, rather
-// than SP_EL0: SPSel.SP, bit 0, set to 1 (Arm DDI 0487 M.d, C5.2.19).
-    .equ    SPSEL_CURRENT_LEVEL, 1
-
 // The width of one store while zeroing `.bss` and the boot tables. The linker script aligns the
 // bounds to 16 bytes or to pages, so whole 8-byte words cover them exactly and no store is
 // unaligned.
@@ -172,7 +168,7 @@ _start:
 
     // Step 3: install the boot stack. SP becomes SP_EL1, pointing at the stack's top; the
     // stack grows down from there.
-    msr     spsel, #SPSEL_CURRENT_LEVEL
+    msr     spsel, #SPSEL_KERNEL
     adrp    x0, __stack_top
     add     x0, x0, :lo12:__stack_top
     mov     sp, x0

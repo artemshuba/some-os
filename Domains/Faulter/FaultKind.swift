@@ -11,4 +11,8 @@ public enum FaultKind: Sendable, BitwiseCopyable {
 
     /// Keeps arrays of its number of elements until its heap runs out.
     case hoarding
+
+    /// Recurses from its number without end, asking the kernel for a channel at every level, so
+    /// that it calls the kernel with its stack nearly full until its stack overflows.
+    case diving
 }

@@ -22,6 +22,9 @@ public enum Faulter: DomainProgram {
 
         case .hoarding:
             _ = hoard(arraysOf: grant.number)
+
+        case .diving:
+            _ = dive(from: grant.number)
         }
     }
 
@@ -41,6 +44,21 @@ public enum Faulter: DomainProgram {
 
         let frame = [Int](repeating: depth, count: frameElementCount)
         return descend(from: depth - 1) &+ frame[depth % frameElementCount]
+    }
+
+    /// Asks the kernel for a channel and calls itself with one less, keeping the channel across the
+    /// call, until `depth` reaches zero, which it never does from a large number before the stack
+    /// runs out; returns how many channels it got. Once the domain holds as many capabilities as it
+    /// may, each request is still a kernel call, which refuses.
+    @inline(never)
+    private static func dive(from depth: Int) -> Int {
+        guard depth > 0 else {
+            return 0
+        }
+
+        let channel = try? makeChannel(of: Int.self, capacity: 1)
+        let below = dive(from: depth - 1)
+        return below &+ (channel == nil ? 0 : 1)
     }
 
     /// Keeps arrays of `count` elements for as long as the heap gives them; returns how many it

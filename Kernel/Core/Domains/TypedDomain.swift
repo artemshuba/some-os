@@ -41,6 +41,7 @@ final class TypedDomain {
     private static let arenaPageCount = 64
 
     private static let unendedReason: StaticString = "a joined typed domain has no ending"
+    private static let noOutcomeReason: StaticString = "kernel code a typed domain called returned nothing"
     private static let notRestartableReason: StaticString = "a typed domain was restarted that cannot be"
     private static let stillLivingReason: StaticString = "a typed domain was restarted or dismissed while it lives"
 
@@ -191,27 +192,28 @@ final class TypedDomain {
 
     // MARK: - Kernel entries
 
-    /// Runs `body` as kernel code: it raises the running thread's depth for the call, so on a
-    /// domain's thread what `body` allocates comes from the kernel's heap, and a fault in it stops the
-    /// kernel.
+    /// Runs `body` as kernel code: on the thread's own stack, not the stack the domain's own code
+    /// runs on, and at a raised depth, so on a domain's thread what `body` allocates comes from the
+    /// kernel's heap, and a fault in it stops the kernel.
     ///
     /// Every kernel entry a domain's code can reach goes through it: the capabilities' services, the
-    /// job hook, the free of a kernel block.
+    /// job hook, the free of a kernel block. The stack comes first: however deep the domain's code
+    /// went, the kernel's frames are on a stack it cannot have filled, and a fault before the depth
+    /// is raised is still the domain's own.
     static func asKernel<Result, Failure: Error>(_ body: () throws(Failure) -> Result) throws(Failure) -> Result {
-        enterKernel()
-        defer { leaveKernel() }
-        return try body()
-    }
+        var outcome: Swift.Result<Result, Failure>?
 
-    /// Raises the running domain's depth, as ``asKernel(_:)`` does around its body; for SwiftOS, which
-    /// cannot pass its generic work through a closure of the kernel's.
-    static func enterKernel() {
-        Machine.enterKernel()
-    }
+        Machine.onKernelStack {
+            Machine.enterKernel()
+            defer { Machine.leaveKernel() }
+            outcome = Swift.Result { () throws(Failure) -> Result in try body() }
+        }
 
-    /// Lowers the depth ``enterKernel()`` raised.
-    static func leaveKernel() {
-        Machine.leaveKernel()
+        guard let outcome else {
+            panic(Self.noOutcomeReason)
+        }
+
+        return try outcome.get()
     }
 
     /// Writes `bytes` to `channel` for the domain whose thread runs, giving up when it is to stop
@@ -300,7 +302,10 @@ final class TypedDomain {
             OwnCode.runUnabandonable(arena: made, holder: holder, startRoot)
         }
 
-        let end = serve(in: made)
+        // The domain's own code runs on a stack of its own, for this life.
+        let ownStack = KernelHeap.makeThreadStack()
+        let end = serve(in: made, on: ownStack)
+        KernelHeap.returnThreadStack(ownStack)
 
         DomainRegistry.end(holder, sparing: lentSlots ?? [])
         Scheduler.current.domain = nil
@@ -312,7 +317,7 @@ final class TypedDomain {
     /// Runs the domain's jobs, oldest first, waiting when there is none, until its first task has
     /// returned, a job was abandoned, or a stop was asked for; drops the jobs left then, and returns
     /// how the life ended.
-    private func serve(in arena: DomainArena) -> DomainEnd {
+    private func serve(in arena: DomainArena, on ownStack: borrowing ThreadStack) -> DomainEnd {
         var abandoned: DomainEnd?
 
         while abandoned == nil, !isRootFinished, !isStopRequested {
@@ -324,7 +329,7 @@ final class TypedDomain {
             let job = jobs.removeFirst()
             jobCount += 1
             DomainRegistry.countJob()
-            abandoned = OwnCode.run(job, on: executor, arena: arena, holder: holder)
+            abandoned = OwnCode.run(job, on: executor, arena: arena, holder: holder, stack: ownStack)
         }
 
         hasStoppedServing = true

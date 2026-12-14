@@ -9,10 +9,12 @@
 // its own faults and Swift's traps through entry 4, at 0x200, and its interrupts through entry 5,
 // at 0x280.
 //
-// - Entry 5 branches to `interrupt_entry`, which saves the interrupted code's registers on its own
-//   stack, calls `kernelInterrupt`, restores them and returns to the interrupted instruction; or,
+// - Entries 1 and 5 branch to `interrupt_entry`, which saves the interrupted code's registers on
+//   SP_EL1, calls `kernelInterrupt`, restores them and returns to the interrupted instruction; or,
 //   when `kernelInterrupt` says to preempt, returns to `arch_preempted` instead, which gives the CPU
-//   away in thread context and then returns to the interrupted instruction.
+//   away in thread context and then returns to the interrupted instruction. Entry 5 is the kernel's
+//   own code, on SP_EL1; entry 1 a typed domain's own code, which runs on SP_EL0
+//   (`Threads/abandon.S`): the exception entry selects SP_EL1, the thread's kernel stack.
 // - Entries 8 and 9, a box's exceptions and interrupts at EL0, branch to `box_exit` in BoxEntry.S,
 //   which returns to the box's kernel thread.
 // - Every other entry is a fault, never returned from. It puts its own index in x0 and branches to
@@ -42,7 +44,7 @@
 // others are placed so for a regular layout.
 //
 //   0    x0 ... x29, in pairs                 240 bytes
-//   240  x30                                    8 bytes, then 8 bytes unused
+//   240  x30, SP_EL0                           16 bytes
 //   256  ELR_EL1, SPSR_EL1                     16 bytes
 //   272  FPCR, FPSR                            16 bytes
 //   288  q0 ... q31, in pairs                 512 bytes
@@ -51,6 +53,7 @@
     .equ    VECTOR_REGISTER_BYTES, 16
     .equ    FRAME_GENERAL, 0
     .equ    FRAME_LINK_REGISTER, FRAME_GENERAL + 30 * GENERAL_REGISTER_BYTES
+    .equ    FRAME_OWN_CODE_STACK, FRAME_LINK_REGISTER + GENERAL_REGISTER_BYTES
     .equ    FRAME_EXCEPTION_STATE, FRAME_LINK_REGISTER + 2 * GENERAL_REGISTER_BYTES
     .equ    FRAME_FLOATING_POINT_STATE, FRAME_EXCEPTION_STATE + 2 * GENERAL_REGISTER_BYTES
     .equ    FRAME_VECTORS, FRAME_FLOATING_POINT_STATE + 2 * GENERAL_REGISTER_BYTES
@@ -75,8 +78,12 @@
 
 // return_through_frame: restores the interrupt frame at SP and returns to the instruction it names.
 // The system registers come first, while x0 and x1 are still free to carry them; the exception
-// return restores PSTATE, interrupt masks included, from SPSR_EL1. Every class must be masked.
+// return restores PSTATE, interrupt masks and stack selector included, from SPSR_EL1. SP_EL0 comes
+// back too: the frame may have waited while other threads ran, and a domain's own code or a box
+// changed it. Every class must be masked.
     .macro  return_through_frame
+    ldr     x0, [sp, #FRAME_OWN_CODE_STACK]
+    msr     sp_el0, x0
     ldp     x0, x1, [sp, #FRAME_FLOATING_POINT_STATE]
     msr     fpcr, x0
     msr     fpsr, x1
@@ -152,9 +159,12 @@
 // arch_vectors: the table. Its rows follow R_RYXCL; each row's entries are synchronous, IRQ, FIQ
 // and SError.
 arch_vectors:
-    // Taken from the current level while it uses SP_EL0. The kernel never selects SP_EL0.
+    // Taken from the current level while it uses SP_EL0: a typed domain's own code. Its faults go
+    // to the fault path, as the kernel's do, and its interrupts to the interrupt path; the entry
+    // has selected SP_EL1 for both.
     fault_vector 0
-    fault_vector 1
+    .balign VECTOR_SIZE
+    b       interrupt_entry
     fault_vector 2
     fault_vector 3
 
@@ -225,8 +235,9 @@ fault_entry:
 // Clobbers: nothing the interrupted code can see. Every register above is saved at entry and
 //   restored at exit from the same offset of the frame, `kernelInterrupt` may change any of them in
 //   between, and the exception return restores PSTATE, interrupt masks included, from SPSR_EL1.
-// Stack: SP_EL1, the interrupted code's stack, 16-byte aligned. Uses FRAME_SIZE bytes below the
-//   interrupted SP, and leaves SP as it found it. A frame pushed past the boot stack's bottom
+// Stack: SP_EL1, 16-byte aligned: the interrupted kernel code's stack, or, for a domain's own code
+//   on SP_EL0, its thread's kernel stack. Uses FRAME_SIZE bytes below that SP, and leaves SP as it
+//   found it. A frame pushed past the boot stack's bottom
 //   lands in its unmapped guard page (`Boot/kernel.ld`) and faults; the fault is reported on the
 //   fault stack as an overflow of the boot stack.
 // Returns to the interrupted instruction through ERET (Arm DDI 0487 M.d, D1.4.4.1, R_BWCFK).
@@ -247,6 +258,8 @@ interrupt_entry:
     mrs     x0, fpcr
     mrs     x1, fpsr
     stp     x0, x1, [sp, #FRAME_FLOATING_POINT_STATE]
+    mrs     x0, sp_el0
+    str     x0, [sp, #FRAME_OWN_CODE_STACK]
 
     // Serve the interrupt in Swift, with interrupts still masked. It returns whether to preempt the
     // interrupted code.
@@ -255,11 +268,13 @@ interrupt_entry:
     return_through_frame
 
     // Preempt: end the exception, but return to `arch_preempted`, in thread context with every
-    // class masked and the frame left where it is; it returns to the interrupted code later.
+    // class masked, on SP_EL1 with the frame left where it is; it returns to the interrupted code
+    // later, with the stack selector the frame saved.
 1:  adr     x0, arch_preempted
     msr     elr_el1, x0
     ldr     x1, [sp, #(FRAME_EXCEPTION_STATE + GENERAL_REGISTER_BYTES)]
     orr     x1, x1, #DAIF_BITS
+    orr     x1, x1, #SPSR_STACK_SELECT
     msr     spsr_el1, x1
     eret
     .size   interrupt_entry, . - interrupt_entry
@@ -267,8 +282,9 @@ interrupt_entry:
 // arch_preempted: gives the CPU away from preempted code, then returns to it.
 //
 // Reached only by the exception return of `interrupt_entry`, never called: the exception has
-// ended, so this is the preempted thread's own context, on its stack, below the interrupt frame.
-// No AArch64 code keeps data below SP, so nothing of the preempted code lies there.
+// ended, so this is the preempted thread's own context, on its kernel stack (SP_EL1), below the
+// interrupt frame. No AArch64 code keeps data below SP, so nothing of the preempted code lies
+// there.
 //
 // Exception level: EL1, thread context, entered with every interrupt class masked.
 // Reads: the interrupt frame at SP. Calls `kernelPreempted` with every class masked; it unmasks

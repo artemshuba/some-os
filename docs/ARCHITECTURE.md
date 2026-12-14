@@ -193,8 +193,10 @@ granted.
 
 1. **The vector table,** `arch_vectors` in `Kernel/Arch/aarch64/Exceptions/Vectors.S`, is 2 KiB
    aligned with sixteen 128-byte entries (Arm ARM D1.4.1.6). Each entry puts its own number in
-   `x0` and branches to one fault path, except the entry for an interrupt from the current level
-   (offset `0x280`), which branches to the interrupt path (see "Interrupts and the tick").
+   `x0` and branches to one fault path, except the entries for an interrupt from the current level
+   (offset `0x280`, and `0x080` for a typed domain's own code, which runs on `SP_EL0`), which branch
+   to the interrupt path (see "Interrupts and the tick"). A synchronous exception from own code
+   (offset `0x000`) takes the fault path and is read as the kernel's own (offset `0x200`) is.
 2. **The fault path** switches to the fault stack (8 KiB, `.fault_stack` in `kernel.ld`), so a
    fault caused by a bad stack is still reported, and calls `kernelFault` in
    `Kernel/Core/Boot/KernelFault.swift`. A second fault while one is being reported halts.
@@ -772,7 +774,16 @@ the domains.
   with no kernel entry; any other `free` is kernel code, which finds the arena that holds a pointer
   by its address. Every kernel entry a domain can reach (a capability's service, the job hook, a
   free of a kernel block) runs in `TypedDomain.asKernel`, which raises the depth, so what the
-  kernel makes meanwhile comes from its own heap and a fault in it stops the kernel. The first
+  kernel makes meanwhile comes from its own heap and a fault in it stops the kernel.
+- **Its two stacks.** The thread's stack is the kernel's; each life also takes a second stack of
+  the same size from the thread-stack region, and the domain's own code runs on it, through
+  `SP_EL0` (`SPSel` 0). An exception selects `SP_EL1` by itself, and `asKernel` switches to it
+  before it raises the depth, through `arch_call_closure_on_kernel_stack` (`Threads/abandon.S`):
+  so however deep the own code goes, the kernel's frames are on a stack it cannot have filled, and
+  a domain that recurses to its guard and then calls the kernel, or takes a tick, faults alone.
+  The interrupt frame keeps `SP_EL0`, which every return through it restores: a preempted thread
+  comes back after other domains moved it. The trampoline puts back what it left too, so `SP_EL0`
+  is not part of a context switch. The first
   task's grant stays with the kernel, in a kernel heap block; the task holds a `LentGrant.Lease`,
   a pointer, so it counts no reference to anything of the kernel's.
 - **Its jobs.** The runtime enqueues every job through `KernelExecutor.enqueue`. A job is a pointer to
@@ -781,11 +792,12 @@ the domains.
   on the domain's executor. Child tasks, unstructured tasks and actors all follow without an
   executor preference.
 - **Its faults.** Each job runs as abandonable code: `arch_run_abandonable` (`Threads/abandon.S`)
-  pushes a resume frame of the callee-saved registers, the interrupt masks and the depth, puts its
-  SP in the thread's resume word, and calls the job's C entry with a pointer to two unowned words,
-  the job and its executor. When the domain's own code fails a run-time check (`brk #1`) or
-  overflows its thread's stack, `kernelFault` records a `DomainFault`, leaves the exception's
-  handling, and `arch_abandon` loads the resume frame's SP and returns from it, clearing the fault
+  pushes a resume frame of the callee-saved registers, the interrupt masks and the depth on the
+  kernel stack, puts its SP in the thread's resume word, selects `SP_EL0` at the top of the own
+  stack, and calls the job's C entry with a pointer to two unowned words, the job and its executor.
+  When the domain's own code fails a run-time check (`brk #1`) or overflows its own stack,
+  `kernelFault` records a `DomainFault`, leaves the exception's handling, and `arch_abandon`
+  selects `SP_EL1`, loads the resume frame's SP and returns from it, clearing the fault
   path's flag and restoring the masks; when its arena is full, the allocation hook does the same
   from thread context. The frames above are never returned from, so none may hold a counted
   reference: the arena is reached through the thread's word, unretained, and the job and the
@@ -798,7 +810,7 @@ the domains.
   depth 0, a resume point). `interrupt_entry` then leaves the interrupt frame where it is and
   returns, with every class masked, to `arch_preempted` (`Exceptions/Vectors.S`) instead of to the
   interrupted instruction: the exception is over, and the thread is in its own context below the
-  frame. `arch_preempted` calls `kernelPreempted`, which raises the depth, unmasks, and calls
+  frame, on its kernel stack. `arch_preempted` calls `kernelPreempted`, which raises the depth, unmasks, and calls
   `Scheduler.yield()` as kernel code; back on the CPU, it masks, lowers the depth and returns, and
   `arch_preempted` restores the frame and returns to the instruction. Kernel code is never
   preempted, so nothing the kernel keeps by hand changes; a domain's arena changes run with
@@ -838,7 +850,7 @@ the domains.
   capabilities, and `Pair`s of them. Its witness, which only `SwiftOS` can make, names the slots a
   message carries, so a message type that holds a reference into the sender's heap does not
   conform. `send` consumes the message: `SwiftOS` names its slots, moves it into a `MessageBox` made
-  on the kernel heap (between `enterKernel` and `leaveKernel`), and the kernel's `Channel` queues
+  on the kernel heap (in `KernelServices.asKernel`), and the kernel's `Channel` queues
   the box with its slots, which pass from the sender to the kernel; `receive` passes them on to the
   receiver and moves the message out. A capability sent is gone from the sender, which the
   compiler checks (`used after consume`). Below `SwiftOS` nothing is generic: the channel holds
@@ -939,7 +951,7 @@ apart.
 | A domain's console write blocks its thread on the console channel. | A domain that must not stall when the console is slow. |
 | Slots a message carries count against no quota while the kernel holds them, nor when they arrive. A receiver sent into its own channel, or a cycle of them, is never closed. | A domain that floods another with capabilities; a reference count, or a check of what a receiver carries. |
 | Only a domain's own code inside a job is preempted; kernel code, a domain's included, runs until it gives the CPU away. | A kernel whose own work must share the CPU on time. |
-| The preemption point and the kernel's work at a tick run on the domain's stack: a tick that lands in the last 1.5 to 2 KiB of it overflows in kernel code, and the kernel stops. A domain can therefore stop the kernel by recursing to just above its guard. | Own code that runs on a stack of its own (`SP_EL0`), so that an exception switches to the kernel's. The window existed in stage 3 for `kernelInterrupt` alone, narrower. |
+| A domain's own-code stack is a thread stack, 16 KiB, taken for each life; the kernel stack has no check of its own depth beyond its guard. | A domain that needs a deeper stack, or many domains at once in the thread-stack region. |
 | A supervisor watches one domain, with a fixed budget of 3 restarts in 100 ticks; a stop is for good; the slots lent to every life are those its grant held at the first start. | Supervision trees, restart strategies over several children, a grant that changes between lives. |
 | Only failed run-time checks, overflows of the domain's stack and a full arena are contained; a domain cannot cause another fault in its own code without `unsafe`. A fault while the domain holds a received message's box leaks that box on the kernel heap. A fault in the middle of a runtime operation on shared state, such as a `swift_once`, is not undone. | A domain that faults while it receives, or a runtime with shared state a domain's code drives. |
 | The kernel heap has no lock: one CPU, no preemption of kernel code, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
@@ -1008,7 +1020,7 @@ apart.
 | Programs that run in boxes, the trap interface's header, the C start | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `include/Trap.h`, `runtime/start.c`, `hello.c`, `bundle.S`, `BundledProgram.swift` |
 | The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
 | Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains`, `Tools` | `TypedDomain.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
-| Typed domains: faults contained, the resume point, thread-local words | `Kernel/Core/Domains`, `Kernel/Core/Boot`, `Kernel/Arch/aarch64/Threads`, `Domains` | `OwnCode.swift`, `DomainFault.swift`, `KernelFault.swift`, `abandon.S`, `Machine+Abandon.swift`, `ContainmentDemonstration.swift`, `Faulter/Faulter.swift` |
+| Typed domains: faults contained, the resume point, the own-code stack, thread-local words | `Kernel/Core/Domains`, `Kernel/Core/Boot`, `Kernel/Arch/aarch64/Threads`, `Domains` | `OwnCode.swift`, `DomainFault.swift`, `KernelFault.swift`, `abandon.S`, `Machine+Abandon.swift`, `TypedDomain.swift`, `ContainmentDemonstration.swift`, `Faulter/Faulter.swift` |
 | Typed domains: preemption, stop, restart and supervision | `Kernel/Arch/aarch64/Exceptions`, `Kernel/Core/Interrupts`, `Kernel/Core/Domains`, `Kernel/Support/Supervision`, `Kernel/Core/Boot`, `Domains` | `Vectors.S`, `InterruptPath.swift`, `KernelPreempted.swift`, `OwnCode.swift`, `TypedDomain.swift`, `Supervisor.swift`, `RestartBudget.swift`, `SupervisionDemonstration.swift`, `Spinner/Spinner.swift`, `Counter/Counter.swift`, `Client/Client.swift` |
 | Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |

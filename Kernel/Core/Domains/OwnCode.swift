@@ -98,20 +98,21 @@ enum OwnCode {
 
     // MARK: - Running own code
 
-    /// Runs `job` on `executor` as the own code of the domain that holds `arena` as `holder`, which a
-    /// fault or a stop may end; returns how it ended the domain, or nil when the job ran to its next
-    /// suspension.
+    /// Runs `job` on `executor` as the own code of the domain that holds `arena` as `holder`, on
+    /// `stack`, which a fault or a stop may end; returns how it ended the domain, or nil when the job
+    /// ran to its next suspension.
     static func run(
         _ job: UnownedJob,
         on executor: DomainExecutor,
         arena: DomainArena,
-        holder: SlotHolder
+        holder: SlotHolder,
+        stack: borrowing ThreadStack
     ) -> DomainEnd? {
         var call = unsafe JobCall(job: job, executor: executor.asUnownedSerialExecutor())
         enter(arena: arena, holder: holder)
 
         let abandoned = withUnsafeMutablePointer(to: &call) { pointer in
-            unsafe Machine.runAbandonable(runJob, argument: UnsafeMutableRawPointer(pointer))
+            unsafe Machine.runAbandonable(runJob, argument: UnsafeMutableRawPointer(pointer), on: stack)
         }
 
         leave()

@@ -67,12 +67,21 @@ public struct Sender<Message: Transferable & ~Copyable>: ~Copyable, Transferable
         }
     }
 
-    /// `message`, moved into a box in the kernel's heap.
+    /// `message`, moved into a box in the kernel's heap, by kernel code.
     private static func box(_ message: consuming Message) -> MessageBox<Message> {
-        let services = KernelLink.services
-        services.enterKernel()
-        defer { services.leaveKernel() }
-        return MessageBox(message)
+        var pending: Message? = consume message
+        var box: MessageBox<Message>?
+        KernelLink.services.asKernel {
+            if let taken = pending.take() {
+                box = MessageBox(taken)
+            }
+        }
+
+        guard let box else {
+            preconditionFailure("a message was not boxed")
+        }
+
+        return box
     }
 
     /// The slots of the capabilities in `message`.

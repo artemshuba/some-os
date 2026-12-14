@@ -1,6 +1,11 @@
 // The kernel's per-thread words, and code a fault can abandon: a resume point the thread returns to
 // when the code it called must not go on.
 //
+// Abandonable code runs on a stack of its own, through SP_EL0, while the resume frame and every
+// kernel entry stay on the thread's stack, through SP_EL1: an exception selects SP_EL1 by itself,
+// and `arch_call_closure_on_kernel_stack` does for a call. So however deep the abandonable code
+// goes, the kernel never runs out of the stack it left it.
+//
 // A thread's words are thread-local variables (`.tbss`): each kernel thread has its own block, which
 // TPIDR_EL1 names (`context.S`, `kernel.ld`), so reading them touches no object and works the same in
 // a fault, on the fault stack, as in the thread. They start zero in every thread.
@@ -11,7 +16,11 @@
 //   word 3   the holder: a number the portable kernel stores
 //
 // Core decides what the last two mean; this file only keeps them per thread. Every routine follows
-// the C calling convention and is declared in `include/ArchAssembly.h`.
+// the C calling convention and is declared in `include/ArchAssembly.h`, but
+// `arch_call_closure_on_kernel_stack`, which follows Swift's and is declared in
+// `Machine+Abandon.swift`.
+
+#include "CPUState.h"
 
 // Each word's offset in the thread's words.
     .equ    WORD_RESUME_FRAME, 0
@@ -48,17 +57,19 @@
     add     \register, \register, :tprel_lo12_nc:arch_thread_words
     .endm
 
-// arch_run_abandonable: calls `entry(argument)` as code a fault may abandon.
+// arch_run_abandonable: calls `entry(argument)` as code a fault may abandon, on a stack of its own.
 //
 // Pushes a resume frame, the registers a call must preserve and the interrupt masks, puts its SP in
-// word 0, sets the depth to 0 and calls the entry. If the entry returns, clears word 0, puts the
-// depth back, pops the frame and returns RETURNED. arch_abandon returns from here too, with
-// ABANDONED; either way the caller sees one return, with what a call preserves as it left it.
+// word 0, sets the depth to 0, selects SP_EL0, starts it at the stack top and calls the entry. If
+// the entry returns, selects SP_EL1 again, clears word 0, puts the depth back, pops the frame and
+// returns RETURNED. arch_abandon returns from here too, with ABANDONED; either way the caller sees
+// one return, on its own stack, with what a call preserves as it left it.
 //
-// Exception level: EL1, thread context.
-// Reads: x0, the entry, a C function of one pointer; x1, that pointer; words 0 and 1.
-// Returns: x0, RETURNED or ABANDONED. Clobbers: what a C call may.
-// Stack: RESUME_FRAME_SIZE bytes, then the entry's.
+// Exception level: EL1, thread context, on SP_EL1.
+// Reads: x0, the entry, a C function of one pointer; x1, that pointer; x2, the top of the entry's
+//   stack, 16-byte aligned, whose bytes below are the entry's alone; words 0 and 1.
+// Returns: x0, RETURNED or ABANDONED. Clobbers: what a C call may, and SP_EL0.
+// Stack: RESUME_FRAME_SIZE bytes of SP_EL1; the entry runs on SP_EL0.
     .section .text.arch_run_abandonable, "ax"
     .global arch_run_abandonable
     .type   arch_run_abandonable, %function
@@ -84,10 +95,17 @@ arch_run_abandonable:
     str     x10, [x9, #WORD_RESUME_FRAME]
     str     xzr, [x9, #WORD_DEPTH]
 
+    // An interrupt between the two writes below finds SP_EL0 as some other code left it; the
+    // interrupt path saves it and puts it back, and the second write replaces it.
     mov     x9, x0
     mov     x0, x1
+    msr     spsel, #SPSEL_OWN_CODE
+    mov     sp, x2
     blr     x9
 
+    // Every frame the entry, its interrupts and its kernel calls pushed on SP_EL1 is popped, so
+    // SP_EL1 is the resume frame again.
+    msr     spsel, #SPSEL_KERNEL
     mov     x0, #RETURNED
     b       resume
     .size   arch_run_abandonable, . - arch_run_abandonable
@@ -100,12 +118,14 @@ arch_run_abandonable:
 // the exception entry left it: the entry keeps PAN (`SCTLR_EL1.SPAN`, `Boot/boot.S`) and the stack
 // selector, and of what it changes (BTYPE, TCO, UAO, single step) the kernel uses nothing.
 //
-// Exception level: EL1, thread or fault context, with a resume frame in word 0.
+// Exception level: EL1, thread or fault context, with a resume frame in word 0, on either stack:
+//   it selects SP_EL1, where the resume frame is.
 // Reads: word 0. Never returns to its caller.
     .section .text.arch_abandon, "ax"
     .global arch_abandon
     .type   arch_abandon, %function
 arch_abandon:
+    msr     spsel, #SPSEL_KERNEL
     adrp    x9, arch_fault_in_progress
     str     xzr, [x9, :lo12:arch_fault_in_progress]
     thread_words x9
@@ -134,6 +154,59 @@ resume:
     msr     daif, x10
     ret
     .size   arch_abandon, . - arch_abandon
+
+// The frame arch_call_closure_on_kernel_stack pushes on the kernel stack, 16-byte aligned:
+//   0   x29, x30, the frame record that debuggers walk
+//   16  the caller's SP, and x20
+//   32  the caller's SPSel, then 8 bytes unused
+    .equ    CALL_FRAME_CALLER_STACK, 16
+    .equ    CALL_FRAME_STACK_SELECTOR, 32
+    .equ    CALL_FRAME_SIZE, 48
+
+// arch_call_closure_on_kernel_stack: calls a Swift closure `() -> Void` on the thread's kernel stack.
+//
+// Swift passes a closure argument as two words, its function in x0 and its context in x1, and
+// calls the function with the context in x20, which a call keeps; a non-escaping closure's context
+// is on its caller's stack, so the call allocates nothing (observed in the code swiftc 6.4.3 makes
+// for a function `(() -> Void) -> Void` and for a closure call, `-Osize`). Nothing may allocate
+// here: a kernel entry that allocated would free through a kernel entry, for ever.
+//
+// From abandonable code, on SP_EL0: selects SP_EL1, which is where the kernel stack was left, calls
+// the closure there, then selects SP_EL0 again and puts back the SP it had, as another thread may
+// have changed SP_EL0 while the closure ran. On SP_EL1 already, it calls it on the same stack.
+//
+// Exception level: EL1, thread context.
+// Reads: x0, the closure's function; x1, its context; SPSel.
+// Clobbers: what a call may; keeps x20. Stack: CALL_FRAME_SIZE bytes of SP_EL1, then the
+//   closure's; none of SP_EL0.
+    .section .text.arch_call_closure_on_kernel_stack, "ax"
+    .global arch_call_closure_on_kernel_stack
+    .type   arch_call_closure_on_kernel_stack, %function
+arch_call_closure_on_kernel_stack:
+    mrs     x10, spsel
+    mov     x11, sp
+    cbnz    x10, 1f
+
+    // Leave the own stack: its SP goes into the frame on the kernel stack.
+    msr     spsel, #SPSEL_KERNEL
+1:  stp     x29, x30, [sp, #-CALL_FRAME_SIZE]!
+    stp     x11, x20, [sp, #CALL_FRAME_CALLER_STACK]
+    str     x10, [sp, #CALL_FRAME_STACK_SELECTOR]
+    mov     x29, sp
+    mov     x20, x1
+    blr     x0
+
+    // Back to the stack it came from. On the own stack, an interrupt between the two writes finds
+    // SP_EL0 as other code left it; the interrupt path saves it and puts it back, and the second
+    // write replaces it.
+    ldr     x10, [sp, #CALL_FRAME_STACK_SELECTOR]
+    ldp     x11, x20, [sp, #CALL_FRAME_CALLER_STACK]
+    ldp     x29, x30, [sp], #CALL_FRAME_SIZE
+    cbnz    x10, 2f
+    msr     spsel, #SPSEL_OWN_CODE
+    mov     sp, x11
+2:  ret
+    .size   arch_call_closure_on_kernel_stack, . - arch_call_closure_on_kernel_stack
 
 // arch_thread_word: returns the running thread's word `index`.
 //

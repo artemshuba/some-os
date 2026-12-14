@@ -133,10 +133,11 @@ RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap.swift'
 CONCURRENCY_RUNTIME_NAME='@c\((malloc|abort|__cxa_pure_virtual|memset_s|strlen|strncpy|puts|vprintf|vsnprintf)\)'
 CONCURRENCY_RUNTIME_NAME_FILES='Kernel/Core/Concurrency/RuntimeSupport.swift'
 
-# A symbol named by hand with the Swift calling convention: only the executor's hook, which
-# `ExecutorImpl.h` declares `SWIFT_CC(swift)`.
+# A symbol named by hand with the Swift calling convention: the executor's hook, which
+# `ExecutorImpl.h` declares `SWIFT_CC(swift)`, and the assembly that calls a Swift closure on the
+# kernel stack, which C cannot declare.
 SILGEN_NAME='@_silgen_name'
-SILGEN_NAME_FILES='Kernel/Core/Concurrency/KernelExecutor.swift'
+SILGEN_NAME_FILES='Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Arch/aarch64/Threads/Machine+Abandon.swift'
 
 # Interrupts are first unmasked in one place, after the handler has its devices: defined by
 # `Machine`, called by the interrupt path. After that only a typed domain's own code masks them for a
@@ -384,7 +385,8 @@ check_confined "$LINE_FROM_ID" "$LINE_FROM_ID_FILES" "only a claimed device make
 check_confined "$RUNTIME_HOOK" "$RUNTIME_HOOK_FILES" "only the kernel heap defines the runtime's allocation hooks"
 check_confined "$CONCURRENCY_RUNTIME_NAME" "$CONCURRENCY_RUNTIME_NAME_FILES" \
     "only RuntimeSupport.swift defines the C names the concurrency runtime calls"
-check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" "only the executor's hook is named with @_silgen_name"
+check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" \
+    "only the executor's hook and the kernel-stack call are named with @_silgen_name"
 check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
     "only the table memory, the kernel's memory and the device tree's window make a pointer from an address"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"

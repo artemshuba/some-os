@@ -476,6 +476,13 @@ them here when the owner or the code says otherwise.
     domain keeps its holder, and the slots its grant held at its first start are lent to every
     life and closed only when it is dismissed; whatever else a life held closes at that life's end
     **(default)**.
+21. **Which stack a typed domain's code runs on.** Its own code runs on a stack of its own,
+    through `SP_EL0`, taken for each life from the thread-stack region; the kernel's code runs on
+    the thread's stack, through `SP_EL1`. An exception selects `SP_EL1`, and every kernel entry
+    (`TypedDomain.asKernel`) switches to it before it raises the depth, so a domain that fills its
+    stack faults alone, whatever it calls next. `SP_EL0` comes back at every return to own code,
+    from the interrupt frame or the kernel-stack call, and is not part of a context switch
+    **(default)**.
 
 ## Milestones
 
@@ -516,7 +523,9 @@ for any kernel; the concept in `docs/VISION.md` starts to shape the work at M4. 
   faulting domains that give everything back; stage 4, preemption, stop and restart: a tick
   preempts a domain's own code at the interrupt's return, a domain can be stopped between jobs, at
   a preemption or in a console write, a restarted domain keeps the slots its grant lent it, and a
-  supervisor restarts a faulted domain within a budget and gives up past it.
+  supervisor restarts a faulted domain within a budget and gives up past it; then a domain's own
+  code on a stack of its own (`SP_EL0`), so that one recursing to its guard and calling the kernel
+  faults alone.
 - **M6 Devices:** virtio block and storage, a framebuffer and a compositor.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.

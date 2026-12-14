@@ -145,9 +145,10 @@ uint64_t arch_boot_context_word(void);
 
 // Defined in Threads/abandon.S.
 
-/// Calls `entry(argument)` with the running thread's depth at 0 and a resume point saved; returns 0
-/// when `entry` returns, or 1 when `arch_abandon` abandoned it. Thread context.
-uint64_t arch_run_abandonable(void (*entry)(void *), void *argument);
+/// Calls `entry(argument)` with the running thread's depth at 0 and a resume point saved, on the
+/// stack whose top is `stack_top`, through SP_EL0; returns 0 when `entry` returns, or 1 when
+/// `arch_abandon` abandoned it. Thread context, on SP_EL1.
+uint64_t arch_run_abandonable(void (*entry)(void *), void *argument, uint64_t stack_top);
 
 /// Discards the running code back to the thread's resume point and returns 1 from its
 /// `arch_run_abandonable`; ends the fault being reported, if any. Thread or fault context.

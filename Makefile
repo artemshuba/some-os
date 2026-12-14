@@ -562,12 +562,13 @@ DOMAIN_CHANNELS_LINE := SwiftOS: domains ping and pong: every capability closed,
 	the task ping left waiting forgotten with its heap
 
 # The contained faults' lines (Kernel/Core/Boot/ContainmentDemonstration.swift, Domains/Faulter and
-# Domains/Watcher): the watcher's wait, how each of the four faulters ended, and the turnover's line.
+# Domains/Watcher): the watcher's wait, how each of the five faulters ended, and the turnover's line.
 DOMAIN_WATCHER_LINE := SwiftOS: domain watcher: its channel closed when the domain holding the sender faulted
 DOMAIN_OVERFLOW_END_LINE := SwiftOS: domain overflow: stopped by a fault: a run-time check failed at 0x
 DOMAIN_INDEX_END_LINE := SwiftOS: domain index: stopped by a fault: a run-time check failed at 0x
 DOMAIN_RECURSION_END_LINE := SwiftOS: domain recursion: stopped by a fault: its stack overflowed at 0x
 DOMAIN_HOG_END_LINE := SwiftOS: domain hog: stopped by a fault: its heap ran out, asking for
+DOMAIN_DIVER_END_LINE := SwiftOS: domain diver: stopped by a fault: its stack overflowed at 0x
 DOMAIN_WATCHER_END_LINE := SwiftOS: domain watcher: finished
 DOMAIN_TURNOVER_LINE := SwiftOS: domains: 200 faulted in turn; every page frame, heap byte, thread stack and \
 	capability came back, and no task leaked into another thread
@@ -586,12 +587,12 @@ DOMAIN_CRASHER_LAST_LINE := SwiftOS: domain crasher: life 4 stopped by a fault: 
 DOMAIN_CRASHER_GAVE_UP_LINE := SwiftOS: domain crasher: its supervisor gave up after 3 restarts in 100 ticks
 DOMAIN_SUPERVISED_LINE := SwiftOS: domains under supervision: every capability and thread stack came back
 
-# How many faults the typed domains of a boot take at EL1 and the kernel contains: three of the four
+# How many faults the typed domains of a boot take at EL1 and the kernel contains: four of the five
 # ways of ContainmentDemonstration.swift fault the CPU (the fourth, a full heap, is noticed by the
-# heap), shown once and warmed up once, then 50 times each in its turnover of 200: 156. Then
+# heap), shown once and warmed up once, then 40 times each in its turnover of 200: 168. Then
 # SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts.
 # The exception-log check sets exactly these aside.
-DOMAIN_CPU_FAULTS := 161
+DOMAIN_CPU_FAULTS := 173
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -632,8 +633,8 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_PONG_END_LINE)' --expect-line-start '$(DOMAIN_CHANNELS_LINE)' \
 	--expect-line-start '$(DOMAIN_WATCHER_LINE)' --expect-line-start '$(DOMAIN_OVERFLOW_END_LINE)' \
 	--expect-line-start '$(DOMAIN_INDEX_END_LINE)' --expect-line-start '$(DOMAIN_RECURSION_END_LINE)' \
-	--expect-line-start '$(DOMAIN_HOG_END_LINE)' --expect-line-start '$(DOMAIN_WATCHER_END_LINE)' \
-	--expect-line-start '$(DOMAIN_TURNOVER_LINE)' \
+	--expect-line-start '$(DOMAIN_HOG_END_LINE)' --expect-line-start '$(DOMAIN_DIVER_END_LINE)' \
+	--expect-line-start '$(DOMAIN_WATCHER_END_LINE)' --expect-line-start '$(DOMAIN_TURNOVER_LINE)' \
 	--expect-line-start '$(DOMAIN_SPINNER_END_LINE)' --expect-line-start '$(DOMAIN_SPINNER_BESIDE_LINE)' \
 	--expect-line-start '$(DOMAIN_CLIENT_LINE)' --expect-line-start '$(DOMAIN_COUNTER_FAULT_LINE)' \
 	--expect-line-start '$(DOMAIN_COUNTER_END_LINE)' --expect-line-start '$(DOMAIN_CLIENT_END_LINE)' \

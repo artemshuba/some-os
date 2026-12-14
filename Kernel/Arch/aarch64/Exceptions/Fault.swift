@@ -79,6 +79,11 @@ public struct Fault {
     /// (Arm DDI 0487 M.d, D1.4.1.6, R_RYXCL).
     private static let synchronousFromKernelVector: UInt64 = 4
 
+    /// The index of the vector a typed domain's own code takes its synchronous exceptions through:
+    /// offset `0x000`, "current Exception level with SP_EL0", as that code runs on SP_EL0 (Arm DDI
+    /// 0487 M.d, D1.4.1.6, R_RYXCL; `Threads/abandon.S`). Read the same way as the kernel's.
+    private static let synchronousFromOwnCodeVector: UInt64 = 0
+
     /// Where `ESR_EL1.EC`, the exception class, starts: bits 31:26 (Arm DDI 0487 M.d, D24.2.44).
     private static let exceptionClassShift: UInt64 = 26
 
@@ -220,7 +225,7 @@ public struct Fault {
         self.syndrome = syndrome
         programCounter = arch_fault_return_address()
 
-        guard vector == Self.synchronousFromKernelVector else {
+        guard vector == Self.synchronousFromKernelVector || vector == Self.synchronousFromOwnCodeVector else {
             kind = .unexpectedVector(index: vector)
             address = nil
             return

@@ -6,10 +6,11 @@ import Watcher
 
 /// The boot's proof that a typed domain's fault ends that domain alone.
 ///
-/// Four domains fail at once, each in its own way: an overflow, an index out of range, a recursion
-/// without end and a heap that runs out. Each ends faulted, with what happened and where, and the
-/// kernel goes on. A fifth, the watcher, waits on a channel whose only sender the first holds, and
-/// its wait ends closed. Then 200 more fail in turn, and the kernel's free page frames, heap, thread
+/// Five domains fail at once, each in its own way: an overflow, an index out of range, a recursion
+/// without end, a heap that runs out, and a recursion that calls the kernel at every level until
+/// its stack is full, which the kernel's own stack must not feel. Each ends faulted, with what
+/// happened and where, and the kernel goes on. A sixth, the watcher, waits on a channel whose only
+/// sender the first holds, and its wait ends closed. Then 200 more fail in turn, and the kernel's free page frames, heap, thread
 /// stacks and open capabilities are as they were before them, and the boot thread still runs no
 /// task: no faulted domain's runtime state leaked into another thread.
 ///
@@ -38,7 +39,7 @@ enum ContainmentDemonstration {
         let number: Int
     }
 
-    /// The four ways, in the order the boot shows them. The numbers: the largest `Int`, which
+    /// The five ways, in the order the boot shows them. The numbers: the largest `Int`, which
     /// overflows when doubled and recurses for ever; an index one past three elements; arrays of
     /// 1024 elements, 8 KiB each, which a 256 KiB arena runs out of.
     private static let failures = [
@@ -46,9 +47,10 @@ enum ContainmentDemonstration {
         Failure(name: "index", kind: .indexOutOfRange, number: 3),
         Failure(name: "recursion", kind: .recursion, number: Int.max),
         Failure(name: "hog", kind: .hoarding, number: 1024),
+        Failure(name: "diver", kind: .diving, number: Int.max),
     ]
 
-    /// How many domains fail in turn after the four.
+    /// How many domains fail in turn after the five.
     private static let turnoverCount = 200
 
     /// The start of every line about one typed domain, as ``TypedDomainDemonstration``'s.
@@ -64,13 +66,13 @@ enum ContainmentDemonstration {
     private static let notFaultedReason: StaticString = "a typed domain meant to fault ended otherwise"
     private static let taskLeakedReason: StaticString = "a faulted typed domain's task is the boot thread's"
 
-    /// Runs the four, the watcher and the turnover, and writes their lines.
+    /// Runs the five, the watcher and the turnover, and writes their lines.
     static func run(writingTo console: inout Drivers.Console) {
         showEachFailure(writingTo: &console)
         runTurnover(writingTo: &console)
     }
 
-    /// Starts the watcher, then the four, each sharing nothing but the first's sender; writes how
+    /// Starts the watcher, then the five, each sharing nothing but the first's sender; writes how
     /// each ended, and the watcher's line.
     private static func showEachFailure(writingTo console: inout Drivers.Console) {
         let watcher = TypedDomain(name: Watcher.name)
@@ -100,7 +102,7 @@ enum ContainmentDemonstration {
         }
     }
 
-    /// Runs ``turnoverCount`` faulters one after another, cycling the four ways, and checks that the
+    /// Runs ``turnoverCount`` faulters one after another, cycling the five ways, and checks that the
     /// kernel holds what it held before them.
     private static func runTurnover(writingTo console: inout Drivers.Console) {
         // A first round lets the heap take the regions every domain needs, which it keeps.

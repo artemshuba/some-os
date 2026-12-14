@@ -47,12 +47,8 @@ final class DomainServices: KernelServices, Sendable {
 
     // MARK: - KernelServices
 
-    func enterKernel() {
-        TypedDomain.enterKernel()
-    }
-
-    func leaveKernel() {
-        TypedDomain.leaveKernel()
+    func asKernel(_ body: () -> Void) {
+        TypedDomain.asKernel(body)
     }
 
     func write(_ line: String, toConsole slot: SlotName) {

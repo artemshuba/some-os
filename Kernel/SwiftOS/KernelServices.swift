@@ -2,16 +2,13 @@
 ///
 /// The kernel's module sits above this one, so this module cannot name it. The kernel installs an
 /// instance in ``KernelLink`` before any domain runs, and every capability's operation goes through
-/// it. Each method but the depth pair is a kernel entry: it acts for the domain whose code called it
+/// it. Each method is a kernel entry: it acts for the domain whose code called it
 /// (or for the kernel, from kernel code), and runs as kernel code. The methods are not generic: a
 /// message crosses as its box (``MessageBox``) and its type's token.
 package protocol KernelServices: AnyObject, Sendable {
-    /// Raises the running domain's kernel depth, so that what is allocated until
-    /// ``leaveKernel()`` comes from the kernel's heap.
-    func enterKernel()
-
-    /// Lowers the depth ``enterKernel()`` raised.
-    func leaveKernel()
+    /// Runs `body` as kernel code: on the kernel's stack, and so that what it allocates comes from
+    /// the kernel's heap.
+    func asKernel(_ body: () -> Void)
 
     /// Writes `line` and a line ending to the console channel of `slot`; does nothing when the
     /// caller does not hold that slot.
