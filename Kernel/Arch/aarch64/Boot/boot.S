@@ -3,7 +3,11 @@
 //
 // `_start` establishes what Swift code assumes already holds (interrupts masked, floating point
 // usable, a stack, zeroed globals, exception vectors, translation and caches on) and calls
-// `kernelMain` in `Core` as early as it can. No Swift code runs with translation off. Its code is the same on every AArch64 board. What it relies on from the loader (AArch64
+// `kernelMain` in `Core` as early as it can. No Swift code runs with translation off.
+//
+// `arch_core_start`, at the end, is where every other core begins, when the boot core has asked
+// the firmware to start it (`Machine+Cores.swift`). It repeats the steps of `_start` that set up a
+// core, through the same macros, and enters the thread the boot core prepared for it. Its code is the same on every AArch64 board. What it relies on from the loader (AArch64
 // state at EL1, the MMU off, the PC at the ELF entry point, the image at its link address, nothing
 // in the general-purpose registers, and a data cache that holds nothing that differs from memory) is
 // the platform's guarantee, listed in the doc comment of `Kernel/Platforms/QEMUVirt/Platform.swift`.
@@ -118,15 +122,12 @@
     .equ    SCTLR_KEPT_ONES, SCTLR_ITD | SCTLR_SED | SCTLR_EOS | SCTLR_TSCXT | SCTLR_EIS | SCTLR_SPAN | SCTLR_NTLSMD | SCTLR_LSMAOE
     .equ    SCTLR_VALUE, SCTLR_KEPT_ONES | SCTLR_M | SCTLR_C | SCTLR_SA | SCTLR_I | SCTLR_WXN
 
-// map_pages: writes level 3 page descriptors for every page of [start, end), each at its own
-// address, into the level 3 table at x13.
+// map_run: writes level 3 page descriptors for every page of [x0, x1), each at its own address,
+// into the level 3 table at x13.
 //
-// Reads: x13, the level 3 table covering the image's 2 MiB. Clobbers: x0-x4.
-    .macro  map_pages start, end, descriptor
-    adrp    x0, \start
-    add     x0, x0, :lo12:\start
-    adrp    x1, \end
-    add     x1, x1, :lo12:\end
+// Reads: x0 and x1, page-aligned; x13, the level 3 table covering the image's 2 MiB.
+// Clobbers: x0-x4.
+    .macro  map_run descriptor
     ldr     x2, =\descriptor
 1:  cmp     x0, x1
     b.hs    2f
@@ -136,6 +137,99 @@
     add     x0, x0, #PAGE_SIZE
     b       1b
 2:
+    .endm
+
+// map_pages: map_run over [start, end), two linker symbols.
+//
+// Reads: x13, as map_run. Clobbers: x0-x4.
+    .macro  map_pages start, end, descriptor
+    adrp    x0, \start
+    add     x0, x0, :lo12:\start
+    adrp    x1, \end
+    add     x1, x1, :lo12:\end
+    map_run \descriptor
+    .endm
+
+// prepare_core: steps 1 and 2 of `_start`, which every core takes first.
+//
+// Step 1: mask every interrupt class. The CPU resets with them masked; a loader might not leave
+// them so, and nothing can take an interrupt until the vector table exists.
+//
+// Step 2: stop floating-point and SIMD instructions from trapping. CPACR_EL1.FPEN resets to an
+// UNKNOWN value (Arm DDI 0487 M.d, D24.2.35), and QEMU resets it to zero, which traps them
+// (QEMU 11.1.4 target/arm/helper.c, cpacr_reset writes 0). Compiled Swift uses SIMD registers in
+// ordinary code (a `ldr q0` within the first few instructions of `kernelMain`). The ISB makes the
+// new value apply to the next instruction.
+//
+// Clobbers: x0.
+    .macro  prepare_core
+    msr     daifset, #DAIF_ALL_MASKED
+    mov     x0, #CPACR_EL1_FP_ENABLED
+    msr     cpacr_el1, x0
+    isb
+    .endm
+
+// install_vectors: step 6 of `_start`. VBAR_EL1 holds the vector table's base for every exception
+// taken to EL1 (Arm DDI 0487 M.d, D24.2.213); the ISB makes the new value apply to the next
+// instruction.
+//
+// Clobbers: x0.
+    .macro  install_vectors
+    adrp    x0, arch_vectors
+    add     x0, x0, :lo12:arch_vectors
+    msr     vbar_el1, x0
+    isb
+    .endm
+
+// check_granule: step 7 of `_start`. Without the 4 KiB granule the kernel's tables mean nothing,
+// so the core stops with translation untouched. There is no message: the console's driver is
+// Swift.
+//
+// Clobbers: x0.
+    .macro  check_granule
+    mrs     x0, id_aa64mmfr0_el1
+    ubfx    x0, x0, #TGRAN4_SHIFT, #TGRAN4_WIDTH
+    cmp     x0, #TGRAN4_LAST_SUPPORTED
+    b.hi    arch_halt
+    .endm
+
+// turn_translation_on: steps 9 to 11 of `_start`, with the kernel's level 0 table in \table.
+//
+// Step 9: program the translation regime. Each register is written whole: their fields reset to
+// UNKNOWN values. The ISB makes them apply before translation is turned on (D24.1.2.2).
+//
+// Step 10: invalidate what may be stale. A TLB's content after reset is IMPLEMENTATION DEFINED
+// (D8.16.1, R_BQCDZ), and the instruction cache can hold instructions even while caching is off
+// (D7.5.7), so both are emptied before they are used. The data cache is the loader's duty (D7.5.6;
+// see the header), and for a core the firmware starts, the firmware's: its caches are clean and
+// coherent with memory (DEN 0022F.b, 6.4.3.4).
+//
+// Step 11: turn translation and both caches on. The next instruction is fetched through the
+// tables, at the same address, because the image is mapped at itself.
+//
+// Clobbers: x0-x2.
+    .macro  turn_translation_on table
+    ldr     x0, =MAIR_VALUE
+    msr     mair_el1, x0
+    mrs     x1, id_aa64mmfr0_el1
+    and     x1, x1, #PARANGE_MASK
+    mov     x2, #IPS_48_BITS
+    cmp     x1, x2
+    csel    x1, x1, x2, ls
+    ldr     x0, =TCR_VALUE
+    orr     x0, x0, x1, lsl #TCR_IPS_SHIFT
+    msr     tcr_el1, x0
+    msr     ttbr0_el1, \table
+    isb
+
+    tlbi    vmalle1
+    ic      iallu
+    dsb     nsh
+    isb
+
+    ldr     x0, =SCTLR_VALUE
+    msr     sctlr_el1, x0
+    isb
     .endm
 
     .section .text.boot, "ax"
@@ -148,23 +242,13 @@
 //   `Machine.verifyStartState`.
 // Reads: ID_AA64MMFR0_EL1; the linker symbols of the image's bounds, the stacks, the zeroed data,
 //   the boot tables and the device tree's window, and the vector table's address, arch_vectors.
-// Clobbers: x0-x6, x10-x13, x29, x30, SP, DAIF, CPACR_EL1, SPSel, VBAR_EL1, MAIR_EL1, TCR_EL1,
+// Clobbers: x0-x8, x10-x13, x29, x30, SP, DAIF, CPACR_EL1, SPSel, VBAR_EL1, MAIR_EL1, TCR_EL1,
 //   TTBR0_EL1, SCTLR_EL1, the TLB and the instruction cache.
 // Stack: none on entry; installs the boot stack in step 3.
 // Never returns.
 _start:
-    // Step 1: mask every interrupt class. The CPU resets with them masked; a loader might not
-    // leave them so, and nothing can take an interrupt until the vector table exists.
-    msr     daifset, #DAIF_ALL_MASKED
-
-    // Step 2: stop floating-point and SIMD instructions from trapping. CPACR_EL1.FPEN resets to an
-    // UNKNOWN value (Arm DDI 0487 M.d, D24.2.35), and QEMU resets it to zero, which traps them
-    // (QEMU 11.1.4 target/arm/helper.c, cpacr_reset writes 0). Compiled Swift uses SIMD registers
-    // in ordinary code (a `ldr q0` within the first few instructions of `kernelMain`). The ISB
-    // makes the new value apply to the next instruction.
-    mov     x0, #CPACR_EL1_FP_ENABLED
-    msr     cpacr_el1, x0
-    isb
+    // Steps 1 and 2: mask interrupts and let floating point run (see the macro).
+    prepare_core
 
     // Step 3: install the boot stack. SP becomes SP_EL1, pointing at the stack's top; the
     // stack grows down from there.
@@ -195,20 +279,11 @@ _start:
     msr     tpidr_el1, x0
 
     // Step 6: install the exception vectors, so a fault or a Swift trap from here on is reported.
-    // Not earlier: the fault path keeps its flag in `.bss`, which step 4 has just cleared. VBAR_EL1
-    // holds the table's base for every exception taken to EL1 (Arm DDI 0487 M.d, D24.2.213); the
-    // ISB makes the new value apply to the next instruction.
-    adrp    x0, arch_vectors
-    add     x0, x0, :lo12:arch_vectors
-    msr     vbar_el1, x0
-    isb
+    // Not earlier: the fault path keeps its flags in `.bss`, which step 4 has just cleared.
+    install_vectors
 
-    // Step 7: check the granule. Without the 4 KiB granule these tables mean nothing, so the CPU
-    // stops here with translation untouched. There is no message: the console's driver is Swift.
-    mrs     x0, id_aa64mmfr0_el1
-    ubfx    x0, x0, #TGRAN4_SHIFT, #TGRAN4_WIDTH
-    cmp     x0, #TGRAN4_LAST_SUPPORTED
-    b.hi    arch_halt
+    // Step 7: check the granule (see the macro).
+    check_granule
 
     // Step 8: build the image's tables in the first four pool pages, one per level, linked along
     // the walk of the image's first address (D8.3.1.1).
@@ -239,43 +314,32 @@ _start:
     orr     x4, x5, x6
     str     x4, [x12, x3, lsl #3]
 
-    // The image is five runs of pages, each mapped as what it is. The page below each stack is
-    // never written: it stays invalid, the guard an overflow faults on.
+    // The image is four runs of pages and a fault stack for each core, each mapped as what it is.
+    // The page below each stack is never written: it stays invalid, the guard an overflow faults
+    // on.
     map_pages __text_start, __text_end, CODE_PAGE
     map_pages __rodata_start, __rodata_end, CONSTANTS_PAGE
     map_pages __data_start, __data_end, DATA_PAGE
     map_pages __stack_bottom, __stack_top, DATA_PAGE
-    map_pages __fault_stack_bottom, __fault_stack_top, DATA_PAGE
 
-    // Step 9: program the translation regime. Each register is written whole: their fields reset
-    // to UNKNOWN values. The ISB makes them apply before translation is turned on (D24.1.2.2).
-    ldr     x0, =MAIR_VALUE
-    msr     mair_el1, x0
-    mrs     x1, id_aa64mmfr0_el1
-    and     x1, x1, #PARANGE_MASK
-    mov     x2, #IPS_48_BITS
-    cmp     x1, x2
-    csel    x1, x1, x2, ls
-    ldr     x0, =TCR_VALUE
-    orr     x0, x0, x1, lsl #TCR_IPS_SHIFT
-    msr     tcr_el1, x0
-    msr     ttbr0_el1, x10
-    isb
+    // Each fault stack ends a stride above the last one's end, and starts its size below its end.
+    adrp    x5, __fault_stacks_start
+    add     x5, x5, :lo12:__fault_stacks_start
+    adrp    x6, __fault_stacks_end
+    add     x6, x6, :lo12:__fault_stacks_end
+    ldr     x7, =__fault_stack_stride
+    ldr     x8, =__fault_stack_size
+3:  cmp     x5, x6
+    b.hs    4f
+    add     x5, x5, x7
+    sub     x0, x5, x8
+    mov     x1, x5
+    map_run DATA_PAGE
+    b       3b
+4:
 
-    // Step 10: invalidate what may be stale. A TLB's content after reset is IMPLEMENTATION DEFINED
-    // (D8.16.1, R_BQCDZ), and the instruction cache can hold instructions even while caching is
-    // off (D7.5.7), so both are emptied before they are used. The data cache is the loader's duty
-    // (D7.5.6; see the header).
-    tlbi    vmalle1
-    ic      iallu
-    dsb     nsh
-    isb
-
-    // Step 11: turn translation and both caches on. The next instruction is fetched through the
-    // tables, at the same address, because the image is mapped at itself.
-    ldr     x0, =SCTLR_VALUE
-    msr     sctlr_el1, x0
-    isb
+    // Steps 9 to 11: translation and caches on, through the tables just built (see the macro).
+    turn_translation_on x10
 
     // Step 12: enter Swift. A zero frame pointer and link register end a debugger's backtrace
     // here (Arm AAPCS64, release 2026Q3, "The Frame Pointer": address zero ends the frame chain).
@@ -287,6 +351,46 @@ _start:
 
     .ltorg
     .size   _start, . - _start
+
+// arch_core_start: where a core other than the boot core begins, at the entry point the boot core
+// gave PSCI's CPU_ON (`Machine+Cores.swift`).
+//
+// The firmware starts the core at EL1 with the MMU and the caches off, interrupts masked, and the
+// CPU_ON call's context identifier in x0 (DEN 0022F.b, 6.4.3.3, 6.4.3.4 and 6.4.3.7). That identifier is the
+// context word of the core's first thread, which the boot core made with `arch_make_context`, on a
+// stack of the kernel heap's, and wrote with its caches on. This routine reads none of it before its
+// own caches are on, so no cache maintenance is needed on either side: once they are, the core is
+// coherent with the boot core (D7.5.6). It runs the steps of `_start` that set up a core, on the
+// kernel's own tables, the first page of the boot tables with address space identifier zero (not
+// whatever the boot core's TTBR0_EL1 holds, which a box may have changed), and then enters the
+// thread. The globals are already cleared and the tables built.
+//
+// Exception level: EL1, translation off.
+// Reads: x0, the context word's address; ID_AA64MMFR0_EL1; the vector table's and the boot
+//   tables' addresses.
+// Clobbers: x0-x2, x10, x20, SP, DAIF, CPACR_EL1, SPSel, VBAR_EL1, MAIR_EL1, TCR_EL1, TTBR0_EL1,
+//   SCTLR_EL1, the TLB and the instruction cache.
+// Stack: none; the thread's, from `arch_enter_context` on.
+// Never returns.
+    .section .text.arch_core_start, "ax"
+    .global arch_core_start
+    .type   arch_core_start, %function
+arch_core_start:
+    mov     x20, x0
+    prepare_core
+    msr     spsel, #SPSEL_KERNEL
+    install_vectors
+    check_granule
+    adrp    x10, __boot_tables_start
+    add     x10, x10, :lo12:__boot_tables_start
+    turn_translation_on x10
+
+    // Into the thread: its stack, its thread-local block and its entry, from its switch frame.
+    mov     x0, x20
+    b       arch_enter_context
+
+    .ltorg
+    .size   arch_core_start, . - arch_core_start
 
 // The number of boot table pages `_start` filled. `Memory/BootTablePool.swift` hands out the pool's
 // pages after these.

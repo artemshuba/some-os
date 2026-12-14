@@ -37,6 +37,7 @@ So the seam has not rotted in the build's sense. What has piled up is in the sha
 | `counterFrequency`, `readCounter` | `KernelClock`, `TaskSleepDemonstration` | `mach_absolute_time` and its timebase. |
 | `maskInterrupts`, `unmaskInterrupts`, `waitForInterrupt` | `OwnCode`, `InterruptPath`, `Scheduler`, `Panic` | Blocking and unblocking the host's signals; `sigsuspend`. |
 | `powerOff`, `halt` | `KernelMain`, `Panic` | Leaving the process. |
+| `coreIndex`, `Timer.startOnThisCore` (M5.5, 2026-12-14) | `InterruptPath`, `ExceptionContext` | The calling host thread's number among the kernel's, and a tick timer per host thread. |
 | `kernelDepth`, `canAbandon`, `threadHeap`, `threadHolder`, `enterKernel`, `leaveKernel` | `OwnCode`, `TypedDomain` | Thread-local words. |
 | `runAbandonable`, `abandon`, `onKernelStack` | `OwnCode`, `TypedDomain` | A jump back to a saved point (`setjmp`/`longjmp`), with own code on a second stack. |
 | `Fault` and its `isFromOwnCode`, `isRunTimeCheckFailure`, `isThreadStackOverflow`, `instructionAddress`, `accessAddress`, `reason`, `writeDetails` | `DomainFault`, `OwnCode`, `Panic` | What a `SIGSEGV`, `SIGBUS` or `SIGTRAP` and its `siginfo` say. |
@@ -51,6 +52,7 @@ So the seam has not rotted in the build's sense. What has piled up is in the sha
 | `Timer.deviceTreeName` (`"arm,armv8-timer"`), `Timer.deviceTreeInterruptIndex` | `BootTicks` | `Core` finds the tick's interrupt by the ARM timer's compatible string and its index in the tree. | `Arch` finds the tick's line in the tree (`Timer.interruptLine(in:)`), so `Core` names no device. |
 | `deviceTreeBlob()`, `DeviceTreeBlob`, `adoptFirmware(describedBy:)`, `FirmwareError` | `KernelMain`, `BootTicks` | The boot reads the machine from a flattened device tree and adopts its PSCI firmware. A Mac has neither. | The host layer gives a device tree of its own that describes the hosted machine. The tree is the portable description, so `Core` stays as it is. |
 | `verifyStartState()`, `StartStateError` | `KernelMain` | Its cases (EL1, MMU, caches, writable memory that executes) are ARM's start state. `Core` only prints the reason. | Keep the call. The host checks what it can, and the cases become `Arch`'s own detail behind `reason`. |
+| `coreAffinity`, `coreIndex(ofAffinity:)`, `startCore(affinity:on:)`, `CoreStartError` (M5.5, 2026-12-14) | `CoreStartup`, `ExceptionContext` | `Core` reads the cores as the device tree's `reg` values (`MPIDR` affinities) and passes them back to `Arch` to start; the error's cases are PSCI's refusals. A host has threads, not affinities. | `Arch` yields the cores it can start as `CoreIndex` values and starts one by its index; `CoreStartError` keeps only "not started". |
 | `writeTranslation(to:)` | `KernelMain` | The boot prints the MMU's mappings. | Rename to what it shows, the kernel's memory map. The host prints its region. |
 
 ### No hosted meaning: boxes
@@ -79,7 +81,8 @@ VISION says that the hosted system has no hardware domains. Their whole interfac
 `Core` uses 20 public names of `Drivers`:
 - the early and the full console (`EarlyConsole.open`, `stealForPanic`, `Console`);
 - the interrupt controller (`InterruptController = GICv2`, `enable`, `acknowledge`, `complete`,
-  `InterruptLine`, `InterruptID`);
+  `InterruptLine`, `InterruptID`), and since M5.5 `prepareThisCore`, which turns on the calling
+  core's CPU interface;
 - the device inventory (`DeviceInventory`).
 
 The shapes are portable: a console that writes bytes, and a controller that enables, acknowledges

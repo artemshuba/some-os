@@ -2,7 +2,8 @@
 # Checks QEMU's exception log of a boot test: which exceptions the kernel took.
 #
 # Usage: check-exception-log.sh --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]
-#                                [--domain-faults <n>] [--preemption-point <address>] <qemu.log>
+#                                [--domain-faults <n>] [--preemption-point <address>] [--cores <n>]
+#                                <qemu.log>
 #
 # The log is the one `boot-test.sh` writes with `-d int,guest_errors`. What it must hold:
 #
@@ -38,6 +39,17 @@
 # `--preemption-point <address>` (the point's address, "0x" and up to 16 hexadecimal digits, only
 # with `--interrupts`) the returns from EL1 to EL1 number at least one per IRQ and at most one more
 # per return to the point; any number of ticks may preempt, none included.
+#
+# With `--cores <n>` (n from 1 to 8, 1 without it) the machine has n cores, and the kernel may
+# start the n - 1 others. Each "Taking exception" line names its core ("on CPU 1"); QEMU runs the
+# cores one at a time on one thread (`-accel tcg,thread=single`), so the lines that follow an
+# exception's first line are that exception's. The rules with `--interrupts` then read so: the
+# power-off's call is the last exception of the core that made it, and another core may still take
+# IRQs after it, before the machine stops, which are not looked at; the fault of fault:<name> is
+# the last exception of the power-off's core before the call; up to n - 1 hypervisor calls handled
+# as PSCI, the calls that start the other cores, may come among the IRQs, on any core; and up to
+# n - 1 IRQs may go unreturned, each another core's, which the power-off stopped in its handler.
+# The returns name no core, so they are counted over all cores.
 #
 # No line may report a PL011 guest error. With power-off, no line may report a data abort or an
 # undefined instruction either: such a fault would have panicked, so it means the kernel is lost.
@@ -110,6 +122,10 @@ FAULT_PATTERN='Data Abort|Undefined Instruction'
 # exception over and over until the timeout, and its log can run to millions of lines.
 SHOWN_LOG_LINES=40
 
+# The most cores `--cores` may give: the most the kernel takes, `MAX_CORES` in
+# Kernel/Arch/aarch64/include/CPUState.h.
+MAX_CORES=8
+
 # The names QEMU gives the exceptions a typed domain's contained faults take (QEMU 11.1.4
 # target/arm/helper.c, excnames[EXCP_BKPT] and [EXCP_DATA_ABORT]; observed as "Taking exception 7
 # [Breakpoint]" for a failed run-time check and "Taking exception 4 [Data Abort]" for a stack
@@ -121,7 +137,7 @@ DATA_ABORT='[Data Abort]'
 
 usage() {
     echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]" >&2
-    echo "       [--domain-faults <n>] [--preemption-point <address>] <qemu.log>" >&2
+    echo "       [--domain-faults <n>] [--preemption-point <address>] [--cores <n>] <qemu.log>" >&2
     exit 2
 }
 
@@ -139,6 +155,9 @@ domain_faults=''
 # --preemption-point.
 preemption_point=''
 
+# How many cores the machine has, as --cores gives it; empty without it, which means one.
+cores=''
+
 while [ $# -gt 1 ]; do
     case "$1" in
         --expect) [ $# -gt 2 ] && [ -z "$expected" ] || usage; expected="$2"; shift 2 ;;
@@ -146,12 +165,18 @@ while [ $# -gt 1 ]; do
         --boxes) [ "$boxes" -eq 0 ] || usage; boxes=1; shift ;;
         --domain-faults) [ $# -gt 2 ] && [ -z "$domain_faults" ] || usage; domain_faults="$2"; shift 2 ;;
         --preemption-point) [ $# -gt 2 ] && [ -z "$preemption_point" ] || usage; preemption_point="$2"; shift 2 ;;
+        --cores) [ $# -gt 2 ] && [ -z "$cores" ] || usage; cores="$2"; shift 2 ;;
         *) usage ;;
     esac
 done
 
 [ $# -eq 1 ] && [ -n "$expected" ] || usage
 log="$1"
+
+case "${cores:=1}" in
+    [1-9]) [ "$cores" -le "$MAX_CORES" ] || usage ;;
+    *) usage ;;
+esac
 
 if [ -n "$minimum_interrupts" ]; then
     case "$minimum_interrupts" in
@@ -269,52 +294,94 @@ exception_line() {
 }
 
 # Checks a log of IRQs and then $1 more exceptions, the last of them the power-off's call: every
-# exception before those is an IRQ taken from EL1 to EL1, there are at least $minimum_interrupts of
-# them, and each returned. The caller checks the exceptions between the IRQs and the call.
+# exception before those is an IRQ taken from EL1 to EL1, or a call that starts another core, there
+# are at least $minimum_interrupts IRQs, and each returned but those other cores were still serving.
+# With more than one core, "the last" and "before" are the power-off's core's (see the header). The
+# caller checks the exceptions between the IRQs and the call.
 check_interrupts() {
     trailing=$1
     [ "$exception_count" -ge "$trailing" ] ||
         fail "expected at least $trailing exception(s) after the IRQs, found $exception_count"
-    exception_line "$exception_count" | grep -qF "$HYPERVISOR_CALL" ||
-        fail "the last exception is not a hypervisor call"
 
-    leading=$((exception_count - trailing))
-    interrupt_count=$(grep "$EXCEPTION_LINE" "$kernel_log" | head -n "$leading" | grep -cF "$INTERRUPT")
-    other_count=$((leading - interrupt_count))
+    # One line of numbers about the log up to the power-off, which is its last hypervisor call:
+    # the call's line number (0 when there is none), whether an exception after it is not another
+    # core's IRQ, the fault's line number in fault mode, the IRQs, those not taken from EL1 to EL1,
+    # the calls that start a core, the other exceptions, the returns and the returns to the
+    # preemption point.
+    summary=$(awk -v exception="$EXCEPTION_LINE" -v interrupt="$INTERRUPT" -v call="$HYPERVISOR_CALL" \
+        -v psci="$HANDLED_AS_PSCI" -v from_kernel="$FROM_KERNEL_TO_KERNEL" -v returned="$RETURN_TO_KERNEL" \
+        -v point="$RETURN_TO_KERNEL$preemption_point" -v with_point="${preemption_point:+1}" \
+        -v with_fault="$((trailing - 1))" -v allowed_starts="$((cores - 1))" '
+        function core(text) { return match(text, / on CPU [0-9]+$/) ? substr(text, RSTART + 8) : "" }
+        function handled_as_psci(at,   next_line) {
+            for (next_line = at + 1; next_line <= NR && substr(line[next_line], 1, 3) == "..."; next_line++) {
+                if (line[next_line] == psci) { return 1 }
+            }
+            return 0
+        }
+        { line[NR] = $0 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (line[i] ~ exception && index(line[i], call) > 0) { off = i }
+            }
+            for (i = off + 1; off && i <= NR; i++) {
+                if (line[i] ~ exception && (core(line[i]) == core(line[off]) || index(line[i], interrupt) == 0)) {
+                    late = 1
+                }
+            }
+            for (i = off - 1; off && with_fault && i >= 1; i--) {
+                if (line[i] ~ exception && core(line[i]) == core(line[off])) { fault = i; break }
+            }
+            for (i = 1; i < off; i++) {
+                if (index(line[i], returned) == 1) {
+                    returns++
+                    if (with_point && line[i] == point) { preemptions++ }
+                } else if (line[i] ~ exception && i != fault) {
+                    if (index(line[i], interrupt) > 0) {
+                        interrupts++
+                        if (line[i + 1] != from_kernel) { elsewhere++ }
+                    } else if (index(line[i], call) > 0 && handled_as_psci(i) && starts < allowed_starts) {
+                        starts++
+                    } else {
+                        others++
+                    }
+                }
+            }
+            print off + 0, late + 0, fault + 0, interrupts + 0, elsewhere + 0, starts + 0, others + 0, returns + 0, preemptions + 0
+        }
+    ' "$kernel_log")
+    # shellcheck disable=SC2086
+    set -- $summary
+    power_off_line=$1 late=$2 fault_line=$3 interrupt_count=$4 elsewhere_count=$5 other_count=$7 return_count=$8
+    preemption_count=$9
+
+    [ "$power_off_line" -gt 0 ] && [ "$late" -eq 0 ] || fail "the last exception is not a hypervisor call"
     [ "$other_count" -eq 0 ] || fail "found $other_count exception(s) other than IRQs before the power-off"
     [ "$interrupt_count" -ge "$minimum_interrupts" ] ||
         fail "expected at least $minimum_interrupts IRQs before the power-off, found $interrupt_count"
+    [ "$elsewhere_count" -eq 0 ] || fail "$elsewhere_count IRQ(s) were not taken from EL1 to EL1"
 
-    # Count the IRQ lines among the leading exceptions that the next line says were taken from the
-    # kernel's own level.
-    from_kernel_count=$(awk -v exception="$EXCEPTION_LINE" -v interrupt="$INTERRUPT" \
-        -v from_kernel="$FROM_KERNEL_TO_KERNEL" -v leading="$leading" '
-        after_interrupt && $0 == from_kernel { count++ }
-        $0 ~ exception { seen++ }
-        { after_interrupt = $0 ~ exception && index($0, interrupt) > 0 && seen <= leading }
-        END { print count + 0 }
-    ' "$kernel_log")
-    [ "$from_kernel_count" -eq "$interrupt_count" ] ||
-        fail "$((interrupt_count - from_kernel_count)) IRQ(s) were not taken from EL1 to EL1"
+    if [ "$trailing" -eq 2 ]; then
+        sed -n "${fault_line}p" "$kernel_log" | grep -qF "[$expected_fault]" ||
+            fail "the exception after the IRQs is not [$expected_fault]"
+    fi
 
-    # Every IRQ must end in a return to the kernel's own level; a fault and the power-off's call
-    # have none.
-    return_count=$(awk -v prefix="$RETURN_TO_KERNEL" '
-        index($0, prefix) == 1 { count++ }
-        END { print count + 0 }
-    ' "$kernel_log")
+    # Every IRQ must end in a return to the kernel's own level, but those another core was serving
+    # when the machine stopped; a fault and the power-off's call have none. A preempting IRQ
+    # returns to the point, and the point returns once more, to the preempted code, unless its
+    # domain was stopped.
+    unfinished=$((cores - 1))
+    fewest=$((interrupt_count > unfinished ? interrupt_count - unfinished : 0))
+    most=$((interrupt_count + preemption_count))
 
-    if [ -z "$preemption_point" ]; then
+    if [ -z "$preemption_point" ] && [ "$cores" -eq 1 ]; then
         [ "$return_count" -eq "$interrupt_count" ] ||
             fail "expected $interrupt_count returns from EL1 to EL1, one per IRQ, found $return_count"
         return
     fi
 
-    # A preempting IRQ returns to the point, and the point returns once more, to the preempted
-    # code, unless its domain was stopped.
-    preemption_count=$(grep -cxF "$RETURN_TO_KERNEL$preemption_point" "$kernel_log")
-    [ "$return_count" -ge "$interrupt_count" ] && [ "$return_count" -le $((interrupt_count + preemption_count)) ] ||
-        fail "expected $interrupt_count to $((interrupt_count + preemption_count)) returns from EL1 to EL1, one per IRQ and at most one more per preemption, found $return_count"
+    [ "$return_count" -ge "$fewest" ] && [ "$return_count" -le "$most" ] ||
+        fail "expected $fewest to $most returns from EL1 to EL1, one per IRQ and at most one more per preemption, found $return_count"
 }
 
 if [ "$expected" = none ]; then
@@ -333,8 +400,6 @@ elif [ "$expected" = power-off ]; then
     fi
 elif [ -n "$minimum_interrupts" ]; then
     check_interrupts 2
-    exception_line $((exception_count - 1)) | grep -qF "[$expected_fault]" ||
-        fail "the exception after the IRQs is not [$expected_fault]"
     grep -qxF "$HANDLED_AS_PSCI" "$kernel_log" || fail "the hypervisor call was not handled as PSCI"
 else
     [ "$exception_count" -eq 2 ] || fail "expected exactly two exceptions, found $exception_count"

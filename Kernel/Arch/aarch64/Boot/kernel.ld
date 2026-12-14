@@ -73,6 +73,21 @@ BOOT_STACK_SIZE = 0x10000;
 FAULT_STACK_SIZE = 0x2000;
 
 /*
+ * The most cores the kernel takes: eight, the most a GICv2 serves (Arm IHI 0048B.b, 2.1). Each
+ * has a fault stack of its own. `MAX_CORES` in `include/CPUState.h` and `CoreIndex.limit` in
+ * `Kernel/Support/Cores/CoreIndex.swift` repeat it; `make lint` checks that the three agree.
+ */
+MAX_CORES = 8;
+
+/*
+ * The distance from one core's fault stack to the next: its guard page and the stack above it.
+ * Exported, with the stack's size, for `Exceptions/Vectors.S` and `boot.S`, which read them as
+ * absolute symbols.
+ */
+__fault_stack_stride = GUARD_SIZE + FAULT_STACK_SIZE;
+__fault_stack_size = FAULT_STACK_SIZE;
+
+/*
  * The entry point must be the image's first byte, at KERNEL_BASE: QEMU jumps to the ELF entry, and
  * an allocated input section placed before `.text.boot` would move `_start` without any error.
  */
@@ -100,8 +115,8 @@ ASSERT(__rodata_start % PAGE_SIZE == 0 && __rodata_end % PAGE_SIZE == 0, "consta
 ASSERT(__data_start % PAGE_SIZE == 0 && __data_end % PAGE_SIZE == 0, "data must start and end on a page")
 ASSERT(__boot_tables_start % PAGE_SIZE == 0, "the boot tables must start on a page")
 ASSERT(__stack_bottom % PAGE_SIZE == 0 && __stack_top % PAGE_SIZE == 0, "the boot stack must start and end on a page")
-ASSERT(__fault_stack_bottom % PAGE_SIZE == 0 && __fault_stack_top % PAGE_SIZE == 0,
-       "the fault stack must start and end on a page")
+ASSERT(__fault_stacks_start % PAGE_SIZE == 0 && __fault_stack_stride % PAGE_SIZE == 0,
+       "every fault stack and its guard must start and end on a page")
 
 /* A thread's block: its control block, then the variables, rounded to keep the stack below aligned. */
 THREAD_BLOCK_SIZE = THREAD_CONTROL_BLOCK_SIZE + ALIGN(SIZEOF(.tbss), STACK_ALIGNMENT);
@@ -245,16 +260,16 @@ SECTIONS
     }
 
     /*
-     * The fault stack. Takes no file space and grows down from `__fault_stack_top`, which
-     * `Exceptions/Vectors.S` loads into SP before it reports a fault. No code reads
-     * `__fault_stack_bottom` but `cpu.S`, for the start-state audit. The section's first page,
-     * below `__fault_stack_bottom`, is never mapped: the fault stack's guard.
+     * The fault stacks, one for each core, numbered from zero. Take no file space. Each is a guard
+     * page that is never mapped, then the stack above it, which grows down from its top: core n's
+     * top is `__fault_stacks_start + (n + 1) * __fault_stack_stride`, which
+     * `Exceptions/Vectors.S` loads into SP before it reports a fault on that core. `cpu.S` exports
+     * the bounds for the start-state audit.
      */
-    .fault_stack (NOLOAD) : ALIGN(PAGE_SIZE) {
-        . += GUARD_SIZE;
-        __fault_stack_bottom = .;
-        . += FAULT_STACK_SIZE;
-        __fault_stack_top = .;
+    .fault_stacks (NOLOAD) : ALIGN(PAGE_SIZE) {
+        __fault_stacks_start = .;
+        . += MAX_CORES * __fault_stack_stride;
+        __fault_stacks_end = .;
     }
 
     /* One byte past the image. Exported to `cpu.S` as `arch_kernel_image_end`. */

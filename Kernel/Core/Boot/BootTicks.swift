@@ -64,9 +64,9 @@ enum BootTicks {
         timer timerGrant: consuming TimerGrant,
         writingTo console: inout Console
     ) -> Devices {
-        var controller = discoverInterruptController(in: &devices, mappingInto: &memory)
+        let controller = discoverInterruptController(in: &devices, mappingInto: &memory)
         let timerLine = discoverTimerLine(in: &devices)
-        enable(timerLine, at: &controller)
+        enable(timerLine, at: controller)
 
         var timer = Timer(timerGrant)
         writeTimerLine(interrupt: timerLine.id, countsPerSecond: timer.countsPerSecond, to: &console)
@@ -138,7 +138,7 @@ enum BootTicks {
     /// named.
     ///
     /// - Context: Early boot, with interrupts masked.
-    private static func enable(_ line: borrowing InterruptLine, at controller: inout InterruptController) {
+    private static func enable(_ line: borrowing InterruptLine, at controller: borrowing InterruptController) {
         do {
             try controller.enable(line)
         } catch {

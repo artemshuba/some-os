@@ -199,6 +199,20 @@ arch_virtual_count:
     ret
     .size   arch_virtual_count, . - arch_virtual_count
 
+// arch_virtual_timer_deadline: returns CNTV_CVAL_EL0, the count at which the calling core's EL1
+// virtual timer's condition is met (Arm DDI 0487 M.d, D24.10.29). Each core has its own.
+//
+// Exception level: EL1.
+// Reads: CNTV_CVAL_EL0. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_virtual_timer_deadline, "ax"
+    .global arch_virtual_timer_deadline
+    .type   arch_virtual_timer_deadline, %function
+arch_virtual_timer_deadline:
+    mrs     x0, cntv_cval_el0
+    ret
+    .size   arch_virtual_timer_deadline, . - arch_virtual_timer_deadline
+
 // arch_set_virtual_timer_deadline: writes CNTV_CVAL_EL0, the count at which the EL1 virtual timer's
 // condition is met (Arm DDI 0487 M.d, D24.10.29; D12.2.4.1).
 //
@@ -353,6 +367,51 @@ arch_kernel_translation_table:
     add     x0, x0, :lo12:__boot_tables_start
     ret
     .size   arch_kernel_translation_table, . - arch_kernel_translation_table
+
+// arch_core_identity: returns MPIDR_EL1, which names the core that runs the call (Arm DDI 0487
+// M.d, D24.2.128).
+//
+// Exception level: EL1.
+// Reads: MPIDR_EL1. Returns: x0, its value. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_core_identity, "ax"
+    .global arch_core_identity
+    .type   arch_core_identity, %function
+arch_core_identity:
+    mrs     x0, mpidr_el1
+    ret
+    .size   arch_core_identity, . - arch_core_identity
+
+// arch_complete_memory_accesses: waits until every earlier memory access is complete for every
+// observer in the Inner Shareable domain, every core included: DSB ISH (Arm DDI 0487 M.d, B2.6.9).
+// Before a firmware call that starts a core, so the core finds what the caller wrote for it.
+//
+// Exception level: EL1.
+// Reads: nothing. Clobbers: nothing.
+// Stack: none.
+    .section .text.arch_complete_memory_accesses, "ax"
+    .global arch_complete_memory_accesses
+    .type   arch_complete_memory_accesses, %function
+arch_complete_memory_accesses:
+    dsb     ish
+    ret
+    .size   arch_complete_memory_accesses, . - arch_complete_memory_accesses
+
+// arch_core_start_address: returns the address of `arch_core_start` (`Boot/boot.S`), where a core
+// the firmware starts begins. The image is mapped at itself, so it is the physical address CPU_ON
+// takes.
+//
+// Exception level: EL1.
+// Reads: nothing. Returns: x0, the address. Clobbers: x0.
+// Stack: none; reads no memory.
+    .section .text.arch_core_start_address, "ax"
+    .global arch_core_start_address
+    .type   arch_core_start_address, %function
+arch_core_start_address:
+    adrp    x0, arch_core_start
+    add     x0, x0, :lo12:arch_core_start
+    ret
+    .size   arch_core_start_address, . - arch_core_start_address
 
 // arch_synchronize_tables: makes table writes visible to the table walker and to later
 // instructions. A write to a table is guaranteed seen by a walk only after a DSB (D8.2.6.1,
@@ -602,17 +661,23 @@ arch_data_end:
     .quad   __data_end
     .size   arch_data_end, . - arch_data_end
 
-    .global arch_fault_stack_bottom
-    .type   arch_fault_stack_bottom, %object
-arch_fault_stack_bottom:
-    .quad   __fault_stack_bottom
-    .size   arch_fault_stack_bottom, . - arch_fault_stack_bottom
+    .global arch_fault_stacks_start
+    .type   arch_fault_stacks_start, %object
+arch_fault_stacks_start:
+    .quad   __fault_stacks_start
+    .size   arch_fault_stacks_start, . - arch_fault_stacks_start
 
-    .global arch_fault_stack_top
-    .type   arch_fault_stack_top, %object
-arch_fault_stack_top:
-    .quad   __fault_stack_top
-    .size   arch_fault_stack_top, . - arch_fault_stack_top
+    .global arch_fault_stack_stride
+    .type   arch_fault_stack_stride, %object
+arch_fault_stack_stride:
+    .quad   __fault_stack_stride
+    .size   arch_fault_stack_stride, . - arch_fault_stack_stride
+
+    .global arch_fault_stack_size
+    .type   arch_fault_stack_size, %object
+arch_fault_stack_size:
+    .quad   __fault_stack_size
+    .size   arch_fault_stack_size, . - arch_fault_stack_size
 
     .global arch_boot_tables_start
     .type   arch_boot_tables_start, %object

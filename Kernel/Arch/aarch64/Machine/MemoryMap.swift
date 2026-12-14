@@ -58,9 +58,11 @@ enum MemoryMap {
         PhysicalAddress(arch_data_start)..<PhysicalAddress(arch_data_end)
     }
 
-    /// The stack faults are reported on. It grows down from its upper bound.
-    static var faultStack: Range<PhysicalAddress> {
-        PhysicalAddress(arch_fault_stack_bottom)..<PhysicalAddress(arch_fault_stack_top)
+    /// The stack faults on `core` are reported on. It grows down from its upper bound, `core`'s
+    /// number plus one strides above the first one's guard.
+    static func faultStack(of core: CoreIndex) -> Range<PhysicalAddress> {
+        let top = arch_fault_stacks_start + UInt64(core.rawValue + 1) * arch_fault_stack_stride
+        return PhysicalAddress(top - arch_fault_stack_size)..<PhysicalAddress(top)
     }
 
     /// The unmapped page below the boot stack, which an overflow of it reaches first.
@@ -68,9 +70,9 @@ enum MemoryMap {
         page(below: bootStack.lowerBound)
     }
 
-    /// The unmapped page below the fault stack, which an overflow of it reaches first.
-    static var faultStackGuard: Range<PhysicalAddress> {
-        page(below: faultStack.lowerBound)
+    /// The unmapped page below `core`'s fault stack, which an overflow of it reaches first.
+    static func faultStackGuard(of core: CoreIndex) -> Range<PhysicalAddress> {
+        page(below: faultStack(of: core).lowerBound)
     }
 
     /// The pool of table pages the boot tables come from, inside `data`.

@@ -7,16 +7,22 @@ import Support
 public typealias InterruptController = GICv2
 
 /// The Arm Generic Interrupt Controller, architecture version 2: its Distributor, which decides
-/// which interrupts are forwarded, and the CPU interface of the one CPU the kernel runs on
+/// which interrupts are forwarded, and the CPU interfaces of the cores the kernel runs on
 /// (Arm IHI 0048B.b, the GIC Architecture Specification, version 2.0).
+///
+/// Every core reaches its own CPU interface at the same addresses, and its own copy of the
+/// Distributor's registers for its private interrupts (`GICD_ISENABLER0`, `GICD_IPRIORITYR0` to
+/// `GICD_IPRIORITYR7`): the GIC banks them (4.1.4, "Register banking"; 4.3.5 and 4.3.11). So one
+/// `GICv2` serves every core, and each operation but ``init(discoveredIn:mappingInto:)`` acts on
+/// the bank of the core that runs it and only borrows the driver: cores may share it.
 ///
 /// The driver holds the controller's register offsets and bits and no address: it claims the
 /// controller's device tree node from the inventory and takes the node's two register windows,
 /// the Distributor's and the CPU interface's, in the order the GIC's binding gives them (Linux
 /// v6.12 `Documentation/devicetree/bindings/interrupt-controller/arm,gic.yaml`, `reg`).
 ///
-/// It enables private peripheral interrupts only, at one priority, and leaves their trigger as the
-/// controller fixes it. A shared peripheral interrupt needs a target CPU and a trigger written,
+/// It enables private peripheral interrupts only, at one priority, each on the core that asks, and
+/// leaves their trigger as the controller fixes it. A shared peripheral interrupt needs a target CPU and a trigger written,
 /// which it does not do yet, so it refuses to enable one.
 ///
 /// Each register has the direction the specification gives it (Table 4-1, Table 4-2): reading
@@ -24,8 +30,9 @@ public typealias InterruptController = GICv2
 /// ``ReadOnlyRegister``; `GICC_EOIR` is the reverse, a ``WriteOnlyRegister``; and a write to
 /// `GICD_ISENABLERn` acts only on the bits set in it, so it is written and never read back.
 ///
-/// - Context: Early boot for bring-up and enabling; interrupt for acknowledging and completing.
-///   Takes no lock: its owner serializes its callers.
+/// - Context: Early boot or a core's start for bring-up and enabling; interrupt for acknowledging
+///   and completing. Takes no lock: each core's bank is touched only by that core, and its owner
+///   serializes the calls of one core.
 public struct GICv2: ~Copyable {
     // MARK: - Register values
 
@@ -218,7 +225,7 @@ public struct GICv2: ~Copyable {
     // MARK: - Bring-up
 
     /// Claims the controller from the inventory and turns it on: the Distributor forwards and the
-    /// CPU interface signals, with no priority masked. It enables no interrupt itself; each is
+    /// calling core's CPU interface signals, with no priority masked (``prepareThisCore()``). It enables no interrupt itself; each is
     /// enabled by ``enable(_:)``.
     ///
     /// - Throws: ``DiscoveryError`` when the tree has no controller this driver can drive, which
@@ -266,19 +273,33 @@ public struct GICv2: ~Copyable {
         self.interface.register(at: Self.interfaceControlOffset).store(InterfaceControl.signalsGroup0)
     }
 
+    /// Turns the calling core's CPU interface on, as bring-up turned on the boot core's: it
+    /// signals, with no priority masked. The Distributor is on already.
+    ///
+    /// The priority mask is opened first, as in bring-up. Both registers are the core's own copy
+    /// (Arm IHI 0048B.b, 4.1.4).
+    ///
+    /// - Context: A core's start, with interrupts masked.
+    public borrowing func prepareThisCore() {
+        interface.register(at: Self.priorityMaskOffset).store(PriorityMask.lowest)
+        interface.register(at: Self.interfaceControlOffset).store(InterfaceControl.signalsGroup0)
+    }
+
     // MARK: - Lines
 
-    /// Has the controller deliver `line` to this CPU: gives it the kernel's one priority, then
-    /// enables it.
+    /// Has the controller deliver `line` to the calling core: gives it the kernel's one priority,
+    /// then enables it.
     ///
     /// The priority is written first, so the interrupt is never forwarded at its reset priority.
+    /// A private line's priority and enable bit are the core's own (Arm IHI 0048B.b, 4.3.5 and
+    /// 4.3.11), so each core enables it for itself.
     ///
     /// - Throws: ``DiscoveryError/unsupportedInterruptSpecifier`` for a shared peripheral interrupt
     ///   (an ID of 32 or more), before anything is written. Such a line needs a target and a
     ///   trigger written, which this driver does not do yet. The line's ID comes from the device
     ///   tree, so this is refused and not trapped on.
-    /// - Context: Early boot, with interrupts masked.
-    public mutating func enable(_ line: borrowing InterruptLine) throws(DiscoveryError) {
+    /// - Context: Early boot or a core's start, with interrupts masked.
+    public borrowing func enable(_ line: borrowing InterruptLine) throws(DiscoveryError) {
         let id = line.id.rawValue
         guard id < Self.firstSharedPeripheralID else {
             throw .unsupportedInterruptSpecifier
@@ -301,7 +322,8 @@ public struct GICv2: ~Copyable {
 
     // MARK: - Serving interrupts
 
-    /// Takes the highest-priority pending interrupt, or nil when none is pending any more.
+    /// Takes the highest-priority interrupt pending for the calling core, or nil when none is
+    /// pending any more.
     ///
     /// Reading `GICC_IAR` is the acknowledgment: from then on the interrupt is active, and it must
     /// be completed. Nil comes with one of the special IDs, which need no completion (Arm IHI
@@ -309,7 +331,7 @@ public struct GICv2: ~Copyable {
     /// before this read.
     ///
     /// - Context: Interrupt.
-    public mutating func acknowledge() -> AcknowledgedInterrupt? {
+    public borrowing func acknowledge() -> AcknowledgedInterrupt? {
         let acknowledgeRegister: ReadOnlyRegister<Acknowledgment> = interface.readOnlyRegister(
             at: Self.acknowledgeOffset
         )
@@ -328,7 +350,7 @@ public struct GICv2: ~Copyable {
     /// The interrupt is consumed, so it cannot be completed again.
     ///
     /// - Context: Interrupt.
-    public mutating func complete(_ interrupt: consuming AcknowledgedInterrupt) {
+    public borrowing func complete(_ interrupt: consuming AcknowledgedInterrupt) {
         let endOfInterrupt: WriteOnlyRegister<EndOfInterrupt> = interface.writeOnlyRegister(
             at: Self.endOfInterruptOffset
         )

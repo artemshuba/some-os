@@ -35,7 +35,7 @@
 // (Arm DDI 0487 M.d, D24.2.213).
     .equ    VECTOR_TABLE_ALIGNMENT, 0x800
 
-// The value of `arch_fault_in_progress` once a fault is being reported.
+// The value of a core's word of `arch_fault_in_progress` once a fault is being reported on it.
     .equ    FAULT_IN_PROGRESS, 1
 
 // The interrupt frame: what `interrupt_entry` saves of the interrupted code, on that code's stack.
@@ -196,27 +196,40 @@ arch_vectors:
 
 // fault_entry: reports an exception the kernel does not return from.
 //
+// Each core has its own flag and its own fault stack, found by its number, MPIDR_EL1.Aff0, which
+// is below MAX_CORES on every core the kernel runs (`Machine+Cores.swift` checks it before a core
+// starts, and `Machine.verifyStartState` on the boot core). So a fault on one core never finds
+// another's report in progress or overwrites its stack.
+//
 // Exception level: EL1, with every interrupt class masked by the exception entry.
-// Reads: x0, the index of the entry that was taken; the flag `arch_fault_in_progress`; the linker
-//   symbol __fault_stack_top.
-// Clobbers: x1, x2, x29, x30, SP, and everything `kernelFault` uses.
+// Reads: x0, the index of the entry that was taken; MPIDR_EL1; the core's word of
+//   `arch_fault_in_progress`; the linker symbols __fault_stacks_start and __fault_stack_stride.
+// Clobbers: x1, x2, x3, x29, x30, SP, and everything `kernelFault` uses.
 // Stack: any on entry, and it is not used: the interrupted SP may be the cause (misaligned or
-//   overflowed), so the report runs on the fault stack, from its top.
+//   overflowed), so the report runs on the core's fault stack, from its top.
 // Never returns.
     .type   fault_entry, %function
 fault_entry:
-    // A fault taken while a fault is being reported would otherwise repeat for ever: stop instead.
-    adrp    x1, arch_fault_in_progress
-    add     x1, x1, :lo12:arch_fault_in_progress
-    ldr     x2, [x1]
-    cbnz    x2, arch_halt
-    mov     x2, #FAULT_IN_PROGRESS
-    str     x2, [x1]
+    // A fault taken while a fault is being reported on this core would otherwise repeat for ever:
+    // stop instead.
+    mrs     x1, mpidr_el1
+    and     x1, x1, #MPIDR_AFF0_MASK
+    adrp    x2, arch_fault_in_progress
+    add     x2, x2, :lo12:arch_fault_in_progress
+    add     x2, x2, x1, lsl #CORE_WORD_SHIFT
+    ldr     x3, [x2]
+    cbnz    x3, arch_halt
+    mov     x3, #FAULT_IN_PROGRESS
+    str     x3, [x2]
 
-    // Switch to the fault stack, which is known to be good.
-    adrp    x1, __fault_stack_top
-    add     x1, x1, :lo12:__fault_stack_top
-    mov     sp, x1
+    // Switch to the core's fault stack, which is known to be good: core n's top is n + 1 strides
+    // above the first stack's guard (`Boot/kernel.ld`).
+    add     x1, x1, #1
+    ldr     x3, =__fault_stack_stride
+    adrp    x2, __fault_stacks_start
+    add     x2, x2, :lo12:__fault_stacks_start
+    madd    x2, x1, x3, x2
+    mov     sp, x2
 
     // Report in Swift. A zero frame pointer and link register end a debugger's backtrace here, as
     // in `_start`. `kernelFault` never returns; if it did, the CPU stops for good.
@@ -224,6 +237,8 @@ fault_entry:
     mov     x30, xzr
     bl      kernelFault
     b       arch_halt
+
+    .ltorg
     .size   fault_entry, . - fault_entry
 
 // interrupt_entry: serves an IRQ taken from the kernel's own code and returns to it.
@@ -301,13 +316,14 @@ arch_preempted:
     return_through_frame
     .size   arch_preempted, . - arch_preempted
 
-// Whether a fault is being reported: zero until the first fault, FAULT_IN_PROGRESS after, and zero
-// again when a contained fault abandons a domain's code (`Threads/abandon.S`). In `.bss`, so `_start`
-// clears it before the table is installed.
+// Whether a fault is being reported, one word for each core, by its number: zero until the core's
+// first fault, FAULT_IN_PROGRESS after, and zero again when a contained fault abandons a domain's
+// code (`Threads/abandon.S`). Only its own core reads or writes a word. In `.bss`, so `_start` clears
+// it before the table is installed.
     .section .bss.arch_fault_in_progress, "aw", %nobits
     .global arch_fault_in_progress
     .balign 8
     .type   arch_fault_in_progress, %object
 arch_fault_in_progress:
-    .skip   8
+    .skip   MAX_CORES << CORE_WORD_SHIFT
     .size   arch_fault_in_progress, . - arch_fault_in_progress

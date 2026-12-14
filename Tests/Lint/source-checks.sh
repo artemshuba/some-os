@@ -108,22 +108,25 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # clock's sleeping tasks, touched only in thread context and never across a switch; the typed domains'
 # registry, touched only in thread context by kernel code; the fault that ended a typed domain's
 # code, written and read by one thread around an abandon, with nothing in between; and SwiftOS's
-# link to the kernel, written once before any domain runs.
+# link to the kernel, written once before any domain runs; and the started cores' first threads,
+# touched only in thread context on the boot core.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
-Kernel/Core/Threads/Scheduler.swift Kernel/Core/Concurrency/KernelExecutor.swift \
+Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift Kernel/Core/Concurrency/KernelExecutor.swift \
 Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift Kernel/Core/Domains/OwnCode.swift \
 Kernel/SwiftOS/KernelLink.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
-# those only by the scheduler, whose run queue must agree with which thread runs; the context's own
-# type names them in its documentation; the stub Arch declares the wrappers too. Checked in Swift
+# those only by the scheduler, whose run queue must agree with which thread runs, and which makes
+# the first thread of a core it starts; the context's own type names them in its documentation; the
+# stub Arch declares the wrappers too. Checked in Swift
 # files; the assembly that defines the routines is not.
 SWITCH_ROUTINES='(^|[^A-Za-z0-9_])arch_(switch|make)_context([^A-Za-z0-9_]|$)'
 SWITCH_ROUTINES_FILES='Kernel/Arch/aarch64/Threads/Machine+Threads.swift'
 SWITCH_CONTEXT='(^|[^A-Za-z0-9_])(switchContext|makeContext|adoptBootContext)([^A-Za-z0-9_]|$)'
 SWITCH_CONTEXT_FILES="Kernel/Arch/aarch64/Threads/Machine+Threads.swift Kernel/Arch/aarch64/Threads/ThreadContext.swift \
-Kernel/Core/Threads/Scheduler.swift Kernel/Arch/host-stub/Threads/Machine+Threads.swift"
+Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift \
+Kernel/Arch/host-stub/Threads/Machine+Threads.swift"
 
 # The C names Swift's runtime allocates through: defined once, by the kernel heap.
 RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
@@ -177,7 +180,7 @@ Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBy
 Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift \
 Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift Kernel/SwiftOS/TaskWaker.swift \
 Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift Kernel/Arch/aarch64/Threads/Machine+Abandon.swift \
-Kernel/Core/Domains/OwnCode.swift Kernel/Core/Domains/LentGrant.swift"
+Kernel/Core/Domains/OwnCode.swift Kernel/Core/Domains/LentGrant.swift Kernel/Core/Threads/Scheduler+Cores.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -185,6 +188,13 @@ MACHINE_FLAGS_FILE=Makefile
 MACHINE_FLAGS_ASSIGNMENT='QEMU_MACHINE_FLAGS := '
 MACHINE_FLAGS_COPY_FILE=Tests/Boot/boot-test.sh
 MACHINE_FLAGS_COPY_ASSIGNMENT='DEFAULT_MACHINE_FLAGS='
+
+# The three copies of the most cores the kernel takes, each read from its definition: the
+# assembly's and the linker script's `MAX_CORES`, and the count of Support's `PerCore`, which
+# `CoreIndex.limit` is.
+CORE_LIMIT_ASSEMBLY_FILE=Kernel/Arch/aarch64/include/CPUState.h
+CORE_LIMIT_LINKER_FILE=Kernel/Arch/aarch64/Boot/kernel.ld
+CORE_LIMIT_SWIFT_FILE=Kernel/Support/Cores/PerCore.swift
 
 # Sources that exist to break the rules and must fail to compile (`make test-fixture`). The
 # confinement and single-owner checks leave them out.
@@ -440,6 +450,22 @@ if [ -z "$machine_flags" ] || [ -z "$machine_flags_copy" ]; then
 elif [ "$machine_flags" != "$machine_flags_copy" ]; then
     report "$MACHINE_FLAGS_COPY_FILE:$machine_flags_copy_line" "the machine flags differ from QEMU_MACHINE_FLAGS in \
 $MACHINE_FLAGS_FILE"
+fi
+
+# MARK: - The core limit
+
+core_limit_assembly=$(sed -n 's/^[[:space:]]*\.equ[[:space:]]*MAX_CORES,[[:space:]]*\([0-9][0-9]*\)$/\1/p' \
+    "$CORE_LIMIT_ASSEMBLY_FILE")
+core_limit_linker=$(sed -n 's/^MAX_CORES = \([0-9][0-9]*\);$/\1/p' "$CORE_LIMIT_LINKER_FILE")
+core_limit_swift=$(sed -n 's/^public typealias PerCore<.*> = InlineArray<\([0-9][0-9]*\), Element>$/\1/p' \
+    "$CORE_LIMIT_SWIFT_FILE")
+
+if [ -z "$core_limit_assembly" ] || [ -z "$core_limit_linker" ] || [ -z "$core_limit_swift" ]; then
+    report "$CORE_LIMIT_SWIFT_FILE" "cannot find MAX_CORES in $CORE_LIMIT_ASSEMBLY_FILE or $CORE_LIMIT_LINKER_FILE, \
+or PerCore's count here; update $THIS_FILE to match"
+elif [ "$core_limit_assembly" != "$core_limit_swift" ] || [ "$core_limit_linker" != "$core_limit_swift" ]; then
+    report "$CORE_LIMIT_SWIFT_FILE" "the core limit differs: $core_limit_swift here, $core_limit_assembly in \
+$CORE_LIMIT_ASSEMBLY_FILE, $core_limit_linker in $CORE_LIMIT_LINKER_FILE"
 fi
 
 # MARK: - Single owners

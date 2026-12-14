@@ -19,6 +19,7 @@ BOOT_TEST=Tests/Boot/boot-test.sh
 FAULT_CHECK=Tests/Boot/check-fault.sh
 KERNEL_MAIN=Kernel/Core/Boot/KernelMain.swift
 BOOT_TICKS=Kernel/Core/Boot/BootTicks.swift
+CORE_STARTUP=Kernel/Core/Boot/CoreStartup.swift
 PANIC=Kernel/Core/Panic/Panic.swift
 DISCOVERY_ERROR=Kernel/Drivers/Discovery/DiscoveryError.swift
 FAULT=Kernel/Arch/aarch64/Exceptions/Fault.swift
@@ -132,6 +133,22 @@ require_start "$MAKEFILE" "$(swift_string "$BOOT_TICKS" tickLineStart)" \
 require_equal "$MAKEFILE" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
     "$(make_value TICK_INTERRUPTS)" \
     "the number of ticks (ticksBeforeEnd, TICK_INTERRUPTS)"
+
+# The cores' line is the kernel's start, the number of cores, then the kernel's end without its line
+# feed.
+cores_line=$(make_value CORES_LINE)
+require_start "$MAKEFILE" "$(swift_string "$CORE_STARTUP" lineStart)" "$cores_line" \
+    "the cores' line (CORES_LINE)"
+cores_line_end=$(swift_string "$CORE_STARTUP" lineEnd | sed 's/\\n$//')
+if [ -z "$cores_line_end" ] || [ -z "$cores_line" ]; then
+    report "$MAKEFILE" "cannot find the end of the cores' line (lineEnd, CORES_LINE); update $THIS_FILE to match"
+else
+    case "$cores_line" in
+    *"$cores_line_end") ;;
+    *) report "$MAKEFILE" "the end of the cores' line differs: the kernel says \"$cores_line_end\", \
+the test expects \"$cores_line\"" ;;
+    esac
+fi
 
 # MARK: - The fault lines
 

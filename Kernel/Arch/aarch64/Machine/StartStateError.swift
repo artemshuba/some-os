@@ -4,6 +4,10 @@ public enum StartStateError: Error, Equatable {
     /// at run time; the caller stops the kernel.
     case unsupportedExceptionLevel
 
+    /// The boot core's `MPIDR_EL1` names a core the kernel does not number (`Machine+Cores.swift`):
+    /// its fault path could not find its own stack.
+    case bootCoreOutsideLimit
+
     /// The zeroed data, `.bss`, did not read as zero when Swift started: the boot stub did not
     /// clear all of it. Swift's globals cannot be trusted; the caller stops the kernel.
     case zeroedDataNotCleared
@@ -39,6 +43,8 @@ public enum StartStateError: Error, Equatable {
         switch self {
         case .unsupportedExceptionLevel:
             "the kernel must start at EL1"
+        case .bootCoreOutsideLimit:
+            "the boot core is outside the cores the kernel numbers"
         case .zeroedDataNotCleared:
             "the zeroed data was not cleared before Swift ran"
         case .compilerRuntimeBroken:

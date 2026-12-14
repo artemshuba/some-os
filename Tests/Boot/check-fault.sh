@@ -3,7 +3,7 @@
 # diagnosis with QEMU's last exception the kernel took at EL1 that is neither an IRQ nor its
 # power-off call, and the corresponding instruction in this build.
 # Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow|thread-overflow|
-#        domain-kernel-trap log-directory kernel.elf llvm-nm llvm-symbolizer
+#        domain-kernel-trap|core-fault log-directory kernel.elf llvm-nm llvm-symbolizer
 set -eu
 export LC_ALL=C
 
@@ -18,11 +18,11 @@ fail() {
     exit 1
 }
 
-# The start and end of the guard of slot 2 of the thread-stack region: the region starts at 511 GiB
+# The start and end of the guard of slot 3 of the thread-stack region: the region starts at 511 GiB
 # (`MemoryMap.threadStacks` in Kernel/Arch/aarch64/Machine/MemoryMap.swift) and a slot is a 16 KiB
 # guard below a 16 KiB stack (Kernel/Support/Threads/ThreadStackLayout.swift).
-THREAD_SLOT_2_GUARD_START=0000007fc0010000
-THREAD_SLOT_2_GUARD_END=0000007fc0014000
+THREAD_SLOT_3_GUARD_START=0000007fc0018000
+THREAD_SLOT_3_GUARD_END=0000007fc001c000
 
 # The field $1 of the last exception the kernel took at EL1 that is neither an IRQ nor the power-off
 # call, the fault that ended the boot: IRQs the timer raised come before it in the log when the fault
@@ -74,6 +74,9 @@ require_syndrome() {
 pc=$(field ELR)
 syndrome=$(field ESR)
 previous=''
+
+# The core the fault is on: the boot core, 0, but in the core-fault test.
+core=0
 case "$kind" in
     trap)
         [ "$syndrome" = 00000000f2000001 ] || fail "expected BRK #1"
@@ -131,13 +134,13 @@ case "$kind" in
         ;;
     thread-overflow)
         # A push below a thread's stack by the function that recurses without end: a translation
-        # fault at level 3, a write, in the guard of slot 2, the first free one: the idle thread holds
-        # slot 0 and the executor's thread slot 1.
+        # fault at level 3, a write, in the guard of slot 3, the first free one: the idle thread holds
+        # slot 0, the executor's thread slot 1 and the second core's thread slot 2.
         require_syndrome 0000000096000047
         address=$(field FAR)
-        require_inside "$address" "$THREAD_SLOT_2_GUARD_START" "$THREAD_SLOT_2_GUARD_END" "slot 2's guard"
+        require_inside "$address" "$THREAD_SLOT_3_GUARD_START" "$THREAD_SLOT_3_GUARD_END" "slot 3's guard"
         "$symbolizer" --obj="$elf" "0x$pc" | grep -qF descend || fail "0x$pc is not in the recursing function"
-        reason="overflow of a thread's stack: address 0x$address, slot 2,"
+        reason="overflow of a thread's stack: address 0x$address, slot 3,"
         ;;
     domain-kernel-trap)
         # A failed run-time check in kernel code a typed domain called: the kernel's own, so it
@@ -150,10 +153,19 @@ case "$kind" in
             fail "0x$pc does not point to $source:$line"
         reason='a run-time check failed:'
         ;;
+    core-fault)
+        # The read of fault-null, on the second core, which reports it from its own fault stack.
+        require_syndrome 0000000096000006
+        address=$(field FAR)
+        [ "$address" = 0000000000000010 ] || fail "unexpected fault address 0x$address"
+        [ "$pc" = "$(symbol arch_selftest_load)" ] || fail "0x$pc does not point to arch_selftest_load"
+        core=1
+        reason="read of unmapped memory: address 0x$address,"
+        ;;
     *) fail "unknown test $kind" ;;
 esac
 
-expected="SwiftOS: PANIC: $reason pc 0x$pc, syndrome 0x$syndrome"
+expected="SwiftOS: PANIC: $reason core $core, pc 0x$pc, syndrome 0x$syndrome"
 awk -v expected="$expected" -v previous="$previous" '
     /^SwiftOS: PANIC:/ { panics++ }
     /^SwiftOS: BOOT PASS/ { passed = 1 }

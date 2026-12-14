@@ -163,7 +163,8 @@ granted.
       unmasks interrupts.
 
    Then `BootTicks.wait` sleeps in `wfi` and prints a line for each tick the handler counts, until
-   three, and `HeapDemonstration.run` builds a linked list of objects, an array and a dictionary,
+   three. `CoreStartup.run` starts every other core the device tree describes and waits until each
+   has counted three ticks of its own timer (see "Cores"), in one line, and `HeapDemonstration.run` builds a linked list of objects, an array and a dictionary,
    copies an array, and checks that every byte came back, in four lines. Before the ticks,
    `Scheduler.start` made the running code the boot thread; `ThreadDemonstration.run` now spawns
    two threads that write to a shared log in turns, yields until both have finished, and checks
@@ -197,20 +198,24 @@ granted.
    (offset `0x280`, and `0x080` for a typed domain's own code, which runs on `SP_EL0`), which branch
    to the interrupt path (see "Interrupts and the tick"). A synchronous exception from own code
    (offset `0x000`) takes the fault path and is read as the kernel's own (offset `0x200`) is.
-2. **The fault path** switches to the fault stack (8 KiB, `.fault_stack` in `kernel.ld`), so a
-   fault caused by a bad stack is still reported, and calls `kernelFault` in
-   `Kernel/Core/Boot/KernelFault.swift`. A second fault while one is being reported halts.
+2. **The fault path** switches to its core's fault stack (8 KiB above a guard page, one per core
+   in `.fault_stacks` in `kernel.ld`, indexed by `MPIDR_EL1.Aff0`), so a fault caused by a bad
+   stack is still reported, and calls `kernelFault` in
+   `Kernel/Core/Boot/KernelFault.swift`. A second fault on a core while one is being reported there halts
+   that core; each core has its own word of `arch_fault_in_progress`.
 3. **`Machine.fault(vector:)`** reads `ESR_EL1`, `ELR_EL1` and, when the syndrome says it is valid,
    `FAR_EL1`, and returns a `Fault`. `Core` treats it as an opaque value and hands it to
    `panic(_ fault:)`, which prints, for example,
-   `SwiftOS: PANIC: read of unmapped memory: address 0x…, pc 0x…, syndrome 0x…` and powers off.
+   `SwiftOS: PANIC: read of unmapped memory: address 0x…, core 0, pc 0x…, syndrome 0x…` and powers
+   off.
    An abort is named by its fault status and direction: `read of unmapped memory`, `write to
    unmapped memory`, `write to read-only memory`, `execution of unmapped memory`, `execution of
    memory that is not code`; one whose address lies in a stack's guard page is an `overflow of the
    boot stack` or `of the fault stack`. The five fault tests take each on purpose and require its
-   exact syndrome.
+   exact syndrome; `test-core-fault` takes a read near zero on the second core, whose line says
+   `core 1`.
 4. **A Swift trap is a fault too.** A failed `precondition` or an overflow compiles to `brk #1`,
-   which arrives as a Breakpoint exception: `a run-time check failed: pc 0x…`.
+   which arrives as a Breakpoint exception: `a run-time check failed: core 0, pc 0x…`.
    `llvm-symbolizer --obj=<absolute path to kernel.elf> <pc>` names the source line.
 5. **A fault never returns.** Nothing resumes after an exception until there is one that must be
    handled and resumed: a page fault or a system call (M4). A fault a typed domain's own code
@@ -277,31 +282,66 @@ granted.
    no such node and the boot panics: `make test-other-controller`. It enables no interrupt
    itself and leaves the enable and group bits as reset left them (IHI 0048B.b Table 4-1, 4.3.4);
    QEMU resets them disabled and into Group 0.
-2. **The line.** The timer node's third `interrupts` entry is `<1 11 0x104>`: a private
+2. **The line.** The timer node's third `interrupts` entry is `<1 11 0x304>` on two cores: a private
    peripheral interrupt, number 11, so ID 16 + 11 = 27. `Device.takeInterrupt` turns the
    binding's cells into an `InterruptID`; anything but a private or shared interrupt in range is
    refused with a typed error. `enable` refuses a shared interrupt the same way, since the driver
    writes no target and no trigger.
 3. **The timer.** `Timer` (`Kernel/Arch/aarch64/Timer/`) is the EL1 virtual timer: it reads the
    counter's frequency (62.5 MHz in QEMU), sets the compare value one tick ahead and enables the
-   timer, with an `isb` after each write. The interrupt is level-sensitive: it stays asserted
+   timer, with an `isb` after each write. Every core has its own (Arm ARM D12.1.1) behind the same
+   registers, so `Timer` keeps only the tick's length and acts on the calling core's. The interrupt is level-sensitive: it stays asserted
    while the count is past the compare value.
-4. **Unmasking.** `InterruptPath.start` stores the controller, the timer and the line in the one
-   variable exempted with `nonisolated(unsafe)`, then unmasks interrupts. After that only the
-   handler touches it, and the handler cannot interrupt itself.
+4. **Unmasking.** `InterruptPath.start` stores the controller, the timer, the line and a tick
+   counter per core in the one variable exempted with `nonisolated(unsafe)`, then unmasks
+   interrupts. It is written once, before any other core starts, and only read after: each core's
+   handler borrows it and acts on its own core's banked registers (IHI 0048B.b, 4.1.4) and its own
+   atomic counter. A started core turns on its half with `InterruptPath.startThisCore`: its CPU
+   interface, its timer and the timer's line in its bank of the distributor.
 5. **The entry,** `interrupt_entry` in `Vectors.S`, makes an 800-byte frame on the interrupted
    stack, saves `x0`–`x30`, `ELR_EL1`, `SPSR_EL1`, `FPCR`, `FPSR` and `q0`–`q31` (one macro
    lists them for both save and restore), calls `kernelInterrupt`, restores everything and
    returns with `eret`.
 6. **The handler,** `InterruptPath.handle`: reads `GICC_IAR` (a spurious ID ends here), checks
-   it is the timer's line, moves the compare value forward by one tick from the previous
-   deadline (so the tick does not drift, and the line drops before the interrupt ends), counts
-   the tick with a load, an add and a store, and writes the same value to `GICC_EOIR`. Any other
+   it is the timer's line, moves the core's compare value forward by one tick from its previous
+   deadline, read back from `CNTV_CVAL_EL0` (so the tick does not drift, and the line drops before
+   the interrupt ends), adds one to its core's tick counter, and writes the same value to
+   `GICC_EOIR`. The boot core's count is the kernel's time. Any other
    interrupt panics. `AcknowledgedInterrupt` is `~Copyable` and `complete` consumes it, so ending
    one interrupt twice does not compile.
 7. **The proof.** `make test` requires the timer line and `tick 3`, and
    `check-exception-log.sh --interrupts 3` requires at least three `[IRQ]` exceptions from EL1,
-   one return from EL1 for each, and then the power-off call as the last exception.
+   one return from EL1 for each, and then the power-off call as the last exception of its core;
+   with `--cores 2` it allows the call that starts the second core, and that core's IRQ it may be
+   serving when the machine stops.
+
+## Cores
+
+1. **Which cores.** `DeviceTree.cores` yields the `reg` of each enabled child of `/cpus` whose
+   `device_type` is "cpu" and whose `enable-method` is "psci": its affinity, 0 and 1 on QEMU with
+   `-smp 2`. A core is numbered by `MPIDR_EL1.Aff0` (`Machine.coreIndex`), below eight, the most
+   a GICv2 serves (IHI 0048B.b, 2.1); `PerCore<T>` is an `InlineArray` with one element per
+   number. `verifyStartState` refuses a boot core the kernel cannot number.
+2. **Its first thread.** `CoreStartup.run`, on the boot core, makes a thread for each other core
+   (`Scheduler.makeCoreThread`), on a thread stack, with the core's Swift entry, and keeps it for
+   good. The scheduler never runs it.
+3. **The firmware call.** `Machine.startCore` issues `DSB ISH`, so every write of the boot core's
+   is visible, and makes the PSCI call `CPU_ON` (`0xC400_0003`) with the core's affinity, the
+   physical address of `arch_core_start` and the thread's context word as the context ID (PSCI
+   DEN0022F.b, 5.6); a refusal is a `CoreStartError`.
+4. **`arch_core_start`** (`Boot/boot.S`) is entered with translation and caches off and
+   interrupts masked, the context ID in `x0` (6.4.3). It runs `_start`'s own steps, shared as
+   macros: floating point, `SP_EL1`, the vectors, the granule check, then the kernel's tables
+   (`__boot_tables_start`, ASID 0), `TCR`, `MAIR` and `SCTLR` with translation and both caches
+   on. It reads nothing from memory before that, so nothing needs cleaning for it. Then it enters
+   the thread through `arch_enter_context`, the second half of a switch.
+5. **The core's Swift.** `CoreStartup.runStartedCore` turns on its half of the interrupt path and
+   waits in `wfi` for good. The boot core waits until each started core has counted three ticks,
+   at most a second, then prints `SwiftOS: cpus: 2 started, each ticking on its own timer`.
+   Kernel code still runs on the boot core alone; the kernel lock that lets the others run it is
+   M5.5's next stage.
+6. **The proof.** Every boot test runs on `-smp 2` with `-accel tcg,thread=single`, so QEMU logs
+   one exception's lines together; `test-core-fault` faults on the second core.
 
 ## The memory map
 
@@ -333,7 +373,8 @@ and nothing is relocated.
                guard    one page, never mapped
                .stack   __stack_bottom ..< __stack_top, 64 KiB, grows down    read-write
                guard    one page, never mapped
-               .fault_stack  8 KiB, where a fault is reported                 read-write
+               .fault_stacks  8 for 8 cores: a guard page, then 8 KiB    read-write
+                             where that core reports a fault
              __kernel_end
                the page frame bitmap, one bit per frame of RAM: 1 page for 128 MiB
                free page frames                                               read-write
@@ -991,7 +1032,7 @@ apart.
 | A domain's own-code stack is a thread stack, 16 KiB, taken for each life; the kernel stack has no check of its own depth beyond its guard. | A domain that needs a deeper stack, or many domains at once in the thread-stack region. |
 | A supervisor watches one domain, with a fixed budget of 3 restarts in 100 ticks; a stop is for good; the slots lent to every life are those its grant held at the first start. | Supervision trees, restart strategies over several children, a grant that changes between lives. |
 | Only failed run-time checks, overflows of the domain's stack and a full arena are contained; a domain cannot cause another fault in its own code without `unsafe`. A fault in the middle of a runtime operation on shared state, such as a `swift_once`, is not undone. | A domain that faults while it receives, or a runtime with shared state a domain's code drives. |
-| The kernel heap has no lock: one CPU, no preemption of kernel code, and its hooks refuse exception context. | A preemptible kernel or a second CPU. |
+| The kernel heap has no lock: kernel code runs on the boot core alone, is never preempted, and its hooks refuse exception context. | A preemptible kernel, or kernel code on a second core (M5.5's kernel lock). |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
 | A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
 | An event remembers one signal, not a count; it wakes one waiter per signal. | A semaphore's count, or a broadcast. |
@@ -1018,7 +1059,7 @@ apart.
 | GICv2 only, private interrupts only, one priority, no trigger written. | The console's receive interrupt, virtio (M6), a GICv3 board. |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
-| `panic` assumes one CPU. | A second CPU. |
+| `panic` stops only its own core: the others run on until its power-off, and may print into its line. | Kernel code on a second core (M5.5's next stage, which stops them first). |
 | The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence; the discovered port is not reprogrammed. | On a real UART: QEMU's model cannot tell a right sequence from a wrong one. |
 | Device tree: the root's children only, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
 | All registers are 32 bits wide, and a register with no read or write side effect has both `load` and `store`. | The first 64-bit register. |
@@ -1159,6 +1200,7 @@ Planned **(default)**:
 | The machine as `Core` sees it | `Kernel/Arch/aarch64/Machine` | `Machine.swift` |
 | CPU operations in assembly | `Kernel/Arch/aarch64/Machine`, `include` | `cpu.S`, `ArchAssembly.h` |
 | Power off, firmware calls | `Kernel/Arch/aarch64/Machine` | `PSCI.swift` |
+| Starting the other cores, their numbers | `Kernel/Core/Boot`, `Kernel/Arch/aarch64/Machine`, `Kernel/Arch/aarch64/Boot`, `Kernel/Support/Cores` | `CoreStartup.swift`, `Machine+Cores.swift`, `boot.S`, `CoreIndex.swift`, `PerCore.swift` |
 | Symbols the compiler expects | `Kernel/Arch/aarch64/Runtime` | `CompilerRuntime.S` |
 | Device registers | `Kernel/Drivers/MMIO` | `MMIORegion.swift`, `Register.swift` |
 | Claiming devices from the device tree | `Kernel/Drivers/Discovery` | `DeviceInventory.swift`, `Device.swift` |

@@ -153,6 +153,10 @@ The order is **(default)**; it follows what each step needs from the one before.
 - **M4 Hardware domains (done):** boxes at EL0, the trap interface, the ELF loader, picolibc.
 - **M5 Typed domains (stages 1–4 built):** typed domains, channels and moving capabilities,
   contained faults, preemption, stop, restart and supervision.
+- **M5.5 Cores (stage 1 built; owner, 2026-12-14):** every core of the machine under one kernel
+  lock along the depth boundary, one run queue and one executor for every core, every boot test on
+  two cores. Stage 1: a second core starts and ticks on its own timer; kernel code still runs on
+  the boot core alone.
 - **M6 Devices:** virtio block and storage, a framebuffer and a compositor.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.

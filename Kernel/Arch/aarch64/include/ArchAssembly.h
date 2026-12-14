@@ -50,6 +50,9 @@ uint64_t arch_counter_frequency(void);
 /// Returns CNTVCT_EL0, the virtual count, read after every earlier instruction (ISB first).
 uint64_t arch_virtual_count(void);
 
+/// Returns CNTV_CVAL_EL0, the calling core's EL1 virtual timer's deadline. Reads no memory.
+uint64_t arch_virtual_timer_deadline(void);
+
 /// Writes CNTV_CVAL_EL0, the EL1 virtual timer's deadline, then synchronizes with ISB.
 void arch_set_virtual_timer_deadline(uint64_t count);
 
@@ -97,6 +100,15 @@ uint64_t arch_kernel_translation_table(void);
 
 /// Makes earlier table writes visible to the table walker and to later instructions: DSB ISH, ISB.
 void arch_synchronize_tables(void);
+
+/// Returns MPIDR_EL1, which names the calling core. Reads no memory, uses no stack.
+uint64_t arch_core_identity(void);
+
+/// Returns the address of `arch_core_start`, where a core the firmware starts begins.
+uint64_t arch_core_start_address(void);
+
+/// DSB ISH: every earlier memory access completes for every core before the next instruction.
+void arch_complete_memory_accesses(void);
 
 /// Writes TTBR0_EL1, a level 0 table and an address space identifier, then an ISB.
 void arch_set_translation_table_base(uint64_t value);
@@ -219,10 +231,13 @@ extern const uint64_t arch_constants_end;
 extern const uint64_t arch_data_start;
 extern const uint64_t arch_data_end;
 
-/// The fault stack's lowest byte, `__fault_stack_bottom`, and one past its highest,
-/// `__fault_stack_top`.
-extern const uint64_t arch_fault_stack_bottom;
-extern const uint64_t arch_fault_stack_top;
+/// The fault stacks, one for each core: the first one's guard, `__fault_stacks_start`, the
+/// distance from one core's guard to the next, `__fault_stack_stride`, and a stack's size,
+/// `__fault_stack_size`. Core n's stack ends n + 1 strides past the start and begins its size below
+/// that.
+extern const uint64_t arch_fault_stacks_start;
+extern const uint64_t arch_fault_stack_stride;
+extern const uint64_t arch_fault_stack_size;
 
 /// The pool of boot table pages: `__boot_tables_start` to `__boot_tables_end`.
 extern const uint64_t arch_boot_tables_start;

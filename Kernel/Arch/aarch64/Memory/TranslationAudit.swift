@@ -87,7 +87,7 @@ enum TranslationAudit {
     }
 
     /// Each part of the image translates to itself as what it is at both ends, the device tree's
-    /// window is one 2 MiB block of constants, and both guard pages are unmapped.
+    /// window is one 2 MiB block of constants, and every guard page is unmapped.
     private static func imageIsProtectedAsLinked() -> Bool {
         let tables = LiveTranslation.tables
 
@@ -95,10 +95,28 @@ enum TranslationAudit {
             && endsAreMapped(MemoryMap.constants, as: .constants, in: tables)
             && endsAreMapped(MemoryMap.data, as: .data, in: tables)
             && endsAreMapped(MemoryMap.bootStack, as: .data, in: tables)
-            && endsAreMapped(MemoryMap.faultStack, as: .data, in: tables)
             && isMapped(MemoryMap.deviceTree.lowerBound, as: .constants, atLevel: 2, in: tables)
             && isUnmapped(MemoryMap.bootStackGuard, in: tables)
-            && isUnmapped(MemoryMap.faultStackGuard, in: tables)
+            && faultStacksAreProtected(in: tables)
+    }
+
+    /// Each core's fault stack translates to itself as data at both ends, and its guard page is
+    /// unmapped.
+    private static func faultStacksAreProtected(in tables: borrowing TranslationTables<IdentityTableMemory>) -> Bool {
+        for number in 0..<CoreIndex.limit {
+            guard let core = CoreIndex(rawValue: number) else {
+                return false
+            }
+
+            guard
+                endsAreMapped(MemoryMap.faultStack(of: core), as: .data, in: tables),
+                isUnmapped(MemoryMap.faultStackGuard(of: core), in: tables)
+            else {
+                return false
+            }
+        }
+
+        return true
     }
 
     /// Whether the first and the last page of `range` translate to themselves as level 3 pages

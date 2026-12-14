@@ -45,6 +45,31 @@
     .error  "the switch frame must keep the stack 16-byte aligned"
     .endif
 
+// resume_from: makes the CPU run the thread whose context word is at \word: loads its stack
+// pointer, pops its switch frame and returns to where that frame says. The second half of every
+// switch, and the whole of a core's entry into its first thread.
+//
+// Reads: \word, the context word's address. Clobbers: x9, x10, and the registers the frame holds.
+    .macro  resume_from word
+    ldr     x9, [\word]
+    mov     sp, x9
+
+    ldp     x19, x20, [sp, #(FRAME_X19 + 0)]
+    ldp     x21, x22, [sp, #(FRAME_X19 + 16)]
+    ldp     x23, x24, [sp, #(FRAME_X19 + 32)]
+    ldp     x25, x26, [sp, #(FRAME_X19 + 48)]
+    ldp     x27, x28, [sp, #(FRAME_X19 + 64)]
+    ldp     x29, x30, [sp, #FRAME_X29]
+    ldp     d8, d9, [sp, #(FRAME_D8 + 0)]
+    ldp     d10, d11, [sp, #(FRAME_D8 + 16)]
+    ldp     d12, d13, [sp, #(FRAME_D8 + 32)]
+    ldp     d14, d15, [sp, #(FRAME_D8 + 48)]
+    ldr     x10, [sp, #FRAME_THREAD_POINTER]
+    msr     tpidr_el1, x10
+    add     sp, sp, #SWITCH_FRAME_SIZE
+    ret
+    .endm
+
 // arch_switch_context: saves the running thread and resumes another.
 //
 // Exception level: EL1, thread context, interrupts unmasked. An interrupt taken in the middle is
@@ -76,24 +101,23 @@ arch_switch_context:
     // The switch itself: from here on the CPU runs the other thread.
     mov     x9, sp
     str     x9, [x0]
-    ldr     x9, [x1]
-    mov     sp, x9
-
-    ldp     x19, x20, [sp, #(FRAME_X19 + 0)]
-    ldp     x21, x22, [sp, #(FRAME_X19 + 16)]
-    ldp     x23, x24, [sp, #(FRAME_X19 + 32)]
-    ldp     x25, x26, [sp, #(FRAME_X19 + 48)]
-    ldp     x27, x28, [sp, #(FRAME_X19 + 64)]
-    ldp     x29, x30, [sp, #FRAME_X29]
-    ldp     d8, d9, [sp, #(FRAME_D8 + 0)]
-    ldp     d10, d11, [sp, #(FRAME_D8 + 16)]
-    ldp     d12, d13, [sp, #(FRAME_D8 + 32)]
-    ldp     d14, d15, [sp, #(FRAME_D8 + 48)]
-    ldr     x10, [sp, #FRAME_THREAD_POINTER]
-    msr     tpidr_el1, x10
-    add     sp, sp, #SWITCH_FRAME_SIZE
-    ret
+    resume_from x1
     .size   arch_switch_context, . - arch_switch_context
+
+// arch_enter_context: makes the CPU run a thread without saving what it ran before: the entry of a
+// core that has no thread yet (`Boot/boot.S`, arch_core_start).
+//
+// Exception level: EL1, interrupts masked, translation on.
+// Reads: x0, the address of the context word of the thread to run, whose frame a switch or
+//   arch_make_context left.
+// Never returns: the thread goes on where its frame says, with the masks as they are.
+// Stack: pops the thread's frame; what SP named before is abandoned.
+    .section .text.arch_enter_context, "ax"
+    .global arch_enter_context
+    .type   arch_enter_context, %function
+arch_enter_context:
+    resume_from x0
+    .size   arch_enter_context, . - arch_enter_context
 
 // arch_make_context: prepares a new thread's stack so that a switch to it calls `entry`.
 //

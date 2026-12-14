@@ -24,6 +24,11 @@ enum PSCI {
     /// into x0 (Arm DEN 0022 F.b, 5.1.9). The call does not return (5.1.9, 5.10).
     private static let systemOffFunctionID: UInt64 = 0x8400_0008
 
+    /// The identifier of `CPU_ON` in its 64-bit form, `0xC400_0003`, whose arguments are the
+    /// target's affinity, the entry point's physical address and a context identifier, all 64-bit
+    /// (Arm DEN 0022F.b, 5.1.4). QEMU's device tree names the same (`cpu_on` in its `psci` node).
+    private static let coreOnFunctionID: UInt64 = 0xC400_0003
+
     /// The value of an argument `SYSTEM_OFF` does not take.
     private static let unusedArgument: UInt64 = 0
 
@@ -49,17 +54,23 @@ enum PSCI {
     /// - Important: Returns when the firmware refuses or no firmware answers the call; the caller
     ///   decides what to do then.
     static func systemOff() {
-        // Only this file stores the conduit, and only a case's raw value. Anything else would be a
-        // broken store; it gets no call, and the caller halts as when the firmware refuses.
-        guard let conduit = Platform.FirmwareConduit(rawValue: conduitRawValue.load(ordering: .relaxed)) else {
-            return
+        _ = call(systemOffFunctionID, unusedArgument, unusedArgument, unusedArgument)
+    }
+
+    /// Asks the firmware to start the core of `affinity` at the physical address `entry`, with
+    /// `contextID` in its x0 (Arm DEN 0022F.b, 5.6).
+    ///
+    /// The call returns at once; the core starts some time after (5.6.2).
+    ///
+    /// - Context: Thread, at EL1.
+    /// - Important: Throws what the firmware refused, or that no conduit is known.
+    static func startCore(affinity: UInt64, entry: UInt64, contextID: UInt64) throws(CoreStartError) {
+        guard let result = call(coreOnFunctionID, affinity, entry, contextID) else {
+            throw .noFirmware
         }
 
-        switch conduit {
-        case .hypervisorCall:
-            _ = arch_hvc(systemOffFunctionID, unusedArgument, unusedArgument, unusedArgument)
-        case .secureMonitorCall:
-            _ = arch_smc(systemOffFunctionID, unusedArgument, unusedArgument, unusedArgument)
+        if let error = CoreStartError(result: Int64(bitPattern: result)) {
+            throw error
         }
     }
 
@@ -75,6 +86,23 @@ enum PSCI {
 
         let conduit = try conduit(namedBy: node)
         conduitRawValue.store(conduit.rawValue, ordering: .relaxed)
+    }
+
+    /// Makes the call `function` through the conduit and returns its x0, or nil when no call was
+    /// made.
+    private static func call(_ function: UInt64, _ first: UInt64, _ second: UInt64, _ third: UInt64) -> UInt64? {
+        // Only this file stores the conduit, and only a case's raw value. Anything else would be a
+        // broken store; it gets no call, and the caller acts as when the firmware refuses.
+        guard let conduit = Platform.FirmwareConduit(rawValue: conduitRawValue.load(ordering: .relaxed)) else {
+            return nil
+        }
+
+        switch conduit {
+        case .hypervisorCall:
+            return arch_hvc(function, first, second, third)
+        case .secureMonitorCall:
+            return arch_smc(function, first, second, third)
+        }
     }
 
     /// The first enabled child of the root compatible with PSCI 1.0 or 0.2, or nil.

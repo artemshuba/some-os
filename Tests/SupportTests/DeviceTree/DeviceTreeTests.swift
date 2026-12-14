@@ -23,7 +23,7 @@ struct DeviceTreeTests {
     @Test func qemusBlobIsReadWithTheSizeItsHeaderGives() throws {
         let tree = try Self.qemuTree()
 
-        #expect(tree.byteCount == 7785, "the size of the blob dtc wrote, from its header")
+        #expect(tree.byteCount == 8075, "the size of the blob dtc wrote, from its header")
     }
 
     @Test func qemusRootHasFortyNineChildren() throws {
@@ -85,7 +85,7 @@ struct DeviceTreeTests {
         #expect(interrupts.cellCount == 12, "four interrupts of three cells")
         #expect(interrupts.cell(6) == 1, "entry 2 is a private peripheral interrupt")
         #expect(interrupts.cell(7) == 11, "number 11")
-        #expect(interrupts.cell(8) == 0x104, "level-triggered, high, on CPU 0")
+        #expect(interrupts.cell(8) == 0x304, "level-triggered, high, on CPUs 0 and 1")
         #expect(interrupts.cell(12) == nil, "there is no thirteenth cell")
     }
 

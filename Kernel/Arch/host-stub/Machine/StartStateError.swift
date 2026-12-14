@@ -3,6 +3,7 @@
 /// member means.
 public enum StartStateError: Error, Equatable {
     case unsupportedExceptionLevel
+    case bootCoreOutsideLimit
     case zeroedDataNotCleared
     case compilerRuntimeBroken
     case translationOff

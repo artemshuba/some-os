@@ -164,6 +164,10 @@ public struct Fault {
     /// The whole syndrome, `ESR_EL1`, as the CPU reported it.
     private let syndrome: UInt64
 
+    /// The number of the core that took the exception: the first affinity field of its
+    /// `MPIDR_EL1`, read as it is, so a fault on any core can be reported.
+    private let core: UInt64
+
     // MARK: - Description
 
     /// What happened, in words for a panic message.
@@ -228,6 +232,7 @@ public struct Fault {
     init(vector: UInt64) {
         let syndrome = arch_fault_syndrome()
         self.syndrome = syndrome
+        core = Machine.coreAffinity & Machine.firstAffinityMask
         programCounter = arch_fault_return_address()
         isFromOwnCode = vector == Self.synchronousFromOwnCodeVector
 
@@ -246,8 +251,8 @@ public struct Fault {
     // MARK: - Writing
 
     /// Writes where it happened, after the reason and without a line ending:
-    /// ": address 0x…, pc 0x…, syndrome 0x…". The address is there only when the CPU recorded one;
-    /// a thread stack's slot, and an unexpected vector's index, come before the pc.
+    /// ": address 0x…, core n, pc 0x…, syndrome 0x…". The address is there only when the CPU
+    /// recorded one; a thread stack's slot, and an unexpected vector's index, come before the core.
     public func writeDetails<Sink: ByteSink & ~Copyable>(to sink: inout Sink) {
         sink.write(":")
 
@@ -269,7 +274,9 @@ public struct Fault {
             sink.write(",")
         }
 
-        sink.write(" pc ")
+        sink.write(" core ")
+        sink.write(decimal: core)
+        sink.write(", pc ")
         sink.write(hex: programCounter)
         sink.write(", syndrome ")
         sink.write(hex: syndrome)
@@ -332,8 +339,10 @@ public struct Fault {
             return .boot
         }
 
-        if MemoryMap.faultStackGuard.contains(location) {
-            return .fault
+        for number in 0..<CoreIndex.limit {
+            if let core = CoreIndex(rawValue: number), MemoryMap.faultStackGuard(of: core).contains(location) {
+                return .fault
+            }
         }
 
         let threadStacks = ThreadStackLayout(region: MemoryMap.threadStacks)

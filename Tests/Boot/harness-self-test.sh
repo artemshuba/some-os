@@ -102,6 +102,13 @@ STRAY_RETURN_LOG='Exception return from AArch64 EL1 to AArch64 EL1 PC 0x40200244
 # How many IRQs the interrupt cases require before the power-off.
 REQUIRED_INTERRUPTS=3
 
+# The same entries on core 1, the second core: what a machine of two cores logs for it, as
+# "Taking exception 5 [IRQ] on CPU 1" (observed with -smp 2 under QEMU 11.1.4).
+IRQ_LOG_ON_CORE_1=$(printf '%s' "$IRQ_LOG" | sed 's/on CPU 0/on CPU 1/')
+IRQ_ENTRY_LOG_ON_CORE_1=$(printf '%s' "$IRQ_ENTRY_LOG" | sed 's/on CPU 0/on CPU 1/')
+FAULT_LOG_ON_CORE_1=$(printf '%s' "$FAULT_LOG" | sed 's/on CPU 0/on CPU 1/')
+PSCI_LOG_ON_CORE_1=$(printf '%s' "$PSCI_LOG" | sed 's/on CPU 0/on CPU 1/')
+
 GUEST_ERROR_LOG='Invalid access at addr 0x9001000, size 4, region (null), reason: rejected\n'
 
 # MARK: - Arguments
@@ -357,6 +364,35 @@ log_case a-point-without-0x-is-refused 2 'usage:' \
     "$work/preemptions.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --preemption-point 40201190
 log_case a-point-without-interrupts-is-refused 2 'usage:' \
     "$work/preemptions.log" power-off --preemption-point "$PREEMPTION_POINT"
+
+# Two cores: the boot core starts the other with one PSCI call, both take IRQs, the other may be
+# inside its handler when the power-off stops the machine, and may take one more after it.
+write_log "$work/two-cores.log" \
+    "$IRQ_LOG$PSCI_LOG$IRQ_LOG_ON_CORE_1$IRQ_LOG$IRQ_LOG_ON_CORE_1$IRQ_LOG$IRQ_ENTRY_LOG_ON_CORE_1$PSCI_LOG$IRQ_ENTRY_LOG_ON_CORE_1"
+log_case two-cores-are-clean 0 'EXCEPTION LOG: clean' \
+    "$work/two-cores.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+log_case two-cores-on-one-fail 1 'EXCEPTION LOG: found 1 exception(s) other than IRQs before the power-off' \
+    "$work/two-cores.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+write_log "$work/two-starts.log" "$IRQ_LOG$PSCI_LOG$PSCI_LOG$IRQ_LOG$IRQ_LOG$PSCI_LOG"
+log_case a-start-call-too-many-fails 1 'EXCEPTION LOG: found 1 exception(s) other than IRQs before the power-off' \
+    "$work/two-starts.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+write_log "$work/two-unfinished.log" \
+    "$IRQ_LOG$PSCI_LOG$IRQ_LOG$IRQ_LOG$IRQ_ENTRY_LOG_ON_CORE_1$IRQ_ENTRY_LOG_ON_CORE_1$PSCI_LOG"
+log_case two-unfinished-irqs-of-one-core-fail 1 'EXCEPTION LOG: expected 4 to 5 returns from EL1 to EL1' \
+    "$work/two-unfinished.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+write_log "$work/own-irq-after-power-off.log" "$IRQ_LOG$IRQ_LOG$IRQ_LOG$PSCI_LOG$IRQ_ENTRY_LOG"
+log_case the-power-off-cores-own-irq-after-it-fails 1 'EXCEPTION LOG: the last exception is not a hypervisor call' \
+    "$work/own-irq-after-power-off.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+
+# A fault on the second core, reported and powered off from there, while the boot core ticks on.
+write_log "$work/fault-on-core-1.log" \
+    "$IRQ_LOG$PSCI_LOG$IRQ_LOG_ON_CORE_1$IRQ_LOG$FAULT_LOG_ON_CORE_1$IRQ_LOG$IRQ_LOG$PSCI_LOG_ON_CORE_1"
+log_case a-fault-on-core-1-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/fault-on-core-1.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+log_case another-fault-on-core-1-fails 1 'EXCEPTION LOG: the exception after the IRQs is not [Data Abort]' \
+    "$work/fault-on-core-1.log" fault:Data\ Abort --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+log_case nine-cores-are-refused 2 'usage:' \
+    "$work/two-cores.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 9
 
 # MARK: - Report
 

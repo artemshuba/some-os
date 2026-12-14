@@ -24,14 +24,18 @@ public enum Machine {
         private static let nearNullAddress: UInt64 = 0x10
     #endif
 
-    /// Checks that the CPU entered the kernel in a state the kernel supports: at EL1, with the
-    /// zeroed data cleared, with memory routines that work, and with translation on and the image
-    /// mapped as it was linked.
+    /// Checks that the CPU entered the kernel in a state the kernel supports: at EL1, on a core the
+    /// kernel numbers, with the zeroed data cleared, with memory routines that work, and with
+    /// translation on and the image mapped as it was linked.
     ///
     /// - Context: Early boot, before anything else is asked of the machine.
     public static func verifyStartState() throws(StartStateError) {
         guard CPU.currentExceptionLevel == supportedExceptionLevel else {
             throw .unsupportedExceptionLevel
+        }
+
+        guard coreIndex(ofAffinity: coreAffinity) != nil else {
+            throw .bootCoreOutsideLimit
         }
 
         // The two probes are the first and last words of `.bss` and nothing writes them, so both

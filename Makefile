@@ -76,10 +76,18 @@ MEMORY_MAP_SCRIPT := $(PLATFORM_DIR)/memory-map.ld
 #   changing the machine under the tests.
 # - `-cpu cortex-a72`: under TCG the default CPU of `virt` is a 32-bit cortex-a15 (QEMU 11.1.4
 #   hw/arm/virt.c, virt_get_default_cpu_type).
-# - `-accel tcg`: the same emulated machine on any host.
+# - `-accel tcg`: the same emulated machine on any host. `thread=single` runs every core on one host
+#   thread, one after another, so the lines QEMU logs for one exception are never interleaved with
+#   another core's (QEMU 11.1.4 docs/devel/multi-thread-tcg.rst); check-exception-log.sh relies on
+#   it.
+# - `-smp 2`: two cores, the boot core and one the kernel starts, so every boot test runs with a
+#   second core ticking beside the first.
 # - `virt` defaults to secure=off and virtualization=off, so the CPU has no EL3 or EL2 and the
 #   kernel starts at EL1 (QEMU 11.1.4 docs/system/arm/virt.rst, "Machine-specific options").
-QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg -cpu cortex-a72 -smp 1 -m 128M -display none -monitor none
+QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none
+
+# The number of cores of QEMU_MACHINE_FLAGS, its `-smp`, which check-exception-log.sh is told.
+QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHINE_FLAGS))))
 
 # The port QEMU's debugger stub listens on, on localhost only, for `make debug`.
 GDB_PORT ?= 1234
@@ -368,7 +376,8 @@ BOOT_TIMEOUT_SECONDS := 10
 HANG_TIMEOUT_SECONDS := 3
 
 BOOT_TEST := Tests/Boot/boot-test.sh
-EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh
+# The exception-log check, told how many cores the machine has.
+EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh --cores $(QEMU_CORES)
 HARNESS_SELF_TEST := Tests/Boot/harness-self-test.sh
 BUILD_SYSTEM_TEST := Tests/Build/build-system-test.sh
 EXCEPTION_PATHS_CHECK := Tests/Build/exception-paths.sh
@@ -448,7 +457,7 @@ TICK_INTERRUPTS := 3
 
 # The start of the timer line the normal boot prints on the machine of QEMU_MACHINE_FLAGS: the text
 # of `timerLineStart` in Kernel/Core/Boot/BootTicks.swift and the ID of the timer's interrupt, 27:
-# entry 2 of the `/timer` node's `interrupts` is private peripheral interrupt 11 (`<1 11 0x104>`,
+# entry 2 of the `/timer` node's `interrupts` is private peripheral interrupt 11 (`<1 11 0x304>`,
 # observed in QEMU 11.1.4's device tree), and private peripheral interrupt n is ID 16 + n (Arm IHI
 # 0048B.b, 2.2.1). test-boot requires it.
 TIMER_LINE_START := SwiftOS: timer interrupt 27, counter at
@@ -456,6 +465,11 @@ TIMER_LINE_START := SwiftOS: timer interrupt 27, counter at
 # The line of the last tick the normal boot waits for: the text of `tickLineStart` and
 # `ticksBeforeEnd` in Kernel/Core/Boot/BootTicks.swift. test-boot requires it.
 LAST_TICK_LINE := SwiftOS: tick $(TICK_INTERRUPTS)
+
+# The line the normal boot prints once every core of QEMU_MACHINE_FLAGS has started and ticked on
+# its own timer: the text of `run(writingTo:)` in Kernel/Core/Boot/CoreStartup.swift. test-boot
+# requires it.
+CORES_LINE := SwiftOS: cpus: $(QEMU_CORES) started, each ticking on its own timer
 
 # The four lines of the heap's demonstration, which the normal boot prints after its ticks: the text
 # of `lineStart` and the lines' words in Kernel/Core/Boot/HeapDemonstration.swift. The first region
@@ -711,9 +725,9 @@ PROBE_POISON_BYTES := 8
 # Normal memory, where they work.
 EXCLUSIVE_MNEMONICS := ^((ld|st)(a|l)?t?x(r[bh]?|p)|cas[a-z]*|swp[a-z]*|rcw[a-z]*|(ld|st)t?(add|clr|eor|set|smax|smin|umax|umin|fadd|fmax|fmin|bfadd|bfmax|bfmin)[a-z]*)$$
 
-# The boot stub's symbol: the code that runs before translation is on, `_start` in
-# Kernel/Arch/aarch64/Boot/boot.S.
-BOOT_STUB_SYMBOL := _start
+# The boot stub's symbols: the code that runs before translation is on, `_start` and
+# `arch_core_start` in Kernel/Arch/aarch64/Boot/boot.S.
+BOOT_STUB_SYMBOLS := _start arch_core_start
 
 # The boot test starts QEMU with the same binary and machine as `make run`.
 export QEMU QEMU_MACHINE_FLAGS
@@ -724,6 +738,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: build run test debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
+.PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
 .PHONY: test-task-switch test-stack-starvation
 .PHONY: test-memory
@@ -755,6 +770,7 @@ test:
 	@$(MAKE) --no-print-directory test-fault-write
 	@$(MAKE) --no-print-directory test-fault-execute
 	@$(MAKE) --no-print-directory test-fault-overflow
+	@$(MAKE) --no-print-directory test-core-fault
 	@$(MAKE) --no-print-directory test-thread-overflow
 	@$(MAKE) --no-print-directory test-domain-kernel-trap
 	@$(MAKE) --no-print-directory test-task-switch
@@ -876,6 +892,7 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
 		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
+		--expect-line-start '$(CORES_LINE)' \
 		--expect-line-start '$(HEAP_REGION_LINE)' --expect-line-start '$(HEAP_COLLECTIONS_LINE)' \
 		--expect-line-start '$(HEAP_COPY_LINE)' --expect-line-start '$(HEAP_RETURNED_LINE)' \
 		--expect-line-start '$(THREAD_ORDER_LINE)' --expect-line-start '$(THREAD_END_LINE)' \
@@ -955,8 +972,21 @@ test-fault-execute:
 test-fault-overflow:
 	$(call fault-test,fault-overflow,SELFTEST_FAULT_OVERFLOW,$(FAULT_EXCEPTION_NAME))
 
+# test-core-fault: boots a kernel built to read near address zero on the second core once it ticks,
+# and expects that core's panic, from its own fault stack, with the core, address and syndrome
+# check-fault.sh names, after the timer's interrupts on both cores, then the power-off from that core.
+test-core-fault:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-core-fault \
+		SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -DSELFTEST_CORE_FAULT'
+	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(BUILD_DIR)/selftest-core-fault/kernel.elf $(BUILD_DIR)/boot-test/core-fault
+	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) \
+		$(BUILD_DIR)/boot-test/core-fault/qemu.log
+	sh Tests/Boot/check-fault.sh core-fault $(BUILD_DIR)/boot-test/core-fault \
+		$(BUILD_DIR)/selftest-core-fault/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
+
 # test-thread-overflow: boots a kernel built to recurse without end on a thread's stack after the
-# demonstrations, and expects the panic of an overflow in the guard of slot 2 of the thread-stack
+# demonstrations, and expects the panic of an overflow in the guard of slot 3 of the thread-stack
 # region after the timer's interrupts, with the address and syndrome check-fault.sh names, then the
 # power-off.
 test-thread-overflow:
@@ -1051,16 +1081,16 @@ test-other-controller: $(KERNEL)
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/other-controller/qemu.log
 
 # test-boot-stub-exclusives: disassembles the normal kernel and fails on any exclusive access or
-# atomic memory instruction ($(EXCLUSIVE_MNEMONICS)) inside `_start`, the only code that runs with
-# translation off, printing the instruction's line. It also fails when the rest of the image holds
+# atomic memory instruction ($(EXCLUSIVE_MNEMONICS)) inside $(BOOT_STUB_SYMBOLS), the only code that
+# runs with translation off, printing the instruction's line. It also fails when the rest of the image holds
 # none: the kernel's atomics compile to them, so finding none means the pattern no longer matches.
 # Nothing is booted.
 test-boot-stub-exclusives: $(KERNEL) | check-tools
 	@$(LLVM_OBJDUMP) -d --no-show-raw-insn $(KERNEL) > $(BUILD_DIR)/kernel.disassembly
-	@if ! awk -F '\t' -v pattern='$(EXCLUSIVE_MNEMONICS)' -v stub='$(BOOT_STUB_SYMBOL)' ' \
+	@if ! awk -F '\t' -v pattern='$(EXCLUSIVE_MNEMONICS)' -v stubs=' $(BOOT_STUB_SYMBOLS) ' ' \
 		/^[0-9a-f]+ <.*>:$$/ { function_name = $$0; sub(/^[0-9a-f]+ </, "", function_name); sub(/>:$$/, "", function_name) } \
 		/^ *[0-9a-f]+:/ && $$2 ~ pattern { \
-			if (function_name == stub) { print "EXCLUSIVE ACCESS: in " function_name ": " $$0; found = 1 } \
+			if (index(stubs, " " function_name " ")) { print "EXCLUSIVE ACCESS: in " function_name ": " $$0; found = 1 } \
 			else elsewhere++ \
 		} \
 		END { if (!elsewhere) print "EXCLUSIVE ACCESS: none in the whole image; the pattern matches nothing"; exit found || !elsewhere } \
@@ -1068,7 +1098,7 @@ test-boot-stub-exclusives: $(KERNEL) | check-tools
 		echo "BOOT STUB EXCLUSIVES: failed; an exclusive access with translation off is not guaranteed to work"; \
 		exit 1; \
 	fi
-	@echo "BOOT STUB EXCLUSIVES: none in $(BOOT_STUB_SYMBOL), which runs with translation off; the rest of the image has some"
+	@echo "BOOT STUB EXCLUSIVES: none in $(BOOT_STUB_SYMBOLS), which run with translation off; the rest of the image has some"
 
 # test-early-allocation: boots a kernel built to allocate before the heap exists, and expects the
 # heap's panic, then the power-off.

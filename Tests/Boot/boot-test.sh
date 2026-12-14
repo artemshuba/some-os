@@ -87,7 +87,7 @@ TIMEOUT_PROGRAM=/usr/bin/timeout
 
 # The Makefile's QEMU_MACHINE_FLAGS, repeated for runs outside `make`; `make lint` checks that the
 # two are the same text.
-DEFAULT_MACHINE_FLAGS='-machine virt,gic-version=2 -accel tcg -cpu cortex-a72 -smp 1 -m 128M -display none -monitor none'
+DEFAULT_MACHINE_FLAGS='-machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none'
 
 QEMU="${QEMU:-qemu-system-aarch64}"
 QEMU_MACHINE_FLAGS="${QEMU_MACHINE_FLAGS:-$DEFAULT_MACHINE_FLAGS}"

@@ -112,7 +112,8 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **No Swift runs with translation off.** `_start` turns on translation and both caches before
   `kernelMain`, so every `Atomic` operation works: exclusive pairs and atomic memory instructions
   are guaranteed on Normal, Write-Back, Shareable memory (Arm ARM B2.12.2), which all of the
-  kernel's RAM is. Only `_start` must hold none; `make test-boot-stub-exclusives` checks it.
+  kernel's RAM is. Only `_start` and `arch_core_start`, a started core's own first steps, must hold
+  none; `make test-boot-stub-exclusives` checks it.
 - **No console before `Machine.prepareEarlyConsole()`.** `boot.S` maps only the kernel's own
   memory. The first statement of `kernelMain` maps the early console's page; a panic before it
   faults again inside the fault path and ends as a hang.

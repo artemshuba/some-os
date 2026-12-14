@@ -26,4 +26,15 @@
     .equ    SPSEL_KERNEL, 1
     .equ    SPSEL_OWN_CODE, 0
 
+// The most cores the kernel takes, each numbered by its MPIDR_EL1.Aff0 below this (see
+// `Machine+Cores.swift`). `MAX_CORES` in `Boot/kernel.ld` and `CoreIndex.limit` in Support repeat
+// it; `make lint` checks that the three agree.
+    .equ    MAX_CORES, 8
+
+// MPIDR_EL1.Aff0, bits 7:0: the core's number within its cluster (Arm DDI 0487 M.d, D24.2.128).
+    .equ    MPIDR_AFF0_MASK, 0xff
+
+// The bytes of one word of a per-core array of words, indexed by a core's number.
+    .equ    CORE_WORD_SHIFT, 3
+
 #endif

@@ -116,6 +116,7 @@ public func kernelMain() -> Never {
         // capabilities included, whether or not a domain has started.
         DomainServices.install()
         BootTicks.wait(writingTo: &console)
+        CoreStartup.run(writingTo: &console)
         HeapDemonstration.run(writingTo: &console)
         ThreadDemonstration.run(writingTo: &console)
         TaskDemonstration.run(writingTo: &console)
@@ -221,10 +222,10 @@ private func endBoot(writingTo console: consuming Console) -> Never {
 }
 
 /// The device tree the platform's loader left, checked; panics with what is wrong with it
-/// otherwise.
+/// otherwise. Read again by ``CoreStartup``, for the cores.
 ///
-/// - Context: Early boot.
-private func readDeviceTree() -> DeviceTree<DeviceTreeBlob> {
+/// - Context: Early boot or thread.
+func readDeviceTree() -> DeviceTree<DeviceTreeBlob> {
     do {
         return try DeviceTree(Machine.deviceTreeBlob())
     } catch {

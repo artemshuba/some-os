@@ -1,14 +1,20 @@
 import ArchAssembly
 import Support
 
-/// The CPU's own timer. On this CPU it is the EL1 virtual timer of the Arm Generic Timer.
+/// The cores' own timers. On this CPU each is the EL1 virtual timer of the Arm Generic Timer.
 ///
-/// The system counter advances ``countsPerSecond`` times a second, and the timer's condition is
-/// met while the virtual count is at or past a deadline (Arm DDI 0487 M.d, D12.2.4.1). While it is
+/// The system counter advances ``countsPerSecond`` times a second, and a timer's condition is met
+/// while the virtual count is at or past its deadline (Arm DDI 0487 M.d, D12.2.4.1). While it is
 /// met and the timer runs, the timer asserts its interrupt and keeps it asserted: the interrupt is
 /// level-sensitive. So the handler must move the deadline before it ends the interrupt, and
 /// ``acknowledgeTick()`` moves it one period on from the previous deadline, not from the current
 /// count, so the ticks do not drift.
+///
+/// Every core has a timer of its own, at the same system registers (D12.1.1), and one `Timer`
+/// stands for them all: the one value it keeps, the period, is the same for every core, and the
+/// deadline is kept where each core's timer keeps it, in its `CNTV_CVAL_EL0`. So each operation
+/// acts on the timer of the core that runs it, and every operation but
+/// ``start(ticksPerSecond:)`` only borrows the value: cores may share it.
 ///
 /// The virtual timer and not the physical one, because it is the one a kernel at EL1 can use in
 /// every placement: a hypervisor at EL2 keeps the EL1 physical timer to itself whenever it clears
@@ -17,7 +23,8 @@ import Support
 /// ``start(ticksPerSecond:)`` makes (D24.10.2). QEMU's `virt` machine has no EL2, so none of this
 /// applies there.
 ///
-/// The authority holds one ``TimerGrant`` and making a timer consumes it, so there is one `Timer`.
+/// The authority holds one ``TimerGrant`` and making a timer consumes it, so there is one `Timer`,
+/// whose rate the boot core sets.
 public struct Timer: ~Copyable {
     // MARK: - Device tree
 
@@ -45,11 +52,8 @@ public struct Timer: ~Copyable {
 
     // MARK: - State
 
-    /// How many counts one tick lasts; zero until ``start(ticksPerSecond:)``.
+    /// How many counts one tick lasts, on every core; zero until ``start(ticksPerSecond:)``.
     private var countsPerTick: UInt64 = 0
-
-    /// The count at which the next tick is due: the value in `CNTV_CVAL_EL0`.
-    private var deadline: UInt64 = 0
 
     /// How many times the counter advances each second, as the firmware programmed it: 62 500 000
     /// on QEMU's `virt` machine (observed).
@@ -59,7 +63,8 @@ public struct Timer: ~Copyable {
 
     // MARK: - Initialization
 
-    /// Takes the timer and stops it. It stays stopped until ``start(ticksPerSecond:)``.
+    /// Takes the timers and stops the calling core's. It stays stopped until
+    /// ``start(ticksPerSecond:)``.
     ///
     /// `CNTV_CTL_EL0.ENABLE` resets to an unknown value (Arm DDI 0487 M.d, D24.10.28), so the timer
     /// is stopped explicitly rather than assumed stopped.
@@ -71,7 +76,8 @@ public struct Timer: ~Copyable {
 
     // MARK: - Ticking
 
-    /// Starts raising the timer's interrupt `ticksPerSecond` times a second.
+    /// Sets the rate for every core, `ticksPerSecond` ticks a second, and starts the calling core's
+    /// timer at it.
     ///
     /// The first tick is due one period from now. A rate that does not divide the counter's
     /// frequency gives ticks slightly faster than asked, by less than one count each.
@@ -85,24 +91,34 @@ public struct Timer: ~Copyable {
             throw .unsupportedRate(ticksPerSecond: ticksPerSecond, countsPerSecond: countsPerSecond)
         }
 
-        // The deadline is written before the timer is enabled, so the timer never runs against a
-        // stale one. The 64-bit count does not wrap for centuries; `&+` keeps the arithmetic from
-        // trapping all the same.
         countsPerTick = countsPerSecond / ticksPerSecond
-        deadline = arch_virtual_count() &+ countsPerTick
-        arch_set_virtual_timer_deadline(deadline)
+        startOnThisCore()
+    }
+
+    /// Starts the calling core's timer at the rate ``start(ticksPerSecond:)`` set: its first tick
+    /// is due one period from now.
+    ///
+    /// - Context: A core's start, with interrupts masked.
+    /// - Important: Traps when ``start(ticksPerSecond:)`` has not run: there is no rate yet.
+    public borrowing func startOnThisCore() {
+        precondition(countsPerTick > 0, "a core's timer must start after the rate is set")
+
+        // The deadline is written before the timer is enabled, so the timer never runs against a
+        // stale one: a core's `CNTV_CVAL_EL0` holds an unknown value until it is written. The
+        // 64-bit count does not wrap for centuries; `&+` keeps the arithmetic from trapping all the
+        // same.
+        arch_set_virtual_timer_deadline(arch_virtual_count() &+ countsPerTick)
         arch_set_virtual_timer_control(Self.runningControl)
     }
 
-    /// Moves the deadline one period on, which withdraws the interrupt until the counter gets
-    /// there.
+    /// Moves the calling core's deadline one period on, which withdraws its interrupt until the
+    /// counter gets there.
     ///
     /// The new deadline is in effect when this returns, so the caller may end the interrupt at
     /// the controller right after.
     ///
     /// - Context: Interrupt.
-    public mutating func acknowledgeTick() {
-        deadline &+= countsPerTick
-        arch_set_virtual_timer_deadline(deadline)
+    public borrowing func acknowledgeTick() {
+        arch_set_virtual_timer_deadline(arch_virtual_timer_deadline() &+ countsPerTick)
     }
 }

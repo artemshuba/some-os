@@ -19,7 +19,11 @@ public struct Timer: ~Copyable {
         notHosted()
     }
 
-    public mutating func acknowledgeTick() {
+    public borrowing func startOnThisCore() {
+        notHosted()
+    }
+
+    public borrowing func acknowledgeTick() {
         notHosted()
     }
 }

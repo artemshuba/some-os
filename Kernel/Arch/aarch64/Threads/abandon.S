@@ -113,21 +113,25 @@ arch_run_abandonable:
 // arch_abandon: abandons the running code and returns from the thread's arch_run_abandonable.
 //
 // Every frame above the resume frame is discarded, unreturned from. When called from the fault path,
-// on the fault stack with interrupts masked, it also ends the fault: clears `arch_fault_in_progress`,
-// and the masks come back from the frame. No exception return runs, so the rest of PSTATE stays as
-// the exception entry left it: the entry keeps PAN (`SCTLR_EL1.SPAN`, `Boot/boot.S`) and the stack
-// selector, and of what it changes (BTYPE, TCO, UAO, single step) the kernel uses nothing.
+// on the core's fault stack with interrupts masked, it also ends the fault: clears the core's word
+// of `arch_fault_in_progress`, and the masks come back from the frame. No exception return runs, so
+// the rest of PSTATE stays as the exception entry left it: the entry keeps PAN (`SCTLR_EL1.SPAN`,
+// `Boot/boot.S`) and the stack selector, and of what it changes (BTYPE, TCO, UAO, single step) the
+// kernel uses nothing.
 //
 // Exception level: EL1, thread or fault context, with a resume frame in word 0, on either stack:
 //   it selects SP_EL1, where the resume frame is.
-// Reads: word 0. Never returns to its caller.
+// Reads: word 0; MPIDR_EL1. Clobbers: x9, x10. Never returns to its caller.
     .section .text.arch_abandon, "ax"
     .global arch_abandon
     .type   arch_abandon, %function
 arch_abandon:
     msr     spsel, #SPSEL_KERNEL
+    mrs     x10, mpidr_el1
+    and     x10, x10, #MPIDR_AFF0_MASK
     adrp    x9, arch_fault_in_progress
-    str     xzr, [x9, :lo12:arch_fault_in_progress]
+    add     x9, x9, :lo12:arch_fault_in_progress
+    str     xzr, [x9, x10, lsl #CORE_WORD_SHIFT]
     thread_words x9
     ldr     x10, [x9, #WORD_RESUME_FRAME]
     mov     sp, x10
