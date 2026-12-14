@@ -140,10 +140,10 @@ that touches it, and to change.
 21. **Which stack a typed domain's code runs on:** its own, through `SP_EL0`.
 22. **Kernel code runs under the kernel lock:** given up only for own code, a box and an idle wait.
 23. **A device interrupt is a wake-up:** the handler disables the line and records it; thread
-    context wakes the driver domain at its next switch **(default)**.
+    context wakes the driver domain at its next switch.
 24. **A device writes only what it was given:** the kernel writes every DMA address, from a page
     buffer the domain gave up, and frees a buffer's frames only once the device returned it or
-    was reset **(default)**.
+    was reset.
 
 ## Milestones
 
