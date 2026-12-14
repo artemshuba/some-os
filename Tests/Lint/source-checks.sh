@@ -29,7 +29,7 @@ ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
 # Core imports SwiftOS and the typed domains, which it starts: each folder of Domains/ is one.
 CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(echo $(ls Domains 2>/dev/null))"
-SWIFTOS_IMPORTS='_Concurrency'
+SWIFTOS_IMPORTS='_Concurrency _Volatile'
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
 # modifiers (`public`, `internal`, `package`) before the keyword.
@@ -63,6 +63,12 @@ REGISTER_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/Register.swift'
 REGION_FROM_ADDRESSES='(^|[^A-Za-z0-9_])MMIORegion[[:space:]]*\([[:space:]]*identityMapped:'
 REGION_FROM_ADDRESSES_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Drivers/Discovery/Device.swift \
 Kernel/Drivers/MMIO/MMIORegion.swift"
+
+# A volatile access made from a number: the register, in the drivers, and the device registers a
+# driver domain holds, in SwiftOS. Each checks that the address lies in a device's register window,
+# which the kernel claimed and mapped.
+VOLATILE_FROM_ADDRESS='VolatileMappedRegister(<[^>]*>)?[[:space:]]*\([[:space:]]*unsafeBitPattern:'
+VOLATILE_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/Register.swift Kernel/SwiftOS/DeviceRegisters.swift'
 
 # A pointer made from a number. Only four files in the CPU layer turn an address into a pointer:
 # the table entries, the page frames and their bitmap, the device tree's window, and the bytes of a
@@ -180,7 +186,8 @@ Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
 Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift \
 Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift Kernel/SwiftOS/TaskWaker.swift \
-Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift Kernel/Arch/aarch64/Threads/Machine+Abandon.swift \
+Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift Kernel/SwiftOS/DeviceRegisters.swift \
+Kernel/Arch/aarch64/Threads/Machine+Abandon.swift \
 Kernel/Core/Domains/OwnCode.swift Kernel/Core/Domains/LentGrant.swift Kernel/Core/Threads/Scheduler+Cores.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
@@ -402,6 +409,8 @@ check_confined "$CONCURRENCY_RUNTIME_NAME" "$CONCURRENCY_RUNTIME_NAME_FILES" \
     "only RuntimeSupport.swift defines the C names the concurrency runtime calls"
 check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" \
     "only the executor's hook and the kernel-stack call are named with @_silgen_name"
+check_confined "$VOLATILE_FROM_ADDRESS" "$VOLATILE_FROM_ADDRESS_FILES" \
+    "only a register and a driver domain's device registers make a volatile access from an address"
 check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
     "only the table memory, the kernel's memory and the device tree's window make a pointer from an address"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"

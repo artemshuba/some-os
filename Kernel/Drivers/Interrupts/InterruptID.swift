@@ -9,6 +9,12 @@ public struct InterruptID: Equatable, Sendable {
     /// The number, as the controller's registers hold it.
     public let rawValue: UInt32
 
+    /// The interrupt's number among shared peripheral interrupts, from 0, or nil for one private to a
+    /// CPU (Arm IHI 0048B.b, 2.2.1).
+    public var sharedNumber: UInt32? {
+        rawValue >= GICv2.firstSharedPeripheralID ? rawValue - GICv2.firstSharedPeripheralID : nil
+    }
+
     /// Makes the ID `rawValue`, which the caller has read from the device tree or the controller.
     init(_ rawValue: UInt32) {
         self.rawValue = rawValue

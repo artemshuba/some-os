@@ -9,8 +9,8 @@ them here when the owner or the code says otherwise.
 
 1. **Dependencies point down.** `Core` never reads a system register or an MMIO address; it calls
    `Arch` and `Drivers`. `Support` imports nothing from the kernel. `Platform` imports only
-   `Support`, and `Core` never imports `Platform`. `SwiftOS` imports only `_Concurrency`; a typed
-   domain imports only `SwiftOS`, and only `Core` imports the domains. Each layer is a Swift module
+   `Support`, and `Core` never imports `Platform`. `SwiftOS` imports only `_Concurrency` and
+   `_Volatile`; a typed domain imports only `SwiftOS`, and only `Core` imports the domains. Each layer is a Swift module
    compiled with only the modules it may import on its search path, and `make lint` checks the
    imports and the bottom-layer names `Core` must not use.
 2. **Embedded Swift only.** Nothing that needs the Swift runtime, Foundation or reflection. The C
@@ -26,7 +26,9 @@ them here when the owner or the code says otherwise.
    in exception context, and `make test-exception-paths` checks the handlers' call graph at build
    time.
 5. **Unsafe is fenced.** Raw pointers and volatile MMIO access live in small named types; the rest
-   of the kernel uses their safe API. Every unsafe use says what makes it valid. The kernel is
+   of the kernel uses their safe API. A volatile access is made from an address in two places only,
+   each after checking that the address lies in a device's register window: `Register`, in the
+   drivers, and `DeviceRegisters`, the capability a driver domain holds. Every unsafe use says what makes it valid. The kernel is
    compiled with `-strict-memory-safety` as an error, so an unsafe operation that is not marked
    `unsafe` does not compile, and `make lint` lists the files that may contain `unsafe`.
 6. **One owner per resource.** Page frames, address spaces and handles are `~Copyable` where the
@@ -45,7 +47,8 @@ them here when the owner or the code says otherwise.
     with `swift test`, without QEMU.
 11. **Hardware is discovered, not assumed.** A driver takes its registers and its interrupts
     from the device tree, by claiming the node its `compatible` string matches, and each node is
-    claimed once. Rule 7 still covers what the device tree does not carry (register offsets, bit
+    claimed once. A driver that is a typed domain gets them from the kernel, which claims the node
+    for it at boot (`DomainDevice`) and hands it capabilities over them. Rule 7 still covers what the device tree does not carry (register offsets, bit
     fields). The only exceptions are what the kernel needs before and while it reads the device
     tree, and they live in one directory, `Kernel/Platforms/<board>`: the early console's
     registers and the conduit of the firmware's power-off call, as named constants that cite the
@@ -87,11 +90,12 @@ them here when the owner or the code says otherwise.
     reaches raises the depth (`TypedDomain.asKernel`). A block is freed into the arena that holds
     it. Its jobs run only on its thread: the executor gives a job whose task or actor lies in an
     arena to that domain. Nothing outside the domain points into the arena: a domain's waiting
-    tasks are dropped from every channel when it ends, before its arena is freed whole. And no
+    tasks are dropped from every channel and device line when it ends, before its arena is freed
+    whole. And no
     message box is ever in a domain's frame, where an end would leak it: the kernel boxes a message
     on its own heap only as the channel takes it, and moves it out of the box for the receiver.
-18. **Who holds a right.** Every capability, a box's handle or a typed domain's `Console`, `Sender`
-    or `Receiver`, is a slot in one table (`DomainRegistry`), which records what it reaches and who
+18. **Who holds a right.** Every capability, a box's handle or a typed domain's `Console`, `Sender`,
+    `Receiver`, `DeviceRegisters` or `DeviceInterrupt`, is a slot in one table (`DomainRegistry`), which records what it reaches and who
     holds it: a domain or the kernel. An operation finds only the slots its caller holds, and a
     closed slot's name never finds a later one (its generation moves on). Sending a message moves
     the slots it carries to the kernel, receiving it moves them to the receiver, and a domain's end
@@ -126,3 +130,9 @@ them here when the owner or the code says otherwise.
     raised depth for own code, before kernel code runs again; a switch hands it to the next thread
     on the same core. Every other lock is taken after it and held for one call, and a core that
     panics stops every other before it prints (owner, 2026-12-14, M5.5).
+23. **A device interrupt is a wake-up.** A device line a driver domain holds is disabled at the
+    controller except between its driver's `next()` and the interrupt that follows. The handler
+    disables the line before it completes the interrupt, records it in an atomic set and touches no
+    domain; thread context takes the set at its next switch and wakes the waiting task. A domain's
+    end forgets its waiting tasks and disables its lines, and a closed slot does the same, so a line
+    no domain waits on is at rest **(default)**.

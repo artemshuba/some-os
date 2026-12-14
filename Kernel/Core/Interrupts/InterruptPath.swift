@@ -10,17 +10,18 @@ import Synchronization
 /// after it returns, so this is an ordinary Swift function. It serves one interrupt; if another is
 /// pending, the CPU takes it again as soon as the interrupted code runs.
 ///
-/// A tick preempts a typed domain's own code (``OwnCode/isPreemptible``): the bottom layer then
-/// returns to `kernelPreempted`, in thread context, before the interrupted code. Nothing else is
-/// ever preempted, so kernel code still runs until it gives the CPU away.
+/// A tick, or an interrupt of a line a driver domain waits on, preempts a typed domain's own code
+/// (``OwnCode/isPreemptible``): the bottom layer then returns to `kernelPreempted`, in thread
+/// context, before the interrupted code, and the switch there delivers the line's interrupt.
+/// Nothing else is ever preempted, so kernel code still runs until it gives the CPU away.
 ///
 /// - Context: Interrupt, with interrupts masked, on the interrupted code's stack. Returns.
 @c(kernelInterrupt)
 public func kernelInterrupt() -> Bool {
     ExceptionContext.enter()
-    let ticked = InterruptPath.handle()
+    let served = InterruptPath.handle()
     ExceptionContext.leave()
-    return ticked && OwnCode.isPreemptible
+    return served != .other && OwnCode.isPreemptible
 }
 
 /// What the interrupt handlers own, and what they tell the rest of the kernel.
@@ -37,6 +38,11 @@ public func kernelInterrupt() -> Bool {
 /// Cores signal each other through the same controller: ``wake(_:)`` gets an idle core out of its
 /// wait, as the scheduler has a thread for it, and ``stopOtherCores()`` halts every other core for
 /// a panic.
+///
+/// A device's shared line is adopted for a driver domain in thread context (``adopt(_:)``): routed
+/// to the boot core, and disabled except while its driver waits. When it interrupts, the handler
+/// disables it and records it as pending; thread context takes the pending lines at its next
+/// switch (``takePendingLines()``) and wakes their waiters, which the handler never touches.
 ///
 /// A handler allocates nothing, takes no lock, loops only over the cores and prints nothing. Its ways out other
 /// than returning are `panic`, on an interrupt nothing enabled, and a halt, on the stop signal.
@@ -92,6 +98,10 @@ enum InterruptPath {
     /// The record of a core that runs no domain's code.
     private static let noDomainCode: UInt64 = 0
 
+    /// Why a line cannot be adopted: it is not a shared one the pending set has a bit for, or the
+    /// controller refused it.
+    private static let undeliverableLineReason: StaticString = "a line adopted for a domain cannot be delivered"
+
     /// How many ticks `core`'s timer has delivered since the core joined the path; zero before.
     ///
     /// - Context: Thread.
@@ -135,7 +145,10 @@ enum InterruptPath {
             stopped: Atomic(0),
             domainCode: PerCore { _ in Atomic(0) },
             domainCodeAtOnce: Atomic(0),
-            waitingForInterrupt: PerCore { _ in Atomic(false) }
+            waitingForInterrupt: PerCore { _ in Atomic(false) },
+            adoptedLines: Atomic(0),
+            pendingLines: Atomic(0),
+            lineInterrupts: Atomic(0)
         )
 
         // Valid by the second half of the discipline: a read. The controller is on, and the boot
@@ -266,19 +279,99 @@ enum InterruptPath {
         unsafe devices?.stopped.bitwiseOr(Machine.coreIndex.bit, ordering: .releasing)
     }
 
-    /// Serves one interrupt on the calling core; returns whether it was a tick.
+    // MARK: - Lines for driver domains
+
+    /// Adopts the shared `line` for a driver domain: routes it to the boot core, disabled, with its
+    /// trigger, and then lets the handler serve it. Panics when the path has not started, or the
+    /// line is not a shared one below the limit of the pending set.
+    ///
+    /// - Context: Thread, under the kernel lock, once per line.
+    static func adopt(_ line: borrowing InterruptLine) {
+        // Valid by the discipline on `devices`: reads. The controller's writes are its own.
+        guard let bit = Devices.lineBit(of: line.id), let timekeeper = unsafe devices?.timekeeper,
+            let targets = unsafe devices?.targets[timekeeper.rawValue].load(ordering: .acquiring)
+        else {
+            panic(undeliverableLineReason)
+        }
+
+        do {
+            // Valid for the same reason.
+            try unsafe devices?.configureShared(line, targets: targets)
+        } catch {
+            panic(undeliverableLineReason)
+        }
+
+        // Valid for the same reason. Set after the routing, so the handler never serves a line
+        // still being routed.
+        unsafe devices?.adoptedLines.bitwiseOr(bit, ordering: .releasing)
+    }
+
+    /// Enables the adopted `line`: its next interrupt reaches the handler.
+    ///
+    /// - Context: Thread.
+    static func enable(_ line: borrowing InterruptLine) {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.enableShared(line)
+    }
+
+    /// Disables the adopted `line`.
+    ///
+    /// - Context: Thread.
+    static func disable(_ line: borrowing InterruptLine) {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.disableShared(line)
+    }
+
+    /// Whether the adopted `line` is enabled at the controller.
+    ///
+    /// - Context: Thread.
+    static func isEnabled(_ line: borrowing InterruptLine) -> Bool {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.isEnabled(line) ?? false
+    }
+
+    /// The bit of the adopted `line` in the set ``takePendingLines()`` returns.
+    ///
+    /// - Context: Any.
+    static func pendingBit(of line: borrowing InterruptLine) -> UInt64 {
+        Devices.lineBit(of: line.id) ?? 0
+    }
+
+    /// How many interrupts of adopted lines the handler has served, on every core; zero before the
+    /// path starts.
+    ///
+    /// - Context: Thread.
+    static var servedLineInterrupts: UInt64 {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.lineInterrupts.load(ordering: .acquiring) ?? 0
+    }
+
+    /// Takes the adopted lines that have interrupted since the last call, one bit each, leaving none.
+    ///
+    /// - Context: Thread.
+    static func takePendingLines() -> UInt64 {
+        // Valid by the discipline on `devices`: a read. Acquiring, so the handler's disabling of each
+        // line is seen.
+        unsafe devices?.pendingLines.exchange(0, ordering: .acquiring) ?? 0
+    }
+
+    // MARK: - Serving
+
+    /// Serves one interrupt on the calling core; returns what it served.
     ///
     /// File-private, so that only ``kernelInterrupt()`` calls it, and so only the CPU taking an
     /// interrupt.
     ///
     /// - Context: Interrupt.
-    fileprivate static func handle() -> Bool {
+    fileprivate static func handle() -> ServedInterrupt {
         let core = Machine.coreIndex
 
         // Valid by the second half of the discipline on `devices`: a read.
-        guard let ticked = unsafe devices?.serve(on: core) else {
+        guard let served = unsafe devices?.serve(on: core) else {
             panic(notStartedReason)
         }
+
+        let ticked = served == .tick
 
         // The core's own record, not the thread's words: a box's tick is taken at EL1, once the box
         // has left EL0, and the record still names it then.
@@ -297,6 +390,6 @@ enum InterruptPath {
             }
         #endif
 
-        return ticked
+        return served
     }
 }

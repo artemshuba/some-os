@@ -54,6 +54,18 @@ struct Device<Source: ByteSource>: ~Copyable {
     /// `arm,gic.yaml`, `#interrupt-cells`).
     private static var privatePeripheralCount: UInt32 { 16 }
 
+    /// The bits of the third cell that give the trigger, bits 3:0 (Linux v6.12 `arm,gic.yaml`,
+    /// `#interrupt-cells`). A private interrupt's bits 15:8 name CPUs, and are not read.
+    private static var triggerFlagsMask: UInt32 { 0xf }
+
+    /// The trigger bits of a rising edge (Linux v6.12 `arm,gic.yaml`, `#interrupt-cells`).
+    private static var risingEdgeFlags: UInt32 { 1 }
+
+    /// The trigger bits of an active-high level (Linux v6.12 `arm,gic.yaml`, `#interrupt-cells`).
+    /// The falling edge (2) and the active-low level (8) are invalid for a shared interrupt, and
+    /// QEMU's `virt` machine gives neither, so the kernel takes only these two.
+    private static var levelHighFlags: UInt32 { 4 }
+
     // MARK: - State
 
     /// The node the device was claimed as.
@@ -131,14 +143,14 @@ struct Device<Source: ByteSource>: ~Copyable {
     ///
     /// The entry is three cells, read as the GIC's binding gives them: a private peripheral
     /// interrupt (type 1) numbered below 16 is ID `16 + number`, a shared one (type 0) numbered up
-    /// to 987 is ID `32 + number` (Arm IHI 0048B.b, 2.2.1). The flags cell must be there and is not
-    /// read: the line carries no trigger.
+    /// to 987 is ID `32 + number` (Arm IHI 0048B.b, 2.2.1); the flags cell gives the trigger.
     ///
     /// - Throws: ``DiscoveryError/missingResource`` when the node has no `interrupts`, or more than
     ///   one, or no whole entry `index`, or `index` is beyond what a device tracks;
     ///   ``DiscoveryError/alreadyTaken`` when it was taken before;
-    ///   ``DiscoveryError/unsupportedInterruptSpecifier`` when its type is neither of the two or its
-    ///   number is out of that type's range. The entry is not marked taken then.
+    ///   ``DiscoveryError/unsupportedInterruptSpecifier`` when its type is neither of the two, its
+    ///   number is out of that type's range, or its trigger is neither a rising edge nor an
+    ///   active-high level. The entry is not marked taken then.
     /// - Context: Early boot.
     mutating func takeInterrupt(_ index: Int) throws(DiscoveryError) -> InterruptLine {
         guard index >= 0, index < Self.entryCapacity, let interrupts = node.property(Self.interruptsName) else {
@@ -154,14 +166,27 @@ struct Device<Source: ByteSource>: ~Copyable {
         guard
             let type = interrupts.cell(firstCell),
             let number = interrupts.cell(firstCell + 1),
-            interrupts.cell(firstCell + 2) != nil
+            let flags = interrupts.cell(firstCell + 2)
         else {
             throw .missingResource
         }
 
         let id = try Self.interruptID(type: type, number: number)
+        let trigger = try Self.trigger(flags: flags)
         takenInterrupts |= bit
-        return InterruptLine(id: id)
+        return InterruptLine(id: id, trigger: trigger)
+    }
+
+    /// The trigger the flags cell of an entry of `interrupts` gives.
+    ///
+    /// - Throws: ``DiscoveryError/unsupportedInterruptSpecifier`` for a trigger other than a rising
+    ///   edge or an active-high level.
+    private static func trigger(flags: UInt32) throws(DiscoveryError) -> InterruptTrigger {
+        switch flags & triggerFlagsMask {
+        case risingEdgeFlags: .edge
+        case levelHighFlags: .level
+        default: throw .unsupportedInterruptSpecifier
+        }
     }
 
     /// The GIC's ID of the interrupt an entry of `interrupts` names by `type` and `number`.

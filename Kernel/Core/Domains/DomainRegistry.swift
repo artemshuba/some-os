@@ -1,10 +1,12 @@
 import Support
 
-/// The domains, typed and hardware, and the slots of every capability.
+/// The domains, typed and hardware, the slots of every capability, and the device lines adopted for
+/// driver domains.
 ///
 /// The allocation hooks find the arena a freed pointer lies in here, and the executor the typed
 /// domain a job belongs to. Every capability's operation looks its slot up here, for the holder
-/// acting, and a domain's end closes every slot it held.
+/// acting, and a domain's end closes every slot it held. The scheduler finds here the lines whose
+/// interrupts it delivers.
 ///
 /// - Context: Thread, as kernel code; nothing here may be used in any other.
 enum DomainRegistry {
@@ -24,6 +26,9 @@ enum DomainRegistry {
 
         /// How many jobs typed domains have run, all of them together.
         var jobsRun = 0
+
+        /// The device lines adopted for driver domains, in the order they were.
+        var lines: [DeviceLine] = []
     }
 
     /// The most open slots a domain may be charged for, those it minted wherever they are now: what
@@ -155,8 +160,8 @@ enum DomainRegistry {
         content.map(closeEndpoint)
     }
 
-    /// Ends `holder`'s part in every channel: forgets its waiting tasks, then closes every slot it
-    /// held but those in `lent`, waking the other ends.
+    /// Ends `holder`'s part in every channel and device line: forgets its waiting tasks and
+    /// disables its lines, then closes every slot it held but those in `lent`, waking the other ends.
     ///
     /// A domain's end calls it before its arena goes: after it, no kernel record points into the
     /// arena, as no waiter is left, on a lent slot either.
@@ -164,7 +169,7 @@ enum DomainRegistry {
         // Valid by the discipline on `state`: reads and a change in thread context, in kernel code;
         // each access ends before the channels are told.
         for slot in unsafe state.slots.slots(heldBy: holder) {
-            content(of: slot, heldBy: holder)?.channel?.dropWaiters(heldBy: holder)
+            content(of: slot, heldBy: holder)?.holderEnded(holder)
         }
 
         for content in unsafe state.slots.closeAll(heldBy: holder, sparing: lent) {
@@ -172,7 +177,23 @@ enum DomainRegistry {
         }
     }
 
-    /// A new id for a channel wait.
+    // MARK: - Device lines
+
+    /// Adds `line`, adopted for driver domains, to those whose interrupts are delivered.
+    static func adopt(_ line: DeviceLine) {
+        // Valid by the discipline on `state`: thread context, in kernel code.
+        unsafe state.lines.append(line)
+    }
+
+    /// The adopted lines whose bits `pending` has set.
+    static func lines(pendingIn pending: UInt64) -> [DeviceLine] {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.lines.filter { $0.pendingBit & pending != 0 }
+    }
+
+    // MARK: - Waits
+
+    /// A new id for a channel or interrupt wait.
     static func newWaitID() -> UInt64 {
         // Valid by the discipline on `state`: thread context, in kernel code.
         defer { unsafe state.nextWaitID += 1 }

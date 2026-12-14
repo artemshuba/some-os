@@ -21,9 +21,10 @@ public typealias InterruptController = GICv2
 /// the Distributor's and the CPU interface's, in the order the GIC's binding gives them (Linux
 /// v6.12 `Documentation/devicetree/bindings/interrupt-controller/arm,gic.yaml`, `reg`).
 ///
-/// It enables private peripheral interrupts only, at one priority, each on the core that asks, and
-/// leaves their trigger as the controller fixes it. A shared peripheral interrupt needs a target CPU and a trigger written,
-/// which it does not do yet, so it refuses to enable one.
+/// It enables private peripheral interrupts at one priority, each on the core that asks, and leaves
+/// their trigger as the controller fixes it (``enable(_:)``). A shared peripheral interrupt, whose
+/// driver is a domain, it routes once, disabled, with its trigger, the same priority and its target
+/// CPUs, and then enables and disables on request (`GICv2+SharedLines.swift`).
 ///
 /// Each register has the direction the specification gives it (Table 4-1, Table 4-2): reading
 /// `GICC_IAR` acknowledges an interrupt and writing it means nothing, so it is a
@@ -137,6 +138,14 @@ public struct GICv2: ~Copyable {
     /// interrupts, and the IDs below are private to a CPU (Arm IHI 0048B.b, 2.2.1).
     static let firstSharedPeripheralID: UInt32 = 32
 
+    /// How many interrupts one `GICD_ISENABLERn` covers, one per bit, as `GICD_ICENABLERn` and
+    /// `GICD_ICPENDRn` do (Arm IHI 0048B.b, 4.3.5, 4.3.6 and 4.3.8).
+    static let enableBitsPerRegister: UInt32 = 32
+
+    /// The offset of `GICD_ISENABLER0`; register `n` is `4n` bytes further (Arm IHI 0048B.b,
+    /// Table 4-1 and 4.3.5).
+    static let setEnableOffset: UInt64 = 0x100
+
     // MARK: - Device tree
 
     /// The `compatible` name of the controller's device tree node: the GIC of the Cortex-A15, the
@@ -164,10 +173,6 @@ public struct GICv2: ~Copyable {
     /// The offset of `GICD_CTLR` in the Distributor's window (Arm IHI 0048B.b, Table 4-1).
     private static let distributorControlOffset: UInt64 = 0x000
 
-    /// The offset of `GICD_ISENABLER0`; register `n` is `4n` bytes further (Arm IHI 0048B.b,
-    /// Table 4-1 and 4.3.5).
-    private static let setEnableOffset: UInt64 = 0x100
-
     /// The offset of `GICD_IPRIORITYR0`; register `n` is `4n` bytes further (Arm IHI 0048B.b,
     /// Table 4-1 and 4.3.11).
     private static let prioritiesOffset: UInt64 = 0x400
@@ -192,9 +197,6 @@ public struct GICv2: ~Copyable {
     /// at `0x014`, and the window holds at least the interface's first page of registers up to
     /// `0x0FC` (Arm IHI 0048B.b, Table 4-2).
     private static let interfaceByteCount: UInt64 = 0x100
-
-    /// How many interrupts one `GICD_ISENABLERn` covers, one per bit (Arm IHI 0048B.b, 4.3.5).
-    private static let enableBitsPerRegister: UInt32 = 32
 
     /// How many interrupts one `GICD_IPRIORITYRn` covers, one per byte (Arm IHI 0048B.b, 4.3.11).
     private static let prioritiesPerRegister: UInt32 = 4
@@ -296,9 +298,9 @@ public struct GICv2: ~Copyable {
     /// 4.3.11), so each core enables it for itself.
     ///
     /// - Throws: ``DiscoveryError/unsupportedInterruptSpecifier`` for a shared peripheral interrupt
-    ///   (an ID of 32 or more), before anything is written. Such a line needs a target and a
-    ///   trigger written, which this driver does not do yet. The line's ID comes from the device
-    ///   tree, so this is refused and not trapped on.
+    ///   (an ID of 32 or more), before anything is written. Such a line is routed with
+    ///   ``configureShared(_:targets:)`` and enabled with ``enableShared(_:)``. The line's ID comes
+    ///   from the device tree, so this is refused and not trapped on.
     /// - Context: Early boot or a core's start, with interrupts masked.
     public borrowing func enable(_ line: borrowing InterruptLine) throws(DiscoveryError) {
         let id = line.id.rawValue
@@ -315,19 +317,42 @@ public struct GICv2: ~Copyable {
     ///
     /// - Context: Early boot or a core's start, with interrupts masked.
     borrowing func enablePrivate(_ id: UInt32) {
-        // The priority register is read and written back, so the other three interrupts it holds
-        // keep their priorities.
+        setPriority(of: id)
+        setEnabled(id)
+    }
+
+    /// Gives interrupt `id` the kernel's one priority. The priority register is read and written
+    /// back, so the other three interrupts it holds keep theirs; for a private interrupt it is the
+    /// calling core's own copy (Arm IHI 0048B.b, 4.3.11).
+    ///
+    /// - Context: Early boot, a core's start, or thread context for a shared interrupt that is
+    ///   disabled, under the kernel lock, which serializes the read and the write.
+    borrowing func setPriority(of id: UInt32) {
         let priorities: Register<Priorities> = distributor.register(
-            at: Self.prioritiesOffset + UInt64(id / Self.prioritiesPerRegister) * Self.registerByteCount
+            at: Self.distributorOffset(
+                of: id, from: Self.prioritiesOffset, fieldsPerRegister: Self.prioritiesPerRegister)
         )
         let byteOffset = id % Self.prioritiesPerRegister
         priorities.store(priorities.load().setting(Self.interruptPriority, atByteOffset: byteOffset))
+    }
 
-        // The line's bit alone: the zeroes leave every other interrupt as it is.
+    /// Enables interrupt `id` at the Distributor: one write of its bit alone to `GICD_ISENABLERn`,
+    /// whose zeroes leave every other interrupt as it is (Arm IHI 0048B.b, 4.3.5).
+    ///
+    /// - Context: Any: one register write.
+    borrowing func setEnabled(_ id: UInt32) {
         let setEnable: WriteOnlyRegister<SetEnableBits> = distributor.writeOnlyRegister(
-            at: Self.setEnableOffset + UInt64(id / Self.enableBitsPerRegister) * Self.registerByteCount
+            at: Self.distributorOffset(
+                of: id, from: Self.setEnableOffset, fieldsPerRegister: Self.enableBitsPerRegister)
         )
         setEnable.store(SetEnableBits(bit: id % Self.enableBitsPerRegister))
+    }
+
+    /// The offset of the register that holds interrupt `id`'s field, in the Distributor's bank of
+    /// registers that starts at `bankOffset` with `fieldsPerRegister` fields each: register
+    /// `id / fieldsPerRegister`, 4 bytes apart (Arm IHI 0048B.b, 4.3).
+    static func distributorOffset(of id: UInt32, from bankOffset: UInt64, fieldsPerRegister: UInt32) -> UInt64 {
+        bankOffset + UInt64(id / fieldsPerRegister) * registerByteCount
     }
 
     // MARK: - Serving interrupts

@@ -87,6 +87,13 @@ kernel that the code does not make obvious. Read the group your change touches b
   `BootAuthority` both are. A run's `deinit` traps, so it must be given back (`free`) or given up
   (`relinquish`, internal to `Support`); the host tests return frames as plain ranges through the
   allocator's internal `free(frames:)`.
+- **Optional chaining into a `~Copyable` stored property copies it.** `unsafe
+  devices?.controller.enableShared(line)`, through the optional `devices` to a noncopyable
+  `controller`, fails with "copy of noncopyable typed value" in 6.4.3. Give the outer type a
+  `borrowing` method that makes the call, and chain to that: `unsafe devices?.enableShared(line)`.
+- **Partly consuming a public `~Copyable` struct from another module needs `@frozen`.** Taking
+  `device.window` and `device.line` apart in `Core` fails with "cannot partially consume non-frozen
+  type"; `DomainDevice` is `@frozen` for this.
 - **Swift's `Array` cannot hold a `~Copyable` element** in 6.4.3, and a tuple cannot either. Keep
   noncopyable values in named stored properties, or as plain values (a range) in the tests.
 - **Swift Testing's macros cannot take a noncopyable value.** `#expect(heap.statistics == …)` or

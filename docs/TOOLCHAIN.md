@@ -41,5 +41,11 @@ owner first, naming the package, its source and its size.
   with `pdftotext -layout`, for searching. `artifacts/reference/devicetree/` holds the
   Devicetree Specification v0.4 (PDF and text) and the Linux bindings for the GIC, the
   architected timer and PSCI. Cite the document, its revision and the section or table.
+- **Device documents,** downloaded with the owner's OK on 2026-12-14, in the same place and with
+  their text in `artifacts/reference/text/`: Arm's PrimeCell Real Time Clock (PL031) Technical
+  Reference Manual, DDI 0224C (472 KB, `documentation-service.arm.com`, linked from
+  `developer.arm.com/documentation/ddi0224/c`), and the Virtual I/O Device (VIRTIO) specification,
+  version 1.3, csd01 (1.3 MB, `docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.pdf`, in
+  `artifacts/reference/virtio/`).
 
 `make tools` prints the path and version of every tool in use.

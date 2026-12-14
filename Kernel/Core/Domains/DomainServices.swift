@@ -188,21 +188,21 @@ final class DomainServices: KernelServices, Sendable {
         let actor = TypedDomain.actingHolder
 
         TypedDomain.asKernel {
-            guard let channel = DomainRegistry.content(of: SlotID(slot), heldBy: actor)?.channel else {
+            guard let content = DomainRegistry.content(of: SlotID(slot), heldBy: actor) else {
                 // The slot closed under the task: it wakes, tries again, and finds it closed.
                 waker.wake()
                 return
             }
 
-            channel.wait(waker, id: id, heldBy: actor, side)
+            content.wait(waker, id: id, heldBy: actor, side)
         }
     }
 
     func cancelWait(id: UInt64, on slot: SlotName) {
         TypedDomain.asKernel {
             // Whoever cancels, the kernel or the waiting task's own domain, the waiter is found by
-            // its id on the channel its slot reaches, for whoever holds that slot.
-            DomainRegistry.content(ofAnyHolder: SlotID(slot))?.channel?.cancelWait(id: id)
+            // its id on what its slot reaches, for whoever holds that slot.
+            DomainRegistry.content(ofAnyHolder: SlotID(slot))?.cancelWait(id: id)
         }
     }
 

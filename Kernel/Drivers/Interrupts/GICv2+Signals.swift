@@ -39,9 +39,6 @@ extension GICv2 {
     /// The offset of `GICD_SGIR` in the Distributor's window (Arm IHI 0048B.b, Table 4-1).
     private static let softwareInterruptOffset: UInt64 = 0xf00
 
-    /// The offset of `GICD_ITARGETSR0` in the Distributor's window (Arm IHI 0048B.b, Table 4-1).
-    private static let processorTargetsOffset: UInt64 = 0x800
-
     /// The calling core's own CPU interface, as a bit of a target list: what another core sends
     /// it a signal with (``send(_:to:)``). Zero on a GIC that serves one processor.
     ///

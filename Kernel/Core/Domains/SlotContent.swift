@@ -1,3 +1,6 @@
+import Support
+import SwiftOS
+
 /// What a slot reaches: the kernel's side of one capability.
 enum SlotContent {
     /// A console channel (SwiftOS's `Console`, a box's console handle).
@@ -9,11 +12,17 @@ enum SlotContent {
     /// A channel's receiver (SwiftOS's `Receiver`).
     case receiver(Channel)
 
+    /// A device's register window (SwiftOS's `DeviceRegisters`).
+    case registers(DeviceWindow)
+
+    /// A device's interrupt line (SwiftOS's `DeviceInterrupt`).
+    case interrupt(DeviceLine)
+
     /// The channel the slot reaches, for either end.
     var channel: Channel? {
         switch self {
-        case .console: nil
         case .sender(let channel), .receiver(let channel): channel
+        case .console, .registers, .interrupt: nil
         }
     }
 
@@ -27,8 +36,9 @@ enum SlotContent {
     }
 
     /// What closing the slot does to what it reaches: a console channel loses a writer, and closes
-    /// with its last, so its reader stops; a channel loses a sender or its receiver. Returns the
-    /// envelopes that will now never be received, whose slots the caller closes.
+    /// with its last, so its reader stops; a channel loses a sender or its receiver; a device line is
+    /// disabled, and its waiters find it closed. Returns the envelopes that will now never be
+    /// received, whose slots the caller closes.
     func endpointClosed() -> [Envelope] {
         switch self {
         case .console(let channel):
@@ -41,6 +51,58 @@ enum SlotContent {
 
         case .receiver(let channel):
             return channel.closeReceiver()
+
+        case .registers:
+            return []
+
+        case .interrupt(let line):
+            line.close()
+            return []
+        }
+    }
+
+    /// What the end of `holder`, which holds the slot, does to what it reaches, before the slot
+    /// closes or, for a slot lent to its next life, stays open: a channel or a device line forgets
+    /// the holder's waiting tasks, and the line is disabled until the next life arms it.
+    func holderEnded(_ holder: SlotHolder) {
+        switch self {
+        case .sender(let channel), .receiver(let channel):
+            channel.dropWaiters(heldBy: holder)
+
+        case .interrupt(let line):
+            line.reset(droppingWaitersOf: holder)
+
+        case .console, .registers:
+            break
+        }
+    }
+
+    /// Registers a task of `holder` waiting on `side` of what the slot reaches; wakes it at once
+    /// when the slot reaches nothing it can wait on that way, for it to try again and find out.
+    func wait(_ waker: TaskWaker, id: UInt64, heldBy holder: SlotHolder, _ side: WaitSide) {
+        switch (self, side) {
+        case (.sender(let channel), .send), (.receiver(let channel), .receive):
+            channel.wait(waker, id: id, heldBy: holder, side)
+
+        case (.interrupt(let line), .interrupt):
+            line.wait(waker, id: id, heldBy: holder)
+
+        default:
+            waker.wake()
+        }
+    }
+
+    /// Wakes the waiting task `id` of what the slot reaches, if it still waits.
+    func cancelWait(id: UInt64) {
+        switch self {
+        case .sender(let channel), .receiver(let channel):
+            channel.cancelWait(id: id)
+
+        case .interrupt(let line):
+            line.cancelWait(id: id)
+
+        case .console, .registers:
+            break
         }
     }
 }

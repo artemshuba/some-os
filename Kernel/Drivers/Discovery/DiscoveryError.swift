@@ -32,8 +32,10 @@ public enum DiscoveryError: Error, Equatable {
 
     /// The entry of `interrupts` is not three cells naming a shared peripheral interrupt (type 0,
     /// numbered up to 987) or a private one (type 1, numbered below 16), the two kinds the GIC's
-    /// binding gives; or the interrupt controller cannot enable the interrupt it names, which for
-    /// the GICv2 driver is any shared one. The kernel cannot deliver the interrupt.
+    /// binding gives, with a rising edge or an active-high level; or the interrupt controller cannot
+    /// deliver the interrupt it names the way it was asked to: the GICv2 driver enables only a
+    /// private interrupt for a core, and routes only a shared one to a driver domain. The kernel
+    /// cannot deliver the interrupt.
     case unsupportedInterruptSpecifier
 
     /// The device's registers do not suit its driver.

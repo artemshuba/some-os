@@ -1,4 +1,5 @@
 import Arch
+import Clock
 import Drivers
 import Support
 
@@ -110,7 +111,7 @@ public func kernelMain() -> Never {
     #elseif SELFTEST_FAULT_OVERFLOW
         Machine.faultOnPurpose(.overflowStack)
     #else
-        console = discoverMachine(
+        var machine = discoverMachine(
             with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
         Scheduler.start()
         KernelExecutor.start()
@@ -118,27 +119,28 @@ public func kernelMain() -> Never {
         // Before any capability exists: dropping or sending one calls the services, the kernel's own
         // capabilities included, whether or not a domain has started.
         DomainServices.install()
-        BootTicks.wait(writingTo: &console)
-        let coreCount = CoreStartup.run(writingTo: &console)
-        CoresDemonstration.run(onCores: coreCount, writingTo: &console)
-        HeapDemonstration.run(writingTo: &console)
-        ThreadDemonstration.run(writingTo: &console)
-        TaskDemonstration.run(writingTo: &console)
-        DomainDemonstration.run(onCores: coreCount, writingTo: &console)
-        TypedDomainDemonstration.run(writingTo: &console)
-        ChannelDemonstration.run(writingTo: &console)
-        ContainmentDemonstration.run(writingTo: &console)
-        SupervisionDemonstration.run(writingTo: &console)
+        BootTicks.wait(writingTo: &machine.console)
+        let coreCount = CoreStartup.run(writingTo: &machine.console)
+        CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
+        HeapDemonstration.run(writingTo: &machine.console)
+        ThreadDemonstration.run(writingTo: &machine.console)
+        TaskDemonstration.run(writingTo: &machine.console)
+        DomainDemonstration.run(onCores: coreCount, writingTo: &machine.console)
+        TypedDomainDemonstration.run(writingTo: &machine.console)
+        ChannelDemonstration.run(writingTo: &machine.console)
+        ContainmentDemonstration.run(writingTo: &machine.console)
+        SupervisionDemonstration.run(writingTo: &machine.console)
+        ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()
         #elseif SELFTEST_TASK_SWITCH
             TaskDemonstration.switchThreadsFromATask()
         #elseif SELFTEST_STACK_STARVATION
-            StarvationDemonstration.run(writingTo: &console)
-            endBoot(writingTo: console)
+            StarvationDemonstration.run(writingTo: &machine.console)
+            endBoot(writingTo: machine.console)
         #else
-            endBoot(writingTo: console)
+            endBoot(writingTo: machine.console)
         #endif
     #endif
 }
@@ -177,9 +179,9 @@ private func writeBanner(to console: inout Console) {
 /// devices made with the authority's `grant`. The discovered console then takes the place of
 /// `earlyConsole`, and the memory and page lines say how much RAM the tree describes. The interrupt
 /// controller and the timer's line are taken from the inventory and the timer with `timerGrant`
-/// (`BootTicks.prepare`). Every device is then claimed, so the kernel heap starts, taking the
-/// memory with it; last, the three devices are handed to the interrupt handler (`BootTicks.start`),
-/// so the timer ticks.
+/// (`BootTicks.prepare`), and the real-time clock for the domain that drives it. Every device is
+/// then claimed, so the kernel heap starts, taking the memory with it; last, the three devices are
+/// handed to the interrupt handler (`BootTicks.start`), so the timer ticks.
 ///
 /// - Context: Early boot; interrupts are unmasked when it returns.
 private func discoverMachine(
@@ -187,7 +189,7 @@ private func discoverMachine(
     memory memoryGrant: consuming MemoryGrant,
     timer timerGrant: consuming TimerGrant,
     replacing earlyConsole: consuming Console
-) -> Console {
+) -> DiscoveredMachine {
     let tree = readDeviceTree()
     adoptFirmware(describedBy: tree)
     var memory = adoptMemory(memoryGrant, ram: tree.memory)
@@ -204,11 +206,12 @@ private func discoverMachine(
     writeMemoryLine(tree.memory, to: &console)
     writePageLine(of: memory, to: &console)
     let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
+    let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
 
     // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
-    return console
+    return DiscoveredMachine(console: console, clock: clock)
 }
 
 /// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The
@@ -272,6 +275,22 @@ private func discoverConsole(
 ) -> Console {
     do {
         return try Console(discoveredIn: &devices, mappingInto: &memory, replacing: earlyConsole)
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// The device compatible with `name`, claimed from `devices` for the domain that drives it, its
+/// registers mapped into `memory`; panics when the tree has no such device the kernel can hand out.
+///
+/// - Context: Early boot.
+private func discoverDomainDevice(
+    compatibleWith name: StaticString,
+    in devices: inout DeviceInventory<DeviceTreeBlob>,
+    mappingInto memory: inout KernelMemory
+) -> DomainDevice {
+    do {
+        return try DomainDevice(discoveredIn: &devices, compatibleWith: name, mappingInto: &memory)
     } catch {
         panic(error.reason)
     }

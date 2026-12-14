@@ -210,7 +210,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds SwiftOS and the concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -626,12 +626,22 @@ DOMAIN_CRASHER_LAST_LINE := SwiftOS: domain crasher: life 4 stopped by a fault: 
 DOMAIN_CRASHER_GAVE_UP_LINE := SwiftOS: domain crasher: its supervisor gave up after 3 restarts in 100 ticks
 DOMAIN_SUPERVISED_LINE := SwiftOS: domains under supervision: every capability and thread stack came back
 
+# The driver domain's lines (Kernel/Core/Boot/ClockDemonstration.swift and Domains/Clock): the
+# clock's two lives over the real-time clock, and what the kernel saw of its line between and after.
+DOMAIN_CLOCK_FIRST_LINE := SwiftOS: domain clock: set an alarm, and faults on purpose while it waits for it
+DOMAIN_CLOCK_ALARMS_LINE := SwiftOS: domain clock: woke at the alarm its first life left, then at its own, set \
+	for the next second
+DOMAIN_CLOCK_TAKEN_BACK_LINE := SwiftOS: domain clock: its first life faulted while it waited, and its line came \
+	back disabled with nobody waiting
+DOMAIN_CLOCK_RETURNED_LINE := SwiftOS: domain clock: its second life finished, and its registers and line came back
+
 # How many faults the typed domains of a boot take at EL1 and the kernel contains: four of the five
 # ways of ContainmentDemonstration.swift fault the CPU (the fourth, a full heap, is noticed by the
 # heap), shown once and warmed up once, then 40 times each in its turnover of 200: 168. Then
-# SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts.
-# The exception-log check sets exactly these aside.
-DOMAIN_CPU_FAULTS := 173
+# SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts,
+# and ClockDemonstration.swift's clock once, in its first life. The exception-log check sets exactly
+# these aside.
+DOMAIN_CPU_FAULTS := 174
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -680,7 +690,9 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_CLIENT_LINE)' --expect-line-start '$(DOMAIN_COUNTER_FAULT_LINE)' \
 	--expect-line-start '$(DOMAIN_COUNTER_END_LINE)' --expect-line-start '$(DOMAIN_CLIENT_END_LINE)' \
 	--expect-line-start '$(DOMAIN_CRASHER_LAST_LINE)' --expect-line-start '$(DOMAIN_CRASHER_GAVE_UP_LINE)' \
-	--expect-line-start '$(DOMAIN_SUPERVISED_LINE)'
+	--expect-line-start '$(DOMAIN_SUPERVISED_LINE)' \
+	--expect-line-start '$(DOMAIN_CLOCK_FIRST_LINE)' --expect-line-start '$(DOMAIN_CLOCK_ALARMS_LINE)' \
+	--expect-line-start '$(DOMAIN_CLOCK_TAKEN_BACK_LINE)' --expect-line-start '$(DOMAIN_CLOCK_RETURNED_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept

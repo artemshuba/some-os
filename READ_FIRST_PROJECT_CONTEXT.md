@@ -139,6 +139,8 @@ that touches it, and to change.
     **(default)**.
 21. **Which stack a typed domain's code runs on:** its own, through `SP_EL0`.
 22. **Kernel code runs under the kernel lock:** given up only for own code, a box and an idle wait.
+23. **A device interrupt is a wake-up:** the handler disables the line and records it; thread
+    context wakes the driver domain at its next switch **(default)**.
 
 ## Milestones
 
@@ -160,6 +162,10 @@ The order is **(default)**; it follows what each step needs from the one before.
   a run queue for every core with an idle thread each, the wake-up and stop signals, typed
   domains' own code on several cores at once. Stage 3: boxes on several cores at once, the whole
   boot on four cores (`test-boot-smp4`).
+- **M5.6 Driver model (owner, 2026-12-14):** a device's driver as a typed domain, on capabilities
+  over its registers, its interrupt line and pages of memory. Stage D1 built: shared interrupts
+  delivered as wake-ups, `DeviceRegisters` and `DeviceInterrupt`, a clock domain over the PL031.
+  Next: D2 page buffers, D3 virtio and a DMA driver domain.
 - **M6 Devices:** virtio block and storage, a framebuffer and a compositor.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.

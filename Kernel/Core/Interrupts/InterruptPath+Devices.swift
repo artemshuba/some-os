@@ -7,9 +7,13 @@ extension InterruptPath {
     /// The devices the handlers serve interrupts with, and their counts.
     struct Devices: ~Copyable {
         /// Why the handler stops the kernel when an interrupt arrives that it has no line for. Only
-        /// the timer's line and the two signals are enabled, so another interrupt means the
-        /// controller was left with one on.
+        /// the timer's line, the two signals and the lines adopted for driver domains are enabled,
+        /// so another interrupt means the controller was left with one on.
         private static let unexpectedInterruptReason: StaticString = "an interrupt arrived that nothing enabled"
+
+        /// How many shared lines the kernel can deliver to domains: one bit each in a word, for the
+        /// shared interrupts numbered 0 to 63, IDs 32 to 95. QEMU `virt`'s devices are all there.
+        static let deliverableLineLimit = UInt64.bitWidth
 
         /// Where the interrupted domain's holder word starts in ``domainCodeAtOnce``, and the bits of
         /// the other's below it.
@@ -62,6 +66,19 @@ extension InterruptPath {
         /// is written only by its own core (``InterruptPath/noteWaitingForInterrupt(_:)``).
         let waitingForInterrupt: PerCore<Atomic<Bool>>
 
+        /// The shared lines adopted for driver domains, one bit each by their number among shared
+        /// interrupts. A bit is set in thread context, once the line is routed and before it is
+        /// first enabled; it is never cleared.
+        let adoptedLines: Atomic<UInt64>
+
+        /// The adopted lines that have interrupted since thread context last took them, one bit
+        /// each: set by the handler, which disabled the line first; taken whole by thread context,
+        /// which delivers them (``InterruptPath/takePendingLines()``).
+        let pendingLines: Atomic<UInt64>
+
+        /// How many interrupts of adopted lines the handler has served, on every core.
+        let lineInterrupts: Atomic<UInt64>
+
         /// The holder words in ``domainCodeAtOnce``, or nil for none.
         var domainsSeenAtOnce: (UInt64, UInt64)? {
             let pair = domainCodeAtOnce.load(ordering: .relaxed)
@@ -83,17 +100,29 @@ extension InterruptPath {
             ticks[core.rawValue].load(ordering: .acquiring)
         }
 
+        /// The bit of the shared line `id` in ``adoptedLines`` and ``pendingLines``, or nil for an
+        /// interrupt that is not a shared one below ``deliverableLineLimit``.
+        static func lineBit(of id: InterruptID) -> UInt64? {
+            guard let number = id.sharedNumber, number < deliverableLineLimit else {
+                return nil
+            }
+
+            return 1 << UInt64(number)
+        }
+
         /// Serves one interrupt on `core`, the core that runs it: takes it from the controller,
-        /// acknowledges the timer's tick and counts it, or takes a wake-up, and completes it at
-        /// the controller; halts for good on the stop signal. Returns whether it was a tick.
+        /// acknowledges the timer's tick and counts it, records an adopted line's interrupt, or
+        /// takes a wake-up, and completes it at the controller; halts for good on the stop signal.
+        /// Returns what it served.
         ///
         /// The timer moves its deadline before the interrupt is completed, because its interrupt
         /// is level-sensitive: completed first, it would still be asserted and be taken again at
-        /// once.
-        borrowing func serve(on core: CoreIndex) -> Bool {
+        /// once. An adopted line is disabled before it is completed for the same reason: only its
+        /// driver, a domain, can clear the cause at the device.
+        borrowing func serve(on core: CoreIndex) -> ServedInterrupt {
             // Nil here is a withdrawn interrupt, which needs no completion.
             guard let interrupt = controller.acknowledge() else {
-                return false
+                return .other
             }
 
             if interrupt.id == timerLine.id {
@@ -101,14 +130,23 @@ extension InterruptPath {
                 // A reader that sees this tick must also see the end of the preceding idle wait.
                 ticks[core.rawValue].wrappingAdd(1, ordering: .releasing)
                 controller.complete(interrupt)
-                return true
+                return .tick
+            }
+
+            if let bit = Self.lineBit(of: interrupt.id), adoptedLines.load(ordering: .acquiring) & bit != 0 {
+                controller.disableShared(interrupt)
+                lineInterrupts.wrappingAdd(1, ordering: .relaxed)
+                // Thread context that takes the bit sees the line disabled and the count.
+                pendingLines.bitwiseOr(bit, ordering: .releasing)
+                controller.complete(interrupt)
+                return .deviceLine
             }
 
             switch controller.signal(of: interrupt) {
             case wakeSignal:
                 // The wait it ends was all it was for: the idle core looks at the run queue next.
                 controller.complete(interrupt)
-                return false
+                return .other
             case stopSignal:
                 // Never completed: the core takes nothing more.
                 stopped.bitwiseOr(core.bit, ordering: .releasing)
@@ -116,6 +154,26 @@ extension InterruptPath {
             default:
                 panic(Self.unexpectedInterruptReason)
             }
+        }
+
+        /// Routes the shared `line` to the CPU interfaces `targets` names, disabled.
+        borrowing func configureShared(_ line: borrowing InterruptLine, targets: UInt8) throws(DiscoveryError) {
+            try controller.configureShared(line, targets: targets)
+        }
+
+        /// Enables the shared `line`.
+        borrowing func enableShared(_ line: borrowing InterruptLine) {
+            controller.enableShared(line)
+        }
+
+        /// Disables the shared `line`.
+        borrowing func disableShared(_ line: borrowing InterruptLine) {
+            controller.disableShared(line)
+        }
+
+        /// Whether the shared `line` is enabled.
+        borrowing func isEnabled(_ line: borrowing InterruptLine) -> Bool {
+            controller.isEnabled(line)
         }
 
         /// Records, for a tick on `core` while it runs the code of the domain whose holder word is

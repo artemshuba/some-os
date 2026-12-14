@@ -272,6 +272,7 @@ granted.
   | Code holding the inventory could build a second `PL011` from another serial node and hand it to the console's handover, lifting the early console's reservation. | Nothing; only with a second `-serial` port and deliberately written code. |
   | Two device tree nodes may describe overlapping registers. | Nothing; the tree is trusted. |
   | `Core` can claim any unclaimed node by name through `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)`, and so take a device away from its driver. It reaches no register; the driver then panics. | Nothing; one caller today. Closed before a typed domain holds an inventory. |
+  | `Core` can claim any unclaimed node by name through `DomainDevice(discoveredIn:compatibleWith:mappingInto:)` for a driver domain, its registers mapped. | Nothing; the composition root is its one caller, at boot. |
   | Any file of `Drivers` could make an `InterruptLine` from a number. | `make lint`: only `Device.swift` and `InterruptLine.swift` may. |
   | Thread code could call the interrupt handler. | `make lint`: only the vector table calls `kernelInterrupt`. |
   | Code that says `unsafe` can forge a grant. | `make lint`: five named files may say `unsafe`. |
@@ -289,9 +290,11 @@ granted.
    QEMU resets them disabled and into Group 0.
 2. **The line.** The timer node's third `interrupts` entry is `<1 11 0x304>` on two cores: a private
    peripheral interrupt, number 11, so ID 16 + 11 = 27. `Device.takeInterrupt` turns the
-   binding's cells into an `InterruptID`; anything but a private or shared interrupt in range is
-   refused with a typed error. `enable` refuses a shared interrupt the same way, since the driver
-   writes no target and no trigger.
+   binding's cells into an `InterruptID`, and the third cell's low bits into the line's trigger (1
+   a rising edge, 4 an active-high level); anything but a private or shared interrupt in range,
+   with one of those two triggers, is refused with a typed error. `enable` refuses a shared
+   interrupt the same way: a shared line is routed for a driver domain instead (see "Driver
+   domains").
 3. **The timer.** `Timer` (`Kernel/Arch/aarch64/Timer/`) is the EL1 virtual timer: it reads the
    counter's frequency (62.5 MHz in QEMU), sets the compare value one tick ahead and enables the
    timer, with an `isb` after each write. Every core has its own (Arm ARM D12.1.1) behind the same
@@ -311,7 +314,8 @@ granted.
    the interrupt ID and dispatches it. For the timer it moves the core's compare value forward by one tick from its previous
    deadline, read back from `CNTV_CVAL_EL0` (so the tick does not drift, and the line drops before
    the interrupt ends), adds one to its core's tick counter, and writes the same value to
-   `GICC_EOIR`. The boot core's count is the kernel's time. A wake signal is completed
+   `GICC_EOIR`. The boot core's count is the kernel's time. A line adopted for a driver domain is
+   disabled, recorded in the pending set and completed. A wake signal is completed
    immediately. A stop signal records the core as stopped and halts it. Any other interrupt
    panics. `AcknowledgedInterrupt` is `~Copyable` and `complete` consumes it, so ending
    one interrupt twice does not compile.
@@ -1009,7 +1013,8 @@ the domains.
 - **`MMIORegion`** is the right to touch one device's registers: a range of physical addresses
   that cannot be copied. A driver consumes it, so two drivers cannot own one device.
 - **`Register<Value>`** is one 32-bit register that can only be loaded and stored. Its two
-  methods are the only code in the kernel that turns a number into a memory access. Only an
+  methods are the only code in the drivers that turns a number into a memory access;
+  `DeviceRegisters` is the other, for a driver domain (see "Driver domains"). Only an
   `MMIORegion` makes a register, after checking that it lies inside the region and is aligned.
   Its factory shares `Register.swift` with the file-private initializer. Even a driver in the
   same module cannot call that initializer from another file.
@@ -1021,6 +1026,40 @@ the domains.
 - **A driver holds offsets and bits, never an address.** The early console's address is in
   `Kernel/Platforms/QEMUVirt/Platform.swift`, and `EarlyConsole.swift` is the only file that makes
   a register window from it.
+
+## Driver domains
+
+A device's driver can be a typed domain: it holds capabilities over the device's registers and its
+interrupt line, and the compiler checks it as any domain. The clock (`Domains/Clock`) drives the
+PL031 so.
+
+1. **Claimed at boot.** The composition root claims the device in `discoverMachine`, before the
+   heap takes the memory: `DomainDevice` (`Kernel/Drivers/DomainDevices/`) claims the node by its
+   `compatible` name, maps its first register window and takes its first interrupt line with its
+   trigger. The window stays in `Drivers` as a `RegisterWindow`; `Core` sees its addresses only.
+2. **The line adopted.** `DeviceLine` (`Kernel/Core/Devices/`) adopts the line in thread context
+   (`InterruptPath.adopt`): the GIC routes it, disabled, with its trigger, the kernel's priority and
+   the boot core as its one target (`GICv2.configureShared`, IHI 0048B.b 4.3.12 and 4.3.13), and
+   its bit goes into the handler's set of adopted lines. Only shared interrupts 0 to 63 have a bit.
+3. **Capabilities.** `DomainServices.mintRegisters` and `mintInterrupt` give the domain
+   `DeviceRegisters` and `DeviceInterrupt` (`Kernel/SwiftOS`), each a slot in the registry
+   (`.registers`, `.interrupt`). `DeviceRegisters.load(at:)` and `store(_:at:)` check the offset
+   (inside the window, 4-aligned) and make the volatile access themselves, in `SwiftOS`, with no
+   kernel entry; a bad offset is a failed check in the domain's own code, which ends it alone.
+4. **An interrupt, delivered.** `next()` arms the line (the kernel enables it), then takes the
+   interrupt or waits for it, as a channel wait (`WaitSide.interrupt`). The handler disables the
+   line, sets its bit in the pending set and completes it, and returns "preempt", as a tick does.
+   At the next switch on any core, `DeviceLine.deliverPending()` takes the set, beside
+   `KernelClock.wakeDue`, and an armed line is marked fired and wakes its waiters. A level line the
+   device still holds is taken again only when the driver's next `next()` enables it.
+5. **Ends.** A domain's end forgets its waiting tasks on the line and disables it
+   (`SlotContent.holderEnded`), on a slot lent to the next life too; closing the slot does the same
+   and wakes the waiters. An interrupt that comes for a line nobody armed is dropped. The driver
+   reads its device after every wake, since a wake may be for a cause it served already.
+6. **The proof.** `ClockDemonstration` starts the clock twice with one grant. The first life sets
+   an alarm and faults while it waits; the kernel checks that the line came back at rest (disabled
+   at the GIC, nobody waiting) before the second life, which wakes at the alarm the first left and
+   then at its own; after it, the line is at rest again and every slot is closed.
 
 ## What is assumed before the device tree is read
 
@@ -1119,8 +1158,9 @@ apart.
 | The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
 | Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
 | No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt, 800 bytes on the interrupted thread's 16 KiB stack. | Smaller thread stacks; measured interrupt latency. |
-| The handler recognizes the timer and two software signals directly. | Device interrupts that need a dispatch table. |
-| GICv2 only, private interrupts only, one priority, no trigger written. | The console's receive interrupt, virtio (M6), a GICv3 board. |
+| The handler recognizes the timer, two software signals and the adopted lines, one bit each for shared interrupts 0 to 63. | A device numbered past 63. |
+| GICv2 only, one priority; a shared line goes to the boot core alone, so its interrupt waits for that core, and is delivered at the next switch on any core. | Interrupt latency that matters, a GICv3 board. |
+| A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
 | `panic` waits up to one tick for the other cores to halt, then warns if any failed to respond. | A machine that needs a different stop deadline or a way to halt an unresponsive core. |
@@ -1176,10 +1216,12 @@ Built:
 - `Kernel/Drivers` — module `Drivers`, imports `Support` and `Platform`. The only code that knows MMIO addresses
   and register layouts. `MMIO/` is the fenced register access, with read-only and write-only
   registers; `Discovery/` claims devices from the device tree, each once, and hands out their
-  registers and interrupts; `Interrupts/` is the GICv2 driver and the interrupt line; `Serial/` is the PL011, the early console and the console
-  handed over to the discovered port.
-- `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports. The only
-  module a typed domain imports: its capabilities (`Console`, `Sender` and `Receiver`, each a
+  registers and interrupts; `Interrupts/` is the GICv2 driver, its routing of shared lines, and the
+  interrupt line with its trigger; `DomainDevices/` claims a device whose driver is a typed domain;
+  `Serial/` is the PL011, the early console and the console handed over to the discovered port.
+- `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports, and
+  `_Volatile`, for `DeviceRegisters`. The only module a typed domain imports: its capabilities
+  (`Console`, `Sender`, `Receiver`, `DeviceRegisters` and `DeviceInterrupt`, each a
   slot name the domain cannot forge, since their initializers are `package` and domains are built
   without the kernel's package name), typed channels (`makeChannel`, `Pair`), `Transferable`, which
   a message conforms to and whose witness, which only SwiftOS makes, names the capabilities a
@@ -1188,10 +1230,12 @@ Built:
 - `Domains` — the typed domains, one folder and one module each, built under the domain rules
   (`Tools/check-domain.sh`) against `SwiftOS` alone, and imported by `Core`, which starts them.
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
-  its grant names, and `Watcher`, which waits on a faulter's channel.
+  its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
+  real-time clock.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
   `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
+  `Devices/` (the kernel's records of a driver domain's register window and interrupt line),
   `Memory/` (the kernel heap, which also hands out thread stacks and boxes' address spaces, and
   the runtime's three allocation hooks, which send a typed domain's allocations to its arena),
   `Domains/` (the hardware domain, a box: its thread, its calls, its capabilities and its console
@@ -1258,7 +1302,8 @@ Planned **(default)**:
 | The hosted seam's check | `Kernel/Arch/host-stub`, `Tests/Build`, `docs` | `NotHosted.swift`, `Machine/Machine.swift`, `hosted-seam.sh`, `HOSTED_SEAM.md` |
 | Exception vectors, faults, interrupt entry | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
 | The CPU's timer | `Kernel/Arch/aarch64/Timer` | `Timer.swift` |
-| Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `InterruptLine.swift` |
+| Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `GICv2+SharedLines.swift`, `InterruptLine.swift` |
+| Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |
 | The machine as `Core` sees it | `Kernel/Arch/aarch64/Machine` | `Machine.swift` |

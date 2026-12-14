@@ -197,7 +197,7 @@ enum Scheduler {
     // MARK: - Switching
 
     /// Records the running thread's `departure`, wakes the sleepers whose tick has come, threads and
-    /// tasks, then applies the run queue's choice: switches to the thread the queue names, if it names one, and
+    /// tasks, and the tasks whose device line interrupted, then applies the run queue's choice: switches to the thread the queue names, if it names one, and
     /// on return, which is this thread's next turn, takes back what finished meanwhile.
     ///
     /// Only the two contexts cross the switch; the references to the threads end before it, so a
@@ -212,8 +212,10 @@ enum Scheduler {
         unsafe queue?.wakeSleepers(atTick: tick)
 
         // A woken task enqueues a job, which makes the executor's thread ready, even when it is the
-        // thread departing to wait for jobs: it then goes on, and finds the job.
+        // thread departing to wait for jobs: it then goes on, and finds the job. Tasks waiting for a
+        // device's interrupt wake here too.
         KernelClock.wakeDue(atTick: tick)
+        DeviceLine.deliverPending()
 
         guard let to = unsafe queue?.takeNext(on: core)?.context else {
             wakeIdleCores()

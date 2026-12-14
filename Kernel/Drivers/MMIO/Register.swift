@@ -4,10 +4,11 @@ import _Volatile
 /// One 32-bit device register. Loading and storing it are the only things it can do, and the
 /// compiler neither drops nor reorders them.
 ///
-/// This is the one fence around memory-mapped I/O: `load()` and `store(_:)` are the only code in the
-/// kernel that turns a number into a memory access. Only ``MMIORegion`` makes registers, and only
-/// at addresses inside its own range and aligned to 32 bits, which it checks, so the address a
-/// register holds always lies in a device's register window and suits a 32-bit access.
+/// This is the drivers' fence around memory-mapped I/O: `load()` and `store(_:)` are the only code in
+/// the drivers that turns a number into a memory access; `DeviceRegisters`, in SwiftOS, is the
+/// other, for a driver domain. Only ``MMIORegion`` makes registers, and only at addresses inside its
+/// own range and aligned to 32 bits, which it checks, so the address a register holds always lies
+/// in a device's register window and suits a 32-bit access.
 ///
 /// - Context: Any. A load or a store is one 32-bit access with no lock; the driver that owns the
 ///   region serializes its callers.
