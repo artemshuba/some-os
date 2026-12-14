@@ -12,7 +12,7 @@ your branch and lands it; you never touch `main`.
 
 ## Before you start
 
-- Read `READ_FIRST_PROJECT_CONTEXT.md` (toolchain state, the build contract, layering, invariants)
+- Read `READ_FIRST_PROJECT_CONTEXT.md` (the build contract, layering, invariants), `docs/TOOLCHAIN.md`
   and, once it exists, the part of `docs/ARCHITECTURE.md` that covers the boot path and the memory
   map.
 - When the task comes with an architect spec

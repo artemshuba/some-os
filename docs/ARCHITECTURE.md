@@ -1,7 +1,7 @@
 # SwiftOS Architecture
 
 The design of what is built, and where to find it. `VISION.md` says where the system is going;
-this file follows the code and changes in the same commit as the code. Last updated: 2026-12-12.
+this file follows the code and changes in the same commit as the code. Last updated: 2026-12-14.
 
 Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the PL011 manual
 (Arm DDI 0183G), and the Arm ARM (DDI 0487 M.d) for the CPU. The code carries the same citation beside each constant.
@@ -1025,6 +1025,120 @@ apart.
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
 | `MMIORegion(identityMapped:)` trusts its caller to have mapped the addresses; two files may call it. | A driver whose registers are mapped elsewhere than at their own address. |
 | One build configuration, `-Osize -g`. | When stepping through optimized code becomes painful. |
+
+## Repository map
+
+What each folder holds. Each layer under `Kernel/` is one Swift module, so the compiler enforces
+which way dependencies point **(default)**; the table below, "Where is X", finds a concern's files.
+
+Built:
+
+- `Kernel/Platforms/QEMUVirt` — module `Platform`, imports `Support`. What the kernel assumes
+  about the board before it has read the device tree (`Platform.swift`: the early console's
+  registers and the firmware conduit), and the board's part of the linker script
+  (`memory-map.ld`: where RAM starts, where the loader leaves the device tree, where the kernel
+  is linked). `Arch` and `Drivers` import it; `Core` never does.
+- `Kernel/Arch/aarch64` — module `Arch`, imports `Support` and `Platform`. Everything that knows
+  the CPU.
+  - `Boot/`: the linker script's section layout, guard pages and boot table pool, and the entry
+    stub, which builds the boot tables and turns translation on.
+  - `Exceptions/`: the vector table, the fault path, the decoding of a fault for `panic`, the
+    interrupt entry that saves and restores the interrupted code's registers, and the way into a
+    box at EL0 and back out (`BoxEntry.S`).
+  - `Box/`: a box's address space (`BoxAddressSpace`), its registers while it does not run, the
+    run of a box (`Machine.runBox`), the registers a box shares with the kernel
+    (`SharedRegisters`), and the bundle of programs linked into the image, from the Makefile's
+    `BUNDLED_PROGRAMS`.
+  - `Timer/`: the EL1 virtual timer, given the boot authority's timer grant, and the system
+    counter as `Machine` reads it.
+  - `Machine/`: the public `Machine`, which is all `Core` sees of the CPU, with the exception
+    level, the firmware call and the memory map internal to the module, and their assembly.
+  - `Memory/`: the kernel's memory as `Core` sees it (`KernelMemory`, `adoptMemory`, the early
+    console's mapping, boxes' address spaces and identifiers), the live tables read in place, the
+    boot table pool, the start-state audit of the image's protection, and `MappedBytes`, the bytes
+    of RAM the kernel reads and fills for a box.
+  - `include/`: also `BoxFrame.h`, the box frame's layout, which the assembly and Swift share.
+  - `Threads/`: a thread's stack and its context, the switch between threads in assembly
+    (`context.S`), which also switches `TPIDR_EL1`, the thread's block of thread-local storage;
+    the kernel's per-thread words and the resume point a fault abandons code to (`abandon.S`,
+    `Machine+Abandon.swift`); and the check that a call keeps the callee-saved registers
+    (`register-check.S`).
+  - `Runtime/`: the C symbols the compiler expects.
+  - `include/`: the Clang module `ArchAssembly`, which declares the assembly to Swift.
+- `Kernel/Arch/host-stub` — a second module `Arch`, for `make test-hosted-seam` only: the public
+  interface of `Kernel/Arch/aarch64` that the modules above use, every body a trap, no logic. Lint
+  keeps it to names `aarch64` declares.
+- `Kernel/Drivers` — module `Drivers`, imports `Support` and `Platform`. The only code that knows MMIO addresses
+  and register layouts. `MMIO/` is the fenced register access, with read-only and write-only
+  registers; `Discovery/` claims devices from the device tree, each once, and hands out their
+  registers and interrupts; `Interrupts/` is the GICv2 driver and the interrupt line; `Serial/` is the PL011, the early console and the console
+  handed over to the discovered port.
+- `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports. The only
+  module a typed domain imports: its capabilities (`Console`, `Sender` and `Receiver`, each a
+  slot name the domain cannot forge, since their initializers are `package` and domains are built
+  without the kernel's package name), typed channels (`makeChannel`, `Pair`), `Transferable`, which
+  a message conforms to and whose witness, which only SwiftOS makes, names the capabilities a
+  message carries, `DomainProgram`, which a domain's entry type conforms to, and the package-only
+  link to the kernel's services (`KernelServices`, `KernelLink`).
+- `Domains` — the typed domains, one folder and one module each, built under the domain rules
+  (`Tools/check-domain.sh`) against `SwiftOS` alone, and imported by `Core`, which starts them.
+  Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
+  its grant names, and `Watcher`, which waits on a faulter's channel.
+- `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
+  today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
+  `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
+  `Memory/` (the kernel heap, which also hands out thread stacks and boxes' address spaces, and
+  the runtime's three allocation hooks, which send a typed domain's allocations to its arena),
+  `Domains/` (the hardware domain, a box: its thread, its calls, its capabilities and its console
+  channel; the typed domain: its thread, arena and executor, its own code and the faults contained in it; the slots of every capability, boxes' and typed
+  domains', in the registry; channels; and the services SwiftOS calls), `Threads/` (the kernel thread, the scheduler
+  and events), `Concurrency/` (the
+  executor of Swift's tasks, the clock tasks sleep by, and the C names the concurrency runtime
+  calls) and `Panic/`. It alone imports `_Concurrency`.
+- `Kernel/Support` — module `Support`, imports nothing from the kernel (only the standard
+  library's `Synchronization`). Pure logic with no hardware in it, also built and tested on the
+  host: `Authority/` (the boot authority, the one root of every right to touch hardware), `Box/`
+  (a box's layout, frame budget, address space identifiers and record of mappings, the trap
+  interface's calls and errors, the decoding of a box's exceptions, and the reader of ELF
+  executables), `Exchange/` (the slot table, which says who holds each capability, and a channel's
+  state: its ring of messages and its waiters),
+  `DeviceTree/` (the reader of the flattened device tree), `Formatting/`, `Memory/` (addresses,
+  page arithmetic, the device memory mapper, the page frame allocator, the heap), `Threads/` (the
+  thread-stack region's slots, the run queue, the events' wait queue and the sleeping tasks' list),
+  `Time/` (a span of time in counts of the system counter) and `Translation/` (VMSAv8-64 descriptors and
+  tables as pure logic).
+- `Programs` — the programs boxes run, built apart from the kernel and carried in its image:
+  `box.ld`, their linker script, `include/Trap.h`, the trap interface's numbers and its C
+  functions, `runtime/`, the `_start` of C programs with no library, one assembly or C file per
+  program, `libc/`, the port of picolibc to the trap interface, and `standard/`, the programs on
+  it.
+- `Tests/SupportTests` — host unit tests, in folders that mirror `Kernel/Support`.
+- `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome; its
+  self-test and the fake QEMU it runs against.
+- `Tests/Build` — `Rejected/`, sources that must fail to compile with the kernel's flags, each
+  for the reason its first line names, `Rejected/Domain/` those that must fail as a typed domain,
+  and `Accepted/Domain/`, sources that must build as one; `exception-paths.sh`, the call-graph check of the exception
+  handlers; `hosted-seam.sh`, the build of everything above `Arch` for macOS; and the test of the
+  build itself.
+- `Tests/Lint` — the source checks `make lint` runs.
+- `Tools` — `build-step.sh`, which runs one build step only when its command or the contents of
+  its inputs changed; `build-concurrency.sh`, which builds the embedded concurrency runtime;
+  `build-picolibc.sh`, which builds the C library; `check-domain.sh`, the domain rules, run before
+  a typed domain is compiled.
+- `Makefile` — the build, and every entry point above.
+- `Package.swift` — the host tests only. The kernel is not a package product.
+- `build/`, `.build/` — build output and boot-test logs; git-ignored.
+- `artifacts/` — design specs, logs and scratch output; git-ignored.
+
+Planned **(default)**:
+
+- `Kernel/Arch/host` — the hosted implementation of the interface `Arch` gives `Core`.
+- `Host` — the macOS application the hosted system runs in, and the host drivers (file as disk,
+  window as console and display, Metal). With `Kernel/Arch/host`, the only code that may import
+  macOS modules.
+- `System` — services that run as typed domains above the kernel: storage, display, network.
+- `Personalities` — the POSIX layer and the C library port.
+- `Products` — composition roots: one per product, saying what starts with which capabilities.
 
 ## Where is X
 

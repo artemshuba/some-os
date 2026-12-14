@@ -374,6 +374,8 @@ BUILD_SYSTEM_TEST := Tests/Build/build-system-test.sh
 EXCEPTION_PATHS_CHECK := Tests/Build/exception-paths.sh
 HOSTED_SEAM_CHECK := Tests/Build/hosted-seam.sh
 SOURCE_CHECKS := Tests/Lint/source-checks.sh
+BOOT_STRINGS_CHECK := Tests/Lint/boot-strings.sh
+MAKE_HELP := Tools/make-help.sh
 
 # Sources that must not compile with the kernel's flags against the kernel's modules. Each starts
 # with a line `// expect-error: <text>`, and test-fixture requires the compiler to fail with <text>.
@@ -719,7 +721,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: build run test debug lint tools clean check-tools FORCE
+.PHONY: build run test debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-domain-kernel-trap
@@ -778,10 +780,17 @@ debug: $(KERNEL)
 	@echo "        -o 'breakpoint set -n kernelMain -K false' -o 'continue'"
 	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -S -gdb tcp:localhost:$(GDB_PORT) -kernel $(KERNEL)
 
-# lint: checks formatting with the toolchain's swift-format, then the source tree's rules.
+# lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
+# the boot's lines agree between the kernel and the tests.
 lint: check-tools
 	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Domains Tests Package.swift
 	sh $(SOURCE_CHECKS)
+	sh $(BOOT_STRINGS_CHECK)
+
+# help: lists the targets with the first sentence of each one's comment. docs/TESTING.md says what
+# each step of `test` proves.
+help:
+	@sh $(MAKE_HELP) $(firstword $(MAKEFILE_LIST))
 
 # tools: prints the path and version of every tool the build uses. Installs nothing.
 tools: check-tools
@@ -857,10 +866,11 @@ test-fixture: $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONC
 		echo "ACCEPTED SOURCE: $$source built as a typed domain"; \
 	done
 
-# test-boot: boots the normal kernel with its zeroed data's probes filled with ones, expects the
-# pass marker, the memory, translation and page lines, the timer line, the last tick, the heap's
-# four lines, the threads' six, the tasks' six and the boxes' lines, then checks the exception log
-# for the timer's interrupts and the boxes' own exceptions at EL0.
+# test-boot: boots the normal kernel with its zeroed data's probes filled with ones, and expects the
+# pass marker and every demonstration's lines: the memory, translation and page lines, the timer
+# line, the last tick, the heap's, the threads' and the tasks' lines, then the boxes' and the typed
+# domains'. Then checks the exception log for the timer's interrupts, the boxes' own exceptions at
+# EL0, the typed domains' contained faults and the returns of preempted domains.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \

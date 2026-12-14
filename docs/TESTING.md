@@ -1,0 +1,69 @@
+# Testing
+
+What `make test` runs and what each step proves. `make test` runs the steps below in order and
+stops at the first failure; each is a make target that also runs alone. `make help` lists them with
+the first sentence of their comment in the Makefile.
+
+The Makefile is the one source of what a step requires: the lines a boot must print are its
+variables (`BOOT_MEMORY_LINE`, `TIMER_LINE_START`, the demonstrations' `…_LINE`s) and the recipe
+of `test-boot`. This file says what each step is for and how it fails; it does not repeat the lines.
+
+## The steps of `make test`
+
+| Step | What it proves | How it fails |
+|---|---|---|
+| `test-harness` | The boot test and the exception-log check tell every outcome apart: each is run against a fake QEMU (`Tests/Boot/fake-qemu.sh`) fed chosen output. | The self-test names the case it misjudged. |
+| `test-host` | The pure logic in `Support` works, on macOS, with the pinned toolchain (rule 10 of `docs/INVARIANTS.md`). | A failed expectation with its file and line. |
+| `test-hosted-seam` | Everything above `Arch` builds for macOS as Embedded Swift, against the stub `Arch` in `Kernel/Arch/host-stub` (rule 15). Objects only: nothing is linked or run. | A compile error in a module above `Arch`. |
+| `test-fixture` | Each source in `Tests/Build/Rejected/` fails to compile with the error its first line names; those in `Rejected/Domain/` fail when built as a typed domain is; those in `Accepted/Domain/` build as one. This is how "a sandbox violation does not compile" is proven. | A fixture that compiled, or failed for another reason. |
+| `test-boot` | The normal kernel boots and runs every demonstration: translation, page frames, the timer and its ticks, the heap, threads, tasks, boxes, typed domains, channels, contained faults and supervision. It prints every line the recipe expects and `SwiftOS: BOOT PASS`, prints no panic, and takes only the exceptions it should: the timer's interrupts, the boxes' own at EL0 (`--boxes`), the typed domains' contained faults, exactly `DOMAIN_CPU_FAULTS` (`--domain-faults`), and the returns of preempted domains (`--preemption-point`). The first and last words of `.bss` are filled with ones before the CPU starts, so zeroing is checked. | An outcome other than `pass`, a missing line, or an exception the log check does not expect. |
+| `test-boot-max` | The same boot on QEMU's `max` CPU: the boot stub suits a CPU with more address bits and features. | As `test-boot`. |
+| `test-panic` | A kernel built to panic is recognized: three ticks, then the reason `deliberate panic for the boot test`, then the power-off. | Another outcome or reason. |
+| `test-hang` | A kernel built to halt is recognized as a hang after its banner, with no marker, no panic and no exception. | Any of those seen. |
+| `test-trap` | A failed run-time check prints its panic line with the trap's syndrome, at the Swift line that failed. | Another line, syndrome or source line. |
+| `test-fault`, `test-fault-null`, `test-fault-write`, `test-fault-execute`, `test-fault-overflow` | Each fault the kernel's mappings make (a read of the closed upper half, a read near address zero, a write to code, a branch to data, a push below the boot stack) prints its panic line with the reason, address and syndrome `Tests/Boot/check-fault.sh` names, takes that one exception and powers off. | `check-fault.sh` names the field that differs. |
+| `test-thread-overflow` | Recursion without end on a thread's stack faults in the guard of slot 2 of the thread-stack region, after the timer's interrupts. | As the fault tests. |
+| `test-domain-kernel-trap` | A failed check in kernel code running on a typed domain's thread stops the kernel and does not end the domain (rule 19). | The domain ends instead, or another panic. |
+| `test-task-switch` | `Scheduler.yield()` from a task panics with `a task cannot block or switch its thread`, in `Scheduler.swift`, before anything changed. | Another outcome or place. |
+| `test-stack-starvation` | Typed domains started when no thread stack is left (for the thread, for the domain's own code, for its supervisor) end `not started` and give back everything they were given. | A domain that started, or something not given back. |
+| `test-memory` | With 256 MiB the kernel prints the larger memory range the device tree gives, and its page line. | The 128 MiB line, or another page line. |
+| `test-second-owner` | Claiming the console's node twice panics with `the device tree has no such device`. | Another outcome. |
+| `test-other-controller` | On a machine with a GICv3 the kernel prints its memory line, then refuses the controller it has no driver for, with the same reason. | Another outcome. |
+| `test-early-allocation`, `test-interrupt-allocation` | The heap's hooks refuse an allocation before the heap exists and one in an interrupt (rule 4). | Another outcome or reason. |
+| `test-boot-stub-exclusives` | `_start`, the only code that runs with translation off, holds no exclusive access and no atomic memory instruction, and the rest of the image holds some, so the pattern still matches. Nothing is booted. | The offending instruction's line. |
+| `test-exception-paths` | The kernel's call graph from the vector table's two routines reaches neither the heap's hooks (`posix_memalign`, `free`), nor the scheduler, nor the executor, nor a call through a register (`Tests/Build/exception-paths.sh`). Nothing is booted. | The chain of calls that reached one. |
+
+How the boot test decides `pass`, `panic`, `hang`, `qemu-error` and `no-marker`, and what the
+exception-log check sets aside, is in `docs/ARCHITECTURE.md`, "How a boot is judged".
+
+## Outside `make test`
+
+- **`make lint`:** the formatter, `Tests/Lint/source-checks.sh` (layering, who may say `unsafe`,
+  single owners, banned words, file length) and `Tests/Lint/boot-strings.sh`, which checks that the
+  strings the kernel prints and the tests expect agree.
+- **`make test-build-system`:** checks the build in a scratch copy of the tree: an up-to-date tree
+  builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
+  concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the
+  link; `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
+
+## The self-test kernels
+
+The kernels that panic, halt, trap or fault on purpose are compile-time variants of the normal
+one: `-DSELFTEST_PANIC`, `-DSELFTEST_HANG`, `-DSELFTEST_TRAP`, `-DSELFTEST_SECOND_OWNER`, and the
+fault kernels `-DSELFTEST_FAULT`, `_FAULT_NULL`, `_FAULT_WRITE`, `_FAULT_EXECUTE` and
+`_FAULT_OVERFLOW`, each with `-DSELFTEST_DELIBERATE_FAULT` beside it. Each is built into
+`build/selftest-<name>`. The kernel reads no `/chosen/bootargs` yet, so nothing is passed to it at
+run time.
+
+## Logs, and running one boot by hand
+
+A boot test leaves its logs in `build/boot-test/<name>/`, named after its target without `test-`
+(`pass` for `test-boot`): `serial.log` (what the kernel printed), `qemu.log` (every exception the
+CPU took) and `qemu-stderr.log`. To run one by hand:
+
+```sh
+sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>
+```
+
+The script's header lists its other options: `--expect-reason`, `--expect-line-start`
+(repeatable) and `--qemu-arg` (repeatable, appended to QEMU's command line).

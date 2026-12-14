@@ -30,7 +30,7 @@ fails, report it with the failing lines; do not fix it and do not chase the caus
   it is missing, the boot failed whatever the exit code says.
 - **Stale builds lie.** When a result is surprising, clean and rerun before reporting it.
 - **Check what was built.** Confirm the ELF you booted is the one you just built (path and
-  modification time), and that the build used the toolchain the context file names.
+  modification time), and that the build used the toolchain `docs/TOOLCHAIN.md` names.
 - **Leave no QEMU behind.** Stop only the processes you started, by process id. Never
   `pkill qemu`: the owner may have one running.
 - Failures already present on `main` are not the change's fault; compare against `main` when a

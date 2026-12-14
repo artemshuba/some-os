@@ -1,0 +1,158 @@
+# Traps
+
+Things that cost someone an afternoon once. Each is a fact about the toolchain, the build or the
+kernel that the code does not make obvious. Read the group your change touches before you start.
+
+## Tools and references
+
+- **A bare `swift-format` on this Mac is Homebrew's 601.0.0,** which cannot parse `unsafe`
+  expressions. Use `make lint`, or the toolchain's binary by its full path.
+- **A bare `swift test` uses Xcode's compiler.** It passes today; `make test` is the reference.
+- **QEMU's source is the hardware reference for the `virt` machine,** at tag `v11.1.4`: a comment
+  cites the file and function that was read. Architectural facts cite Arm's documents in
+  `artifacts/reference/`. The QEMU source is not on this Mac: a fact taken from it is checked
+  against the running machine where possible, for example by dumping its device tree.
+- **The toolchain ships an embedded standard library for macOS** (`arm64-apple-macos`, with
+  `_Concurrency`, `Synchronization` and `_Volatile`), so `make test-hosted-seam` builds Embedded
+  Swift for the host with nothing downloaded; the SDK is Xcode's, which `xcrun` names.
+- **The toolchain ships no concurrency for this target.** No `_Concurrency` module or runtime
+  for `aarch64-none-none-elf` (swiftlang/swift#89835: the stdlib's CMake filters target names for
+  `arm64`). The build makes both from the 6.4.3 sources (`make concurrency`); code that uses them
+  needs `import _Concurrency` written out, since the compiler's implicit import looks only in the
+  toolchain. `Task.sleep` and the clocks are unavailable in Embedded Swift: kernel code sleeps a
+  task with `KernelClock.sleep(ticks:)`, or `Task.sleep(for:)`, the kernel's extension over it,
+  which keeps a deadline on the system counter. The C++ half compiles against the macOS SDK's
+  libc++ and C headers with `__arm64__` defined, as the toolchain's build does for its other
+  non-Darwin targets; that is why the archive asks for `_fputs` and `__stderrp`, Darwin's names, on
+  its error paths.
+- **The host tests need macOS 26,** the first whose standard library has `InlineArray`, which
+  the thread-stack region's bitmap is; `Synchronization`'s `Atomic` is older.
+
+## Debugging
+
+- **A fault prints an address, not a source line.** A CPU fault or a Swift trap (a failed
+  `precondition`, an integer overflow) prints `SwiftOS: PANIC: <reason>: ... pc 0x…, syndrome
+  0x…` and powers off. `llvm-symbolizer --obj=<absolute path to kernel.elf> <pc>`, in the
+  toolchain's `usr/bin`, names the function and the line. A fault before `_start` installs the
+  vector table, or a second fault while one is reported, still ends as `hang`; the first `Taking
+  exception` line in `qemu.log` names the cause.
+- **lldb must be told where the image sits.** After `gdb-remote`, run
+  `target modules load --file <absolute path to kernel.elf> --slide 0`; without it a breakpoint by
+  name resolves and never stops. `breakpoint set -n kernelMain -K false` then stops on the first
+  instruction, before the prologue, where `sp` still equals `__stack_top`. `--file` takes an
+  absolute path or the bare file name, not a relative path. `make debug` prints all of it.
+
+## The build
+
+- **An import across the layers does not build.** Each module is compiled with only the modules
+  it may import on its search path, so the error is "no such module".
+- **All Swift code is generated in `Core`'s compile step.** `Support`, `Arch` and `Drivers` are
+  only emitted as modules first. An error in their code can therefore appear while `Core`
+  compiles, and a flag applies to every module and to the standard library.
+- **A `@c` function in a library module that only assembly calls is not emitted.** Embedded Swift
+  generates code in `Core`'s step for what `Core` references, so `ld.lld` reports an undefined
+  symbol. Entry points the assembly calls live in `Core`, or are called from `kernelMain`.
+- **The runtime allocates through C names.** In 6.4.3 it calls `posix_memalign` and `free`, and
+  `arc4random_buf` for a hash seed, by name from code compiled apart; the toolchain's
+  `_swift_alignedAllocate` names are not called. `KernelHeap.swift` defines the three. A
+  `Dictionary` of `Int` keys did not need the seed: the linker drops `arc4random_buf` from today's
+  image. If a toolchain switches names, the link fails with the new name undefined.
+- **Every allocated input section needs a rule in `kernel.ld`.** The linker puts an unplaced one
+  where its own heuristics choose, which can be before `.text`, moving the entry point. The script
+  asserts that `_start` is the first byte.
+- **The kernel is linked at `0x4020_0000`, 2 MiB above the start of RAM.** QEMU writes a 1 MiB
+  device tree at the start of RAM and silently leaves it out when the kernel starts lower. The
+  platform's `memory-map.ld` asserts the distance.
+- **A build step reruns on a changed command or input, not on a newer file.** `Tools/build-step.sh`
+  records what each step was built from; `docs/ARCHITECTURE.md`, "Modules and the build", says how.
+  `make -B` forces every step.
+- **`BUILD_DIR` comes only from the make command line,** or from `MAKEFLAGS`, which make reads as
+  the command line; never from the environment, because `make clean` deletes it. The self-test
+  builds set it to `build/selftest-*`. `clean` checks it whichever way it came, and the check is
+  `override`, so the command line cannot replace it.
+- **`.gitignore` anchors `/build/` to the root.** Git matches names without regard to case on
+  macOS, and an unanchored `build/` hides the sources in `Tests/Build`.
+
+## Swift under the kernel's flags
+
+- **Unsafe code must be marked.** `-strict-memory-safety` is an error. An unsafe operation needs
+  the `unsafe` keyword and a comment saying what makes it valid, and `make lint` refuses the word
+  in code outside the files `UNSAFE_FILES` in `Tests/Lint/source-checks.sh` lists. In `Arch`,
+  `IdentityTableMemory.swift` is the one file that turns a table's physical address into a
+  pointer.
+- **A struct that stores an unsafe pointer must say `@safe` or `@unsafe`** under
+  `-strict-memory-safety` ("has storage involving unsafe types" otherwise). `@safe` says it keeps
+  the pointer to itself, as `PageFrameAllocator` does.
+- **`discard self` in a public `~Copyable` type needs `@frozen`.** `PageFrameRun` and
+  `BootAuthority` both are. A run's `deinit` traps, so it must be given back (`free`) or given up
+  (`relinquish`, internal to `Support`); the host tests return frames as plain ranges through the
+  allocator's internal `free(frames:)`.
+- **Swift's `Array` cannot hold a `~Copyable` element** in 6.4.3, and a tuple cannot either. Keep
+  noncopyable values in named stored properties, or as plain values (a range) in the tests.
+- **Swift Testing's macros cannot take a noncopyable value.** `#expect(heap.statistics == …)` or
+  `#require(heap.allocate(…))` on a `~Copyable` heap does not compile ("requires that 'Heap'
+  conform to 'Copyable'"). Read the value into a copyable local, or through a small helper, first.
+  The same goes for a mutating call: `#expect(queue.signal() == nil)` does not compile ("cannot use
+  mutating member on immutable value"); call it into a local, then check the local.
+
+## Memory
+
+- **Allocation is legal only in thread context after `KernelHeap.start`.** Classes, arrays,
+  dictionaries and escaping closures allocate, and so does an option-set array literal such as
+  `[.portEnabled, .transmitEnabled]` (combine options with `union`). Before the heap exists the
+  hook panics with `allocation before the kernel heap exists`; in an interrupt, a fault or a panic
+  with `allocation in exception context` (or `memory freed in exception context`). Early boot and
+  the interrupt path therefore allocate nothing, and `make test-exception-paths` proves it for the
+  interrupt and fault paths at build time. A lazily initialized global in a handler fails that
+  check too: `swift_once` calls through a register.
+- **The kernel stays below bit 63.** Embedded Swift 6.4.3 treats an object whose address has bit
+  63 set as immortal: retain and release do nothing and copy-on-write breaks. That is why the
+  kernel runs in the lower half at virtual = physical, and why any Swift program's heap must lie
+  below bit 63 (owner, 2026-12-12).
+- **No Swift runs with translation off.** `_start` turns on translation and both caches before
+  `kernelMain`, so every `Atomic` operation works: exclusive pairs and atomic memory instructions
+  are guaranteed on Normal, Write-Back, Shareable memory (Arm ARM B2.12.2), which all of the
+  kernel's RAM is. Only `_start` must hold none; `make test-boot-stub-exclusives` checks it.
+- **No console before `Machine.prepareEarlyConsole()`.** `boot.S` maps only the kernel's own
+  memory. The first statement of `kernelMain` maps the early console's page; a panic before it
+  faults again inside the fault path and ends as a hang.
+- **Nothing is mapped that nobody claimed.** A device's registers are mapped when its driver
+  takes them (`Device.takeRegisters(_:mappingInto:)`); a stray access to any other address,
+  `0x0` included, panics with `read of unmapped memory` or `write to unmapped memory`.
+- **Unaligned accesses are allowed to RAM, not to registers.** `SCTLR_EL1.A` is 0 and the
+  kernel's RAM is Normal memory, so the compiler may emit unaligned loads and `-mstrict-align` is
+  gone. Device memory still faults on one; `Register` refuses an unaligned register.
+
+## Threads and tasks
+
+- **Threads are cooperative.** A thread keeps the CPU until it calls `Scheduler.yield()`,
+  `sleep(ticks:)` or `exit()`, waits on an `Event` or joins a thread; a loop that waits without
+  any of those starves every other thread, though interrupts still arrive. When nobody is ready
+  the idle thread runs `wfi`, so a sleeper may wake one tick late. `Scheduler` panics in exception
+  context, and no Swift code outside it switches threads (`make lint`). A thread ends by returning
+  from its body: `Scheduler.exit()` is private, since a call from inside a body would skip the
+  body's releases and `defer`s (`Tests/Build/Rejected/Core/`). Do not hold a reference to a thread
+  across a switch in new scheduler code: on a thread that finishes, it stays on the dead stack for
+  ever, so the object leaks.
+- **Tasks run on one kernel thread, and must not block or switch it.** `KernelExecutor` runs every
+  job on its thread, sixteen at a time, then yields. In a task's code `Scheduler.yield`, `sleep`
+  (zero ticks too), `Event.wait` and `join` panic ("a task cannot block or switch its thread"): a
+  task waits and gives way with `await`, and sleeps with `KernelClock`. A task that computes for
+  long without an `await` holds every other task and thread back, as a thread that never yields
+  does.
+
+## Tests
+
+- **The boot's lines are written twice: in the kernel's Swift and in what the tests expect.** The
+  pass marker and the panic prefix (`Tests/Boot/boot-test.sh`), the deliberate panic's reason, the
+  banner, memory, translation, timer and tick lines and the second owner's reason (the Makefile),
+  and the fault reasons, the half line and the deliberate faults' addresses
+  (`Tests/Boot/check-fault.sh`). Change both sides together: `make lint` runs
+  `Tests/Lint/boot-strings.sh`, which names a pair that disagrees. The timer line also holds the
+  timer's interrupt ID, 27, from QEMU's device tree. `check-fault.sh` also holds each fault's
+  observed syndrome and compares both diagnoses with QEMU and the ELF; the upper-half read starts
+  with an unusable SP.
+- **`make test-fixture` compiles a rejected source only as far as SIL** (`-emit-sil`), against
+  the kernel's modules, which it builds first. Ownership errors such as "consumed more than once"
+  are found there and not by `-typecheck`. The fixtures under `Rejected/Drivers/` compile inside
+  the Drivers module to exercise its file-level access controls.

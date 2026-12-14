@@ -18,7 +18,7 @@ merge. Scratch files (logs, debugger scripts, memory dumps) go to the system tem
   output). For each unexpected exception read the syndrome, the faulting address and the return
   address, and decode them against the Arm ARM instead of from memory.
 - **Symbols.** Map an address to a function with the kernel ELF (`nm`, `objdump` or `lldb`'s
-  `image lookup`), using the tools the context file says are installed.
+  `image lookup`), using the tools `docs/TOOLCHAIN.md` says are installed.
 - **Halted machine.** Boot with QEMU's gdb stub (`-s -S`, or the project's `make debug`) and attach
   `lldb` to it in batch mode with a script of commands, so the session ends by itself. Read
   registers, the stack, the system registers that govern the failing mechanism, and the memory
