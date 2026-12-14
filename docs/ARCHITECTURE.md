@@ -1109,8 +1109,8 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    `DeviceLine`. It sets the device up (`VirtioTransport.bringUp`, virtio 1.3, 3.1.1 and 4.2.3.2):
    reset, `ACKNOWLEDGE`, `DRIVER`, only `VIRTIO_F_VERSION_1` accepted, `FEATURES_OK` checked,
    then queue 0 selected, checked, sized and cleared over the page, and finally `DRIVER_OK`.
-   The transport returns a new `SplitQueue` for each setup. It writes the split rings (virtio 1.3, 2.7), one
-   descriptor per buffer, at fixed offsets in the page, with a `DMB ISH` before the ring's `idx`
+   The transport returns a new `SplitQueue` for each setup, and the queue writes the split rings
+   (virtio 1.3, 2.7): one descriptor per buffer, at fixed offsets in the page, with a `DMB ISH` before the ring's `idx`
    and before the notification; `VirtqueueIndices` (`Support`, tested on the host) does the
    arithmetic: the free descriptors and the two 16-bit indices that wrap.
 3. **The capability.** The domain holds a `VirtioDevice` (`Kernel/SwiftOS`, slot `.virtio`).

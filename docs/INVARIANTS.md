@@ -26,9 +26,10 @@ them here when the owner or the code says otherwise.
    in exception context, and `make test-exception-paths` checks the handlers' call graph at build
    time.
 5. **Unsafe is fenced.** Raw pointers and volatile MMIO access live in small named types; the rest
-   of the kernel uses their safe API. `Register` and `DeviceRegisters` make volatile accesses
-   within a device's register window. `SplitQueue` makes volatile accesses to the page of RAM
-   reserved for the queue. `PageBuffer` makes a pointer to its own pages and lends their bytes
+   of the kernel uses their safe API. A volatile access is made from an address in three places
+   only: `Register`, in the drivers, and `DeviceRegisters`, the capability a driver domain holds,
+   each within a device's register window, and `SplitQueue`, within the page of RAM reserved for
+   the queue. `PageBuffer` makes a pointer to its own pages and lends their bytes
    only as a span inside a closure. Every unsafe use says what makes it valid. The kernel is
    compiled with `-strict-memory-safety` as an error, so an unsafe operation that is not marked
    `unsafe` does not compile, and `make lint` lists the files that may contain `unsafe`.
