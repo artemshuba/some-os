@@ -1,17 +1,20 @@
 #!/bin/sh
 # Check the setups of the virtio devices in test-boot: the entropy device's two, one for each
-# life of its domain, and the block device's one, in that order. QEMU 11.1.4 traces the offset
-# in field 4 and the written value in field 6. Virtio 1.3, 3.1.1 and 4.2.3.2 put discovery
-# after the driver has read back FEATURES_OK and before DRIVER_OK.
+# life of its domain, the block device's one and the GPU's one, in that order. QEMU 11.1.4 traces
+# the offset in field 4 and the written value in field 6. Virtio 1.3, 3.1.1 and 4.2.3.2 put
+# discovery after the driver has read back FEATURES_OK and before DRIVER_OK.
 #
-# Then the chains the devices took (`virtqueue_pop`, with how many descriptors the device writes in
-# field 7 and reads in field 9), counted by that shape:
+# Then the chains each device took (`virtqueue_pop`, with its queue in field 3, and how many
+# descriptors the device writes in field 7 and reads in field 9), counted by that shape; the
+# devices are told apart by their queues, in the order they first took a chain:
 # - the entropy domain's first life gives one page whole, 1+0, and its second life each of its three
 #   fills as a chain of the page's two halves, 2+0 (Domains/Entropy/Entropy.swift);
 # - the disk domain asks for a sector past the end and the scribe's read, header, data and status,
 #   2+1 twice; the scribe's write, 1+2; and its flush, a header and a status alone, 1+1
 #   (Domains/Disk/VirtioBlockRequest.swift). The scribe's read past the end never reaches the
-#   device.
+#   device;
+# - the display sends seven commands of a command and a response, 1+1, and attaches its frame with
+#   a command, the memory entry the kernel writes and a response, 1+2 (Domains/Display/GPUControl.swift).
 set -eu
 export LC_ALL=C
 
@@ -47,7 +50,8 @@ awk '
         phase = "sized"
     }
     $1 == "virtqueue_pop" {
-        chains[$7 "+" $9]++
+        if (!($3 in device)) device[$3] = ++devices
+        chains[device[$3] ":" $7 "+" $9]++
     }
     $1 == "virtio_mmio_write_offset" && $4 == "0x44" && $6 == "0x1" {
         if (phase != "sized") fail("unexpected QueueReady")
@@ -55,13 +59,17 @@ awk '
     }
     END {
         if (failed) exit 1
-        if (setups != 3 || phase != "reset") fail("expected three setups and a final reset")
-        if (chains["1+0"] != 1 || chains["2+0"] != 3 || length(chains) != 5) {
+        if (setups != 4 || phase != "reset") fail("expected four setups and a final reset")
+        if (devices != 3 || length(chains) != 7) fail("expected three devices to take chains of seven shapes")
+        if (chains["1:1+0"] != 1 || chains["1:2+0"] != 3) {
             fail("expected the entropy device to take one request of one written descriptor and three chains of two")
         }
-        if (chains["2+1"] != 2 || chains["1+2"] != 1 || chains["1+1"] != 1) {
+        if (chains["2:2+1"] != 2 || chains["2:1+2"] != 1 || chains["2:1+1"] != 1) {
             fail("expected the block device to take two reads, a write and a flush")
         }
-        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, and the block device two reads, a write and a flush"
+        if (chains["3:1+1"] != 7 || chains["3:1+2"] != 1) {
+            fail("expected the GPU to take seven commands and an attachment with its memory entry")
+        }
+        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device two reads, a write and a flush, and the GPU seven commands and an attachment"
     }
 ' "$1"

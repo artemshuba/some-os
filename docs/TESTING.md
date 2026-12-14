@@ -18,6 +18,7 @@ of `test-boot`. This file says what each step is for and how it fails; it does n
 | `test-fixture` | Each source in `Tests/Build/Rejected/` fails to compile with the error its first line names; those in `Rejected/Domain/` fail when built as a typed domain is; those in `Accepted/Domain/` build as one. This is how "a sandbox violation does not compile" is proven. | A fixture that compiled, or failed for another reason. |
 | `test-boot` | The normal kernel boots and runs every demonstration: translation, page frames, the timer and its ticks, the second core started and ticking on its own timer, two typed domains running their own code at once on the two cores, a thread made ready while the other core idled running there before that core's next tick, the two twin boxes running at EL0 at once on the two cores, the heap, threads, tasks, boxes, typed domains, channels, contained faults, supervision, the clock, a driver domain over the PL031, woken by its interrupt in two lives, a page buffer passed 100 times between the filler and the checker, and the virtio entropy device driven by a typed domain through page buffers: the virtio line, where each virtio device was found in one pass, and one supervised domain whose first life faults with a page out, which the kernel takes back after resetting the device, and whose next life, on a fresh grant with its allowance whole, makes three fills, each a chain of two segments, waited for at the device's interrupt. It prints every line the recipe expects and `SwiftOS: BOOT PASS`, prints no panic, and takes only the exceptions it should: the timer's interrupts on either core, each returned from but one the second core may be serving when the machine stops, the call that starts the second core (`--cores`), the boxes' own at EL0 (`--boxes`), the typed domains' contained faults, exactly `DOMAIN_CPU_FAULTS` (`--domain-faults`), and the returns of preempted domains (`--preemption-point`). The first and last words of `.bss` are filled with ones before the CPU starts, so zeroing is checked. The block device's disk is a fresh image from `Tools/disk-image.py`, and after the boot the image must hold the host's 64 KiB at its start and the scribe's 64 KiB at 512 KiB, zeros elsewhere. | An outcome other than `pass`, a missing line, an exception the log check does not expect, or a disk image other than the one the scribe leaves. |
 | `test-boot-smp4` | `test-boot` on four cores (`-smp 4`): every line the same, the cores' line saying four. Its logs are in `build/boot-test/pass-smp4`. | As `test-boot`. |
+| `test-display` | The normal kernel boots with QEMU's monitor on a socket (`build/boot-test/display/monitor.sock`). `Tests/Boot/check-display.py` waits for the display's line that it showed its frame again after letting it go, and has the monitor take a screenshot (`screendump`, a PPM) while the kernel holds the frame on the screen for a second. The boot must pass with the kernel's word that the frame waited for the device's reset, and every pixel of the screenshot must be the display's eight bars: the device drew the frame, and still read it after the display let it go. | No line or no screenshot within the boot's timeout, an outcome other than `pass`, or a screen of another size or one pixel not as drawn. |
 | `test-boot-max` | The same boot on QEMU's `max` CPU: the boot stub suits a CPU with more address bits and features. | As `test-boot`. |
 | `test-panic` | A kernel built to panic is recognized: three ticks, then the reason `deliberate panic for the boot test`, then the power-off. | Another outcome or reason. |
 | `test-hang` | A kernel built to halt is recognized as a hang after its banner, with no marker, no panic and no exception. | Any of those seen. |
@@ -71,14 +72,17 @@ together. A tick that sees both holders in the kernel's records alone cannot pro
 those records also cover the transition into and out of EL0.
 
 For `test-boot` and `test-boot-smp4`, `qemu.log` also includes QEMU's `virtio_mmio_write_offset`,
-`virtio_mmio_read` and `virtqueue_pop` events. `Tests/Boot/check-virtio.sh` checks the three device
-setups: the entropy device's two and the block device's one. Queue selection and sizing must follow
+`virtio_mmio_read` and `virtqueue_pop` events. `Tests/Boot/check-virtio.sh` checks the four device
+setups: the entropy device's two, the block device's one and the GPU's one. Queue selection and sizing must follow
 the readback of `FEATURES_OK`, and the queue must be ready before `DRIVER_OK`. The final reset
-leaves the device quiet. It then counts the requests the devices took by their descriptors. The
+leaves the device quiet. It then counts the requests each device took by their descriptors, the devices told apart by
+their queues in the order they first took one. The
 entropy device takes one of a single written descriptor, the first life's page, and three chains of
 two, the second life's fills, each the page's two halves. The block device takes two reads (header,
 data and status: two written, one read), a write (one written, two read) and a flush (one of each);
-without the flush, the check fails, as the image could not show it. `Tools/disk-image.py check`
+without the flush, the check fails, as the image could not show it. The GPU takes seven
+commands of one read and one written descriptor, and an attachment of two read, the command and
+the memory entry the kernel wrote, and one written. `Tools/disk-image.py check`
 then reads the image.
 
 To run one by hand:

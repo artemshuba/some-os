@@ -234,7 +234,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds SwiftOS, the protocols and the concurrency
 # runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe Display
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -702,8 +702,9 @@ DOMAIN_ENTROPY_INTERRUPTS_LINE := SwiftOS: domain entropy: its second life waite
 	its interrupts, one for each wait
 
 # The disk's lines (Kernel/Core/Boot/DiskDemonstration.swift, Domains/Disk and Domains/Scribe): the
-# kernel's refusal of a configuration field outside the device's window, the disk's size from its device's configuration, the device's failed read past the end, the scribe's
-# reads and writes through the disk, the read past the end the disk refused, and how both ended.
+# kernel's refusal of a configuration field outside the device's window, the disk's size from its
+# device's configuration, the device's failed read past the end, the scribe's reads and writes
+# through the disk, the read past the end the disk refused, and how both ended.
 DOMAIN_DISK_WINDOW_LINE := SwiftOS: domain disk: the kernel refused a configuration field outside the window \
 	of its device
 DOMAIN_DISK_SIZE_LINE := SwiftOS: domain disk: found 2048 sectors of 512 bytes, writable, with a write cache it \
@@ -718,8 +719,20 @@ DOMAIN_DISK_SERVED_LINE := SwiftOS: domain disk: served 4 requests, 3 of them on
 DOMAIN_SCRIBE_END_LINE := SwiftOS: domain scribe: finished
 DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
 
-# What the kernel saw of the driver domains' holdings after the entropy and the disk demonstrations
-# (Kernel/Core/Boot/DriverDemonstration.swift).
+# The display's lines (Kernel/Core/Boot/DisplayDemonstration.swift and Domains/Display): the screen
+# its GPU reports, the bars it shows through a frame attached to the device, the same frame shown
+# again after the display let it go, how it ended, and the kernel's word that the frame's pages
+# waited for the device's reset.
+DOMAIN_DISPLAY_MODE_LINE := SwiftOS: domain display: found a 640x480 screen on its first scanout
+DOMAIN_DISPLAY_SHOWN_LINE := SwiftOS: domain display: showed eight bars through a frame of 300 pages its device \
+	keeps
+DOMAIN_DISPLAY_LET_GO_LINE := SwiftOS: domain display: let go of its frame, drew white into another, and had its \
+	device show the first again
+DOMAIN_DISPLAY_END_LINE := SwiftOS: domain display: finished
+DISPLAY_KEPT_LINE := SwiftOS: display: the frame its domain let go of went back only after its device was reset
+
+# What the kernel saw of the driver domains' holdings after the entropy, the disk and the display
+# demonstrations (Kernel/Core/Boot/DriverDemonstration.swift).
 DOMAINS_UNDER_DRIVERS_LINE := SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back
 
 # The virtio line (Kernel/Core/Boot/VirtioDiscovery.swift, `lineStart`): the slot of each device the
@@ -798,6 +811,9 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_SCRIBE_LINE)' --expect-line-start '$(DOMAIN_SCRIBE_REFUSED_LINE)' \
 	--expect-line-start '$(DOMAIN_DISK_SERVED_LINE)' --expect-line-start '$(DOMAIN_SCRIBE_END_LINE)' \
 	--expect-line-start '$(DOMAIN_DISK_END_LINE)' \
+	--expect-line-start '$(DOMAIN_DISPLAY_MODE_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_SHOWN_LINE)' \
+	--expect-line-start '$(DOMAIN_DISPLAY_LET_GO_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_END_LINE)' \
+	--expect-line-start '$(DISPLAY_KEPT_LINE)' \
 	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' --expect-line-start '$(VIRTIO_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
@@ -870,7 +886,7 @@ export QEMU QEMU_MACHINE_FLAGS
 
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint help tools clean check-tools FORCE
-.PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-boot-max test-panic test-hang test-trap test-fault
+.PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -898,6 +914,7 @@ test:
 	@$(MAKE) --no-print-directory test-fixture
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-boot-smp4
+	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-boot-max
 	@$(MAKE) --no-print-directory test-panic
 	@$(MAKE) --no-print-directory test-hang
@@ -1064,6 +1081,35 @@ test-boot: $(KERNEL)
 		$(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	sh Tests/Boot/check-virtio.sh $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	python3 -I $(DISK_IMAGE_TOOL) check $(BOOT_PASS_DISK_IMAGE)
+
+# The display test's files: its logs, the monitor's socket and the screenshot, and the script that
+# takes the screenshot and checks it.
+DISPLAY_TEST_DIR = $(BUILD_DIR)/boot-test/display
+DISPLAY_MONITOR = $(DISPLAY_TEST_DIR)/monitor.sock
+DISPLAY_SCREENSHOT = $(DISPLAY_TEST_DIR)/screen.ppm
+DISPLAY_CHECK := Tests/Boot/check-display.py
+
+# with-monitor: the machine flags $(1) with QEMU's monitor on the socket $(2), for a test to send it
+# commands, instead of none.
+with-monitor = $(subst -monitor none,-monitor unix:$(2)$(comma)server=on$(comma)wait=off,$(1))
+
+# test-display: boots the normal kernel with its monitor on a socket. While the boot runs, the
+# display script waits for the display's word that its frame is shown again after it let it go,
+# and has the monitor take a screenshot, which the kernel's one-second hold leaves time for; the
+# boot must pass, the kernel saying the frame waited for the device's reset. Then every pixel of
+# the screenshot must be the display's eight bars: the device drew the frame, and still read its
+# pages after the display let them go.
+test-display: $(KERNEL)
+	mkdir -p $(DISPLAY_TEST_DIR)
+	rm -f $(DISPLAY_TEST_DIR)/serial-raw.log $(DISPLAY_MONITOR) $(DISPLAY_SCREENSHOT)
+	python3 -I $(DISPLAY_CHECK) capture $(DISPLAY_TEST_DIR)/serial-raw.log $(DISPLAY_MONITOR) \
+		'$(DOMAIN_DISPLAY_LET_GO_LINE)' $(DISPLAY_SCREENSHOT) $(BOOT_TIMEOUT_SECONDS) & \
+	QEMU_MACHINE_FLAGS='$(call with-monitor,$(QEMU_MACHINE_FLAGS),$(DISPLAY_MONITOR))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(DOMAIN_DISPLAY_LET_GO_LINE)' --expect-line-start '$(DISPLAY_KEPT_LINE)' \
+		$(KERNEL) $(DISPLAY_TEST_DIR); \
+	booted=$$?; wait $$!; captured=$$?; [ $$booted -eq 0 ] && [ $$captured -eq 0 ]
+	python3 -I $(DISPLAY_CHECK) check $(DISPLAY_SCREENSHOT)
 
 # test-boot-smp4: test-boot on four cores, the most the other boot tests' two leave untried: every
 # line the same, the cores' line saying four. Its logs are in build/boot-test/pass-smp4.

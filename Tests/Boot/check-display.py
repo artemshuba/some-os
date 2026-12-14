@@ -1,0 +1,189 @@
+"""The display test's two steps (`make test-display`).
+
+capture <serial log> <monitor socket> <line> <screenshot> <timeout>
+    Waits until the kernel's serial log holds <line>, the display domain's word that its frame is
+    on the screen, then has QEMU's monitor write the screen to <screenshot> (`screendump`, a binary
+    PPM: `P6`, the width, the height and 255, then the pixels' red, green and blue bytes). The
+    kernel keeps the frame on the screen for a second after the line
+    (Kernel/Core/Boot/DisplayDemonstration.swift, `screenHold`). Gives up after <timeout> seconds.
+
+check <screenshot>
+    Requires the screenshot to be the machine's 640x480 screen showing the display domain's eight
+    bars, every pixel (Domains/Display/TestPattern.swift).
+
+Prints one line starting "DISPLAY:" and exits 0 when the step held, 1 when it did not. Run with
+`python3 -I`.
+"""
+
+import os
+import socket
+import sys
+import time
+
+# The screen QEMU_MACHINE_FLAGS gives the GPU: `xres=640,yres=480`.
+WIDTH = 640
+HEIGHT = 480
+
+# The bars from the left, as red, green and blue: white, yellow, cyan, green, magenta, red, blue,
+# black (TestPattern.colour(ofBar:)).
+BARS = [
+    (255, 255, 255),
+    (255, 255, 0),
+    (0, 255, 255),
+    (0, 255, 0),
+    (255, 0, 255),
+    (255, 0, 0),
+    (0, 0, 255),
+    (0, 0, 0),
+]
+
+# How often the serial log is read while waiting for the line, in seconds.
+POLL_SECONDS = 0.01
+
+# What QEMU's monitor writes when it waits for a command.
+MONITOR_PROMPT = b"(qemu) "
+
+# How many bytes the monitor's answers are read in.
+MONITOR_READ_SIZE = 4096
+
+# The PPM's magic number for binary RGB pixels.
+PPM_MAGIC = b"P6"
+
+# The largest value of a colour channel this check accepts.
+PPM_MAXIMUM = 255
+
+# The bytes of a pixel in the PPM.
+PIXEL_BYTES = 3
+
+
+def main(arguments):
+    if len(arguments) == 6 and arguments[0] == "capture":
+        return capture(arguments[1], arguments[2], arguments[3].encode(), arguments[4], float(arguments[5]))
+
+    if len(arguments) == 2 and arguments[0] == "check":
+        return check(arguments[1])
+
+    print("usage: check-display.py capture <serial log> <monitor socket> <line> <screenshot> <timeout>")
+    print("       check-display.py check <screenshot>")
+    return 2
+
+
+def capture(serial_log, monitor, line, screenshot, timeout):
+    """Takes the screenshot once the serial log holds the line."""
+    deadline = time.monotonic() + timeout
+
+    while not holds(serial_log, line):
+        if time.monotonic() > deadline:
+            print("DISPLAY: the line " + repr(line.decode()) + " never came; no screenshot")
+            return 1
+
+        time.sleep(POLL_SECONDS)
+
+    seen = time.monotonic()
+
+    try:
+        screendump(monitor, screenshot)
+    except OSError as error:
+        print("DISPLAY: the monitor did not take the screenshot: " + str(error))
+        return 1
+
+    print("DISPLAY: took the screenshot %.2f s after the line" % (time.monotonic() - seen))
+    return 0
+
+
+def holds(path, line):
+    """Whether the file at path exists and holds line."""
+    try:
+        with open(path, "rb") as file:
+            return line in file.read()
+    except FileNotFoundError:
+        return False
+
+
+def screendump(monitor, screenshot):
+    """Has QEMU's monitor on the socket write the screen to screenshot, and waits until it did."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(monitor)
+        read_until_prompt(connection)
+        connection.sendall(b"screendump " + os.path.abspath(screenshot).encode() + b"\n")
+        read_until_prompt(connection)
+
+
+def read_until_prompt(connection):
+    """Reads the monitor's answer up to its next prompt."""
+    answer = b""
+
+    while not answer.endswith(MONITOR_PROMPT):
+        part = connection.recv(MONITOR_READ_SIZE)
+
+        if not part:
+            raise OSError("the monitor closed")
+
+        answer += part
+
+
+def check(screenshot):
+    """Compares every pixel of the screenshot with the bars."""
+    try:
+        with open(screenshot, "rb") as file:
+            data = file.read()
+    except FileNotFoundError:
+        print("DISPLAY: there is no screenshot at " + screenshot)
+        return 1
+
+    header = ppm_header(data)
+
+    if header is None:
+        print("DISPLAY: the screenshot is not a binary PPM of 8-bit channels")
+        return 1
+
+    width, height, pixels = header
+
+    if (width, height) != (WIDTH, HEIGHT) or len(pixels) != WIDTH * HEIGHT * PIXEL_BYTES:
+        print("DISPLAY: the screen is %dx%d, not %dx%d" % (width, height, WIDTH, HEIGHT))
+        return 1
+
+    for row in range(HEIGHT):
+        for column in range(WIDTH):
+            start = (row * WIDTH + column) * PIXEL_BYTES
+            seen = tuple(pixels[start:start + PIXEL_BYTES])
+            expected = BARS[column * len(BARS) // WIDTH]
+
+            if seen != expected:
+                print("DISPLAY: pixel (%d, %d) is %s, not %s as bar %d" % (
+                    column, row, seen, expected, column * len(BARS) // WIDTH))
+                return 1
+
+    print("DISPLAY: the screen showed the eight bars, all %d pixels as drawn" % (WIDTH * HEIGHT))
+    return 0
+
+
+def ppm_header(data):
+    """The width, the height and the pixels of the binary PPM data; None when it is not one of 8-bit
+    channels. The header is four fields apart by whitespace, and one whitespace byte ends it, so the
+    pixels start right after that byte, whatever their values."""
+    fields = []
+    position = 0
+
+    while len(fields) < 4:
+        while position < len(data) and data[position:position + 1].isspace():
+            position += 1
+
+        start = position
+
+        while position < len(data) and not data[position:position + 1].isspace():
+            position += 1
+
+        if start == position:
+            return None
+
+        fields.append(data[start:position])
+
+    if fields[0] != PPM_MAGIC or not all(field.isdigit() for field in fields[1:]) or int(fields[3]) != PPM_MAXIMUM:
+        return None
+
+    return int(fields[1]), int(fields[2]), data[position + 1:]
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

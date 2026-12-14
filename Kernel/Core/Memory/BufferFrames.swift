@@ -17,9 +17,14 @@ final class BufferFrames {
     /// The account the buffer's pages count against.
     let account: PageAccount
 
-    /// Whether a device may write the frames: from the buffer's submission until its domain takes
-    /// it back from the device, or the device is reset.
+    /// Whether a device may read or write the frames: from the buffer's submission until its domain
+    /// takes it back from the device, or from its attachment until its slot closes, and in both
+    /// cases until the device is reset.
     var isInFlight = false
+
+    /// The port of the device the buffer is attached to, which may read it until it is reset; nil
+    /// when it is not attached.
+    var attachment: VirtioPort?
 
     /// The frames, until they go back.
     private var run: PageFrameRun?

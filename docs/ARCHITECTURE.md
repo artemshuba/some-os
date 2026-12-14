@@ -1155,10 +1155,21 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    4.2.2.2), between two reads of `ConfigGeneration`, again until the two agree (2.5.1), so a
    64-bit field is never half old. `features()` gives the features agreed at setup
    (`NegotiatedFeatures`), whose bits the domain names for its device's type.
+   A buffer the device reads long after the request that named it, a GPU's backing, is attached:
+   `attach` consumes a `PageBuffer` and returns an `AttachedBuffer`, which the domain keeps and
+   draws into, its slot still the buffer's, its frames marked in flight and recorded with the
+   port (`BufferFrames.attachment`). A request names it only by
+   `deviceReadsMemoryEntries(of:)`: the kernel checks the attachment is the caller's and this
+   device's, and the queue writes a `virtio_gpu_mem_entry` (`le64 addr, le32 length, le32
+   padding`, virtio 1.3, 5.7.6.8) for the buffer's one run of frames into its own page, in the last
+   KiB, at the place of the descriptor that gives it; the descriptor stays the device's until the
+   request returns, so the entry does too. No domain writes the address, and no domain learns it.
 4. **Ends.** Closing the `VirtioDevice` slot (the domain dropped it or ended) resets the device,
    writing zero to `Status` and reading it back, and only then closes the slots of the buffers it
    still holds, returned or not; `BufferFrames.release` traps for frames still in flight
-   (invariant 24). A driver is therefore never restarted on its old grant: it would keep the
+   (invariant 24). An attached buffer's slot that closes while the device is live leaves its
+   frames with the port (`letGo`), which gives them back at the device's reset; once reset, at
+   once. A driver is therefore never restarted on its old grant: it would keep the
    device and its requests, with no `VirtioRequest` left to collect them, and their pages would
    still count against its allowance. Its supervisor starts each life on a fresh grant
    (invariant 25), minted over the same port once the last life's slots have closed, so the next
@@ -1171,8 +1182,8 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    hash different from the fill before), waiting for the device's interrupt: the machine flags
    slow the device to a page every 10 ms, so the domain asks before the device is done. Each life
    writes to a console channel of its own, since a channel closes with its writer. After both,
-   the kernel checks the port is quiet and drops it. The disk follows (see "The disk"). After
-   both, `DriverDemonstration` compares the buffer page count with the count before the ports
+   the kernel checks the port is quiet and drops it. The disk and the display follow (see "The
+   disk" and "The display"). After all three, `DriverDemonstration` compares the buffer page count with the count before the ports
    took their ring pages. Every adopted line must be at rest and every slot back.
 
 ## The disk
@@ -1207,6 +1218,30 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    `Tools/disk-image.py`; after the boot, test-boot checks that the image holds the host's bytes
    and the scribe's, and zeros elsewhere. The other boots keep the null disk of
    `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so.
+
+## The display
+
+The display domain (`Domains/Display`) drives the virtio GPU in 2D, on its control queue.
+
+1. **Commands.** `GPUControl` keeps one page for every command and its response: the command, a
+   24-byte `virtio_gpu_ctrl_hdr` and its 32-bit words, at the page's start, which the device reads;
+   the response at 2 KiB, 512 bytes the device writes. Every command asks for a fence
+   (`VIRTIO_GPU_FLAG_FENCE`), so the device answers once it is done (virtio 1.3, 5.7.6.5). A
+   response other than `OK_NODATA` or `OK_DISPLAY_INFO` stops the domain with a line.
+2. **Setup.** `GET_DISPLAY_INFO` gives the first scanout's size, 640x480 from the machine flags;
+   `RESOURCE_CREATE_2D` makes resource 1 of that size in `B8G8R8X8_UNORM`; the domain takes a
+   frame of 300 pages, draws `TestPattern`'s eight bars into it, attaches it to the device and
+   sends `RESOURCE_ATTACH_BACKING` with its memory entry; `SET_SCANOUT` puts the resource on the
+   screen; `TRANSFER_TO_HOST_2D` and `RESOURCE_FLUSH` show it (5.7.6.1, 5.7.6.2).
+3. **Letting go.** The domain drops its frame while the resource is still backed by it, takes 300
+   pages again, fills them white, and shows the resource once more. The kernel kept the frame's
+   pages, so the screen still shows the bars; had it freed them, the new pages would be the same
+   frames and the screen white. When the display ends, its device is reset and the port gives the
+   frame back; the kernel says so.
+4. **The hold.** After it showed the frame again, the display says so on a channel to the kernel
+   and waits on a channel the kernel closes: a kernel task (`ScreenHold`) sleeps a second first,
+   so `make test-display` has time to take a screenshot through QEMU's monitor before the reset
+   replaces the screen. The screenshot must be the bars, every pixel.
 
 ## What is assumed before the device tree is read
 
@@ -1310,6 +1345,7 @@ apart.
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
+| The display shows one resource on its first scanout at the size it reports, and copies a whole frame each time. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes; no `DETACH_BACKING`. | Several screens, damage rectangles, page flips between resources, or the compositor of stage E5. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
@@ -1374,7 +1410,7 @@ Built:
 - `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports, and
   `_Volatile`, for `DeviceRegisters`. What a typed domain imports, with the protocols: its capabilities
   (`Console`, `Sender`, `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`,
-  `PageBuffer` and `VirtioDevice`, each a
+  `PageBuffer`, `AttachedBuffer` and `VirtioDevice`, each a
   slot name the domain cannot forge, since their initializers are `package` and domains are built
   without the kernel's package name), typed channels (`makeChannel`, `Pair`), `Transferable`, which
   a message conforms to and whose witness, which only SwiftOS makes, names the capabilities a
@@ -1386,7 +1422,8 @@ Built:
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
   real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
-  virtio-rng, `Disk`, which drives virtio-blk, and `Scribe`, its client.
+  virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, and `Display`, which
+  drives virtio-gpu.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
   `SwiftOS`: today `Block`, a disk's requests and answers.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
@@ -1463,6 +1500,7 @@ Planned **(default)**:
 | Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
+| The display: the GPU, attached buffers, the screenshot | `Domains/Display`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `TestPattern.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `SplitQueue.swift`, `DisplayDemonstration.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |

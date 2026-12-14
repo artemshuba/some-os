@@ -35,6 +35,21 @@ extension DomainServices {
         }
     }
 
+    func attach(_ buffer: SlotName, to device: SlotName) throws(VirtioError) {
+        let actor = TypedDomain.actingHolder
+
+        try TypedDomain.asKernel { () throws(VirtioError) in
+            guard case .virtio(let port)? = DomainRegistry.content(of: SlotID(device), heldBy: actor),
+                case .buffer(let frames)? = DomainRegistry.content(of: SlotID(buffer), heldBy: actor),
+                frames.attachment == nil
+            else {
+                throw .closed
+            }
+
+            port.attach(frames)
+        }
+    }
+
     func submit(_ parts: ChainParts, to device: SlotName) throws(VirtioError) -> UInt64 {
         let actor = TypedDomain.actingHolder
 
@@ -44,24 +59,69 @@ extension DomainServices {
             }
 
             let buffers = try Self.buffers(of: parts, heldBy: actor)
+            var attachments: [BufferFrames] = []
+            var segments: [ChainSegment] = []
 
-            // The kernel's own record of each buffer's size, not the domain's, bounds the segments.
-            let segments = parts.segments.map {
-                ChainSegment(
-                    buffer: $0.buffer, offset: $0.offset, byteCount: $0.byteCount, deviceWrites: $0.deviceWrites)
+            for segment in parts.segments {
+                segments.append(
+                    try Self.layout(
+                        of: segment, bufferCount: buffers.count, attachments: &attachments, on: port, heldBy: actor))
             }
 
+            // The kernel's own record of each buffer's size, not the domain's, bounds the segments;
+            // an attachment's segment is its memory entries, which the kernel writes.
+            let byteCounts =
+                buffers.map { $0.frames.byteCount }
+                + attachments.map { _ in DescriptorContent.memoryEntryByteCount }
+
             do {
-                try ChainLayout.check(segments, bufferByteCounts: buffers.map { $0.frames.byteCount })
+                try ChainLayout.check(segments, bufferByteCounts: byteCounts)
             } catch {
                 throw .invalidChain
             }
 
-            guard let number = port.submit(buffers, segments: segments, heldBy: actor) else {
+            guard let number = port.submit(buffers, attachments: attachments, segments: segments, heldBy: actor)
+            else {
                 throw .queueFull
             }
 
             return number
+        }
+    }
+
+    /// The layout of `segment` of a request of `bufferCount` buffers: a buffer's bytes, or the memory
+    /// entries of a buffer `holder` holds attached to `port`, which joins `attachments` and is named
+    /// after every buffer.
+    ///
+    /// - Throws: ``VirtioError/invalidChain`` when the segment names a buffer the request does not
+    ///   have, or memory entries the device would write, or of a buffer not attached to `port`.
+    private static func layout(
+        of segment: VirtioSegment,
+        bufferCount: Int,
+        attachments: inout [BufferFrames],
+        on port: VirtioPort,
+        heldBy holder: SlotHolder
+    ) throws(VirtioError) -> ChainSegment {
+        switch segment.bytes {
+        case .buffer(let index, let offset, let byteCount):
+            guard index < bufferCount else {
+                throw .invalidChain
+            }
+
+            return ChainSegment(buffer: index, offset: offset, byteCount: byteCount, deviceWrites: segment.deviceWrites)
+
+        case .memoryEntries(let slot):
+            guard !segment.deviceWrites,
+                case .buffer(let frames)? = DomainRegistry.content(of: SlotID(slot), heldBy: holder),
+                frames.attachment === port
+            else {
+                throw .invalidChain
+            }
+
+            attachments.append(frames)
+            return ChainSegment(
+                buffer: bufferCount + attachments.count - 1, offset: 0,
+                byteCount: DescriptorContent.memoryEntryByteCount, deviceWrites: false)
         }
     }
 
@@ -79,6 +139,11 @@ extension DomainServices {
 
             guard case .buffer(let frames)? = DomainRegistry.content(of: slot, heldBy: holder) else {
                 throw .closed
+            }
+
+            // An attached buffer reaches the device only through its memory entries.
+            guard frames.attachment == nil else {
+                throw .invalidChain
             }
 
             guard !buffers.contains(where: { $0.slot == slot }) else {

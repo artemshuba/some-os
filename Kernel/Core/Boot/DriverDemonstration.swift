@@ -2,17 +2,19 @@ import Drivers
 import Support
 
 /// The boot's proof that devices that write memory on their own can be driven by typed domains that
-/// never name a physical address: the entropy domain (``EntropyDemonstration``) and the disk domain
-/// with its client (``DiskDemonstration``), one after the other. After them, every page frame,
-/// buffer, slot and interrupt line of the driver domains has come back.
+/// never name a physical address: the entropy domain (``EntropyDemonstration``), the disk domain
+/// with its client (``DiskDemonstration``) and the display domain (``DisplayDemonstration``), one
+/// after the other. After them, every page frame, buffer, slot and interrupt line of the driver
+/// domains has come back.
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum DriverDemonstration {
-    /// Runs the entropy and the disk demonstrations over `entropy` and `block`, then writes what the
-    /// kernel saw of the driver domains' holdings after them.
+    /// Runs the entropy, the disk and the display demonstrations over `entropy`, `block` and `gpu`,
+    /// then writes what the kernel saw of the driver domains' holdings after them.
     static func run(
         entropy: consuming VirtioDomainDevice,
         block: consuming VirtioDomainDevice,
+        gpu: consuming VirtioDomainDevice,
         writingTo console: inout Drivers.Console
     ) {
         let openSlotsBefore = DomainRegistry.openSlotCount
@@ -20,8 +22,9 @@ enum DriverDemonstration {
 
         let entropyGaveBack = EntropyDemonstration.run(over: entropy, writingTo: &console)
         let diskGaveBack = DiskDemonstration.run(over: block, writingTo: &console)
+        let displayGaveBack = DisplayDemonstration.run(over: gpu, writingTo: &console)
         let returned =
-            entropyGaveBack && diskGaveBack && DomainRegistry.everyLineIsAtRest
+            entropyGaveBack && diskGaveBack && displayGaveBack && DomainRegistry.everyLineIsAtRest
             && KernelHeap.bufferPagesInUse == bufferPagesBefore && DomainRegistry.openSlotCount == openSlotsBefore
 
         console.write(

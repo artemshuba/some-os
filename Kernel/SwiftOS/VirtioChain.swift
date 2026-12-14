@@ -26,6 +26,14 @@ public struct VirtioChain: ~Copyable {
         parts.append(buffer, bytes: bytes, deviceWrites: false)
     }
 
+    /// Has the device read the memory entries that name the pages of `attachment`, which the kernel
+    /// writes: ``AttachedBuffer/memoryEntryCount`` of them, each a GPU's `virtio_gpu_mem_entry`
+    /// (virtio 1.3, 5.7.6.8). The attachment stays the domain's; the kernel refuses one of another
+    /// device.
+    public mutating func deviceReadsMemoryEntries(of attachment: borrowing AttachedBuffer) {
+        parts.appendMemoryEntries(of: attachment.slot)
+    }
+
     /// Ends the segments the device reads: the request goes on with those it writes.
     public consuming func thenDeviceWrites() -> VirtioWritableChain {
         let parts = self.parts

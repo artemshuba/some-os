@@ -68,6 +68,10 @@ package protocol KernelServices: AnyObject, Sendable {
     /// configuration of the virtio device of `device`, the caller's, read whole (virtio 1.3, 2.5.1).
     func readConfiguration(of device: SlotName, at offset: Int, wordCount: Int) throws(VirtioError) -> UInt64
 
+    /// Attaches the buffer of `buffer`, the caller's, to the virtio device of `device`, the caller's:
+    /// the device may read it until it is reset, and its frames go back only after that.
+    func attach(_ buffer: SlotName, to device: SlotName) throws(VirtioError)
+
     /// Gives the request of `parts`, whose buffers the caller holds, to the virtio device of
     /// `device`, the caller's; returns the request's number. The buffers' slots are the kernel's
     /// from then on, until the device returns them.

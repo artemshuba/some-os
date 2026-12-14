@@ -12,6 +12,9 @@
 /// request holds from then on (``chainEntry()``).
 @frozen
 public struct PageBuffer: ~Copyable, Transferable {
+    /// The size of a page, in bytes: a buffer is a whole number of them.
+    public static let pageByteCount = 4096
+
     /// The size of the buffer in bytes: a whole number of pages.
     public let byteCount: Int
 

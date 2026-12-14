@@ -46,8 +46,9 @@ enum SlotContent {
 
     /// What closing the slot does to what it reaches: a console channel loses a writer, and closes
     /// with its last, so its reader stops; a channel loses a sender or its receiver; a device line is
-    /// disabled, and its waiters find it closed; a buffer's frames go back; a virtio device is reset,
-    /// and the buffers it held go back. Returns the envelopes that will now never be received, whose
+    /// disabled, and its waiters find it closed; a buffer's frames go back, or to the port of the
+    /// device it is attached to, which gives them back once the device is reset; a virtio device is
+    /// reset, and the buffers it held go back. Returns the envelopes that will now never be received, whose
     /// slots the caller closes.
     func endpointClosed() -> [Envelope] {
         switch self {
@@ -70,7 +71,12 @@ enum SlotContent {
             return []
 
         case .buffer(let frames):
-            frames.release()
+            if let port = frames.attachment {
+                port.letGo(frames)
+            } else {
+                frames.release()
+            }
+
             return []
 
         case .virtio(let port):

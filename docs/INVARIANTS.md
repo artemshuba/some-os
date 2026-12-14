@@ -29,8 +29,9 @@ them here when the owner or the code says otherwise.
    of the kernel uses their safe API. A volatile access is made from an address in three places
    only: `Register`, in the drivers, and `DeviceRegisters`, the capability a driver domain holds,
    each within a device's register window, and `SplitQueue`, within the page of RAM reserved for
-   the queue. `PageBuffer` makes a pointer to its own pages and lends their bytes
-   only as a span inside a closure. Every unsafe use says what makes it valid. The kernel is
+   the queue, its rings and the memory entries it writes. `PageBuffer` makes a pointer to its own
+   pages and lends their bytes only as a span inside a closure; `AttachedBuffer` lends a page
+   buffer's. Every unsafe use says what makes it valid. The kernel is
    compiled with `-strict-memory-safety` as an error, so an unsafe operation that is not marked
    `unsafe` does not compile, and `make lint` lists the files that may contain `unsafe`.
 6. **One owner per resource.** Page frames, address spaces and handles are `~Copyable` where the
@@ -101,7 +102,8 @@ them here when the owner or the code says otherwise.
     message box is ever in a domain's frame, where an end would leak it: the kernel boxes a message
     on its own heap only as the channel takes it, and moves it out of the box for the receiver.
 18. **Who holds a right.** Every capability, a box's handle or a typed domain's `Console`, `Sender`,
-    `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`, `PageBuffer` or `VirtioDevice`,
+    `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`, `PageBuffer`, `AttachedBuffer`
+    or `VirtioDevice`,
     is a slot in one table (`DomainRegistry`), which records what it reaches and who
     holds it: a domain or the kernel. An operation finds only the slots its caller holds, and a
     closed slot's name never finds a later one (its generation moves on). Sending a message moves
@@ -143,12 +145,15 @@ them here when the owner or the code says otherwise.
     domain; thread context takes the set at its next switch and wakes the waiting task. A domain's
     end forgets its waiting tasks and disables its lines, and a closed slot does the same, so a line
     no domain waits on is at rest (owner, 2026-12-14, M5.6).
-24. **A device writes only what it was given.** No typed domain writes an address a device reads
-    for DMA: the kernel writes every one, from a page buffer the domain gave up by consuming it,
-    and keeps the device's transport and rings. A buffer the device may write is the kernel's from
-    its submission until its domain takes it back from the device, and its frames go back to the
-    pool before that only after the device was reset; `BufferFrames.release` traps otherwise
-    (owner, 2026-12-14, M5.6).
+24. **A device reaches only what it was given.** No typed domain writes an address a device reads
+    for DMA: the kernel writes every one, from a page buffer the domain gave up by consuming it, or
+    attached to the device, whose memory entries the kernel writes into the queue's page, and keeps
+    the device's transport and rings. A buffer the device may write is the kernel's from its
+    submission until its domain takes it back from the device; an attached buffer the device may
+    read from its attachment on. The frames of either go back to the pool only once the device
+    returned the buffer or was reset: an attached buffer's slot that closes earlier leaves its
+    frames with the device's port until the reset; `BufferFrames.release` traps otherwise (owner,
+    2026-12-14, M5.6; widened to attached buffers by the M6 spec).
 25. **A driver's next life starts from a reset device.** A domain that drives a device is
     supervised on a fresh grant (`Supervisor.start(_:grantingEachLife:)`): each life is a domain of
     its own, whose end closes every slot it held, so the device is reset and its buffers come back

@@ -219,6 +219,14 @@ kernel that the code does not make obvious. Read the group your change touches b
 
 ## Tests
 
+- **A screenshot after the display ends shows QEMU's placeholder, not the frame.** The display's
+  end resets its GPU, and QEMU's reset takes the scanout off the screen (observed with
+  `-no-shutdown`: a black screen with a line of text). So the kernel holds the display for a
+  second after its line (`DisplayDemonstration.screenHold`), and `make test-display` takes the
+  screenshot in that second; it took it 0.01 s after the line.
+- **The display test replaces `-monitor none`.** `QEMU_MACHINE_FLAGS` turns the monitor off;
+  `with-monitor` swaps that for a Unix socket, so a change to the flags' monitor spelling breaks
+  the swap, and the capture then finds no socket.
 - **An expected line may not hold an apostrophe.** The Makefile passes each one to the boot test
   in single quotes (`--expect-line-start '$(…_LINE)'`), so "disk's" ends the quote and the shell
   fails on the rest. Say "the end of the disk".

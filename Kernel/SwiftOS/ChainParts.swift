@@ -25,7 +25,14 @@ package struct ChainParts: Sendable {
             "a segment reaches outside its buffer")
         segments.append(
             VirtioSegment(
-                buffer: buffer.index, offset: bytes.lowerBound, byteCount: bytes.count, deviceWrites: deviceWrites))
+                .buffer(index: buffer.index, offset: bytes.lowerBound, byteCount: bytes.count),
+                deviceWrites: deviceWrites))
+    }
+
+    /// Adds a segment the device reads: the memory entries the kernel writes for the attached buffer
+    /// of `slot`.
+    package mutating func appendMemoryEntries(of slot: SlotName) {
+        segments.append(VirtioSegment(.memoryEntries(of: slot), deviceWrites: false))
     }
 
     /// Closes every buffer's slot that the caller still holds: a request dropped unsent, or the

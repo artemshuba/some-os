@@ -6,8 +6,9 @@
 ///
 /// The kernel keeps the device's transport and its rings, and writes every address the device
 /// reads: a buffer reaches the device only as a ``PageBuffer`` the domain gave up to a request
-/// (``VirtioChain``). What a request means, an entropy request or a disk's, is the domain's own
-/// code.
+/// (``VirtioChain``), or attached to the device (``AttachedBuffer``), whose memory entries the
+/// kernel writes. What a request means, an entropy request, a disk's or a GPU's command, is the
+/// domain's own code.
 public struct VirtioDevice: ~Copyable, Transferable {
     /// The kernel's slot this capability names.
     package let slot: SlotName
@@ -49,6 +50,17 @@ public struct VirtioDevice: ~Copyable, Transferable {
     /// ``configuration(at:as:)-(_,UInt32.Type)`` does.
     public func configuration(at offset: Int, as type: UInt64.Type) throws(VirtioError) -> UInt64 {
         try KernelLink.services.readConfiguration(of: slot, at: offset, wordCount: 2)
+    }
+
+    /// Attaches `buffer` to the device: the device may read it from here on, whenever a request
+    /// names its memory entries (``VirtioChain/deviceReadsMemoryEntries(of:)``), until it is reset.
+    /// The domain keeps drawing into it.
+    ///
+    /// - Throws: ``VirtioError/closed`` when the domain no longer holds the device or the buffer. The
+    ///   buffer is dropped then, and its pages go back.
+    public func attach(_ buffer: consuming PageBuffer) throws(VirtioError) -> AttachedBuffer {
+        try KernelLink.services.attach(buffer.slot, to: slot)
+        return AttachedBuffer(buffer)
     }
 
     /// Gives the device `chain`, a request it only reads, and tells the device; returns the request,

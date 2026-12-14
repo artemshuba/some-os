@@ -11,6 +11,10 @@ import SwiftOS
 /// never collects stays here, and its buffers go back to the pool only after the device was reset,
 /// so a device never writes a frame the pool gave out again (invariant 24).
 ///
+/// A buffer attached to the device stays the domain's, but the device may read it whenever a
+/// request names its memory entries. When its slot closes, the port keeps its frames until the
+/// device is reset (invariant 24).
+///
 /// The line wakes the domain's tasks waiting for a buffer back: the kernel serves the device, the
 /// interrupt's causes and the used ring, in thread context, when a task collects.
 ///
@@ -57,6 +61,10 @@ final class VirtioPort {
     /// How many buffers went back to the pool from here, after a reset, not collected.
     private(set) var buffersTakenBack = 0
 
+    /// How many attached buffers went back to the pool from here only at a reset, as their slots
+    /// closed while the device could still read them.
+    private(set) var attachmentsKeptUntilReset = 0
+
     /// The device's registers.
     private let transport: VirtioTransport
 
@@ -72,6 +80,10 @@ final class VirtioPort {
     /// The buffers the device holds, or returned and the domain has not collected, oldest first.
     private var requests: [Request] = []
 
+    /// The attached buffers whose slots closed while the device could still read them, until its
+    /// next reset.
+    private var lettingGo: [BufferFrames] = []
+
     /// Whether the device is set up; false after a reset, until the next submission sets it up.
     private var isLive = true
 
@@ -81,7 +93,7 @@ final class VirtioPort {
     /// Whether the port holds nothing: no buffer, the device reset, and its line at rest. Every port
     /// is when no domain holds it.
     var isQuiet: Bool {
-        requests.isEmpty && transport.isReset && line.isAtRest
+        requests.isEmpty && lettingGo.isEmpty && transport.isReset && line.isAtRest
     }
 
     /// Takes `device` for driver domains: a page for its rings, its line adopted, and the device set
@@ -140,14 +152,35 @@ final class VirtioPort {
         return value
     }
 
-    /// Gives the device a request: `segments` of `buffers`, whose slots `holder` holds, which
-    /// ``ChainLayout`` accepted; tells the device, and returns the request's number, or nil when the
-    /// queue has no room. The buffers' slots are the kernel's from then on.
-    func submit(_ buffers: [GivenBuffer], segments: [ChainSegment], heldBy holder: SlotHolder) -> UInt64? {
+    /// Attaches `frames`, a buffer's that is not attached and not in flight: the device may read
+    /// them from here on, until it is reset.
+    func attach(_ frames: BufferFrames) {
+        precondition(frames.attachment == nil && !frames.isInFlight, "a buffer attached or in flight was attached")
+        frames.attachment = self
+        frames.isInFlight = true
+    }
+
+    /// Gives the device a request: `segments` of `buffers`, whose slots `holder` holds, and of
+    /// `attachments`, attached to this port, which ``ChainLayout`` accepted, an attachment's segment
+    /// counting after every buffer; tells the device, and returns the request's number, or nil when
+    /// the queue has no room. The buffers' slots are the kernel's from then on; the attachments'
+    /// stay `holder`'s.
+    func submit(
+        _ buffers: [GivenBuffer],
+        attachments: [BufferFrames],
+        segments: [ChainSegment],
+        heldBy holder: SlotHolder
+    ) -> UInt64? {
         setUpWhenReset()
 
         let contents = segments.map { segment in
-            DescriptorContent(
+            guard segment.buffer < buffers.count else {
+                let attached = attachments[segment.buffer - buffers.count]
+                return DescriptorContent.memoryEntry(
+                    naming: UInt64(attached.start), byteCount: UInt32(attached.byteCount))
+            }
+
+            return DescriptorContent(
                 address: UInt64(buffers[segment.buffer].frames.start) + UInt64(segment.offset),
                 byteCount: UInt32(segment.byteCount), deviceWrites: segment.deviceWrites)
         }
@@ -208,7 +241,8 @@ final class VirtioPort {
     }
 
     /// Returns the port to quiet as its slot closes: disables the line and wakes its waiting tasks,
-    /// resets the device, then gives every buffer it still holds back to the pool.
+    /// resets the device, then gives every buffer it still holds back to the pool, and every attached
+    /// buffer whose slot closed.
     func close() {
         line.close()
         transport.reset()
@@ -219,6 +253,24 @@ final class VirtioPort {
 
         for request in held {
             takeBack(request)
+        }
+
+        let attached = lettingGo
+        lettingGo = []
+
+        for frames in attached {
+            detach(frames)
+            attachmentsKeptUntilReset += 1
+        }
+    }
+
+    /// Takes the frames of an attached buffer whose slot closed: gives them back now when the device
+    /// was reset since, else keeps them until its next reset, as it may still read them.
+    func letGo(_ frames: BufferFrames) {
+        if transport.isReset {
+            detach(frames)
+        } else {
+            lettingGo.append(frames)
         }
     }
 
@@ -260,6 +312,15 @@ final class VirtioPort {
 
             requests[index].writtenByteCount = min(Int(used.writtenByteCount), requests[index].writableByteCount)
         }
+    }
+
+    /// Gives the frames of an attached buffer back to the pool: only once the device is reset, so it
+    /// reads them no more.
+    private func detach(_ frames: BufferFrames) {
+        precondition(transport.isReset, "an attached buffer went back while its device could still read it")
+        frames.attachment = nil
+        frames.isInFlight = false
+        frames.release()
     }
 
     /// Gives `request`'s buffers back to the pool by closing their slots: only once the device is

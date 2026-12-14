@@ -10,7 +10,10 @@ import _Volatile
 /// of a buffer.
 /// The parts are at fixed offsets, each aligned past what the standard asks for: the table at the
 /// start (16 bytes), the available ring at 1 KiB (2 bytes) and the used ring at 2 KiB (4 bytes).
-/// With at most ``VirtqueueIndices/maximumSize`` descriptors, each part fits before the next.
+/// With at most ``VirtqueueIndices/maximumSize`` descriptors, each part fits before the next. The
+/// last KiB holds 64 memory entries of 16 bytes, one at each descriptor's index, for a descriptor
+/// that gives one (``DescriptorContent/memoryEntry(naming:byteCount:)``): the device reads it as
+/// long as the descriptor is its.
 ///
 /// - Context: Thread. The kernel serializes its callers.
 public struct SplitQueue {
@@ -58,6 +61,18 @@ public struct SplitQueue {
 
     /// The size of the stores that clear the page.
     private static let clearingStoreByteCount: UInt = 8
+
+    /// Where the memory entries start in the page: one for each descriptor, at its index.
+    private static let memoryEntriesOffset: UInt = 3072
+
+    /// The size of a memory entry (``DescriptorContent/memoryEntryByteCount``).
+    private static let memoryEntryByteCount = UInt(DescriptorContent.memoryEntryByteCount)
+
+    /// Where a memory entry's `length` is in it.
+    private static let memoryEntryLengthOffset: UInt = 8
+
+    /// Where a memory entry's `padding` is in it.
+    private static let memoryEntryPaddingOffset: UInt = 12
 
     /// Where the page starts: RAM, mapped at its own address, which is also the address the device
     /// reaches it at.
@@ -169,12 +184,24 @@ public struct SplitQueue {
         atomicMemoryFence(ordering: .sequentiallyConsistent)
     }
 
-    /// Writes `content` into `descriptor`, linked to `next` when the chain goes on.
+    /// Writes `content` into `descriptor`, linked to `next` when the chain goes on. A memory entry
+    /// goes into the descriptor's own place in the page, which the descriptor then gives.
     private func write(_ content: DescriptorContent, into descriptor: UInt16, continuingAt next: UInt16?) {
         let entry = UInt(descriptor) * Self.descriptorByteCount
         let access = content.deviceWrites ? Self.deviceWritesFlag : 0
-        store(content.address, at: entry)
-        store(content.byteCount, at: entry + Self.lengthOffset)
+
+        if content.isMemoryEntry {
+            let memoryEntry = Self.memoryEntriesOffset + UInt(descriptor) * Self.memoryEntryByteCount
+            store(content.address, at: memoryEntry)
+            store(content.byteCount, at: memoryEntry + Self.memoryEntryLengthOffset)
+            store(UInt32(0), at: memoryEntry + Self.memoryEntryPaddingOffset)
+            store(UInt64(base + memoryEntry), at: entry)
+            store(UInt32(Self.memoryEntryByteCount), at: entry + Self.lengthOffset)
+        } else {
+            store(content.address, at: entry)
+            store(content.byteCount, at: entry + Self.lengthOffset)
+        }
+
         store(next == nil ? access : access | Self.nextFlag, at: entry + Self.flagsOffset)
         store(next ?? 0, at: entry + Self.nextOffset)
     }

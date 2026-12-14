@@ -76,6 +76,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
+| `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the display domain's frame is on the screen, and checks every pixel. Part of `make test`. |
 | `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
 | `make host` | Not defined until the hosted track. |
@@ -142,9 +143,9 @@ that touches it, and to change.
 22. **Kernel code runs under the kernel lock:** given up only for own code, a box and an idle wait.
 23. **A device interrupt is a wake-up:** the handler disables the line and records it; thread
     context wakes the driver domain at its next switch.
-24. **A device writes only what it was given:** the kernel writes every DMA address, from a page
-    buffer the domain gave up, and frees a buffer's frames only once the device returned it or
-    was reset.
+24. **A device reaches only what it was given:** the kernel writes every DMA address, from a page
+    buffer the domain gave up or attached, and frees a buffer's frames only once the device
+    returned it or was reset.
 25. **A driver's next life starts from a reset device:** it is a new domain on a fresh grant, made
     after the last life's slots closed **(default)**.
 
@@ -180,7 +181,9 @@ The order is **(default)**; it follows what each step needs from the one before.
   supervised on fresh grants; invariant 25. Stage E2 built: every virtio device found in one pass,
   features per device type, requests as chains of segments (`VirtioChain`, `ChainLayout`). Stage E3
   built: the disk domain over virtio-blk, its `Block` protocol in the new `Protocols/` layer, the
-  scribe as its client, and the host's check of the disk image.
+  scribe as its client, and the host's check of the disk image. Stage E4 built: the display domain
+  over virtio-gpu, buffers attached to a device (`AttachedBuffer`), whose memory entries the
+  kernel writes, and `make test-display`, which checks a screenshot pixel by pixel.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

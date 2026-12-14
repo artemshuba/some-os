@@ -1,24 +1,26 @@
 /// One stretch of a virtio request, as the domain hands it to the kernel: bytes of one of its
-/// buffers, for the device to read or to write. The kernel checks every one.
+/// buffers, for the device to read or to write, or the memory entries of an attached buffer, which
+/// the kernel writes for the device to read. The kernel checks every one.
 package struct VirtioSegment: Sendable {
-    /// Which of the request's buffers, counted from zero.
-    package let buffer: Int
+    /// What a segment gives the device.
+    package enum Bytes: Sendable {
+        /// `byteCount` bytes at `offset` of the request's buffer `index`, counted from zero.
+        case buffer(index: Int, offset: Int, byteCount: Int)
 
-    /// Where the bytes start in it.
-    package let offset: Int
+        /// The memory entries naming the pages of the attached buffer of `slot`, which the kernel
+        /// writes (``AttachedBuffer``).
+        case memoryEntries(of: SlotName)
+    }
 
-    /// How many bytes.
-    package let byteCount: Int
+    /// What it gives the device.
+    package let bytes: Bytes
 
-    /// Whether the device writes them, rather than reads them.
+    /// Whether the device writes it, rather than reads it.
     package let deviceWrites: Bool
 
-    /// The `byteCount` bytes at `offset` of buffer `buffer`, which the device writes when
-    /// `deviceWrites`.
-    package init(buffer: Int, offset: Int, byteCount: Int, deviceWrites: Bool) {
-        self.buffer = buffer
-        self.offset = offset
-        self.byteCount = byteCount
+    /// The segment of `bytes`, which the device writes when `deviceWrites`.
+    package init(_ bytes: Bytes, deviceWrites: Bool) {
+        self.bytes = bytes
         self.deviceWrites = deviceWrites
     }
 }
