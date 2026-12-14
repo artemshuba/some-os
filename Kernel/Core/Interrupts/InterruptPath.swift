@@ -30,9 +30,9 @@ public func kernelInterrupt() -> Bool {
 /// handler serves its interrupts with the same three: the controller's CPU interface and private
 /// lines, and the timer, are each core's own behind the same addresses and registers, so a core's
 /// handler only borrows them and acts on its own. What the handlers tell thread context is how
-/// many ticks each core's timer has delivered, which thread context only reads, and which two typed
-/// domains a tick last found running their own code at once on two cores
-/// (``domainsSeenAtOnce``).
+/// many ticks each core's timer has delivered, which thread context only reads, and which two
+/// domains a tick last found running their code at once on two cores, typed domains' own code or
+/// boxes (``domainsSeenAtOnce``).
 ///
 /// Cores signal each other through the same controller: ``wake(_:)`` gets an idle core out of its
 /// wait, as the scheduler has a thread for it, and ``stopOtherCores()`` halts every other core for
@@ -89,6 +89,9 @@ enum InterruptPath {
     /// tick, far longer than a signal takes to arrive.
     private static let stopWaitDivisor: UInt64 = 100
 
+    /// The record of a core that runs no domain's code.
+    private static let noDomainCode: UInt64 = 0
+
     /// How many ticks `core`'s timer has delivered since the core joined the path; zero before.
     ///
     /// - Context: Thread.
@@ -130,8 +133,8 @@ enum InterruptPath {
             stopSignal: stopSignal,
             targets: PerCore { _ in Atomic(0) },
             stopped: Atomic(0),
-            ownCode: PerCore { _ in Atomic(0) },
-            ownCodeAtOnce: Atomic(0),
+            domainCode: PerCore { _ in Atomic(0) },
+            domainCodeAtOnce: Atomic(0),
             waitingForInterrupt: PerCore { _ in Atomic(false) }
         )
 
@@ -158,8 +161,8 @@ enum InterruptPath {
         Machine.unmaskInterrupts()
     }
 
-    /// The holder words of the last two typed domains a tick found running their own code at once,
-    /// on two cores, or nil when no tick has since ``forgetDomainsSeenAtOnce()``.
+    /// The holder words of the last two domains a tick found running their code at once, on two
+    /// cores, or nil when no tick has since ``forgetDomainsSeenAtOnce()``.
     ///
     /// - Context: Thread.
     static var domainsSeenAtOnce: (UInt64, UInt64)? {
@@ -172,17 +175,25 @@ enum InterruptPath {
     /// - Context: Thread.
     static func forgetDomainsSeenAtOnce() {
         // Valid by the discipline on `devices`: a read.
-        unsafe devices?.ownCodeAtOnce.store(0, ordering: .relaxed)
+        unsafe devices?.domainCodeAtOnce.store(0, ordering: .relaxed)
     }
 
-    /// Records that the calling core runs the own code of the domain whose holder word is
-    /// `holder` from now, or none for zero. Before the path starts it records nothing.
+    /// Records that the calling core runs the code of the domain whose holder word is `holder`
+    /// from now, a typed domain's own code or a box, or none for zero. Before the path starts it
+    /// records nothing.
     ///
-    /// - Context: Thread, holding the kernel lock: just before giving it up for own code, or just
+    /// - Context: Thread, holding the kernel lock: just before giving it up for that code, or just
     ///   after taking it back.
-    static func noteOwnCode(of holder: UInt64) {
+    static func noteDomainCode(of holder: UInt64) {
         // Valid by the discipline on `devices`: a read.
-        unsafe devices?.ownCode[Machine.coreIndex.rawValue].store(holder, ordering: .relaxed)
+        unsafe devices?.domainCode[Machine.coreIndex.rawValue].store(holder, ordering: .relaxed)
+    }
+
+    /// Records that the calling core runs no domain's code from now.
+    ///
+    /// - Context: Thread, holding the kernel lock it has just taken back.
+    static func noteKernelCode() {
+        noteDomainCode(of: noDomainCode)
     }
 
     /// Records whether the calling core waits for an interrupt from now. Before the path starts
@@ -269,9 +280,14 @@ enum InterruptPath {
             panic(notStartedReason)
         }
 
-        if ticked && OwnCode.isRunning {
+        // The core's own record, not the thread's words: a box's tick is taken at EL1, once the box
+        // has left EL0, and the record still names it then.
+        // Valid for the same reason.
+        if ticked, let running = unsafe devices?.domainCode[core.rawValue].load(ordering: .relaxed),
+            running != noDomainCode
+        {
             // Valid for the same reason.
-            unsafe devices?.noteTick(inOwnCodeOf: Machine.threadHolder, on: core)
+            unsafe devices?.noteTick(inCodeOf: running, on: core)
         }
 
         #if SELFTEST_INTERRUPT_ALLOCATION

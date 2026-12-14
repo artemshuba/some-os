@@ -124,7 +124,7 @@ public func kernelMain() -> Never {
         HeapDemonstration.run(writingTo: &console)
         ThreadDemonstration.run(writingTo: &console)
         TaskDemonstration.run(writingTo: &console)
-        DomainDemonstration.run(writingTo: &console)
+        DomainDemonstration.run(onCores: coreCount, writingTo: &console)
         TypedDomainDemonstration.run(writingTo: &console)
         ChannelDemonstration.run(writingTo: &console)
         ContainmentDemonstration.run(writingTo: &console)

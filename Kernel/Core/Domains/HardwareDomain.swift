@@ -27,6 +27,10 @@ final class HardwareDomain {
     /// The register that holds the word the box starts with: x0, as the first argument of a call.
     private static let argumentRegister = 0
 
+    /// The interrupt path's record for a box whose holder had no holder word. None does: a box's
+    /// holder is always a domain's.
+    private static let noHolderWord: UInt64 = 0
+
     private static let unendedReason: StaticString = "a joined box has no ending"
 
     /// The box's name, for its thread and its lines.
@@ -51,7 +55,7 @@ final class HardwareDomain {
     private let argument: UInt64
 
     /// The box as a holder of slots.
-    private let holder = DomainRegistry.newHolder()
+    let holder = DomainRegistry.newHolder()
 
     /// The slots of what the box may use; handle `n` is element `n - 1`.
     private var handles: [SlotID] = []
@@ -177,7 +181,7 @@ final class HardwareDomain {
         defer { endTick = InterruptPath.tickCount }
 
         while !isStopRequested {
-            switch Machine.runBox(space, from: registers) {
+            switch runWithoutKernelLock(space, from: registers) {
             case .interrupt:
                 interruptionCount += 1
                 Scheduler.yield()
@@ -193,6 +197,20 @@ final class HardwareDomain {
         }
 
         return .stopped
+    }
+
+    /// Runs the box at EL0 until it stops, with the kernel lock given up meanwhile, so other cores
+    /// run kernel code while it runs; records for the interrupt path which box the core runs.
+    ///
+    /// Between the release and the box's entry, and between its exit and the take, the thread
+    /// touches only its own box: its tree and its registers, which no other thread reaches.
+    private func runWithoutKernelLock(_ space: borrowing BoxAddressSpace, from registers: BoxRegisters) -> BoxStop {
+        InterruptPath.noteDomainCode(of: OwnCode.holderWord(of: holder) ?? Self.noHolderWord)
+        KernelLock.release()
+        let stop = Machine.runBox(space, from: registers)
+        KernelLock.acquire()
+        InterruptPath.noteKernelCode()
+        return stop
     }
 
     // MARK: - Calls

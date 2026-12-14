@@ -11,7 +11,7 @@ extension InterruptPath {
         /// controller was left with one on.
         private static let unexpectedInterruptReason: StaticString = "an interrupt arrived that nothing enabled"
 
-        /// Where the interrupted domain's holder word starts in ``ownCodeAtOnce``, and the bits of
+        /// Where the interrupted domain's holder word starts in ``domainCodeAtOnce``, and the bits of
         /// the other's below it.
         private static let holderPairShift: UInt64 = 32
         private static let holderPairMask: UInt64 = 0xffff_ffff
@@ -47,23 +47,24 @@ extension InterruptPath {
         /// The cores halted by the stop signal, or by their own losing panic, one bit each.
         let stopped: Atomic<UInt8>
 
-        /// Which typed domain's own code each core runs, by core number: its holder word, as the
-        /// thread's word holds it, or zero. Each is written only by its own core, in thread
-        /// context, as the core enters and leaves own code (``InterruptPath/noteOwnCode(of:)``).
-        let ownCode: PerCore<Atomic<UInt64>>
+        /// Which domain's code each core runs without the kernel lock, by core number: a typed
+        /// domain's own code or a box at EL0, as the domain's holder word, or zero. Each is written
+        /// only by its own core, in thread context, as it gives the lock up for that code and takes
+        /// it back (``InterruptPath/noteDomainCode(of:)``).
+        let domainCode: PerCore<Atomic<UInt64>>
 
-        /// The last two domains a tick found running their own code at once: the interrupted
-        /// one's holder word in the high half, the other core's in the low half; zero for none.
-        let ownCodeAtOnce: Atomic<UInt64>
+        /// The last two domains a tick found running their code at once: the interrupted one's
+        /// holder word in the high half, the other core's in the low half; zero for none.
+        let domainCodeAtOnce: Atomic<UInt64>
 
         /// Whether each core waits for an interrupt, by core number: set before it gives the
         /// kernel lock up to wait, cleared as the wait ends, before it serves what ended it. Each
         /// is written only by its own core (``InterruptPath/noteWaitingForInterrupt(_:)``).
         let waitingForInterrupt: PerCore<Atomic<Bool>>
 
-        /// The holder words in ``ownCodeAtOnce``, or nil for none.
+        /// The holder words in ``domainCodeAtOnce``, or nil for none.
         var domainsSeenAtOnce: (UInt64, UInt64)? {
-            let pair = ownCodeAtOnce.load(ordering: .relaxed)
+            let pair = domainCodeAtOnce.load(ordering: .relaxed)
 
             guard pair != 0 else {
                 return nil
@@ -116,14 +117,14 @@ extension InterruptPath {
             }
         }
 
-        /// Records, for a tick on `core` that interrupted the own code of the domain whose holder
-        /// word is `holder`, another core that runs another domain's own code now, if one does.
-        borrowing func noteTick(inOwnCodeOf holder: UInt64, on core: CoreIndex) {
+        /// Records, for a tick on `core` while it runs the code of the domain whose holder word is
+        /// `holder`, another core that runs another domain's code now, if one does.
+        borrowing func noteTick(inCodeOf holder: UInt64, on core: CoreIndex) {
             for number in 0..<CoreIndex.limit where number != core.rawValue {
-                let other = ownCode[number].load(ordering: .relaxed)
+                let other = domainCode[number].load(ordering: .relaxed)
 
                 if other != 0 && other != holder {
-                    ownCodeAtOnce.store(
+                    domainCodeAtOnce.store(
                         holder << Self.holderPairShift | other & Self.holderPairMask,
                         ordering: .relaxed)
                     return

@@ -242,11 +242,11 @@ enum OwnCode {
     // MARK: - The kernel lock
 
     /// Gives the kernel lock up as the running thread goes on in own code, and records for the
-    /// interrupt path whose code the core runs now (``InterruptPath/noteOwnCode(of:)``).
+    /// interrupt path whose code the core runs now (``InterruptPath/noteDomainCode(of:)``).
     ///
     /// - Context: Thread, holding the lock, with the thread's words naming the domain.
     static func giveKernelLockUp() {
-        InterruptPath.noteOwnCode(of: Machine.threadHolder)
+        InterruptPath.noteDomainCode(of: Machine.threadHolder)
         KernelLock.release()
     }
 
@@ -256,7 +256,7 @@ enum OwnCode {
     /// - Context: Thread.
     static func takeKernelLock() {
         KernelLock.acquire()
-        InterruptPath.noteOwnCode(of: noHolder)
+        InterruptPath.noteKernelCode()
     }
 
     // MARK: - Private

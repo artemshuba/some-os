@@ -348,10 +348,11 @@ granted.
    says that thread context never overlaps itself; with several cores that holds because kernel
    code runs only under one lock, a `SpinLock` (`Support`) with the number of the core that holds
    it. The boot core takes it as `kernelMain` starts. A thread gives it up only where it stops
-   running kernel code: as it enters a typed domain's own code (`OwnCode.giveKernelLockUp`), and
-   while its core waits for an interrupt (`KernelLock.waitForInterrupt`); it takes it back before
-   it runs kernel code again: a kernel entry from own code (`TypedDomain.asKernel`), a preemption
-   (`OwnCode.yieldPreempted`), the end of own code. A switch hands it over: the thread switched to
+   running kernel code: as it enters a typed domain's own code (`OwnCode.giveKernelLockUp`), as
+   it runs a box at EL0 (`HardwareDomain.runWithoutKernelLock`), and while its core waits for an
+   interrupt (`KernelLock.waitForInterrupt`); it takes it back before it runs kernel code again: a
+   kernel entry from own code (`TypedDomain.asKernel`), a preemption (`OwnCode.yieldPreempted`),
+   the end of own code, a box's exit to EL1 for a call, a fault or an interrupt. A switch hands it over: the thread switched to
    goes on holding it on the same core. The lock is taken only once the depth is raised, so a
    tick never preempts a thread that waits for it. `Scheduler` and `KernelHeap` check it
    (`KernelLock.requireHeld`); a second take by one core is a panic, not a hang.
@@ -382,14 +383,21 @@ granted.
     variable of the `OwnCode.run` that runs it, so two cores abandoning at once write two places.
 11. **A box leaves its tree behind.** After each run of a box, `Machine.runBox` switches `TTBR0`
     back to the kernel's tree: the box's thread may next run on another core, and its box end
-    there, while a core that kept the box's tree would walk tables given back. Boxes still run
-    holding the kernel lock; giving it up for them is M5.5's next stage.
+    there, while a core that kept the box's tree would walk tables given back. A box's code is
+    written on one core and may run on another, so the kernel makes it fetchable with
+    `IC IALLUIS`, which reaches every core, where `IC IALLU` reaches only its own (Arm DDI 0487
+    M.d, D7.5.9.12); `DC CVAU` by address already reaches them all. A box runs without the kernel
+    lock, so boxes run on several cores at once; between the release and EL0, and between EL0
+    and the take, its thread touches only its own tree and registers.
 12. **The proof.** Every boot test runs on `-smp 2` with `-accel tcg,thread=single`, so QEMU logs
-    one exception's lines together; `test-core-fault` faults on the second core, and requires that
-    the first stopped before the panic printed. `CoresDemonstration` shows two spinners running
-    their own code at once: a tick that interrupts one domain's own code records another core
-    running another's at that moment (`InterruptPath.domainsSeenAtOnce`, from each core's
-    `noteOwnCode`). It also shows a thread made ready while another core waits in `wfi`
+    one exception's lines together, and `test-boot-smp4` runs the whole boot on four;
+    `test-core-fault` faults on the second core, and requires that the first stopped before the
+    panic printed. Each core records which domain's code it runs without the lock, own code or a
+    box (`InterruptPath.noteDomainCode`); a tick on a core whose record names a domain records
+    another core running another's at that moment (`InterruptPath.domainsSeenAtOnce`). The core's
+    record, not the thread's words: a box's tick is taken at EL1 once the box has left EL0.
+    `CoresDemonstration` shows two spinners running their own code at once that way, and
+    `TwinDemonstration` the two twin boxes running at EL0 at once. It also shows a thread made ready while another core waits in `wfi`
     (`InterruptPath.isWaitingForInterrupt`, set around the idle wait) running there with that
     core's tick count unchanged: started just after that core's tick, with the boot thread keeping
     its own core and lending the lock, so only the wake signal can run it in time.

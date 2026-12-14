@@ -147,6 +147,10 @@ kernel that the code does not make obvious. Read the group your change touches b
   thread moves to another. A box's tree left in `TTBR0` after the box's thread moved, then freed on
   the other core, made the first core fault on its own code; `Machine.runBox` now switches back
   after each run.
+- **Cache maintenance "for all" may mean one core.** `IC IALLU` and the set/way instructions act
+  on the core that runs them; `IC IALLUIS`, `TLBI …IS` and maintenance by address reach every core
+  (Arm DDI 0487 M.d, D7.5.9.12). QEMU's TCG models no caches, so the wrong one passes every test
+  here: check the suffix when code written on one core may run on another.
 - **A spinning core slows the one it waits for, under TCG.** With `-accel tcg,thread=single` QEMU
   runs every core on one host thread in turn, so a core spinning for a lock spends emulated time the
   holder needs; the stack-starvation test passed its ten seconds without the `YIELD` in every lock

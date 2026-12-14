@@ -496,8 +496,10 @@ arch_forget_address_space:
 
 // arch_synchronize_instruction_fetch: makes instructions the kernel wrote as data fetchable: cleans
 // every data cache line of the range to the point of unification (DC CVAU, C5.3.29), waits for
-// that, then invalidates the whole instruction cache to the same point (IC IALLU, C5.3.39), waits
-// again and synchronizes the context (B2.7.4). A box's code is written through the kernel's map of
+// that, then invalidates the whole instruction cache to the same point on every core (IC IALLUIS,
+// C5.3.40), waits again and synchronizes the context (B2.7.4). Every core: the box may run on
+// another than the one that wrote its code, and IC IALLU reaches only the core that runs it, where
+// DC CVAU by address reaches every core of the Inner Shareable domain (D7.5.9.12). A box's code is written through the kernel's map of
 // its frames and fetched through the box's, so the clean is by the kernel's addresses and the
 // invalidation is of everything.
 //
@@ -523,7 +525,7 @@ arch_synchronize_instruction_fetch:
     b       1b
 2:
     dsb     ish
-    ic      iallu
+    ic      ialluis
     dsb     ish
     isb
     ret

@@ -473,11 +473,11 @@ CORES_LINE := SwiftOS: cpus: $(QEMU_CORES) started, each ticking on its own time
 
 # The two lines of the cores' demonstration, which the normal boot prints after the cores' line when
 # more than one core runs: `spinnersLine` and `wakeLine` in Kernel/Core/Boot/CoresDemonstration.swift.
-# test-boot requires both, with QEMU_CORES above 1.
+# test-boot requires both, and the twins' BOX_TWINS_AT_ONCE_LINE, with QEMU_CORES above 1.
 CORES_AT_ONCE_LINE := SwiftOS: domains spinner and twin: ran their own code at once, on two cores
 CORES_WAKE_LINE := SwiftOS: cores: a thread made ready while another core idled ran there before its next tick
 cores-line-arguments = $(if $(filter-out 1,$(QEMU_CORES)),--expect-line-start '$(CORES_AT_ONCE_LINE)' \
-	--expect-line-start '$(CORES_WAKE_LINE)')
+	--expect-line-start '$(CORES_WAKE_LINE)' --expect-line-start '$(BOX_TWINS_AT_ONCE_LINE)')
 
 # The line a panic prints before its own when another core did not stop in time:
 # `coresNotStoppedLine` in Kernel/Core/Panic/Panic.swift. Every test that expects a panic rejects it,
@@ -574,6 +574,9 @@ BOX_RIGHT_ROUND_LINE := SwiftOS: box right: round 3, my word still mine
 BOX_LEFT_EXIT_LINE := SwiftOS: box left: exited with 0
 BOX_RIGHT_EXIT_LINE := SwiftOS: box right: exited with 0
 BOX_TWINS_LINE := SwiftOS: boxes left and right: ran interleaved, each keeping its own word at the same address
+# The line the twins print when more than one core runs: `atOnceLine` in
+# Kernel/Core/Boot/TwinDemonstration.swift. test-boot requires it with QEMU_CORES above 1.
+BOX_TWINS_AT_ONCE_LINE := SwiftOS: boxes left and right: ran their code at once, on two cores
 BOX_TURNOVER_LINE := SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
 
 # The typed domains' lines (Kernel/Core/Boot/TypedDomainDemonstration.swift, ChannelDemonstration.swift,
@@ -749,7 +752,7 @@ export QEMU QEMU_MACHINE_FLAGS
 
 .DEFAULT_GOAL := build
 .PHONY: build run test debug lint help tools clean check-tools FORCE
-.PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
+.PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -774,6 +777,7 @@ test:
 	@$(MAKE) --no-print-directory test-hosted-seam
 	@$(MAKE) --no-print-directory test-fixture
 	@$(MAKE) --no-print-directory test-boot
+	@$(MAKE) --no-print-directory test-boot-smp4
 	@$(MAKE) --no-print-directory test-boot-max
 	@$(MAKE) --no-print-directory test-panic
 	@$(MAKE) --no-print-directory test-hang
@@ -895,6 +899,13 @@ test-fixture: $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONC
 		echo "ACCEPTED SOURCE: $$source built as a typed domain"; \
 	done
 
+# The directory under build/boot-test that test-boot leaves its logs in; test-boot-smp4 names its
+# own.
+BOOT_PASS_NAME := pass
+
+# QEMU_MACHINE_FLAGS with four cores, for test-boot-smp4.
+QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
+
 # test-boot: boots the normal kernel with its zeroed data's probes filled with ones, and expects the
 # pass marker and every demonstration's lines: the memory, translation and page lines, the timer
 # line, the last tick, the heap's, the threads' and the tasks' lines, then the boxes' and the typed
@@ -916,9 +927,14 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(TASK_DURATION_LINE)' --expect-line-start '$(TASK_CANCEL_LINE)' \
 		$(call box-line-arguments,$(KERNEL)) \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
-		$(KERNEL) $(BUILD_DIR)/boot-test/pass
+		$(KERNEL) $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
-		$(BUILD_DIR)/boot-test/pass/qemu.log
+		$(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
+
+# test-boot-smp4: test-boot on four cores, the most the other boot tests' two leave untried: every
+# line the same, the cores' line saying four. Its logs are in build/boot-test/pass-smp4.
+test-boot-smp4: $(KERNEL)
+	@$(MAKE) --no-print-directory test-boot QEMU_MACHINE_FLAGS='$(QEMU_SMP4_FLAGS)' BOOT_PASS_NAME=pass-smp4
 
 # test-boot-max: boots the normal kernel on QEMU's `max` CPU, and expects what test-boot expects: the
 # boot stub's registers suit a CPU with more addresses, the 52-bit form of the granule and the

@@ -141,6 +141,8 @@ require_literal "$CORES_DEMONSTRATION" "$(make_value CORES_AT_ONCE_LINE)\\n" \
     "the line of two domains at once (spinnersLine, CORES_AT_ONCE_LINE)"
 require_literal "$CORES_DEMONSTRATION" "$(make_value CORES_WAKE_LINE)\\n" \
     "the line of the idle core woken (wakeLine, CORES_WAKE_LINE)"
+require_literal Kernel/Core/Boot/TwinDemonstration.swift "$(make_value BOX_TWINS_AT_ONCE_LINE)\\n" \
+    "the line of the twins at once (atOnceLine, BOX_TWINS_AT_ONCE_LINE)"
 require_literal "$PANIC" "$(make_value CORES_NOT_STOPPED_LINE)\\n" \
     "the line of a core that did not stop (coresNotStoppedLine, CORES_NOT_STOPPED_LINE)"
 

@@ -122,7 +122,7 @@ them here when the owner or the code says otherwise.
     2026-12-14, M5).
 22. **Kernel code runs under the kernel lock.** One core at a time holds it, and only that core
     touches the state the kernel keeps by hand. A thread gives it up only to run a typed domain's
-    own code, or while its core waits for an interrupt, and takes it back, at a raised depth,
-    before kernel code runs again; a switch hands it to the next thread on the same core. Every
+    own code or a box at EL0, or while its core waits for an interrupt, and takes it back, at a
+    raised depth for own code, before kernel code runs again; a switch hands it to the next thread on the same core. Every
     other lock is taken after it and held for one call, and a core that panics stops every other
     before it prints **(default)**.

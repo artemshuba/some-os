@@ -40,8 +40,8 @@ enum DomainDemonstration {
     /// a wait.
     private static let stopLatencyTicks: UInt64 = 1
 
-    /// Runs the demonstration and writes its lines.
-    static func run(writingTo console: inout Console) {
+    /// Runs the demonstration and writes its lines; `coreCount` cores run.
+    static func run(onCores coreCount: Int, writingTo console: inout Console) {
         runToEnd("first", running: .first, withConsole: true, writingTo: &console)
         runToEnd("hello", running: .hello, withConsole: true, writingTo: &console)
         runToEnd("grower", running: .grower, withConsole: true, writingTo: &console)
@@ -56,7 +56,7 @@ enum DomainDemonstration {
         runToEnd("sandbox", running: .sandbox, withConsole: true, writingTo: &console)
         stopSpinner(writingTo: &console)
         stopFlooder(writingTo: &console)
-        TwinDemonstration.run(writingTo: &console)
+        TwinDemonstration.run(onCores: coreCount, writingTo: &console)
         BoxTurnoverDemonstration.run(writingTo: &console)
     }
 

@@ -54,6 +54,27 @@ field() {
     ' "$logs/qemu.log" || fail "missing or invalid $1 in the last fault"
 }
 
+# The core that took the last fault, as its "Taking exception" line names it ("on CPU n"): a thread
+# runs on whichever core takes it, so a fault in thread context may be on any core.
+fault_core() {
+    awk '
+        /^Taking exception/ {
+            candidate = index($0, "[IRQ]") == 0 && index($0, "[Hypervisor Call]") == 0
+            candidate_core = $NF
+            first_line = 1
+            next
+        }
+        first_line {
+            first_line = 0
+            if (candidate && $0 != "...from EL0 to EL1") core = candidate_core
+        }
+        END {
+            if (core !~ /^[0-9]+$/) exit 1
+            print core
+        }
+    ' "$logs/qemu.log" || fail "missing the core of the last fault"
+}
+
 # The address of a symbol of the image, as 16 lower-case hex digits.
 symbol() {
     value=$("$nm" "$elf" | awk -v name="$1" '$3 == name { print $1 }')
@@ -75,8 +96,7 @@ pc=$(field ELR)
 syndrome=$(field ESR)
 previous=''
 
-# The core the fault is on: the boot core, 0, but in the core-fault test.
-core=0
+core=$(fault_core)
 case "$kind" in
     trap)
         [ "$syndrome" = 00000000f2000001 ] || fail "expected BRK #1"
@@ -159,7 +179,7 @@ case "$kind" in
         address=$(field FAR)
         [ "$address" = 0000000000000010 ] || fail "unexpected fault address 0x$address"
         [ "$pc" = "$(symbol arch_selftest_load)" ] || fail "0x$pc does not point to arch_selftest_load"
-        core=1
+        [ "$core" = 1 ] || fail "expected the fault on core 1, found it on core $core"
         reason="read of unmapped memory: address 0x$address,"
         ;;
     *) fail "unknown test $kind" ;;
