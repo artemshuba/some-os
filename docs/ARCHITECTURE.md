@@ -437,6 +437,12 @@ from `arch_preempted` on the preempted thread, which returns when the thread is 
   to `panic` without knowing its type.
 - This is a handful of functions and not a protocol on purpose. The protocol is designed when the hosted
   track starts and the interface covers memory, time and threads.
+- The table holds what `Core` took up to M3. Boxes (M4) and typed domains' own code (M5) added more:
+  the abandonable call, the thread words, the own-code stack, the box's address space and run. The
+  whole interface is what `Kernel/Arch/host-stub` declares. `make test-hosted-seam` builds
+  everything above `Arch` for macOS against that stub on every `make test`, so a name `Core` starts
+  to use that the host would have to give is seen at once. `docs/HOSTED_SEAM.md` sorts every name
+  by whether its meaning carries to a Mac, with the fix for each that does not.
 
 ## Modules and the build
 
@@ -1030,6 +1036,7 @@ apart.
 | Descriptors and tables as pure logic | `Kernel/Support/Translation` | `TranslationDescriptor.swift`, `TranslationTables.swift` |
 | The kernel's address space, mapping devices, the audit | `Kernel/Arch/aarch64/Memory` | `KernelMemory.swift`, `LiveTranslation.swift`, `TranslationAudit.swift` |
 | What is assumed about the board | `Kernel/Platforms/QEMUVirt` | `Platform.swift` |
+| The hosted seam's check | `Kernel/Arch/host-stub`, `Tests/Build`, `docs` | `NotHosted.swift`, `Machine/Machine.swift`, `hosted-seam.sh`, `HOSTED_SEAM.md` |
 | Exception vectors, faults, interrupt entry | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
 | The CPU's timer | `Kernel/Arch/aarch64/Timer` | `Timer.swift` |
 | Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `InterruptLine.swift` |

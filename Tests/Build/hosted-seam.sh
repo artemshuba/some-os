@@ -1,0 +1,68 @@
+#!/bin/sh
+# Checks the hosted seam (invariant 15): builds everything above `Arch` for macOS, against the stub
+# `Arch` in `Kernel/Arch/host-stub`, which declares the machine's public interface and runs
+# nothing. A name the modules above use that the stub lacks, or anything they import that macOS
+# cannot give, fails the build here, before it piles up.
+#
+# Each module is built as the kernel builds it, Embedded Swift with the kernel's own flags and
+# search paths, but for the host: its triple and its SDK, and the toolchain's own embedded
+# `_Concurrency` for macOS. Each becomes a module and an object; nothing is linked or run, as Core
+# defines `malloc` and the runtime's hooks, which would stand in for the host's.
+#
+# Usage: hosted-seam.sh swiftc sdk build-directory domain...
+set -eu
+
+swiftc=$1
+sdk=$2
+build=$3
+shift 3
+
+# The host's triple: arm64 macOS 26, the first whose standard library has `InlineArray`, as the
+# host tests' package says.
+readonly HOST_TARGET=arm64-apple-macos26
+
+# The kernel's flags (SWIFT_FLAGS in the Makefile) for the host's triple; `-ffreestanding` stays
+# out, as the host's headers are the SDK's.
+readonly FLAGS="-target $HOST_TARGET -sdk $sdk -enable-experimental-feature Embedded \
+-enable-experimental-feature Volatile -wmo -parse-as-library -swift-version 6 -Osize \
+-strict-memory-safety -Werror StrictMemorySafety -Xfrontend -disable-stack-protector"
+
+# The package the kernel's modules share (KERNEL_PACKAGE_FLAGS in the Makefile).
+readonly PACKAGE="-package-name SwiftOSKernel"
+
+modules=$build/modules
+rm -rf "$build"
+mkdir -p "$modules"
+
+# build name search-paths source-directory: builds the module `name` from every Swift file under
+# the directory, seeing only the modules its search paths name; prints the errors and fails if it
+# does not build.
+build() {
+    name=$1
+    paths=$2
+    directory=$3
+    log=$build/$name.log
+
+    # Word splitting of the flags and paths is meant: each is a list of arguments.
+    # shellcheck disable=SC2086
+    if ! "$swiftc" $FLAGS $PACKAGE $paths -module-name "$name" \
+        -emit-module -emit-module-path "$modules/$name.swiftmodule" -c -o "$build/$name.o" \
+        $(find "$directory" -name '*.swift' | sort) > "$log" 2>&1; then
+        grep 'error:' "$log" >&2 || cat "$log" >&2
+        echo "HOSTED SEAM: $name does not build for $HOST_TARGET against the stub Arch" >&2
+        exit 1
+    fi
+}
+
+build Support "" Kernel/Support
+build Platform "-I $modules" Kernel/Platforms/QEMUVirt
+build Arch "-I $modules" Kernel/Arch/host-stub
+build Drivers "-I $modules" Kernel/Drivers
+build SwiftOS "" Kernel/SwiftOS
+
+for domain in "$@"; do
+    build "$domain" "-I $modules" "Domains/$domain"
+done
+
+build Core "-I $modules" Kernel/Core
+echo "HOSTED SEAM: Support, Platform, Drivers, SwiftOS, $# domains and Core build for $HOST_TARGET against the stub Arch"

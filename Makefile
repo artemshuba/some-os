@@ -372,6 +372,7 @@ EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh
 HARNESS_SELF_TEST := Tests/Boot/harness-self-test.sh
 BUILD_SYSTEM_TEST := Tests/Build/build-system-test.sh
 EXCEPTION_PATHS_CHECK := Tests/Build/exception-paths.sh
+HOSTED_SEAM_CHECK := Tests/Build/hosted-seam.sh
 SOURCE_CHECKS := Tests/Lint/source-checks.sh
 
 # Sources that must not compile with the kernel's flags against the kernel's modules. Each starts
@@ -725,7 +726,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-task-switch test-stack-starvation
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
-.PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
+.PHONY: test-early-allocation test-interrupt-allocation test-exception-paths test-hosted-seam
 .PHONY: test-build-system concurrency picolibc
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
@@ -740,6 +741,7 @@ run: $(KERNEL)
 test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
+	@$(MAKE) --no-print-directory test-hosted-seam
 	@$(MAKE) --no-print-directory test-fixture
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-boot-max
@@ -1082,6 +1084,14 @@ test-interrupt-allocation:
 # Nothing is booted.
 test-exception-paths: $(KERNEL) | check-tools
 	sh $(EXCEPTION_PATHS_CHECK) $(KERNEL) $(LLVM_OBJDUMP) $(SWIFT_DEMANGLE) $(BUILD_DIR)/exception-paths
+
+# test-hosted-seam: checks invariant 15, that everything above `Arch` builds for the hosted
+# application: builds Support, Platform, Drivers, SwiftOS, the domains and Core for macOS, as
+# Embedded Swift with the kernel's flags, against the stub Arch in Kernel/Arch/host-stub, which
+# declares the machine's interface and runs nothing. Objects only: nothing is linked or run. The
+# SDK is the one `xcrun` names.
+test-hosted-seam: | check-tools
+	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam $(DOMAINS)
 
 # test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
 # deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.

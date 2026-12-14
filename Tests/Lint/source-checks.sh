@@ -117,13 +117,13 @@ Kernel/SwiftOS/KernelLink.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs; the context's own
-# type names them in its documentation. Checked in Swift files; the assembly that defines the
-# routines is not.
+# type names them in its documentation; the stub Arch declares the wrappers too. Checked in Swift
+# files; the assembly that defines the routines is not.
 SWITCH_ROUTINES='(^|[^A-Za-z0-9_])arch_(switch|make)_context([^A-Za-z0-9_]|$)'
 SWITCH_ROUTINES_FILES='Kernel/Arch/aarch64/Threads/Machine+Threads.swift'
 SWITCH_CONTEXT='(^|[^A-Za-z0-9_])(switchContext|makeContext|adoptBootContext)([^A-Za-z0-9_]|$)'
 SWITCH_CONTEXT_FILES="Kernel/Arch/aarch64/Threads/Machine+Threads.swift Kernel/Arch/aarch64/Threads/ThreadContext.swift \
-Kernel/Core/Threads/Scheduler.swift"
+Kernel/Core/Threads/Scheduler.swift Kernel/Arch/host-stub/Threads/Machine+Threads.swift"
 
 # The C names Swift's runtime allocates through: defined once, by the kernel heap.
 RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
@@ -140,11 +140,11 @@ SILGEN_NAME='@_silgen_name'
 SILGEN_NAME_FILES='Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Arch/aarch64/Threads/Machine+Abandon.swift'
 
 # Interrupts are first unmasked in one place, after the handler has its devices: defined by
-# `Machine`, called by the interrupt path. After that only a typed domain's own code masks them for a
+# `Machine` (and declared by the stub Arch), called by the interrupt path. After that only a typed domain's own code masks them for a
 # span and unmasks them after it: around its arena's changes, and at a preemption while it yields.
 UNMASK_INTERRUPTS='(^|[^A-Za-z0-9_])unmaskInterrupts([^A-Za-z0-9_]|$)'
 UNMASK_INTERRUPTS_FILES="Kernel/Arch/aarch64/Machine/Machine.swift Kernel/Core/Interrupts/InterruptPath.swift \
-Kernel/Core/Domains/OwnCode.swift"
+Kernel/Core/Domains/OwnCode.swift Kernel/Arch/host-stub/Machine/Machine.swift"
 
 # The interrupt handler's entry point runs only when the CPU takes an interrupt: the vector table
 # calls it, and no Swift code but its definition names it. Called from thread context, the handler
@@ -158,6 +158,10 @@ KERNEL_INTERRUPT_FILES='Kernel/Core/Interrupts/InterruptPath.swift'
 # Checked in the kernel's Swift files outside the platform's own directory.
 PLATFORM_MEMBER='(^|[^A-Za-z0-9_])Platform\.'
 PLATFORM_DIR=Kernel/Platforms
+
+# The machine's Arch, and the stub of its interface the hosted-seam check builds against.
+MACHINE_ARCH_DIR=Kernel/Arch/aarch64
+STUB_ARCH_DIR=Kernel/Arch/host-stub
 PLATFORM_MEMBER_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Arch/aarch64/Machine/PSCI.swift \
 Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machine+Memory.swift"
 
@@ -458,6 +462,26 @@ hexadecimal value; update $THIS_FILE to match"
         check_single_owner "$console_address" "$CONSOLE_ADDRESS_OWNER" "the console's address"
     fi
 fi
+
+# MARK: - The stub Arch
+
+# The stub Arch of the hosted-seam check (`Tests/Build/hosted-seam.sh`) declares the machine's
+# interface and nothing more: every public name it declares, and every enum case, `aarch64`
+# declares too. A name only the stub has would let the modules above build for the host on an
+# interface the machine does not give.
+declared_names() {
+    find "$1" -name '*.swift' -exec sed -nE \
+        -e 's/.*public .*(func|var|let|struct|enum|class|protocol|typealias) +([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
+        -e 's/^ *case +([A-Za-z_][A-Za-z0-9_]*).*/\1/p' {} + | sort -u
+}
+
+machine_names=$(declared_names "$MACHINE_ARCH_DIR")
+
+for name in $(declared_names "$STUB_ARCH_DIR"); do
+    if ! printf '%s\n' "$machine_names" | grep -qx "$name"; then
+        report "$STUB_ARCH_DIR" "declares $name, which $MACHINE_ARCH_DIR does not"
+    fi
+done
 
 # MARK: - Words and length
 
