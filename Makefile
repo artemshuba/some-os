@@ -815,7 +815,8 @@ test-host: check-tools
 # Core fixtures inside Core, with the concurrency runtime's module, for the same reason. Domain
 # fixtures are built as a typed domain is: the domain rules first, then the compiler against
 # SwiftOS alone; and the accepted domain sources must build that way.
-test-fixture: $(LIBRARY_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) $(DOMAIN_CHECK) | check-tools
+test-fixture: $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) $(DOMAIN_CHECK) \
+	| check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
 	@for source in $(REJECTED_SOURCES); do \
