@@ -26,10 +26,10 @@ them here when the owner or the code says otherwise.
    in exception context, and `make test-exception-paths` checks the handlers' call graph at build
    time.
 5. **Unsafe is fenced.** Raw pointers and volatile MMIO access live in small named types; the rest
-   of the kernel uses their safe API. A volatile access is made from an address in two places only,
-   each after checking that the address lies in a device's register window: `Register`, in the
-   drivers, and `DeviceRegisters`, the capability a driver domain holds. `PageBuffer` makes a
-   pointer to its own pages, and lends their bytes only as a span inside a closure. Every unsafe use says what makes it valid. The kernel is
+   of the kernel uses their safe API. `Register` and `DeviceRegisters` make volatile accesses
+   within a device's register window. `SplitQueue` makes volatile accesses to the page of RAM
+   reserved for the queue. `PageBuffer` makes a pointer to its own pages and lends their bytes
+   only as a span inside a closure. Every unsafe use says what makes it valid. The kernel is
    compiled with `-strict-memory-safety` as an error, so an unsafe operation that is not marked
    `unsafe` does not compile, and `make lint` lists the files that may contain `unsafe`.
 6. **One owner per resource.** Page frames, address spaces and handles are `~Copyable` where the
@@ -96,7 +96,8 @@ them here when the owner or the code says otherwise.
     message box is ever in a domain's frame, where an end would leak it: the kernel boxes a message
     on its own heap only as the channel takes it, and moves it out of the box for the receiver.
 18. **Who holds a right.** Every capability, a box's handle or a typed domain's `Console`, `Sender`,
-    `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance` or `PageBuffer`, is a slot in one table (`DomainRegistry`), which records what it reaches and who
+    `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`, `PageBuffer` or `VirtioDevice`,
+    is a slot in one table (`DomainRegistry`), which records what it reaches and who
     holds it: a domain or the kernel. An operation finds only the slots its caller holds, and a
     closed slot's name never finds a later one (its generation moves on). Sending a message moves
     the slots it carries to the kernel, receiving it moves them to the receiver, and a domain's end

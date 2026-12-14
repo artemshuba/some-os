@@ -56,7 +56,7 @@ final class VirtioPort {
     private var requests: [Request] = []
 
     /// Whether the device is set up; false after a reset, until the next submission sets it up.
-    private var isLive = false
+    private var isLive = true
 
     /// The number of the next request.
     private var nextNumber: UInt64 = 1
@@ -74,20 +74,12 @@ final class VirtioPort {
             panic("there is no page for a virtio device's rings")
         }
 
-        // Valid for the queue's contract: the page is the port's alone until its last reset, in
-        // `deinit`, and RAM is mapped at its own address.
-        guard
-            let queue = SplitQueue(
-                ringsAt: UInt(rings.first.rawValue), deviceMaximum: device.transport.queueSizeMaximum())
-        else {
-            panic(VirtioSetupError.queueUnavailable.reason)
-        }
-
         transport = device.transport
         line = DeviceLine(adopting: device.line)
-        self.queue = queue
+
+        // The port owns this identity-mapped page until its last reset in deinit.
+        queue = Self.bringUp(transport, ringsAt: UInt(rings.first.rawValue))
         self.rings = consume rings
-        bringUp()
     }
 
     deinit {
@@ -105,7 +97,8 @@ final class VirtioPort {
     /// the queue has no room. The slot is the kernel's from then on.
     func submit(_ frames: BufferFrames, of slot: SlotID, heldBy holder: SlotHolder, deviceWrites: Bool) -> UInt64? {
         if !isLive {
-            bringUp()
+            queue = Self.bringUp(transport, ringsAt: queue.base)
+            isLive = true
         }
 
         guard
@@ -171,18 +164,13 @@ final class VirtioPort {
         }
     }
 
-    /// Sets the device up again over cleared rings. Panics when the device refuses what it accepted
-    /// before.
-    private func bringUp() {
-        queue.restart()
-
+    /// Sets the device up over the port's page. Panics if the device refuses the setup.
+    private static func bringUp(_ transport: borrowing VirtioTransport, ringsAt base: UInt) -> SplitQueue {
         do {
-            try transport.bringUp(queue)
+            return try transport.bringUp(ringsAt: base)
         } catch {
             panic(error.reason)
         }
-
-        isLive = true
     }
 
     /// Serves the device: takes the line's interrupt, acknowledges its causes so that a later one

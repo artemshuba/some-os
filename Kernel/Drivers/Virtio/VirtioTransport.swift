@@ -82,28 +82,33 @@ public struct VirtioTransport: ~Copyable {
         while !isReset {}
     }
 
-    /// Resets the device and sets it up with `queue` as its queue 0, following the driver's steps of
-    /// virtio 1.3, 3.1.1, and 4.2.3.2 for the queue; the device is live when it returns.
+    /// Resets the device and returns its live queue 0 over the page at `base`. Queue discovery
+    /// follows feature negotiation (virtio 1.3, 3.1.1 step 7 and 4.2.3.2).
     ///
     /// It accepts one feature, `VIRTIO_F_VERSION_1`, which every modern device offers. So the rings
     /// are split, a notification carries only the queue's index, and the device reaches memory at
     /// the physical addresses the kernel writes, as the CPU does (virtio 1.3, 6.1).
     ///
-    /// - Throws: ``VirtioSetupError`` when the device refuses; it is marked failed then.
-    public func bringUp(_ queue: borrowing SplitQueue) throws(VirtioSetupError) {
+    /// - Important: The caller reserves the identity-mapped RAM page at `base` for this queue
+    ///   until the device has completed its next reset.
+    /// - Throws: ``VirtioSetupError`` when the device refuses and is marked failed.
+    public func bringUp(ringsAt base: UInt) throws(VirtioSetupError) -> SplitQueue {
         reset()
         status.store(.acknowledge)
         status.store([.acknowledge, .driver])
 
+        let queue: SplitQueue
+
         do throws(VirtioSetupError) {
             try acceptVersion1()
-            try setUp(queue)
+            queue = try setUpQueue(ringsAt: base)
         } catch {
             status.store(status.load().union(.failed))
             throw error
         }
 
         status.store([.acknowledge, .driver, .featuresOK, .driverOK])
+        return queue
     }
 
     /// Tells the device that its queue has new buffers (virtio 1.3, 4.2.3.3). The caller has
@@ -120,13 +125,6 @@ public struct VirtioTransport: ~Copyable {
         if !causes.isEmpty {
             interruptAcknowledge.store(causes)
         }
-    }
-
-    /// The most descriptors the device's queue takes; zero when it has no such queue. Selects the
-    /// queue to read it.
-    public func queueSizeMaximum() -> UInt32 {
-        queueSelect.store(Self.queue)
-        return queueSizeMaximumRegister.load().rawValue
     }
 
     /// What the device behind `registers` is; nil when it is no virtio device, or one of the legacy
@@ -168,24 +166,27 @@ public struct VirtioTransport: ~Copyable {
         }
     }
 
-    /// Sets up queue 0 over `queue`'s rings, the steps of virtio 1.3, 4.2.3.2: checks it is free
-    /// and large enough, writes its size and the three areas' addresses, and makes it ready.
-    private func setUp(_ queue: borrowing SplitQueue) throws(VirtioSetupError) {
+    /// Selects queue 0, checks it is free and sizes it for this negotiation before publishing
+    /// the cleared rings (virtio 1.3, 4.2.3.2).
+    private func setUpQueue(ringsAt base: UInt) throws(VirtioSetupError) -> SplitQueue {
         queueSelect.store(Self.queue)
 
         guard queueReady.load() == .notReady else {
             throw .queueInUse
         }
 
-        guard queueSizeMaximumRegister.load().rawValue >= queue.size else {
+        let maximum = queueSizeMaximumRegister.load().rawValue
+        guard var queue = SplitQueue(ringsAt: base, deviceMaximum: maximum) else {
             throw .queueUnavailable
         }
 
+        queue.restart()
         queueSize.store(QueueSize(rawValue: UInt32(queue.size)))
         storeAddress(queue.descriptorArea, at: Self.queueDescriptorAreaOffset)
         storeAddress(queue.driverArea, at: Self.queueDriverAreaOffset)
         storeAddress(queue.deviceArea, at: Self.queueDeviceAreaOffset)
         queueReady.store(.ready)
+        return queue
     }
 
     /// Writes the 64-bit physical `address` to the register pair at `offset`: its lower half, then

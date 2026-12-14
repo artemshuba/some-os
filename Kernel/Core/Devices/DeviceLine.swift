@@ -25,11 +25,8 @@ final class DeviceLine {
     /// The line.
     private let line: InterruptLine
 
-    /// Whether the driver enabled the line and its interrupt has not come yet.
-    private var isArmed = false
-
-    /// Whether the line interrupted while armed, and its driver has not taken the interrupt yet.
-    private var hasFired = false
+    /// What the driver has asked for and the scheduler has delivered.
+    private var state = DeviceLineState.idle
 
     /// The tasks waiting for the interrupt, first to wait first.
     private var waiters: [ChannelWaiter<TaskWaker>] = []
@@ -37,7 +34,7 @@ final class DeviceLine {
     /// Whether the line is at rest: disabled at the controller, not armed, nothing fired and nobody
     /// waiting. Every line is when no domain holds it.
     var isAtRest: Bool {
-        !isArmed && !hasFired && waiters.isEmpty && !InterruptPath.isEnabled(line)
+        state == .idle && waiters.isEmpty && !InterruptPath.isEnabled(line)
     }
 
     /// Adopts `line` for driver domains: routed to the boot core, disabled.
@@ -64,27 +61,31 @@ final class DeviceLine {
 
     // MARK: - The driver's operations
 
-    /// Arms the line: enables it at the controller, so its next interrupt is delivered.
+    /// Enables an idle line. A retry after cancellation keeps the original arming or its interrupt.
     func arm() {
-        isArmed = true
+        guard state.arm() else {
+            return
+        }
+
         armings += 1
         InterruptPath.enable(line)
     }
 
     /// Takes the interrupt that fired since the line was armed; false when none has.
     func take() -> Bool {
-        defer { hasFired = false }
-        return hasFired
+        state.take()
     }
 
     /// Registers a task of `holder` waiting for the interrupt, or wakes it at once when it fired
     /// meanwhile.
     func wait(_ waker: TaskWaker, id: UInt64, heldBy holder: SlotHolder) {
-        guard !hasFired else {
+        guard state != .fired else {
             waker.wake()
             return
         }
 
+        // Another task woken by the same interrupt may have taken it first.
+        arm()
         waiters.append(ChannelWaiter(id: id, holder: holder, waiter: waker))
     }
 
@@ -121,12 +122,9 @@ final class DeviceLine {
 
     /// Marks the armed line fired and wakes its waiters; does nothing for a line nobody armed.
     private func deliver() {
-        guard isArmed else {
+        guard state.deliver() else {
             return
         }
-
-        isArmed = false
-        hasFired = true
 
         let waking = waiters
         waiters = []
@@ -139,7 +137,6 @@ final class DeviceLine {
     /// Disables the line and forgets that it was armed or fired.
     private func quiet() {
         InterruptPath.disable(line)
-        isArmed = false
-        hasFired = false
+        state = .idle
     }
 }

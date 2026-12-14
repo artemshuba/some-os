@@ -57,28 +57,28 @@ public struct SplitQueue {
 
     /// Where the page starts: RAM, mapped at its own address, which is also the address the device
     /// reaches it at.
-    private let base: UInt
+    public let base: UInt
 
     /// Which descriptors are free, and how far each ring got.
     private var indices: VirtqueueIndices
 
     /// How many descriptors the queue has.
-    public var size: Int {
+    var size: Int {
         indices.size
     }
 
     /// The physical address of the descriptor table, `QueueDesc`.
-    public var descriptorArea: UInt64 {
+    var descriptorArea: UInt64 {
         UInt64(base)
     }
 
     /// The physical address of the available ring, `QueueDriver`.
-    public var driverArea: UInt64 {
+    var driverArea: UInt64 {
         UInt64(base + Self.availableRingOffset)
     }
 
     /// The physical address of the used ring, `QueueDevice`.
-    public var deviceArea: UInt64 {
+    var deviceArea: UInt64 {
         UInt64(base + Self.usedRingOffset)
     }
 
@@ -88,7 +88,7 @@ public struct SplitQueue {
     /// - Important: Whoever calls this vouches that the page at `base` is the queue's alone, RAM
     ///   mapped at its own address, until the device was reset for the last time: the queue writes
     ///   it, and the device does.
-    public init?(ringsAt base: UInt, deviceMaximum: UInt32) {
+    init?(ringsAt base: UInt, deviceMaximum: UInt32) {
         guard let size = VirtqueueIndices.size(forDeviceMaximum: deviceMaximum),
             let indices = VirtqueueIndices(size: size)
         else {
@@ -101,8 +101,8 @@ public struct SplitQueue {
     }
 
     /// Clears the page and starts again with every descriptor free and nothing offered, as the
-    /// standard asks of a new queue (virtio 1.3, 4.2.3.2, step 4). Only while the device is reset.
-    public mutating func restart() {
+    /// standard asks of a new queue (virtio 1.3, 4.2.3.2, step 4). Only before setting QueueReady.
+    mutating func restart() {
         for offset in stride(from: 0, to: UInt(Self.ringsByteCount), by: Int(Self.clearingStoreByteCount)) {
             store(UInt64(0), at: offset)
         }

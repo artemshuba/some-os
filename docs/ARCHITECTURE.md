@@ -1047,8 +1047,10 @@ PL031 so.
    (`.registers`, `.interrupt`). `DeviceRegisters.load(at:)` and `store(_:at:)` check the offset
    (inside the window, 4-aligned) and make the volatile access themselves, in `SwiftOS`, with no
    kernel entry; a bad offset is a failed check in the domain's own code, which ends it alone.
-4. **An interrupt, delivered.** `next()` arms the line (the kernel enables it), then takes the
-   interrupt or waits for it, as a channel wait (`WaitSide.interrupt`). The handler disables the
+4. **An interrupt, delivered.** `next()` arms an idle line, then takes the interrupt or waits for it
+   as a channel wait (`WaitSide.interrupt`). Cancellation removes the waiter. A retry reuses an
+   outstanding arming or takes an already delivered interrupt with the line still disabled.
+   `DeviceLineState` tracks these three states under the kernel lock. The handler disables the
    line, sets its bit in the pending set and completes it, and returns "preempt", as a tick does.
    At the next switch on any core, `DeviceLine.deliverPending()` takes the set, beside
    `KernelClock.wakeDue`, and an armed line is marked fired and wakes its waiters. A level line the
@@ -1106,7 +1108,8 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    `VirtioTransport`, a page for the queue's rings and the device's line, adopted as a
    `DeviceLine`. It sets the device up (`VirtioTransport.bringUp`, virtio 1.3, 3.1.1 and 4.2.3.2):
    reset, `ACKNOWLEDGE`, `DRIVER`, only `VIRTIO_F_VERSION_1` accepted, `FEATURES_OK` checked,
-   queue 0 over the page, `DRIVER_OK`. `SplitQueue` writes the split rings (virtio 1.3, 2.7), one
+   then queue 0 selected, checked, sized and cleared over the page, and finally `DRIVER_OK`.
+   The transport returns a new `SplitQueue` for each setup. It writes the split rings (virtio 1.3, 2.7), one
    descriptor per buffer, at fixed offsets in the page, with a `DMB ISH` before the ring's `idx`
    and before the notification; `VirtqueueIndices` (`Support`, tested on the host) does the
    arithmetic: the free descriptors and the two 16-bit indices that wrap.
@@ -1121,14 +1124,18 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    writing zero to `Status` and reading it back, and only then closes the slots of the buffers it
    still holds, returned or not; `BufferFrames.release` traps for frames still in flight
    (invariant 24). A restarted domain keeps its device and its requests; they come back when the
-   slot closes.
+   slot closes. The new life has no `VirtioRequest` values for the previous life's submissions.
+   Their pages still count against the original allowance, which can leave the driver unable to
+   allocate a buffer. To recover the entire allowance after an interrupted submission, dismiss
+   the old domain and grant the reset port to a fresh domain, as in the demonstration.
 5. **The proof.** `EntropyDemonstration` runs two entropy domains over the device. The first
    submits a page and faults before it collects it: the kernel must reset the device before the
    page goes back. The second has the device fill its page three times, checking each fill (the
    whole page written, not all zeros, a hash different from the fill before), waiting for the
    device's interrupt: the machine flags slow the device to a page every 10 ms, so the domain asks
-   before the device is done. After both, every adopted line is at rest and every buffer frame
-   and slot is back.
+   before the device is done. After both, the kernel checks the port is quiet, drops it, and
+   compares the buffer page count with the count before the port took its ring page. Every
+   adopted line must be at rest and every slot back.
 
 ## What is assumed before the device tree is read
 
@@ -1290,11 +1297,12 @@ Built:
   registers; `Discovery/` claims devices from the device tree, each once, and hands out their
   registers and interrupts; `Interrupts/` is the GICv2 driver, its routing of shared lines, and the
   interrupt line with its trigger; `DomainDevices/` claims a device whose driver is a typed domain;
+  `Virtio/` probes MMIO slots and manages the transport and split rings.
   `Serial/` is the PL011, the early console and the console handed over to the discovered port.
 - `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports, and
   `_Volatile`, for `DeviceRegisters`. The only module a typed domain imports: its capabilities
-  (`Console`, `Sender`, `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance` and
-  `PageBuffer`, each a
+  (`Console`, `Sender`, `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`,
+  `PageBuffer` and `VirtioDevice`, each a
   slot name the domain cannot forge, since their initializers are `package` and domains are built
   without the kernel's package name), typed channels (`makeChannel`, `Pair`), `Transferable`, which
   a message conforms to and whose witness, which only SwiftOS makes, names the capabilities a
@@ -1304,11 +1312,11 @@ Built:
   (`Tools/check-domain.sh`) against `SwiftOS` alone, and imported by `Core`, which starts them.
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
-  real-time clock; `Filler` and `Checker`, which pass a page buffer.
+  real-time clock, `Filler` and `Checker`, which pass a page buffer, and `Entropy`, which drives virtio-rng.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
   `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
-  `Devices/` (the kernel's records of a driver domain's register window and interrupt line),
+  `Devices/` (a driver domain's register window, interrupt line and virtio port),
   `Memory/` (the kernel heap, which also hands out thread stacks and boxes' address spaces, and
   the runtime's three allocation hooks, which send a typed domain's allocations to its arena),
   `Domains/` (the hardware domain, a box: its thread, its calls, its capabilities and its console
@@ -1327,8 +1335,8 @@ Built:
   `DeviceTree/` (the reader of the flattened device tree), `Formatting/`, `Memory/` (addresses,
   page arithmetic, the device memory mapper, the page frame allocator, the heap), `Threads/` (the
   thread-stack region's slots, the run queue, the events' wait queue and the sleeping tasks' list),
-  `Time/` (a span of time in counts of the system counter) and `Translation/` (VMSAv8-64 descriptors and
-  tables as pure logic).
+  `Time/` (a span of time in counts of the system counter), `Translation/` (VMSAv8-64 descriptors and
+  tables), `Interrupts/` (device line state) and `Virtio/` (descriptor allocation and ring indices).
 - `Programs` — the programs boxes run, built apart from the kernel and carried in its image:
   `box.ld`, their linker script, `include/Trap.h`, the trap interface's numbers and its C
   functions, `runtime/`, the `_start` of C programs with no library, one assembly or C file per
@@ -1378,7 +1386,7 @@ Planned **(default)**:
 | Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `GICv2+SharedLines.swift`, `InterruptLine.swift` |
 | Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
 | Virtio devices: the slots, the transport, the rings, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioDomainDevice.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
-| Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
+| Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |
 | The machine as `Core` sees it | `Kernel/Arch/aarch64/Machine` | `Machine.swift` |

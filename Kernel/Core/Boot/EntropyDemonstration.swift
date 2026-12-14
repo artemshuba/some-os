@@ -21,14 +21,18 @@ enum EntropyDemonstration {
     /// Runs the two entropy domains over `device`, writes their lines and what the kernel saw
     /// between and after them.
     static func run(over device: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) {
-        let port = VirtioPort(device)
         let openSlotsBefore = DomainRegistry.openSlotCount
         let bufferPagesBefore = KernelHeap.bufferPagesInUse
+        let port = VirtioPort(device)
 
-        runFirstDomain(over: port, bufferPagesBefore: bufferPagesBefore, to: &console)
+        runFirstDomain(over: port, bufferPagesBefore: KernelHeap.bufferPagesInUse, to: &console)
         let secondGaveBack = runSecondDomain(over: port, to: &console)
+        let quiet = port.isQuiet
+
+        // The port owns the rings until its last reference goes. Count their page too.
+        _ = consume port
         let returned =
-            secondGaveBack && port.isQuiet && DomainRegistry.everyLineIsAtRest
+            secondGaveBack && quiet && DomainRegistry.everyLineIsAtRest
             && KernelHeap.bufferPagesInUse == bufferPagesBefore && DomainRegistry.openSlotCount == openSlotsBefore
 
         console.write(

@@ -969,9 +969,12 @@ QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 # pass marker and every demonstration's lines: the memory, translation and page lines, the timer
 # line, the last tick, the heap's, the threads' and the tasks' lines, then the boxes' and the typed
 # domains'. Then checks the exception log for the timer's interrupts, the boxes' own exceptions at
-# EL0, the typed domains' contained faults and the returns of preempted domains.
+# EL0, the typed domains' contained faults and the returns of preempted domains. The MMIO trace
+# shows whether both virtio queue setups follow feature negotiation.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--qemu-arg -trace --qemu-arg enable=virtio_mmio_write_offset \
+		--qemu-arg -trace --qemu-arg enable=virtio_mmio_read \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
 		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
@@ -989,6 +992,7 @@ test-boot: $(KERNEL)
 		$(KERNEL) $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
 		$(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
+	sh Tests/Boot/check-virtio.sh $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 
 # test-boot-smp4: test-boot on four cores, the most the other boot tests' two leave untried: every
 # line the same, the cores' line saying four. Its logs are in build/boot-test/pass-smp4.
@@ -1074,9 +1078,8 @@ test-core-fault:
 		$(BUILD_DIR)/selftest-core-fault/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
 # test-thread-overflow: boots a kernel built to recurse without end on a thread's stack after the
-# demonstrations, and expects the panic of an overflow in the guard of slot 3 of the thread-stack
-# region after the timer's interrupts, with the address and syndrome check-fault.sh names, then the
-# power-off.
+# demonstrations. The guard follows the slots of the idle threads and the executor. Check the
+# panic, the fault address and syndrome, and the power-off.
 test-thread-overflow:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-thread-overflow \
 		SELFTEST_DEFINES=-DSELFTEST_THREAD_OVERFLOW
@@ -1086,7 +1089,7 @@ test-thread-overflow:
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-thread-overflow/kernel.elf) \
 		$(BUILD_DIR)/boot-test/thread-overflow/qemu.log
 	sh Tests/Boot/check-fault.sh thread-overflow $(BUILD_DIR)/boot-test/thread-overflow \
-		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
+		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)" $(QEMU_CORES)
 
 # test-domain-kernel-trap: boots a kernel built to fail a run-time check in the kernel code that
 # writes a typed domain's line, on the domain's thread, and expects the panic of that trap, which the

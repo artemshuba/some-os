@@ -99,10 +99,8 @@ enum ThreadDemonstration {
     }
 
     #if SELFTEST_THREAD_OVERFLOW
-        /// Overflows a thread's stack on purpose: a thread recurses without end in slot 2 of the
-        /// region, the first free once the idle thread holds slot 0 and the executor's thread slot 1.
-        /// The thread-overflow test requires the panic of an overflow of a thread's stack, with an
-        /// address in slot 2's guard.
+        /// Overflows a thread's stack on purpose. The first free slot follows one idle thread
+        /// per core and the executor's thread. The test checks the address against that slot's guard.
         static func overflowAThreadStack() -> Never {
             Scheduler.spawn("descender") { _ = descend(from: 0) }
 
