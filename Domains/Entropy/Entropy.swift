@@ -5,8 +5,11 @@ import SwiftOS
 ///
 /// The entropy device fills each buffer it is given with random bytes, and says how many it wrote
 /// (virtio 1.3, 5.4.6). The domain takes one page from its allowance, gives it to the device three
-/// times, and checks each fill: the device wrote the whole page, not only zeros, and not what it
-/// wrote the time before.
+/// times, each as a chain of the page's two halves, and checks each fill: the device wrote the whole
+/// page, not only zeros, and not what it wrote the time before.
+///
+/// Before its fills, it asks for one the kernel must refuse: a page whose written segments overlap.
+/// The page comes back when the refused request is dropped, or the fills could not take it.
 ///
 /// The kernel runs it under a supervisor that starts each life on a fresh grant. The first life is
 /// told to fault: it gives the device a page and faults on purpose before it takes it back, so that
@@ -19,6 +22,10 @@ public enum Entropy: DomainProgram {
 
     /// How many times it has the device fill its page.
     private static let fills = 3
+
+    /// How many segments each fill gives the device: the page's two halves, so that the device
+    /// writes one request across a chain of two descriptors.
+    private static let halves = 2
 
     /// The FNV-1a hash's starting value, for 64 bits: what tells two fills apart without keeping
     /// the first (Fowler, Noll and Vo's published parameters).
@@ -41,7 +48,11 @@ public enum Entropy: DomainProgram {
             let page = try grant.allowance.take(pages: allowancePages)
 
             do throws(VirtioError) {
-                let request = try grant.device.submit(page, for: .deviceWrites)
+                var chain = VirtioWritableChain()
+                let byteCount = page.byteCount
+                let whole = chain.add(page)
+                chain.deviceWrites(whole, bytes: 0..<byteCount)
+                let request = try grant.device.submit(chain)
                 await grant.console.write(
                     "gave the device a page to fill, and faults on purpose before it takes it back")
                 faultOnPurpose(holding: request)
@@ -53,8 +64,10 @@ public enum Entropy: DomainProgram {
         }
     }
 
-    /// The second life: has the device fill its page three times, and checks each fill.
+    /// The second life: has the kernel refuse an overlap, then the device fill its page three times,
+    /// and checks each fill.
     private static func fillThreeTimes(_ grant: borrowing EntropyGrant) async {
+        let refused = await askForAnOverlap(grant)
         var page: PageBuffer
 
         do throws(PageError) {
@@ -64,6 +77,11 @@ public enum Entropy: DomainProgram {
             return
         }
 
+        await grant.console.write(
+            refused
+                ? "the kernel refused a request whose written segments overlap, and its page came back"
+                : "the kernel did not refuse a request whose written segments overlap")
+
         var previousHash: UInt64?
         var asExpected = true
 
@@ -71,9 +89,17 @@ public enum Entropy: DomainProgram {
             let written: Int
 
             do throws(VirtioError) {
-                let used = try await grant.device.submit(page, for: .deviceWrites).completion()
+                var chain = VirtioWritableChain()
+                let byteCount = page.byteCount
+                let whole = chain.add(page)
+
+                // Each half of the page is a segment of its own: one request, two descriptors.
+                chain.deviceWrites(whole, bytes: 0..<byteCount / halves)
+                chain.deviceWrites(whole, bytes: byteCount / halves..<byteCount)
+
+                var used = try await grant.device.submit(chain).completion()
                 written = used.writtenByteCount
-                page = used.buffer
+                page = used.take(whole)
             } catch {
                 await grant.console.write("the device did not return its page")
                 return
@@ -89,6 +115,29 @@ public enum Entropy: DomainProgram {
             asExpected
                 ? "the device filled 4 KiB with random bytes, \(fills) times, each different"
                 : "the device filled its page short, with zeros only, or as the time before")
+    }
+
+    /// Gives the device a page whose two segments the device writes overlap; returns whether the
+    /// kernel refused it as an invalid chain. The refused chain is dropped, and its page goes back to
+    /// the allowance.
+    private static func askForAnOverlap(_ grant: borrowing EntropyGrant) async -> Bool {
+        do throws(PageError) {
+            var chain = VirtioWritableChain()
+            let page = try grant.allowance.take(pages: allowancePages)
+            let byteCount = page.byteCount
+            let whole = chain.add(page)
+            chain.deviceWrites(whole, bytes: 0..<byteCount)
+            chain.deviceWrites(whole, bytes: 0..<byteCount / halves)
+
+            do throws(VirtioError) {
+                _ = try grant.device.submit(chain)
+                return false
+            } catch {
+                return error == .invalidChain
+            }
+        } catch {
+            return false
+        }
     }
 
     /// The FNV-1a hash of `bytes`, 64 bits.

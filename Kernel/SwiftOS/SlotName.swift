@@ -4,6 +4,9 @@
 /// The kernel's slot table checks a name before it acts on one: an old name, of a slot since closed,
 /// finds nothing. The kernel converts it to its own slot identifier; this module, which a domain
 /// imports, cannot name the kernel's types.
+///
+/// Usable from inline, so that a frozen capability (``PageBuffer``) can hold one.
+@usableFromInline
 package struct SlotName: Hashable, Sendable, BitwiseCopyable {
     /// Where the slot is in the kernel's table.
     package let index: UInt32

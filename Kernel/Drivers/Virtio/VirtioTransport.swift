@@ -4,13 +4,17 @@ import Support
 /// registers, and the steps that reset it, set it up and tell it of new buffers.
 ///
 /// The kernel keeps it, and with it every register that takes a physical address: a driver domain
-/// never writes an address the device will read. It sets up one queue, queue 0, which is all the
-/// entropy device has (virtio 1.3, 5.4.2).
+/// never writes an address the device will read. It sets up one queue, queue 0: the entropy and
+/// block devices' only one (virtio 1.3, 5.4.2 and 5.2.2), and the GPU's control queue (5.7.2).
+/// It accepts the features its device's type lists (``VirtioDeviceType/acceptedFeatures``).
 ///
 /// - Context: Thread. The kernel serializes its callers.
 public struct VirtioTransport: ~Copyable {
     /// The queue the transport sets up.
     private static let queue = Selector.first
+
+    /// What the device is, as its `DeviceID` said when it was found.
+    public let type: VirtioDeviceType
 
     /// The device's registers: its control registers, and its configuration space after them.
     private let registers: MMIORegion
@@ -24,7 +28,7 @@ public struct VirtioTransport: ~Copyable {
         registers.register(at: Self.statusOffset)
     }
 
-    private var deviceFeatures: ReadOnlyRegister<FeatureBits> {
+    private var deviceFeatures: ReadOnlyRegister<FeatureWord> {
         registers.readOnlyRegister(at: Self.deviceFeaturesOffset)
     }
 
@@ -32,7 +36,7 @@ public struct VirtioTransport: ~Copyable {
         registers.writeOnlyRegister(at: Self.deviceFeaturesSelectOffset)
     }
 
-    private var driverFeatures: WriteOnlyRegister<FeatureBits> {
+    private var driverFeatures: WriteOnlyRegister<FeatureWord> {
         registers.writeOnlyRegister(at: Self.driverFeaturesOffset)
     }
 
@@ -68,10 +72,11 @@ public struct VirtioTransport: ~Copyable {
         registers.writeOnlyRegister(at: Self.interruptAcknowledgeOffset)
     }
 
-    /// The transport over `registers`, which the probe found to be a modern virtio device's and to
-    /// hold every control register.
-    init(_ registers: consuming MMIORegion) {
+    /// The transport over `registers`, which the probe found to be a modern virtio device's of
+    /// `type` and to hold every control register.
+    init(_ registers: consuming MMIORegion, of type: VirtioDeviceType) {
         self.registers = registers
+        self.type = type
     }
 
     /// Resets the device: writes zero to its status, and waits until it reads zero (virtio 1.3,
@@ -82,25 +87,28 @@ public struct VirtioTransport: ~Copyable {
         while !isReset {}
     }
 
-    /// Resets the device and returns its live queue 0 over the page at `base`. Queue discovery
-    /// follows feature negotiation (virtio 1.3, 3.1.1 step 7 and 4.2.3.2).
+    /// Resets the device and returns its live queue 0 over the page at `base`, and the features
+    /// accepted. Queue discovery follows feature negotiation (virtio 1.3, 3.1.1 step 7 and
+    /// 4.2.3.2).
     ///
-    /// It accepts one feature, `VIRTIO_F_VERSION_1`, which every modern device offers. So the rings
-    /// are split, a notification carries only the queue's index, and the device reaches memory at
-    /// the physical addresses the kernel writes, as the CPU does (virtio 1.3, 6.1).
+    /// It accepts what the device offers of its type's features, `VIRTIO_F_VERSION_1` always among
+    /// them. So the rings are split, a notification carries only the queue's index, and the device
+    /// reaches memory at the physical addresses the kernel writes, as the CPU does (virtio 1.3,
+    /// 6.1).
     ///
     /// - Important: The caller reserves the identity-mapped RAM page at `base` for this queue
     ///   until the device has completed its next reset.
     /// - Throws: ``VirtioSetupError`` when the device refuses and is marked failed.
-    public func bringUp(ringsAt base: UInt) throws(VirtioSetupError) -> SplitQueue {
+    public func bringUp(ringsAt base: UInt) throws(VirtioSetupError) -> (queue: SplitQueue, features: VirtioFeatures) {
         reset()
         status.store(.acknowledge)
         status.store([.acknowledge, .driver])
 
+        let features: VirtioFeatures
         let queue: SplitQueue
 
         do throws(VirtioSetupError) {
-            try acceptVersion1()
+            features = try negotiateFeatures()
             queue = try setUpQueue(ringsAt: base)
         } catch {
             status.store(status.load().union(.failed))
@@ -108,7 +116,7 @@ public struct VirtioTransport: ~Copyable {
         }
 
         status.store([.acknowledge, .driver, .featuresOK, .driverOK])
-        return queue
+        return (queue, features)
     }
 
     /// Tells the device that its queue has new buffers (virtio 1.3, 4.2.3.3). The caller has
@@ -145,25 +153,33 @@ public struct VirtioTransport: ~Copyable {
         return deviceID.load()
     }
 
-    /// Steps 4 to 6 of virtio 1.3, 3.1.1: accepts `VIRTIO_F_VERSION_1`, and only it, then checks
-    /// that the device agrees.
-    private func acceptVersion1() throws(VirtioSetupError) {
+    /// Steps 4 to 6 of virtio 1.3, 3.1.1: reads the features the device offers, accepts those of
+    /// its type's it offers, `VIRTIO_F_VERSION_1` among them, then checks that the device agrees;
+    /// returns what it accepted.
+    private func negotiateFeatures() throws(VirtioSetupError) -> VirtioFeatures {
+        deviceFeaturesSelect.store(.first)
+        let lower = UInt64(deviceFeatures.load().rawValue)
         deviceFeaturesSelect.store(.second)
+        let upper = UInt64(deviceFeatures.load().rawValue)
+        let offered = VirtioFeatures(rawValue: upper << UInt32.bitWidth | lower)
 
-        guard deviceFeatures.load().contains(.version1) else {
+        guard offered.contains(.version1) else {
             throw .notVersion1
         }
 
+        let accepted = offered.intersection(type.acceptedFeatures)
         driverFeaturesSelect.store(.first)
-        driverFeatures.store([])
+        driverFeatures.store(FeatureWord(rawValue: UInt32(truncatingIfNeeded: accepted.rawValue)))
         driverFeaturesSelect.store(.second)
-        driverFeatures.store(.version1)
+        driverFeatures.store(FeatureWord(rawValue: UInt32(truncatingIfNeeded: accepted.rawValue >> UInt32.bitWidth)))
 
         status.store([.acknowledge, .driver, .featuresOK])
 
         guard status.load().contains(.featuresOK) else {
             throw .featuresRefused
         }
+
+        return accepted
     }
 
     /// Selects queue 0, checks it is free and sizes it for this negotiation before publishing

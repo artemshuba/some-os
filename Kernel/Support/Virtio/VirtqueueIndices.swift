@@ -2,8 +2,9 @@
 /// available ring it fills next, and which entry of the used ring it reads next (virtio 1.3, 2.7).
 ///
 /// Arithmetic only: the rings themselves are memory the device reads, and `SplitQueue` in `Drivers`
-/// writes them by these numbers. Each buffer is one descriptor, so a descriptor is the head of its
-/// own chain, and the ring of each index is as long as the descriptor table.
+/// writes them by these numbers. A request is a chain of descriptors; the available ring names its
+/// head, the device returns the head in the used ring, and the whole chain is free again then. The
+/// ring of each index is as long as the descriptor table.
 public struct VirtqueueIndices {
     /// The most descriptors a queue may have here: one bit of the free set for each.
     public static let maximumSize = UInt64.bitWidth
@@ -13,6 +14,10 @@ public struct VirtqueueIndices {
 
     /// The free descriptors, bit `n` for descriptor `n`.
     private var free: UInt64
+
+    /// For each descriptor that heads a chain the device was given, the chain's descriptors, bit
+    /// `n` for descriptor `n`; zero for every other descriptor.
+    private var chains: [UInt64]
 
     /// The available ring's `idx` after the entries offered so far: where the next one goes, modulo
     /// ``size``. It only increases, wrapping at 2^16 (virtio 1.3, 2.7.13.3).
@@ -36,6 +41,7 @@ public struct VirtqueueIndices {
 
         self.size = size
         free = Self.allFree(size)
+        chains = Array(repeating: 0, count: size)
     }
 
     /// The size of a queue whose device takes at most `deviceMaximum` descriptors: the largest
@@ -50,24 +56,38 @@ public struct VirtqueueIndices {
         return 1 << (Int.bitWidth - 1 - bounded.leadingZeroBitCount)
     }
 
-    /// Takes the lowest free descriptor; nil when none is free.
-    public mutating func takeDescriptor() -> UInt16? {
-        guard free != 0 else {
+    /// Takes `length` free descriptors for one chain, lowest first, and returns them in that order:
+    /// the first is the chain's head. Nil when fewer are free; then nothing is taken.
+    public mutating func takeChain(length: Int) -> [UInt16]? {
+        precondition(length >= 1, "a chain has at least one descriptor")
+
+        guard free.nonzeroBitCount >= length else {
             return nil
         }
 
-        let descriptor = free.trailingZeroBitCount
-        free &= ~(1 << UInt64(descriptor))
-        return UInt16(descriptor)
+        var descriptors: [UInt16] = []
+        var chain: UInt64 = 0
+
+        for _ in 0..<length {
+            let descriptor = free.trailingZeroBitCount
+            let bit: UInt64 = 1 << UInt64(descriptor)
+            free &= ~bit
+            chain |= bit
+            descriptors.append(UInt16(descriptor))
+        }
+
+        chains[Int(descriptors[0])] = chain
+        return descriptors
     }
 
-    /// Frees `descriptor`, which the device has returned. Traps when it is not one of the queue's
-    /// taken descriptors: a device that returns what it was not given is not trusted further.
-    public mutating func giveBack(_ descriptor: UInt16) {
-        precondition(Int(descriptor) < size, "a device returned a descriptor it was not given")
-        let bit: UInt64 = 1 << UInt64(descriptor)
-        precondition(free & bit == 0, "a device returned a descriptor it was not given")
-        free |= bit
+    /// Frees the chain `head` heads, which the device has returned. Traps when `head` heads no
+    /// chain the device holds: a device that returns what it was not given is not trusted further.
+    public mutating func giveBackChain(_ head: UInt16) {
+        precondition(Int(head) < size, "a device returned a descriptor it was not given")
+        let chain = chains[Int(head)]
+        precondition(chain != 0, "a device returned a descriptor it was not given")
+        free |= chain
+        chains[Int(head)] = 0
     }
 
     /// The entry of the available ring the next offer fills; counts it offered, so ``nextAvailable``
@@ -94,6 +114,7 @@ public struct VirtqueueIndices {
     /// Starts again from nothing offered, every descriptor free: after the device was reset.
     public mutating func restart() {
         free = Self.allFree(size)
+        chains = Array(repeating: 0, count: size)
         nextAvailable = 0
         nextUsed = 0
     }

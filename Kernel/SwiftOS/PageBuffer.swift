@@ -7,6 +7,10 @@
 ///
 /// Its bytes are reached through a span that lives only inside a closure (``withBytes(_:)``,
 /// ``withMutableBytes(_:)``), so no reference to them survives the buffer's move.
+///
+/// Frozen, so that giving it up to a virtio request can end it without closing its slot, which the
+/// request holds from then on (``chainEntry()``).
+@frozen
 public struct PageBuffer: ~Copyable, Transferable {
     /// The size of the buffer in bytes: a whole number of pages.
     public let byteCount: Int
@@ -25,6 +29,12 @@ public struct PageBuffer: ~Copyable, Transferable {
         self.byteCount = byteCount
     }
 
+    /// The capability for the buffer of `entry`, which a device returned. Only the kernel's answer
+    /// makes one.
+    package init(_ entry: ChainEntry) {
+        self.init(slot: entry.slot, base: entry.base, byteCount: entry.byteCount)
+    }
+
     deinit {
         KernelLink.services.close(slot)
     }
@@ -32,6 +42,14 @@ public struct PageBuffer: ~Copyable, Transferable {
     /// A buffer carries its own capability.
     public static var transferWitness: TransferWitness<Self> {
         TransferWitness { buffer, visit in visit(buffer.slot) }
+    }
+
+    /// Gives the buffer up to a virtio request: the request holds its slot from here on, and the
+    /// buffer is gone without closing it.
+    package consuming func chainEntry() -> ChainEntry {
+        let entry = ChainEntry(slot: slot, base: base, byteCount: byteCount)
+        discard self
+        return entry
     }
 
     /// Calls `body` with the buffer's bytes to read, and returns what it returns.

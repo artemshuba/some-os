@@ -15,4 +15,10 @@ struct DiscoveredMachine: ~Copyable {
     /// The virtio entropy device, found for the entropy domain, which drives it
     /// (``EntropyDemonstration``).
     let entropy: VirtioDomainDevice
+
+    /// The virtio block device, found for the disk domain.
+    let block: VirtioDomainDevice
+
+    /// The virtio GPU device, found for the display domain.
+    let gpu: VirtioDomainDevice
 }

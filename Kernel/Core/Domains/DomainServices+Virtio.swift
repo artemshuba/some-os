@@ -10,23 +10,60 @@ extension DomainServices {
 
     // MARK: - KernelServices
 
-    func submit(_ buffer: SlotName, to device: SlotName, deviceWrites: Bool) throws(VirtioError) -> UInt64 {
+    func submit(_ parts: ChainParts, to device: SlotName) throws(VirtioError) -> UInt64 {
         let actor = TypedDomain.actingHolder
 
         return try TypedDomain.asKernel { () throws(VirtioError) in
-            guard case .virtio(let port)? = DomainRegistry.content(of: SlotID(device), heldBy: actor),
-                case .buffer(let frames)? = DomainRegistry.content(of: SlotID(buffer), heldBy: actor)
-            else {
+            guard case .virtio(let port)? = DomainRegistry.content(of: SlotID(device), heldBy: actor) else {
                 throw .closed
             }
 
-            guard let number = port.submit(frames, of: SlotID(buffer), heldBy: actor, deviceWrites: deviceWrites)
-            else {
+            let buffers = try Self.buffers(of: parts, heldBy: actor)
+
+            // The kernel's own record of each buffer's size, not the domain's, bounds the segments.
+            let segments = parts.segments.map {
+                ChainSegment(
+                    buffer: $0.buffer, offset: $0.offset, byteCount: $0.byteCount, deviceWrites: $0.deviceWrites)
+            }
+
+            do {
+                try ChainLayout.check(segments, bufferByteCounts: buffers.map { $0.frames.byteCount })
+            } catch {
+                throw .invalidChain
+            }
+
+            guard let number = port.submit(buffers, segments: segments, heldBy: actor) else {
                 throw .queueFull
             }
 
             return number
         }
+    }
+
+    /// The buffers of `parts`, each a buffer's slot `holder` holds, each once.
+    ///
+    /// - Throws: ``VirtioError/closed`` when `holder` does not hold one as a buffer,
+    ///   ``VirtioError/invalidChain`` when one comes twice.
+    private static func buffers(of parts: ChainParts, heldBy holder: SlotHolder) throws(VirtioError) -> [VirtioPort
+        .GivenBuffer]
+    {
+        var buffers: [VirtioPort.GivenBuffer] = []
+
+        for entry in parts.entries {
+            let slot = SlotID(entry.slot)
+
+            guard case .buffer(let frames)? = DomainRegistry.content(of: slot, heldBy: holder) else {
+                throw .closed
+            }
+
+            guard !buffers.contains(where: { $0.slot == slot }) else {
+                throw .invalidChain
+            }
+
+            buffers.append(VirtioPort.GivenBuffer(slot: slot, frames: frames))
+        }
+
+        return buffers
     }
 
     func collect(_ request: UInt64, from device: SlotName) -> VirtioCollect {

@@ -5,8 +5,9 @@ import _Volatile
 /// A split virtqueue whose three parts share one page of RAM (virtio 1.3, 2.7): the descriptor
 /// table, the available ring the driver writes and the used ring the device writes.
 ///
-/// Each buffer is one descriptor, a run of contiguous frames. The kernel alone writes the
-/// descriptors, so every address the device is given comes from the kernel's own record of a buffer.
+/// Each request is a chain of descriptors, each over contiguous bytes of a buffer. The kernel alone
+/// writes the descriptors, so every address the device is given comes from the kernel's own record
+/// of a buffer.
 /// The parts are at fixed offsets, each aligned past what the standard asks for: the table at the
 /// start (16 bytes), the available ring at 1 KiB (2 bytes) and the used ring at 2 KiB (4 bytes).
 /// With at most ``VirtqueueIndices/maximumSize`` descriptors, each part fits before the next.
@@ -27,6 +28,9 @@ public struct SplitQueue {
 
     /// Where a descriptor's `next` is in it.
     private static let nextOffset: UInt = 14
+
+    /// `VIRTQ_DESC_F_NEXT`: the chain goes on at the descriptor `next` names (virtio 1.3, 2.7.5).
+    private static let nextFlag: UInt16 = 1
 
     /// `VIRTQ_DESC_F_WRITE`: the device writes the buffer, rather than reads it (virtio 1.3, 2.7.5).
     private static let deviceWritesFlag: UInt16 = 2
@@ -100,43 +104,34 @@ public struct SplitQueue {
         self.indices = indices
     }
 
-    /// Clears the page and starts again with every descriptor free and nothing offered, as the
-    /// standard asks of a new queue (virtio 1.3, 4.2.3.2, step 4). Only before setting QueueReady.
-    mutating func restart() {
-        for offset in stride(from: 0, to: UInt(Self.ringsByteCount), by: Int(Self.clearingStoreByteCount)) {
-            store(UInt64(0), at: offset)
-        }
-
-        indices.restart()
-    }
-
-    /// Gives the device the `byteCount` bytes at physical `address`, for it to write when
-    /// `deviceWrites`, else to read; returns the descriptor that carries them, or nil when none is
-    /// free. The device sees them once it is told (``VirtioTransport/notify()``).
+    /// Gives the device one request, `contents` in that order, a descriptor each, chained; returns
+    /// the chain's head, which the device returns when it is done, or nil when too few descriptors
+    /// are free. The device sees the request once it is told (``VirtioTransport/notify()``).
     ///
-    /// Follows virtio 1.3, 2.7.13: the descriptor and the ring's entry are written, then a barrier,
+    /// Follows virtio 1.3, 2.7.13: the descriptors and the ring's entry are written, then a barrier,
     /// then the ring's `idx`, then a barrier before the notification.
-    public mutating func offer(_ address: UInt64, byteCount: UInt32, deviceWrites: Bool) -> UInt16? {
-        guard let descriptor = indices.takeDescriptor() else {
+    public mutating func offer(_ contents: [DescriptorContent]) -> UInt16? {
+        guard let descriptors = indices.takeChain(length: contents.count) else {
             return nil
         }
 
-        let entry = UInt(descriptor) * Self.descriptorByteCount
-        store(address, at: entry)
-        store(byteCount, at: entry + Self.lengthOffset)
-        store(deviceWrites ? Self.deviceWritesFlag : 0, at: entry + Self.flagsOffset)
-        store(UInt16(0), at: entry + Self.nextOffset)
+        for (position, content) in contents.enumerated() {
+            let next = position + 1 < descriptors.count ? descriptors[position + 1] : nil
+            write(content, into: descriptors[position], continuingAt: next)
+        }
 
+        let head = descriptors[0]
         let slot = UInt(indices.offer())
-        store(descriptor, at: Self.availableRingOffset + Self.ringEntriesOffset + slot * Self.availableEntryByteCount)
+        store(head, at: Self.availableRingOffset + Self.ringEntriesOffset + slot * Self.availableEntryByteCount)
         Self.orderForDevice()
         store(indices.nextAvailable, at: Self.availableRingOffset + Self.ringIndexOffset)
         Self.orderForDevice()
-        return descriptor
+        return head
     }
 
-    /// Takes the next buffer the device has used: its descriptor and how many bytes the device wrote
-    /// into it; nil when it has used none since the last call (virtio 1.3, 2.7.14).
+    /// Takes the next request the device has used: its chain's head and how many bytes the device
+    /// wrote into it; nil when it has used none since the last call (virtio 1.3, 2.7.14). The
+    /// chain's descriptors are free again.
     ///
     /// - Important: Traps when the device returns a descriptor the queue did not give it.
     public mutating func takeUsed() -> (descriptor: UInt16, writtenByteCount: UInt32)? {
@@ -153,8 +148,18 @@ public struct SplitQueue {
         let written: UInt32 = load(at: entry + Self.usedLengthOffset)
 
         precondition(id < UInt32(indices.size), "a device returned a descriptor it was not given")
-        indices.giveBack(UInt16(id))
+        indices.giveBackChain(UInt16(id))
         return (UInt16(id), written)
+    }
+
+    /// Clears the page and starts again with every descriptor free and nothing offered, as the
+    /// standard asks of a new queue (virtio 1.3, 4.2.3.2, step 4). Only before setting QueueReady.
+    mutating func restart() {
+        for offset in stride(from: 0, to: UInt(Self.ringsByteCount), by: Int(Self.clearingStoreByteCount)) {
+            store(UInt64(0), at: offset)
+        }
+
+        indices.restart()
     }
 
     /// A barrier between the CPU's accesses to the rings and the device's: `DMB ISH`, which orders
@@ -162,6 +167,16 @@ public struct SplitQueue {
     /// device models run on the host's cores, which observe that domain.
     private static func orderForDevice() {
         atomicMemoryFence(ordering: .sequentiallyConsistent)
+    }
+
+    /// Writes `content` into `descriptor`, linked to `next` when the chain goes on.
+    private func write(_ content: DescriptorContent, into descriptor: UInt16, continuingAt next: UInt16?) {
+        let entry = UInt(descriptor) * Self.descriptorByteCount
+        let access = content.deviceWrites ? Self.deviceWritesFlag : 0
+        store(content.address, at: entry)
+        store(content.byteCount, at: entry + Self.lengthOffset)
+        store(next == nil ? access : access | Self.nextFlag, at: entry + Self.flagsOffset)
+        store(next ?? 0, at: entry + Self.nextOffset)
     }
 
     /// Writes the 64-bit field at `offset` in the page once, little-endian as the CPU is; the

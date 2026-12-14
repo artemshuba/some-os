@@ -5,8 +5,9 @@
 /// back every buffer the device still holds.
 ///
 /// The kernel keeps the device's transport and its rings, and writes every address the device
-/// reads: a buffer reaches the device only as a ``PageBuffer`` the domain gave up. What a request
-/// means, an entropy request or later a disk's, is the domain's own code.
+/// reads: a buffer reaches the device only as a ``PageBuffer`` the domain gave up to a request
+/// (``VirtioChain``). What a request means, an entropy request or a disk's, is the domain's own
+/// code.
 public struct VirtioDevice: ~Copyable, Transferable {
     /// The kernel's slot this capability names.
     package let slot: SlotName
@@ -25,17 +26,30 @@ public struct VirtioDevice: ~Copyable, Transferable {
         TransferWitness { device, visit in visit(device.slot) }
     }
 
-    /// Gives `buffer` to the device, for it to read or write as `access` says, and tells the device;
-    /// returns the request, whose completion returns the buffer.
+    /// Gives the device `chain`, a request it only reads, and tells the device; returns the request,
+    /// whose completion returns the buffers.
     ///
-    /// The buffer is the device's from here on, held by the kernel for its queue, until the device
-    /// returns it.
+    /// The buffers are the device's from here on, held by the kernel for its queue, until the device
+    /// returns them.
     ///
-    /// - Throws: ``VirtioError/closed`` when the domain no longer holds the device,
-    ///   ``VirtioError/queueFull`` when the device's queue has no room. The buffer is dropped then,
+    /// - Throws: ``VirtioError/closed`` when the domain no longer holds the device or a buffer,
+    ///   ``VirtioError/invalidChain`` when the kernel refuses the request's layout,
+    ///   ``VirtioError/queueFull`` when the device's queue has no room. The request is dropped then,
     ///   and its pages go back.
-    public func submit(_ buffer: consuming PageBuffer, for access: BufferAccess) throws(VirtioError) -> VirtioRequest {
-        let number = try KernelLink.services.submit(buffer.slot, to: slot, deviceWrites: access == .deviceWrites)
+    public func submit(_ chain: consuming VirtioChain) throws(VirtioError) -> VirtioRequest {
+        try submit(chain.parts)
+    }
+
+    /// Gives the device `chain`, a request whose last segments it writes, as
+    /// ``submit(_:)-(VirtioChain)`` does.
+    public func submit(_ chain: consuming VirtioWritableChain) throws(VirtioError) -> VirtioRequest {
+        try submit(chain.parts)
+    }
+
+    /// Gives the device the request of `parts`. The chain they came from is dropped after: its
+    /// buffers' slots are the kernel's then, or go back when the kernel refused them.
+    private func submit(_ parts: ChainParts) throws(VirtioError) -> VirtioRequest {
+        let number = try KernelLink.services.submit(parts, to: slot)
         return VirtioRequest(device: slot, number: number)
     }
 }

@@ -20,10 +20,7 @@ extension VirtioTransport {
     }
 
     /// 32 feature bits, which `Selector` chose (virtio 1.3, 2.2 and 6.1).
-    struct FeatureBits: OptionSet, RegisterValue {
-        /// `VIRTIO_F_VERSION_1`, feature bit 32: bit 0 of the second word (virtio 1.3, 6.1).
-        static let version1 = FeatureBits(rawValue: 1 << 0)
-
+    struct FeatureWord: RegisterValue {
         let rawValue: UInt32
     }
 

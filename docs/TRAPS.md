@@ -31,6 +31,19 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **QEMU's virtio-rng fills a buffer before the kernel asks for it back,** so a driver that waits
   for its interrupt never waits (measured: no arming in three fills). The machine flags slow it to
   one 4 KiB page every 10 ms (`max-bytes=4096,period=10`), so the wait is exercised.
+- **QEMU puts the first virtio `-device` in the highest slot, and the device tree lists the slots
+  by ascending address** (11.1.4, measured: flags rng, block, GPU give rng `0x0a003e00`, block
+  `0x0a003c00`, GPU `0x0a003a00`; reversed, the addresses swap). So the order of the flags decides
+  which device a scan meets first. A search that claims slots until it finds one type leaves every
+  slot it passed claimed, so a second search could never find a device in them: the kernel finds
+  every device in one pass (`VirtioInventory`), and reports where each sits.
+- **QEMU's `null-co` block driver needs no file:**
+  `-blockdev driver=null-co,node-name=disk,size=…,read-zeroes=on` gives a virtio block device of that size that reads zeros and drops what is written, so the
+  boot test needs no disk image until a stage writes and reads back.
+- **Embedded Swift allows `discard self` only in a `@frozen` type,** and a frozen type's stored
+  properties must be of `@usableFromInline` or public types: `PageBuffer` is frozen and
+  `SlotName` usable from inline for `chainEntry()`. Converting an array of a non-optional type to
+  an array of its optional casts at run time, which Embedded Swift cannot: `map` it.
 - **The host tests need macOS 26,** the first whose standard library has `InlineArray`, which
   the thread-stack region's bitmap is; `Synchronization`'s `Atomic` is older.
 
@@ -109,8 +122,8 @@ kernel that the code does not make obvious. Read the group your change touches b
   captured by an escaping closure"), so `Task { send(buffer) }` does not compile. Keep the values
   in a `final class` the task captures, as the filler's `Leftovers` does.
 - **Taking a stored property out of a noncopyable struct of another module needs the struct
-  `@frozen`** ("cannot partially consume 'used' of non-frozen type"): SwiftOS's `UsedBuffer` is
-  frozen so a domain can take its buffer out.
+  `@frozen`** ("cannot partially consume 'used' of non-frozen type"). SwiftOS hands values out by
+  a method instead, as `UsedChain.take(_:)` does.
 - **A call to a function that returns `Never` after a noncopyable local is declared warns "will
   never be executed"** on the local's declaration, as its destruction is unreachable. The entropy
   domain's deliberate fault returns `Void`, its body failing a check, so the warning does not

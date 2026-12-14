@@ -1103,28 +1103,44 @@ A device that writes memory on its own (DMA) writes wherever it is told. So the 
 everything that tells it where: a driver domain gives the device page buffers, and never names an
 address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy device so.
 
-1. **Found at boot.** QEMU's `virt` describes 32 virtio MMIO slots alike, empty or not, so
-   `VirtioDomainDevice` (`Kernel/Drivers/Virtio/`) claims them in turn, maps each window and reads
-   its `MagicValue`, `Version` and `DeviceID` (virtio 1.3, 4.2.3.1.1) until one holds a modern
-   (version 2) device of the type asked for; it takes that slot's line. The slots before it stay
-   claimed, driven by nobody. QEMU speaks the legacy transport unless the machine flags say
+1. **Found at boot, in one pass.** QEMU's `virt` describes 32 virtio MMIO slots alike, empty or
+   not, so `VirtioInventory` (`Kernel/Drivers/Virtio/`) claims every one, maps each window and
+   reads its `MagicValue`, `Version` and `DeviceID` (virtio 1.3, 4.2.3.1.1). It keeps the first
+   modern (version 2) device of each type the kernel drives, entropy, block and GPU, with that
+   slot's line, as a `VirtioDomainDevice`, and leaves the other slots claimed and driven by nobody.
+   No search for one device can lose another's slot, whatever order QEMU's `-device` flags put
+   them in. `VirtioDiscovery` (`Kernel/Core/Boot/`) writes the virtio line, where each sits.
+   QEMU speaks the legacy transport unless the machine flags say
    `-global virtio-mmio.force-legacy=false`.
 2. **The transport is the kernel's.** `VirtioPort` (`Kernel/Core/Devices/`) keeps the
    `VirtioTransport`, a page for the queue's rings and the device's line, adopted as a
    `DeviceLine`. It sets the device up (`VirtioTransport.bringUp`, virtio 1.3, 3.1.1 and 4.2.3.2):
-   reset, `ACKNOWLEDGE`, `DRIVER`, only `VIRTIO_F_VERSION_1` accepted, `FEATURES_OK` checked,
-   then queue 0 selected, checked, sized and cleared over the page, and finally `DRIVER_OK`.
+   reset, `ACKNOWLEDGE`, `DRIVER`, the features the device offers of those its type lists
+   (`VirtioDeviceType.acceptedFeatures`: `VIRTIO_F_VERSION_1` always, required; the block
+   device's read-only and flush bits too), `FEATURES_OK` checked, then queue 0 selected, checked,
+   sized and cleared over the page, and finally `DRIVER_OK`. The port keeps the features agreed.
    The transport returns a new `SplitQueue` for each setup, and the queue writes the split rings
-   (virtio 1.3, 2.7): one descriptor per buffer, at fixed offsets in the page, with a `DMB ISH` before the ring's `idx`
-   and before the notification; `VirtqueueIndices` (`Support`, tested on the host) does the
-   arithmetic: the free descriptors and the two 16-bit indices that wrap.
-3. **The capability.** The domain holds a `VirtioDevice` (`Kernel/SwiftOS`, slot `.virtio`).
-   `submit(_:for:)` consumes a `PageBuffer`: the kernel writes its frames into a descriptor, moves
-   the buffer's slot to itself and marks the frames in flight, then notifies the device; the
-   domain gets a `VirtioRequest`. `completion()` consumes the request and returns a `UsedBuffer`,
-   the buffer and how many bytes the device wrote: the kernel serves the device (takes the line's
-   interrupt, acknowledges its causes, reads the used ring), and when the request is not done,
-   arms the line and the task waits on it, as for `DeviceInterrupt.next()`.
+   (virtio 1.3, 2.7): each request a chain of descriptors (`VIRTQ_DESC_F_NEXT`), at fixed offsets
+   in the page, with a `DMB ISH` before the ring's `idx` and before the notification;
+   `VirtqueueIndices` (`Support`, tested on the host) does the arithmetic: the free descriptors,
+   which chain each head heads, and the two 16-bit indices that wrap.
+3. **The capability.** The domain holds a `VirtioDevice` (`Kernel/SwiftOS`, slot `.virtio`) and
+   builds each request as a chain. `VirtioChain` consumes `PageBuffer`s (`add`, which ends the
+   buffer without closing its slot: `PageBuffer` is `@frozen` for that `discard`) and takes the
+   segments the device reads; `thenDeviceWrites()` consumes it into a `VirtioWritableChain`, which
+   takes the segments the device writes and has no way to add one it reads, so the framing rule
+   of virtio 1.3, 2.7.4.2 holds by type. A segment is a byte range of one of the request's
+   buffers, so one page can carry a header the device reads and a status it writes. `submit`
+   consumes the chain: the kernel checks the layout against its own record of each buffer
+   (`ChainLayout`, `Support`, tested on the host: at most 4 buffers and 8 segments, each inside
+   its buffer, no device-writable segment overlapping another, every buffer used), writes a
+   descriptor for each segment, moves the buffers' slots to itself and marks their frames in
+   flight, then notifies the device; the domain gets a `VirtioRequest`. `completion()` consumes the
+   request and returns a `UsedChain`, from which the domain takes each buffer back by the
+   `ChainBuffer` that named it, and how many bytes the device wrote: the kernel serves the device
+   (takes the line's interrupt, acknowledges its causes, reads the used ring), and when the
+   request is not done, arms the line and the task waits on it, as for `DeviceInterrupt.next()`.
+   A chain dropped unsent, and a buffer of a `UsedChain` not taken, close their slots.
 4. **Ends.** Closing the `VirtioDevice` slot (the domain dropped it or ended) resets the device,
    writing zero to `Status` and reading it back, and only then closes the slots of the buffers it
    still holds, returned or not; `BufferFrames.release` traps for frames still in flight
@@ -1137,7 +1153,7 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    grant for each life, with a one-page allowance. The first life submits its page and faults
    before it collects it. The closure that makes the second life's grant checks that the kernel
    took the page back from a reset device and the allowance is whole. The second life has the
-   device fill its page three times, checking each fill (the whole page written, not all zeros, a
+   device fill its page three times, each as a chain of the page's two halves, checking each fill (the whole page written, not all zeros, a
    hash different from the fill before), waiting for the device's interrupt: the machine flags
    slow the device to a page every 10 ms, so the domain asks before the device is done. Each life
    writes to a console channel of its own, since a channel closes with its writer. After both,
@@ -1246,7 +1262,7 @@ apart.
 | GICv2 only, one priority; a shared line goes to the boot core alone, so its interrupt waits for that core, and is delivered at the next switch on any core. | Interrupt latency that matters, a GICv3 board. |
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
-| Virtio: the modern MMIO transport only, one queue (queue 0), split rings, one descriptor per buffer, no feature but `VIRTIO_F_VERSION_1`, no device configuration space for the domain. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues or a configuration space (the block device), indirect or chained descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
+| Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, no device configuration space for the domain yet (E3). Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
@@ -1305,7 +1321,7 @@ Built:
   registers; `Discovery/` claims devices from the device tree, each once, and hands out their
   registers and interrupts; `Interrupts/` is the GICv2 driver, its routing of shared lines, and the
   interrupt line with its trigger; `DomainDevices/` claims a device whose driver is a typed domain;
-  `Virtio/` probes MMIO slots and manages the transport and split rings.
+  `Virtio/` finds the devices behind the MMIO slots in one pass and manages the transport and split rings.
   `Serial/` is the PL011, the early console and the console handed over to the discovered port.
 - `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports, and
   `_Volatile`, for `DeviceRegisters`. The only module a typed domain imports: its capabilities
@@ -1344,7 +1360,7 @@ Built:
   page arithmetic, the device memory mapper, the page frame allocator, the heap), `Threads/` (the
   thread-stack region's slots, the run queue, the events' wait queue and the sleeping tasks' list),
   `Time/` (a span of time in counts of the system counter), `Translation/` (VMSAv8-64 descriptors and
-  tables), `Interrupts/` (device line state) and `Virtio/` (descriptor allocation and ring indices).
+  tables), `Interrupts/` (device line state) and `Virtio/` (descriptor chains, ring indices and the rules of a request's layout).
 - `Programs` — the programs boxes run, built apart from the kernel and carried in its image:
   `box.ld`, their linker script, `include/Trap.h`, the trap interface's numbers and its C
   functions, `runtime/`, the `_start` of C programs with no library, one assembly or C file per
@@ -1393,7 +1409,7 @@ Planned **(default)**:
 | The CPU's timer | `Kernel/Arch/aarch64/Timer` | `Timer.swift` |
 | Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `GICv2+SharedLines.swift`, `InterruptLine.swift` |
 | Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
-| Virtio devices: the slots, the transport, the rings, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioDomainDevice.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
+| Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |

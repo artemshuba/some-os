@@ -93,7 +93,13 @@ MEMORY_MAP_SCRIPT := $(PLATFORM_DIR)/memory-map.ld
 #   `max-bytes=4096,period=10` lets it fill one 4 KiB page every 10 ms: unslowed, it fills a page
 #   before the domain asks for it back (measured: no wait in three fills), so the domain's wait
 #   for its interrupt would go untested.
-QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none -global virtio-mmio.force-legacy=false -device virtio-rng-device,max-bytes=4096,period=10
+# - `-device virtio-blk-device` over `-blockdev driver=null-co`: a 1 MiB disk with no file behind it,
+#   which reads zeros and forgets writes, so a boot needs no image and two boots never share one.
+#   It lands in the next slot down, `virtio_mmio@a003c00`.
+# - `-device virtio-gpu-device,xres=640,yres=480`: the GPU, its one display 640x480, in the slot
+#   below, `virtio_mmio@a003a00` (QEMU 11.1.4, `info qtree`). The order of the three flags sets the
+#   slots; the kernel finds each device whatever its slot.
+QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none -global virtio-mmio.force-legacy=false -device virtio-rng-device,max-bytes=4096,period=10 -blockdev driver=null-co,node-name=disk,size=1048576,read-zeroes=on -device virtio-blk-device,drive=disk -device virtio-gpu-device,xres=640,yres=480
 
 # The number of cores of QEMU_MACHINE_FLAGS, its `-smp`, which check-exception-log.sh is told.
 QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHINE_FLAGS))))
@@ -663,17 +669,24 @@ DOMAIN_BUFFER_RETURNED_LINE := SwiftOS: domains filler and checker: every page f
 
 # The virtio device's lines (Kernel/Core/Boot/EntropyDemonstration.swift and Domains/Entropy): the
 # supervised entropy domain's first life faulting with a page out, its next life on a fresh grant,
-# that life's fills and its waits for the device's interrupt, and what the kernel saw of the driver
-# domains' holdings after.
+# the request of that life the kernel refused, its's fills and its waits for the device's interrupt, and
+# what the kernel saw of the driver domains' holdings after.
 DOMAIN_ENTROPY_FIRST_LINE := SwiftOS: domain entropy: gave the device a page to fill, and faults on purpose \
 	before it takes it back
 DOMAIN_ENTROPY_TAKEN_BACK_LINE := SwiftOS: domain entropy: its first life faulted with a page out, and its next \
 	life started on a fresh grant, the device reset and its allowance whole
+DOMAIN_ENTROPY_REFUSED_LINE := SwiftOS: domain entropy: the kernel refused a request whose written segments \
+	overlap, and its page came back
 DOMAIN_ENTROPY_FILLS_LINE := SwiftOS: domain entropy: the device filled 4 KiB with random bytes, 3 times, each \
 	different
 DOMAIN_ENTROPY_INTERRUPTS_LINE := SwiftOS: domain entropy: its second life waited for the device, and woke at \
 	its interrupts, one for each wait
 DOMAINS_UNDER_DRIVERS_LINE := SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back
+
+# The virtio line (Kernel/Core/Boot/KernelMain.swift, `virtioLineStart`): the slot of each device the
+# kernel drives, found in one pass over the 32 virtio slots, as QEMU_MACHINE_FLAGS places them.
+VIRTIO_LINE := SwiftOS: virtio: entropy at 0x000000000a003e00, block at 0x000000000a003c00, gpu at \
+	0x000000000a003a00
 
 # How many faults the typed domains of a boot take at EL1 and the kernel contains: four of the five
 # ways of ContainmentDemonstration.swift fault the CPU (the fourth, a full heap, is noticed by the
@@ -740,7 +753,8 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_BUFFER_FRAMES_LINE)' --expect-line-start '$(DOMAIN_BUFFER_RETURNED_LINE)' \
 	--expect-line-start '$(DOMAIN_ENTROPY_FIRST_LINE)' --expect-line-start '$(DOMAIN_ENTROPY_TAKEN_BACK_LINE)' \
 	--expect-line-start '$(DOMAIN_ENTROPY_FILLS_LINE)' --expect-line-start '$(DOMAIN_ENTROPY_INTERRUPTS_LINE)' \
-	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)'
+	--expect-line-start '$(DOMAIN_ENTROPY_REFUSED_LINE)' \
+	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' --expect-line-start '$(VIRTIO_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept
@@ -971,11 +985,12 @@ QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 # line, the last tick, the heap's, the threads' and the tasks' lines, then the boxes' and the typed
 # domains'. Then checks the exception log for the timer's interrupts, the boxes' own exceptions at
 # EL0, the typed domains' contained faults and the returns of preempted domains. The MMIO trace
-# shows whether both virtio queue setups follow feature negotiation.
+# shows whether both virtio queue setups follow feature negotiation, and the queue trace that the
+# entropy device took its requests as chains of the descriptors the domain asked for.
 test-boot: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--qemu-arg -trace --qemu-arg enable=virtio_mmio_write_offset \
-		--qemu-arg -trace --qemu-arg enable=virtio_mmio_read \
+		--qemu-arg -trace --qemu-arg enable=virtio_mmio_read --qemu-arg -trace --qemu-arg enable=virtqueue_pop \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
 		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \

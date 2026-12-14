@@ -176,7 +176,8 @@ The order is **(default)**; it follows what each step needs from the one before.
 - **M6 Devices** (owner, 2026-12-14; `artifacts/design/m6-devices/spec.md`): drivers that restart
   on a fresh grant, general virtio, a disk, a display and a compositor; the storage model gets its
   own design. Stage E1 built: `Supervisor.start(_:grantingEachLife:)`, the entropy domain
-  supervised on fresh grants; invariant 25.
+  supervised on fresh grants; invariant 25. Stage E2 built: every virtio device found in one pass,
+  features per device type, requests as chains of segments (`VirtioChain`, `ChainLayout`).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

@@ -7,8 +7,8 @@ struct VirtqueueIndicesTests {
         var indices = try #require(VirtqueueIndices(size: size))
         var taken: [UInt16] = []
 
-        while let descriptor = indices.takeDescriptor() {
-            taken.append(descriptor)
+        while let chain = indices.takeChain(length: 1) {
+            taken += chain
         }
 
         return (taken, indices)
@@ -54,11 +54,51 @@ struct VirtqueueIndicesTests {
 
     @Test func aDescriptorGivenBackIsHandedOutAgain() throws {
         var (_, indices) = try Self.drained(size: 4)
-        indices.giveBack(2)
+        indices.giveBackChain(2)
 
         #expect(indices.freeCount == 1)
-        #expect(indices.takeDescriptor() == 2)
-        #expect(indices.takeDescriptor() == nil)
+        #expect(indices.takeChain(length: 1) == [2])
+        #expect(indices.takeChain(length: 1) == nil)
+    }
+
+    @Test func aChainTakesTheLowestFreeDescriptorsHeadFirst() throws {
+        var indices = try #require(VirtqueueIndices(size: 8))
+        let first = indices.takeChain(length: 2)
+        let second = indices.takeChain(length: 3)
+
+        #expect(first == [0, 1])
+        #expect(second == [2, 3, 4])
+        #expect(indices.freeCount == 3)
+    }
+
+    @Test func aChainLongerThanTheFreeDescriptorsTakesNothing() throws {
+        var indices = try #require(VirtqueueIndices(size: 4))
+        _ = indices.takeChain(length: 3)
+
+        #expect(indices.takeChain(length: 2) == nil)
+        #expect(indices.freeCount == 1)
+    }
+
+    @Test func givingBackAHeadFreesItsWholeChainAndNoOther() throws {
+        var indices = try #require(VirtqueueIndices(size: 8))
+        _ = indices.takeChain(length: 3)
+        let taken = indices.takeChain(length: 2)
+        let second = try #require(taken)
+        indices.giveBackChain(0)
+
+        #expect(indices.freeCount == 6)
+        #expect(indices.takeChain(length: 4) == [0, 1, 2, 5])
+        indices.giveBackChain(second[0])
+        #expect(indices.takeChain(length: 2) == [3, 4])
+    }
+
+    @Test func aFreedHoleIsFilledLowestFirstAcrossChains() throws {
+        var indices = try #require(VirtqueueIndices(size: 4))
+        _ = indices.takeChain(length: 1)
+        _ = indices.takeChain(length: 2)
+        indices.giveBackChain(0)
+
+        #expect(indices.takeChain(length: 2) == [0, 3])
     }
 
     @Test func offersFillTheRingInTurnAndWrap() throws {

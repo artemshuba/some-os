@@ -209,12 +209,15 @@ private func discoverMachine(
     writePageLine(of: memory, to: &console)
     let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
     let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
-    let entropy = discoverVirtioDevice(holding: .entropy, in: &devices, mappingInto: &memory)
+    var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+    let entropy = VirtioDiscovery.take(.entropy, from: &virtio)
+    let block = VirtioDiscovery.take(.block, from: &virtio)
+    let gpu = VirtioDiscovery.take(.gpu, from: &virtio)
 
     // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
-    return DiscoveredMachine(console: console, clock: clock, entropy: entropy)
+    return DiscoveredMachine(console: console, clock: clock, entropy: entropy, block: block, gpu: gpu)
 }
 
 /// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The
@@ -294,22 +297,6 @@ private func discoverDomainDevice(
 ) -> DomainDevice {
     do {
         return try DomainDevice(discoveredIn: &devices, compatibleWith: name, mappingInto: &memory)
-    } catch {
-        panic(error.reason)
-    }
-}
-
-/// The virtio device of `type`, found among the slots of `devices` for the domain that drives it,
-/// each slot's registers mapped into `memory`; panics when no slot holds such a device.
-///
-/// - Context: Early boot.
-private func discoverVirtioDevice(
-    holding type: VirtioDeviceType,
-    in devices: inout DeviceInventory<DeviceTreeBlob>,
-    mappingInto memory: inout KernelMemory
-) -> VirtioDomainDevice {
-    do {
-        return try VirtioDomainDevice(discoveredIn: &devices, holding: type, mappingInto: &memory)
     } catch {
         panic(error.reason)
     }

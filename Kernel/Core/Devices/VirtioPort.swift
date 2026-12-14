@@ -3,34 +3,44 @@ import Support
 import SwiftOS
 
 /// A virtio device, as the kernel holds it for a driver domain: its transport, the page of its
-/// queue's rings, its line, and the buffers the domain gave it and has not taken back.
+/// queue's rings, its line, and the requests the domain gave it and has not taken back.
 ///
-/// The domain gives a buffer up when it submits it: the buffer's slot moves to the kernel, and the
-/// kernel writes the buffer's frames into a descriptor. It moves back when the domain collects the
-/// buffer after the device returned it. A buffer the domain never collects stays here, and goes back
-/// to the pool only after the device was reset, so a device never writes a frame the pool gave out
-/// again (invariant 24).
+/// The domain gives a request's buffers up when it submits it: their slots move to the kernel, and
+/// the kernel writes the frames of each segment into a descriptor of the request's chain. They move
+/// back when the domain collects the request after the device returned it. A request the domain
+/// never collects stays here, and its buffers go back to the pool only after the device was reset,
+/// so a device never writes a frame the pool gave out again (invariant 24).
 ///
 /// The line wakes the domain's tasks waiting for a buffer back: the kernel serves the device, the
 /// interrupt's causes and the used ring, in thread context, when a task collects.
 ///
 /// - Context: Thread, as kernel code.
 final class VirtioPort {
-    /// A buffer the device was given, which the domain has not taken back.
+    /// A buffer a request gives the device: its slot, which the kernel holds meanwhile, and its
+    /// frames.
+    struct GivenBuffer {
+        /// The buffer's slot.
+        let slot: SlotID
+
+        /// The buffer's frames.
+        let frames: BufferFrames
+    }
+
+    /// A request the device was given, which the domain has not taken back.
     private struct Request {
         /// The kernel's number for it, unique on this port.
         let number: UInt64
 
-        /// The descriptor that carries it.
-        let descriptor: UInt16
+        /// The head of the chain that carries it.
+        let head: UInt16
 
-        /// Its slot, which the kernel holds meanwhile.
-        let slot: SlotID
+        /// Its buffers, in the request's order.
+        let buffers: [GivenBuffer]
 
-        /// Its frames.
-        let frames: BufferFrames
+        /// How many bytes of it the device may write.
+        let writableByteCount: Int
 
-        /// How many bytes the device wrote into it, once the device has returned it.
+        /// How many bytes the device wrote, once the device has returned it.
         var writtenByteCount: Int?
     }
 
@@ -45,6 +55,9 @@ final class VirtioPort {
 
     /// The device's registers.
     private let transport: VirtioTransport
+
+    /// The features the device and the kernel agreed on at the last setup.
+    private(set) var features: VirtioFeatures = []
 
     /// The queue's rings, and the driver's count of them.
     private var queue: SplitQueue
@@ -78,7 +91,7 @@ final class VirtioPort {
         line = DeviceLine(adopting: device.line)
 
         // The port owns this identity-mapped page until its last reset in deinit.
-        queue = Self.bringUp(transport, ringsAt: UInt(rings.first.rawValue))
+        (queue, features) = Self.bringUp(transport, ringsAt: UInt(rings.first.rawValue))
         self.rings = consume rings
     }
 
@@ -92,33 +105,41 @@ final class VirtioPort {
 
     // MARK: - The driver's operations
 
-    /// Gives `frames`, the buffer of `slot`, which `holder` holds, to the device to write when
-    /// `deviceWrites`, else to read, and tells the device; returns the request's number, or nil when
-    /// the queue has no room. The slot is the kernel's from then on.
-    func submit(_ frames: BufferFrames, of slot: SlotID, heldBy holder: SlotHolder, deviceWrites: Bool) -> UInt64? {
+    /// Gives the device a request: `segments` of `buffers`, whose slots `holder` holds, which
+    /// ``ChainLayout`` accepted; tells the device, and returns the request's number, or nil when the
+    /// queue has no room. The buffers' slots are the kernel's from then on.
+    func submit(_ buffers: [GivenBuffer], segments: [ChainSegment], heldBy holder: SlotHolder) -> UInt64? {
         if !isLive {
-            queue = Self.bringUp(transport, ringsAt: queue.base)
+            (queue, features) = Self.bringUp(transport, ringsAt: queue.base)
             isLive = true
         }
 
-        guard
-            let descriptor = queue.offer(
-                UInt64(frames.start), byteCount: UInt32(frames.byteCount), deviceWrites: deviceWrites)
-        else {
+        let contents = segments.map { segment in
+            DescriptorContent(
+                address: UInt64(buffers[segment.buffer].frames.start) + UInt64(segment.offset),
+                byteCount: UInt32(segment.byteCount), deviceWrites: segment.deviceWrites)
+        }
+
+        guard let head = queue.offer(contents) else {
             return nil
         }
 
-        DomainRegistry.move(slot, from: holder, to: .kernel)
-        frames.isInFlight = true
+        for buffer in buffers {
+            DomainRegistry.move(buffer.slot, from: holder, to: .kernel)
+            buffer.frames.isInFlight = true
+        }
 
         let number = nextNumber
         nextNumber += 1
-        requests.append(Request(number: number, descriptor: descriptor, slot: slot, frames: frames))
+        requests.append(
+            Request(
+                number: number, head: head, buffers: buffers,
+                writableByteCount: ChainLayout.writableByteCount(of: segments)))
         transport.notify()
         return number
     }
 
-    /// Hands request `number`'s buffer back to `holder` when the device has returned it; else arms
+    /// Hands request `number`'s buffers back to `holder` when the device has returned it; else arms
     /// the line, for the caller to wait. `.closed` when the port holds no such request.
     func collect(_ number: UInt64, for holder: SlotHolder) -> VirtioCollect {
         serveDevice()
@@ -133,12 +154,17 @@ final class VirtioPort {
         }
 
         let request = requests.remove(at: index)
-        request.frames.isInFlight = false
-        DomainRegistry.move(request.slot, from: .kernel, to: holder)
 
-        return .used(
-            slot: SlotName(request.slot), base: request.frames.start, byteCount: request.frames.byteCount,
-            writtenByteCount: written)
+        for buffer in request.buffers {
+            buffer.frames.isInFlight = false
+            DomainRegistry.move(buffer.slot, from: .kernel, to: holder)
+        }
+
+        let entries = request.buffers.map {
+            ChainEntry(slot: SlotName($0.slot), base: $0.frames.start, byteCount: $0.frames.byteCount)
+        }
+
+        return .used(buffers: entries, writtenByteCount: written)
     }
 
     // MARK: - The kernel's
@@ -165,7 +191,10 @@ final class VirtioPort {
     }
 
     /// Sets the device up over the port's page. Panics if the device refuses the setup.
-    private static func bringUp(_ transport: borrowing VirtioTransport, ringsAt base: UInt) -> SplitQueue {
+    private static func bringUp(
+        _ transport: borrowing VirtioTransport,
+        ringsAt base: UInt
+    ) -> (queue: SplitQueue, features: VirtioFeatures) {
         do {
             return try transport.bringUp(ringsAt: base)
         } catch {
@@ -183,22 +212,25 @@ final class VirtioPort {
         while let used = queue.takeUsed() {
             guard
                 let index = requests.firstIndex(where: {
-                    $0.descriptor == used.descriptor && $0.writtenByteCount == nil
+                    $0.head == used.descriptor && $0.writtenByteCount == nil
                 })
             else {
                 panic("a virtio device returned a buffer it was not given")
             }
 
-            requests[index].writtenByteCount = min(Int(used.writtenByteCount), requests[index].frames.byteCount)
+            requests[index].writtenByteCount = min(Int(used.writtenByteCount), requests[index].writableByteCount)
         }
     }
 
-    /// Gives `request`'s buffer back to the pool by closing its slot: only once the device is reset,
-    /// so it writes the buffer no more.
+    /// Gives `request`'s buffers back to the pool by closing their slots: only once the device is
+    /// reset, so it writes them no more.
     private func takeBack(_ request: Request) {
         precondition(transport.isReset, "a buffer went back while its device could still write it")
-        request.frames.isInFlight = false
-        DomainRegistry.close(request.slot, heldBy: .kernel)
-        buffersTakenBack += 1
+
+        for buffer in request.buffers {
+            buffer.frames.isInFlight = false
+            DomainRegistry.close(buffer.slot, heldBy: .kernel)
+            buffersTakenBack += 1
+        }
     }
 }

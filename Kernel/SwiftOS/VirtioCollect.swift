@@ -1,8 +1,8 @@
 /// What the kernel answers when a domain asks for a buffer it gave its device.
 package enum VirtioCollect: Sendable {
-    /// The device has returned it: the buffer's slot, the caller's again, where its bytes start, how
-    /// many, and how many of them the device wrote.
-    case used(slot: SlotName, base: UInt, byteCount: Int, writtenByteCount: Int)
+    /// The device has returned it: its buffers, the caller's again, in the request's order, and how
+    /// many bytes the device wrote.
+    case used(buffers: [ChainEntry], writtenByteCount: Int)
 
     /// It has not yet: the task waits.
     case waiting
