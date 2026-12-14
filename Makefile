@@ -277,15 +277,14 @@ poison-probe = $(if $(call probe-address,$(1),$(2)),--qemu-arg -device --qemu-ar
 	loader$(comma)addr=$(call probe-address,$(1),$(2))$(comma)data=$(PROBE_POISON)$(comma)data-len=$(PROBE_POISON_BYTES), \
 	$(error no symbol $(2) in $(1)))
 
-# fault-test: the recipe of a fault test. Builds the self-test kernel $(1) with the condition $(2),
-# boots it expecting a panic, requires QEMU's log to show one exception named $(3) and then the
+# fault-test: the recipe of a fault test. Builds the self-test kernel $(1) (selftest-kernel-$(1)),
+# boots it expecting a panic, requires QEMU's log to show one exception named $(2) and then the
 # power-off, and has check-fault.sh compare the panic line with that exception and the image.
 define fault-test
-@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-$(1) \
-	SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -D$(2)'
+@$(MAKE) --no-print-directory selftest-kernel-$(1)
 sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 	$(BUILD_DIR)/selftest-$(1)/kernel.elf $(BUILD_DIR)/boot-test/$(1)
-sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(3)' $(BUILD_DIR)/boot-test/$(1)/qemu.log
+sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(2)' $(BUILD_DIR)/boot-test/$(1)/qemu.log
 sh Tests/Boot/check-fault.sh $(1) $(BUILD_DIR)/boot-test/$(1) $(BUILD_DIR)/selftest-$(1)/kernel.elf \
 	"$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 endef
@@ -895,7 +894,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: build run run-display test debug lint help tools clean check-tools FORCE
+.PHONY: build run run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
@@ -928,13 +927,58 @@ run-display:
 	$(QEMU) $(call with-disk-image,$(call with-window,$(QEMU_MACHINE_FLAGS)),$(RUN_DISK_IMAGE)) -serial stdio \
 		-kernel $(RUN_DISPLAY_DIR)/kernel.elf
 
-# test: runs the harness self-test, the host tests, the rejected sources, the boot tests and the
-# check of the kernel's instructions, stopping at the first failure.
+# MARK: - Self-test kernels
+
+# The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
+# conditions, below, and booted by its test, test-<name>.
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation
+SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
+SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
+SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
+SELFTEST_KERNEL_DEFINES_fault := $(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT
+SELFTEST_KERNEL_DEFINES_fault-null := $(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT_NULL
+SELFTEST_KERNEL_DEFINES_fault-write := $(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT_WRITE
+SELFTEST_KERNEL_DEFINES_fault-execute := $(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT_EXECUTE
+SELFTEST_KERNEL_DEFINES_fault-overflow := $(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT_OVERFLOW
+SELFTEST_KERNEL_DEFINES_core-fault := $(DELIBERATE_FAULT_DEFINE) -DSELFTEST_CORE_FAULT
+SELFTEST_KERNEL_DEFINES_thread-overflow := -DSELFTEST_THREAD_OVERFLOW
+SELFTEST_KERNEL_DEFINES_domain-kernel-trap := -DSELFTEST_DOMAIN_KERNEL_TRAP
+SELFTEST_KERNEL_DEFINES_stack-starvation := -DSELFTEST_STACK_STARVATION
+SELFTEST_KERNEL_DEFINES_task-switch := -DSELFTEST_TASK_SWITCH
+SELFTEST_KERNEL_DEFINES_second-owner := -DSELFTEST_SECOND_OWNER
+SELFTEST_KERNEL_DEFINES_early-allocation := -DSELFTEST_EARLY_ALLOCATION
+SELFTEST_KERNEL_DEFINES_interrupt-allocation := -DSELFTEST_INTERRUPT_ALLOCATION
+
+# How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
+# Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
+TEST_JOBS ?= 8
+
+# The targets that build one self-test kernel each.
+SELFTEST_KERNEL_TARGETS := $(addprefix selftest-kernel-,$(SELFTEST_KERNELS))
+
+# selftest-kernel-<name>: builds the self-test kernel <name> in $(BUILD_DIR)/selftest-<name>.
+$(SELFTEST_KERNEL_TARGETS): selftest-kernel-%:
+	@$(MAKE) -j1 --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-$* \
+		SELFTEST_DEFINES='$(SELFTEST_KERNEL_DEFINES_$*)'
+
+# test-kernels: builds the normal kernel, then every self-test kernel, $(TEST_JOBS) at once, so that
+# the boot tests after it find them built. The normal kernel goes first: it builds the concurrency
+# runtime and picolibc, which every kernel shares, so the builds at once only check them, and even
+# under `make -B` do not build them again, each over the others.
+test-kernels:
+	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory -j$(TEST_JOBS) $(SELFTEST_KERNEL_TARGETS) \
+		CONCURRENCY_STEP_MODE=auto PICOLIBC_STEP_MODE=auto
+
+# test: runs the harness self-test, the host tests, the rejected sources, builds every kernel the
+# boot tests need at once (test-kernels), then runs the boot tests and the check of the kernel's
+# instructions one at a time, stopping at the first failure.
 test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
 	@$(MAKE) --no-print-directory test-hosted-seam
 	@$(MAKE) --no-print-directory test-fixture
+	@$(MAKE) --no-print-directory test-kernels
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-boot-smp4
 	@$(MAKE) --no-print-directory test-display
@@ -1153,7 +1197,7 @@ test-boot-max: $(KERNEL)
 # test-panic: boots a kernel built to panic on purpose after its ticks, and expects that panic, the
 # timer's interrupts before it and its power-off.
 test-panic:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-panic SELFTEST_DEFINES=-DSELFTEST_PANIC
+	@$(MAKE) --no-print-directory selftest-kernel-panic
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(SELFTEST_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-panic/kernel.elf $(BUILD_DIR)/boot-test/panic
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
@@ -1163,7 +1207,7 @@ test-panic:
 # test-hang: boots a kernel built to halt on purpose, and expects a hang after the banner with no
 # exception taken.
 test-hang:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-hang SELFTEST_DEFINES=-DSELFTEST_HANG
+	@$(MAKE) --no-print-directory selftest-kernel-hang
 	sh $(BOOT_TEST) --expect hang --expect-line-start '$(BANNER_LINE_START)' --timeout $(HANG_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-hang/kernel.elf $(BUILD_DIR)/boot-test/hang
 	sh $(EXCEPTION_LOG_CHECK) --expect none $(BUILD_DIR)/boot-test/hang/qemu.log
@@ -1171,7 +1215,7 @@ test-hang:
 # test-trap: boots a kernel built to fail a run-time check on purpose, and expects the panic line
 # of that trap, with the trap's syndrome at its end, then the power-off.
 test-trap:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-trap SELFTEST_DEFINES=-DSELFTEST_TRAP
+	@$(MAKE) --no-print-directory selftest-kernel-trap
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-trap/kernel.elf $(BUILD_DIR)/boot-test/trap
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/trap/qemu.log
@@ -1181,8 +1225,7 @@ test-trap:
 # test-fault: boots a kernel built to read the upper half, which nothing maps, and expects its half
 # line, the panic line of the data abort, then the power-off.
 test-fault:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-fault \
-		SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT'
+	@$(MAKE) --no-print-directory selftest-kernel-fault
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-fault/kernel.elf $(BUILD_DIR)/boot-test/fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
@@ -1194,23 +1237,22 @@ test-fault:
 # branch to data, a push below the boot stack) and expects its panic line, with the reason, the
 # address and the syndrome check-fault.sh names, then the power-off.
 test-fault-null:
-	$(call fault-test,fault-null,SELFTEST_FAULT_NULL,$(FAULT_EXCEPTION_NAME))
+	$(call fault-test,fault-null,$(FAULT_EXCEPTION_NAME))
 
 test-fault-write:
-	$(call fault-test,fault-write,SELFTEST_FAULT_WRITE,$(FAULT_EXCEPTION_NAME))
+	$(call fault-test,fault-write,$(FAULT_EXCEPTION_NAME))
 
 test-fault-execute:
-	$(call fault-test,fault-execute,SELFTEST_FAULT_EXECUTE,$(PREFETCH_EXCEPTION_NAME))
+	$(call fault-test,fault-execute,$(PREFETCH_EXCEPTION_NAME))
 
 test-fault-overflow:
-	$(call fault-test,fault-overflow,SELFTEST_FAULT_OVERFLOW,$(FAULT_EXCEPTION_NAME))
+	$(call fault-test,fault-overflow,$(FAULT_EXCEPTION_NAME))
 
 # test-core-fault: boots a kernel built to read near address zero on the second core once it ticks,
 # and expects that core's panic, from its own fault stack, with the core, address and syndrome
 # check-fault.sh names, after the timer's interrupts on both cores, then the power-off from that core.
 test-core-fault:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-core-fault \
-		SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -DSELFTEST_CORE_FAULT'
+	@$(MAKE) --no-print-directory selftest-kernel-core-fault
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-core-fault/kernel.elf $(BUILD_DIR)/boot-test/core-fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) \
@@ -1222,8 +1264,7 @@ test-core-fault:
 # demonstrations. The guard follows the slots of the idle threads and the executor. Check the
 # panic, the fault address and syndrome, and the power-off.
 test-thread-overflow:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-thread-overflow \
-		SELFTEST_DEFINES=-DSELFTEST_THREAD_OVERFLOW
+	@$(MAKE) --no-print-directory selftest-kernel-thread-overflow
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf $(BUILD_DIR)/boot-test/thread-overflow
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' \
@@ -1236,8 +1277,7 @@ test-thread-overflow:
 # writes a typed domain's line, on the domain's thread, and expects the panic of that trap, which the
 # kernel must not contain, after the boxes and the timer's interrupts, then the power-off.
 test-domain-kernel-trap:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-domain-kernel-trap \
-		SELFTEST_DEFINES=-DSELFTEST_DOMAIN_KERNEL_TRAP
+	@$(MAKE) --no-print-directory selftest-kernel-domain-kernel-trap
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf $(BUILD_DIR)/boot-test/domain-kernel-trap
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) --boxes \
@@ -1262,8 +1302,7 @@ STARVATION_SUMMARY_LINE := SwiftOS: domains without stacks: ended not started, a
 # they were given back, and the power-off. A test of its own: the stacks it makes stay mapped, so it
 # leaves the kernel no free page frames.
 test-stack-starvation:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-stack-starvation \
-		SELFTEST_DEFINES=-DSELFTEST_STACK_STARVATION
+	@$(MAKE) --no-print-directory selftest-kernel-stack-starvation
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(STARVATION_THREADLESS_LINE)' --expect-line-start '$(STARVATION_STACKLESS_LINE)' \
 		--expect-line-start '$(STARVATION_UNWATCHED_LINE)' --expect-line-start '$(STARVATION_SUMMARY_LINE)' \
@@ -1276,8 +1315,7 @@ test-stack-starvation:
 # demonstrations, and expects the scheduler's panic for a task that switches its thread, raised in
 # Scheduler.swift before anything changed, then the power-off.
 test-task-switch:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-task-switch \
-		SELFTEST_DEFINES=-DSELFTEST_TASK_SWITCH
+	@$(MAKE) --no-print-directory selftest-kernel-task-switch
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(TASK_SWITCH_PANIC_REASON)' \
 		--expect-line-start '$(TASK_SWITCH_PANIC_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-task-switch/kernel.elf $(BUILD_DIR)/boot-test/task-switch
@@ -1298,7 +1336,7 @@ test-memory: $(KERNEL)
 # test-second-owner: boots a kernel built to claim its console a second time, and expects the
 # inventory's refusal as a panic, then the power-off.
 test-second-owner:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-second-owner SELFTEST_DEFINES=-DSELFTEST_SECOND_OWNER
+	@$(MAKE) --no-print-directory selftest-kernel-second-owner
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(SECOND_OWNER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-second-owner/kernel.elf $(BUILD_DIR)/boot-test/second-owner
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/second-owner/qemu.log
@@ -1335,8 +1373,7 @@ test-boot-stub-exclusives: $(KERNEL) | check-tools
 # test-early-allocation: boots a kernel built to allocate before the heap exists, and expects the
 # heap's panic, then the power-off.
 test-early-allocation:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-early-allocation \
-		SELFTEST_DEFINES=-DSELFTEST_EARLY_ALLOCATION
+	@$(MAKE) --no-print-directory selftest-kernel-early-allocation
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(EARLY_ALLOCATION_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-early-allocation/kernel.elf $(BUILD_DIR)/boot-test/early-allocation
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/early-allocation/qemu.log
@@ -1344,8 +1381,7 @@ test-early-allocation:
 # test-interrupt-allocation: boots a kernel whose interrupt handler allocates, and expects the
 # heap's panic in the first interrupt, which never returns, then the power-off.
 test-interrupt-allocation:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-interrupt-allocation \
-		SELFTEST_DEFINES=-DSELFTEST_INTERRUPT_ALLOCATION
+	@$(MAKE) --no-print-directory selftest-kernel-interrupt-allocation
 	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(INTERRUPT_ALLOCATION_PANIC_REASON)' \
 		--timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-interrupt-allocation/kernel.elf $(BUILD_DIR)/boot-test/interrupt-allocation
