@@ -17,6 +17,10 @@ final class BufferFrames {
     /// The account the buffer's pages count against.
     let account: PageAccount
 
+    /// Whether a device may write the frames: from the buffer's submission until its domain takes
+    /// it back from the device, or the device is reset.
+    var isInFlight = false
+
     /// The frames, until they go back.
     private var run: PageFrameRun?
 
@@ -30,8 +34,10 @@ final class BufferFrames {
     }
 
     /// Gives the frames back to the kernel and their pages to the account, once: the buffer's slot
-    /// closed.
+    /// closed. Traps when a device may still write them (invariant 24).
     func release() {
+        precondition(!isInFlight, "a buffer's frames went back while a device could still write them")
+
         guard let run = run.take() else {
             return
         }

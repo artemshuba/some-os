@@ -61,6 +61,15 @@ package protocol KernelServices: AnyObject, Sendable {
         slot: SlotName, base: UInt, byteCount: Int
     )
 
+    /// Gives the buffer of `buffer`, the caller's, to the virtio device of `device`, the caller's,
+    /// for the device to write when `deviceWrites`, else to read; returns the request's number. The
+    /// buffer's slot is the kernel's from then on, until the device returns it.
+    func submit(_ buffer: SlotName, to device: SlotName, deviceWrites: Bool) throws(VirtioError) -> UInt64
+
+    /// Takes the buffer of request `request` back from the virtio device of `device`, the caller's,
+    /// if the device has returned it; when it has not, arms the device's line, for the caller to wait.
+    func collect(_ request: UInt64, from device: SlotName) -> VirtioCollect
+
     /// Closes `slot` when the caller holds it: a dropped capability.
     func close(_ slot: SlotName)
 }

@@ -25,6 +25,12 @@ kernel that the code does not make obvious. Read the group your change touches b
   libc++ and C headers with `__arm64__` defined, as the toolchain's build does for its other
   non-Darwin targets; that is why the archive asks for `_fputs` and `__stderrp`, Darwin's names, on
   its error paths.
+- **QEMU's virtio MMIO slots speak the legacy transport by default** (`info qtree` shows
+  `force-legacy = true` on `virt`'s 32 slots): `Version` reads 1, and a modern driver must ignore
+  the device. The machine flags say `-global virtio-mmio.force-legacy=false`.
+- **QEMU's virtio-rng fills a buffer before the kernel asks for it back,** so a driver that waits
+  for its interrupt never waits (measured: no arming in three fills). The machine flags slow it to
+  one 4 KiB page every 10 ms (`max-bytes=4096,period=10`), so the wait is exercised.
 - **The host tests need macOS 26,** the first whose standard library has `InlineArray`, which
   the thread-stack region's bitmap is; `Synchronization`'s `Atomic` is older.
 
@@ -102,6 +108,15 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **An escaping closure cannot consume a noncopyable value it captures** ("cannot be consumed when
   captured by an escaping closure"), so `Task { send(buffer) }` does not compile. Keep the values
   in a `final class` the task captures, as the filler's `Leftovers` does.
+- **Taking a stored property out of a noncopyable struct of another module needs the struct
+  `@frozen`** ("cannot partially consume 'used' of non-frozen type"): SwiftOS's `UsedBuffer` is
+  frozen so a domain can take its buffer out.
+- **A call to a function that returns `Never` after a noncopyable local is declared warns "will
+  never be executed"** on the local's declaration, as its destruction is unreachable. The entropy
+  domain's deliberate fault returns `Void`, its body failing a check, so the warning does not
+  arise.
+- **`atomicMemoryFence(ordering: .sequentiallyConsistent)` compiles to `DMB ISH`** for this target,
+  and `.acquiring` to `DMB ISHLD` (seen in the compiler's assembly): what the virtio rings use.
 - **Swift's `Array` cannot hold a `~Copyable` element** in 6.4.3, and a tuple cannot either. Keep
   noncopyable values in named stored properties, or as plain values (a range) in the tests.
 - **Swift Testing's macros cannot take a noncopyable value.** `#expect(heap.statistics == …)` or

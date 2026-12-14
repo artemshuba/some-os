@@ -137,3 +137,9 @@ them here when the owner or the code says otherwise.
     domain; thread context takes the set at its next switch and wakes the waiting task. A domain's
     end forgets its waiting tasks and disables its lines, and a closed slot does the same, so a line
     no domain waits on is at rest **(default)**.
+24. **A device writes only what it was given.** No typed domain writes an address a device reads
+    for DMA: the kernel writes every one, from a page buffer the domain gave up by consuming it,
+    and keeps the device's transport and rings. A buffer the device may write is the kernel's from
+    its submission until its domain takes it back from the device, and its frames go back to the
+    pool before that only after the device was reset; `BufferFrames.release` traps otherwise
+    **(default)**.

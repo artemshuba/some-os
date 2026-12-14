@@ -24,11 +24,14 @@ enum SlotContent {
     /// A run of page frames (SwiftOS's `PageBuffer`).
     case buffer(BufferFrames)
 
+    /// A virtio device (SwiftOS's `VirtioDevice`).
+    case virtio(VirtioPort)
+
     /// The channel the slot reaches, for either end.
     var channel: Channel? {
         switch self {
         case .sender(let channel), .receiver(let channel): channel
-        case .console, .registers, .interrupt, .allowance, .buffer: nil
+        case .console, .registers, .interrupt, .allowance, .buffer, .virtio: nil
         }
     }
 
@@ -43,8 +46,9 @@ enum SlotContent {
 
     /// What closing the slot does to what it reaches: a console channel loses a writer, and closes
     /// with its last, so its reader stops; a channel loses a sender or its receiver; a device line is
-    /// disabled, and its waiters find it closed; a buffer's frames go back. Returns the envelopes that will now never be
-    /// received, whose slots the caller closes.
+    /// disabled, and its waiters find it closed; a buffer's frames go back; a virtio device is reset,
+    /// and the buffers it held go back. Returns the envelopes that will now never be received, whose
+    /// slots the caller closes.
     func endpointClosed() -> [Envelope] {
         switch self {
         case .console(let channel):
@@ -68,6 +72,10 @@ enum SlotContent {
         case .buffer(let frames):
             frames.release()
             return []
+
+        case .virtio(let port):
+            port.close()
+            return []
         }
     }
 
@@ -81,6 +89,9 @@ enum SlotContent {
 
         case .interrupt(let line):
             line.reset(droppingWaitersOf: holder)
+
+        case .virtio(let port):
+            port.holderEnded(holder)
 
         case .console, .registers, .allowance, .buffer:
             break
@@ -97,6 +108,9 @@ enum SlotContent {
         case (.interrupt(let line), .interrupt):
             line.wait(waker, id: id, heldBy: holder)
 
+        case (.virtio(let port), .interrupt):
+            port.line.wait(waker, id: id, heldBy: holder)
+
         default:
             waker.wake()
         }
@@ -110,6 +124,9 @@ enum SlotContent {
 
         case .interrupt(let line):
             line.cancelWait(id: id)
+
+        case .virtio(let port):
+            port.line.cancelWait(id: id)
 
         case .console, .registers, .allowance, .buffer:
             break

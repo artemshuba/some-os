@@ -84,7 +84,16 @@ MEMORY_MAP_SCRIPT := $(PLATFORM_DIR)/memory-map.ld
 #   second core ticking beside the first.
 # - `virt` defaults to secure=off and virtualization=off, so the CPU has no EL3 or EL2 and the
 #   kernel starts at EL1 (QEMU 11.1.4 docs/system/arm/virt.rst, "Machine-specific options").
-QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none
+# - `-global virtio-mmio.force-legacy=false`: `virt`'s 32 virtio MMIO slots speak the legacy
+#   transport, version 1, unless told otherwise (QEMU 11.1.4, `info qtree` shows
+#   `force-legacy = true`); the kernel drives only the modern one, version 2 (virtio 1.3, 4.2.2).
+# - `-device virtio-rng-device`: the entropy device the entropy domain drives, fed by QEMU's own
+#   generator (`rng-builtin`, as `info qom-tree` shows), so it needs nothing from the host. It
+#   lands in the last slot, `virtio_mmio@a003e00`; the kernel finds it by reading the slots.
+#   `max-bytes=4096,period=10` lets it fill one 4 KiB page every 10 ms: unslowed, it fills a page
+#   before the domain asks for it back (measured: no wait in three fills), so the domain's wait
+#   for its interrupt would go untested.
+QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none -global virtio-mmio.force-legacy=false -device virtio-rng-device,max-bytes=4096,period=10
 
 # The number of cores of QEMU_MACHINE_FLAGS, its `-smp`, which check-exception-log.sh is told.
 QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHINE_FLAGS))))
@@ -210,7 +219,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds SwiftOS and the concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -652,13 +661,27 @@ DOMAIN_BUFFER_FRAMES_LINE := SwiftOS: domains filler and checker: passed one 16 
 DOMAIN_BUFFER_RETURNED_LINE := SwiftOS: domains filler and checker: every page frame and slot came back, from a \
 	queued buffer and a fault
 
+# The virtio device's lines (Kernel/Core/Boot/EntropyDemonstration.swift and Domains/Entropy): the
+# first entropy domain faulting with a page out, the second's fills and its waits for the device's
+# interrupt, and what the kernel saw of the driver domains' holdings after.
+DOMAIN_ENTROPY_FIRST_LINE := SwiftOS: domain entropy: gave the device a page to fill, and faults on purpose \
+	before it takes it back
+DOMAIN_ENTROPY_TAKEN_BACK_LINE := SwiftOS: domain entropy: its first domain faulted with a page out, and the \
+	kernel reset the device before it took the page back
+DOMAIN_ENTROPY_FILLS_LINE := SwiftOS: domain entropy: the device filled 4 KiB with random bytes, 3 times, each \
+	different
+DOMAIN_ENTROPY_INTERRUPTS_LINE := SwiftOS: domain entropy: its second domain waited for the device, and woke at \
+	its interrupts, one for each wait
+DOMAINS_UNDER_DRIVERS_LINE := SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back
+
 # How many faults the typed domains of a boot take at EL1 and the kernel contains: four of the five
 # ways of ContainmentDemonstration.swift fault the CPU (the fourth, a full heap, is noticed by the
 # heap), shown once and warmed up once, then 40 times each in its turnover of 200: 168. Then
 # SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts,
-# ClockDemonstration.swift's clock once, in its first life, and BufferDemonstration.swift's checker
-# once, holding a page. The exception-log check sets exactly these aside.
-DOMAIN_CPU_FAULTS := 175
+# ClockDemonstration.swift's clock once, in its first life, BufferDemonstration.swift's checker
+# once, holding a page, and EntropyDemonstration.swift's first entropy domain once, with a page out.
+# The exception-log check sets exactly these aside.
+DOMAIN_CPU_FAULTS := 176
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -713,7 +736,10 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_FILLER_PASSES_LINE)' --expect-line-start '$(DOMAIN_FILLER_ALLOWANCE_LINE)' \
 	--expect-line-start '$(DOMAIN_FILLER_QUEUED_LINE)' --expect-line-start '$(DOMAIN_CHECKER_LINE)' \
 	--expect-line-start '$(DOMAIN_FILLER_END_LINE)' --expect-line-start '$(DOMAIN_CHECKER_FAULT_LINE)' \
-	--expect-line-start '$(DOMAIN_BUFFER_FRAMES_LINE)' --expect-line-start '$(DOMAIN_BUFFER_RETURNED_LINE)'
+	--expect-line-start '$(DOMAIN_BUFFER_FRAMES_LINE)' --expect-line-start '$(DOMAIN_BUFFER_RETURNED_LINE)' \
+	--expect-line-start '$(DOMAIN_ENTROPY_FIRST_LINE)' --expect-line-start '$(DOMAIN_ENTROPY_TAKEN_BACK_LINE)' \
+	--expect-line-start '$(DOMAIN_ENTROPY_FILLS_LINE)' --expect-line-start '$(DOMAIN_ENTROPY_INTERRUPTS_LINE)' \
+	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept

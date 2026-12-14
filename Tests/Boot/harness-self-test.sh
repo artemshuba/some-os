@@ -57,11 +57,12 @@ HALF_LINE='SwiftOS: about to read \r\n'
 HALF_LINE_START='SwiftOS: about to read'
 
 # Extra QEMU arguments, one with a space and commas in it, and the stretch of QEMU's command line
-# they must form, as the fake QEMU reports it: after the last machine flag (`-monitor none`), each
-# a whole word, before the serial port's option.
+# they must form, as the fake QEMU reports it: after the last machine flag (the entropy device's
+# `-device virtio-rng-device,...`), each a whole word, before the serial port's option.
 QEMU_ARG_DEVICE='-device'
 QEMU_ARG_LOADER='loader,addr=0x40000000,data=1 2'
-QEMU_ARGS_IN_PLACE="|none|$QEMU_ARG_DEVICE|$QEMU_ARG_LOADER|-serial|"
+QEMU_LAST_MACHINE_FLAG='virtio-rng-device,max-bytes=4096,period=10'
+QEMU_ARGS_IN_PLACE="|$QEMU_LAST_MACHINE_FLAG|$QEMU_ARG_DEVICE|$QEMU_ARG_LOADER|-serial|"
 
 # Exception logs as QEMU writes them with `-d int,guest_errors`: the power-off call, a fault, and a
 # guest error with no exception.

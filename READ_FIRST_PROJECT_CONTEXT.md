@@ -141,6 +141,9 @@ that touches it, and to change.
 22. **Kernel code runs under the kernel lock:** given up only for own code, a box and an idle wait.
 23. **A device interrupt is a wake-up:** the handler disables the line and records it; thread
     context wakes the driver domain at its next switch **(default)**.
+24. **A device writes only what it was given:** the kernel writes every DMA address, from a page
+    buffer the domain gave up, and frees a buffer's frames only once the device returned it or
+    was reset **(default)**.
 
 ## Milestones
 
@@ -166,7 +169,8 @@ The order is **(default)**; it follows what each step needs from the one before.
   over its registers, its interrupt line and pages of memory. Stage D1 built: shared interrupts
   delivered as wake-ups, `DeviceRegisters` and `DeviceInterrupt`, a clock domain over the PL031.
   Stage D2 built: `PageBuffer` and `PageAllowance`, pages that move between domains uncopied.
-  Next: D3 virtio and a DMA driver domain.
+  Stage D3 built: the virtio MMIO transport and split rings in the kernel, `VirtioDevice`, an
+  entropy domain over virtio-rng; invariant 24, a device writes only what it was given.
 - **M6 Devices:** virtio block and storage, a framebuffer and a compositor.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.

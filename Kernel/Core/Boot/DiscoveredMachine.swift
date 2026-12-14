@@ -1,7 +1,7 @@
 import Drivers
 
-/// What the boot takes from the device tree for the rest of the kernel: the console, and the device
-/// whose driver is a typed domain.
+/// What the boot takes from the device tree for the rest of the kernel: the console, and the devices
+/// whose drivers are typed domains.
 ///
 /// - Context: Early boot, then thread context.
 struct DiscoveredMachine: ~Copyable {
@@ -11,4 +11,8 @@ struct DiscoveredMachine: ~Copyable {
     /// The real-time clock, claimed for the clock domain, which drives it
     /// (``ClockDemonstration``).
     let clock: DomainDevice
+
+    /// The virtio entropy device, found for the entropy domain, which drives it
+    /// (``EntropyDemonstration``).
+    let entropy: VirtioDomainDevice
 }

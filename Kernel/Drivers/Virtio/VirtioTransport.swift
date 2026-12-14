@@ -1,0 +1,200 @@
+import Support
+
+/// The virtio MMIO transport of one device, version 2 (virtio 1.3, 4.2): the device's control
+/// registers, and the steps that reset it, set it up and tell it of new buffers.
+///
+/// The kernel keeps it, and with it every register that takes a physical address: a driver domain
+/// never writes an address the device will read. It sets up one queue, queue 0, which is all the
+/// entropy device has (virtio 1.3, 5.4.2).
+///
+/// - Context: Thread. The kernel serializes its callers.
+public struct VirtioTransport: ~Copyable {
+    /// The queue the transport sets up.
+    private static let queue = Selector.first
+
+    /// The device's registers: its control registers, and its configuration space after them.
+    private let registers: MMIORegion
+
+    /// Whether the device is reset: its status reads zero (virtio 1.3, 2.1).
+    public var isReset: Bool {
+        status.load().isEmpty
+    }
+
+    private var status: Register<Status> {
+        registers.register(at: Self.statusOffset)
+    }
+
+    private var deviceFeatures: ReadOnlyRegister<FeatureBits> {
+        registers.readOnlyRegister(at: Self.deviceFeaturesOffset)
+    }
+
+    private var deviceFeaturesSelect: WriteOnlyRegister<Selector> {
+        registers.writeOnlyRegister(at: Self.deviceFeaturesSelectOffset)
+    }
+
+    private var driverFeatures: WriteOnlyRegister<FeatureBits> {
+        registers.writeOnlyRegister(at: Self.driverFeaturesOffset)
+    }
+
+    private var driverFeaturesSelect: WriteOnlyRegister<Selector> {
+        registers.writeOnlyRegister(at: Self.driverFeaturesSelectOffset)
+    }
+
+    private var queueSelect: WriteOnlyRegister<Selector> {
+        registers.writeOnlyRegister(at: Self.queueSelectOffset)
+    }
+
+    private var queueSizeMaximumRegister: ReadOnlyRegister<Number> {
+        registers.readOnlyRegister(at: Self.queueSizeMaximumOffset)
+    }
+
+    private var queueSize: WriteOnlyRegister<QueueSize> {
+        registers.writeOnlyRegister(at: Self.queueSizeOffset)
+    }
+
+    private var queueReady: Register<Readiness> {
+        registers.register(at: Self.queueReadyOffset)
+    }
+
+    private var queueNotify: WriteOnlyRegister<Selector> {
+        registers.writeOnlyRegister(at: Self.queueNotifyOffset)
+    }
+
+    private var interruptStatus: ReadOnlyRegister<InterruptCauses> {
+        registers.readOnlyRegister(at: Self.interruptStatusOffset)
+    }
+
+    private var interruptAcknowledge: WriteOnlyRegister<InterruptCauses> {
+        registers.writeOnlyRegister(at: Self.interruptAcknowledgeOffset)
+    }
+
+    /// The transport over `registers`, which the probe found to be a modern virtio device's and to
+    /// hold every control register.
+    init(_ registers: consuming MMIORegion) {
+        self.registers = registers
+    }
+
+    /// Resets the device: writes zero to its status, and waits until it reads zero (virtio 1.3,
+    /// 4.2.2). From then on the device touches no queue and no buffer, until it is set up again.
+    public func reset() {
+        status.store([])
+
+        while !isReset {}
+    }
+
+    /// Resets the device and sets it up with `queue` as its queue 0, following the driver's steps of
+    /// virtio 1.3, 3.1.1, and 4.2.3.2 for the queue; the device is live when it returns.
+    ///
+    /// It accepts one feature, `VIRTIO_F_VERSION_1`, which every modern device offers. So the rings
+    /// are split, a notification carries only the queue's index, and the device reaches memory at
+    /// the physical addresses the kernel writes, as the CPU does (virtio 1.3, 6.1).
+    ///
+    /// - Throws: ``VirtioSetupError`` when the device refuses; it is marked failed then.
+    public func bringUp(_ queue: borrowing SplitQueue) throws(VirtioSetupError) {
+        reset()
+        status.store(.acknowledge)
+        status.store([.acknowledge, .driver])
+
+        do throws(VirtioSetupError) {
+            try acceptVersion1()
+            try setUp(queue)
+        } catch {
+            status.store(status.load().union(.failed))
+            throw error
+        }
+
+        status.store([.acknowledge, .driver, .featuresOK, .driverOK])
+    }
+
+    /// Tells the device that its queue has new buffers (virtio 1.3, 4.2.3.3). The caller has
+    /// published them, with the barrier the rings need, before.
+    public func notify() {
+        queueNotify.store(Self.queue)
+    }
+
+    /// Acknowledges every cause of the device's interrupt, so that its line falls, and a later cause
+    /// raises it again (virtio 1.3, 4.2.3.4.1).
+    public func acknowledgeInterrupt() {
+        let causes = interruptStatus.load().intersection([.usedBuffer, .configurationChange])
+
+        if !causes.isEmpty {
+            interruptAcknowledge.store(causes)
+        }
+    }
+
+    /// The most descriptors the device's queue takes; zero when it has no such queue. Selects the
+    /// queue to read it.
+    public func queueSizeMaximum() -> UInt32 {
+        queueSelect.store(Self.queue)
+        return queueSizeMaximumRegister.load().rawValue
+    }
+
+    /// What the device behind `registers` is; nil when it is no virtio device, or one of the legacy
+    /// transport, which a driver of the modern one ignores (virtio 1.3, 4.2.2.2). The registers must
+    /// hold every control register.
+    ///
+    /// Reads `MagicValue` and `Version`, then `DeviceID`, and no other register (virtio 1.3,
+    /// 4.2.3.1.1): a slot with no device behind it reads as ``VirtioDeviceType/none``.
+    static func deviceType(behind registers: borrowing MMIORegion) -> VirtioDeviceType? {
+        let magic: ReadOnlyRegister<Number> = registers.readOnlyRegister(at: magicValueOffset)
+        let version: ReadOnlyRegister<Number> = registers.readOnlyRegister(at: versionOffset)
+        let deviceID: ReadOnlyRegister<VirtioDeviceType> = registers.readOnlyRegister(at: deviceIDOffset)
+
+        guard magic.load() == magicValue, version.load() == modernVersion else {
+            return nil
+        }
+
+        return deviceID.load()
+    }
+
+    /// Steps 4 to 6 of virtio 1.3, 3.1.1: accepts `VIRTIO_F_VERSION_1`, and only it, then checks
+    /// that the device agrees.
+    private func acceptVersion1() throws(VirtioSetupError) {
+        deviceFeaturesSelect.store(.second)
+
+        guard deviceFeatures.load().contains(.version1) else {
+            throw .notVersion1
+        }
+
+        driverFeaturesSelect.store(.first)
+        driverFeatures.store([])
+        driverFeaturesSelect.store(.second)
+        driverFeatures.store(.version1)
+
+        status.store([.acknowledge, .driver, .featuresOK])
+
+        guard status.load().contains(.featuresOK) else {
+            throw .featuresRefused
+        }
+    }
+
+    /// Sets up queue 0 over `queue`'s rings, the steps of virtio 1.3, 4.2.3.2: checks it is free
+    /// and large enough, writes its size and the three areas' addresses, and makes it ready.
+    private func setUp(_ queue: borrowing SplitQueue) throws(VirtioSetupError) {
+        queueSelect.store(Self.queue)
+
+        guard queueReady.load() == .notReady else {
+            throw .queueInUse
+        }
+
+        guard queueSizeMaximumRegister.load().rawValue >= queue.size else {
+            throw .queueUnavailable
+        }
+
+        queueSize.store(QueueSize(rawValue: UInt32(queue.size)))
+        storeAddress(queue.descriptorArea, at: Self.queueDescriptorAreaOffset)
+        storeAddress(queue.driverArea, at: Self.queueDriverAreaOffset)
+        storeAddress(queue.deviceArea, at: Self.queueDeviceAreaOffset)
+        queueReady.store(.ready)
+    }
+
+    /// Writes the 64-bit physical `address` to the register pair at `offset`: its lower half, then
+    /// its upper half.
+    private func storeAddress(_ address: UInt64, at offset: UInt64) {
+        let lower: WriteOnlyRegister<AddressHalf> = registers.writeOnlyRegister(at: offset)
+        let upper: WriteOnlyRegister<AddressHalf> = registers.writeOnlyRegister(at: offset + Self.upperHalfOffset)
+
+        lower.store(AddressHalf(rawValue: UInt32(truncatingIfNeeded: address)))
+        upper.store(AddressHalf(rawValue: UInt32(truncatingIfNeeded: address >> UInt32.bitWidth)))
+    }
+}

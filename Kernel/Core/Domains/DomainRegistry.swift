@@ -185,6 +185,12 @@ enum DomainRegistry {
         unsafe state.lines.append(line)
     }
 
+    /// Whether every adopted line is at rest: disabled, unarmed, nothing fired and nobody waiting.
+    static var everyLineIsAtRest: Bool {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.lines.allSatisfy { $0.isAtRest }
+    }
+
     /// The adopted lines whose bits `pending` has set.
     static func lines(pendingIn pending: UInt64) -> [DeviceLine] {
         // Valid by the discipline on `state`: a read in thread context.

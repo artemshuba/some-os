@@ -66,9 +66,11 @@ Kernel/Drivers/MMIO/MMIORegion.swift"
 
 # A volatile access made from a number: the register, in the drivers, and the device registers a
 # driver domain holds, in SwiftOS. Each checks that the address lies in a device's register window,
-# which the kernel claimed and mapped.
+# which the kernel claimed and mapped. And a virtio queue's rings, in the drivers, at fixed offsets
+# into the page of RAM the kernel took for them.
 VOLATILE_FROM_ADDRESS='VolatileMappedRegister(<[^>]*>)?[[:space:]]*\([[:space:]]*unsafeBitPattern:'
-VOLATILE_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/Register.swift Kernel/SwiftOS/DeviceRegisters.swift'
+VOLATILE_FROM_ADDRESS_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/SwiftOS/DeviceRegisters.swift \
+Kernel/Drivers/Virtio/SplitQueue.swift"
 
 # A pointer made from a number. Only four files in the CPU layer turn an address into a pointer:
 # the table entries, the page frames and their bitmap, the device tree's window, and the bytes of a
@@ -182,7 +184,7 @@ Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machin
 
 # The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
-UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Support/Formatting/ByteSink.swift \
+UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Drivers/Virtio/SplitQueue.swift Kernel/Support/Formatting/ByteSink.swift \
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
@@ -417,7 +419,7 @@ check_confined "$CONCURRENCY_RUNTIME_NAME" "$CONCURRENCY_RUNTIME_NAME_FILES" \
 check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" \
     "only the executor's hook and the kernel-stack call are named with @_silgen_name"
 check_confined "$VOLATILE_FROM_ADDRESS" "$VOLATILE_FROM_ADDRESS_FILES" \
-    "only a register and a driver domain's device registers make a volatile access from an address"
+    "only a register, a driver domain's device registers and a virtio queue's rings make a volatile access from an address"
 check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
     "only the table memory, the kernel's memory, the device tree's window and a page buffer make a pointer from an address"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"

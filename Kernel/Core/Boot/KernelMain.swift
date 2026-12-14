@@ -132,6 +132,7 @@ public func kernelMain() -> Never {
         SupervisionDemonstration.run(writingTo: &machine.console)
         ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
         BufferDemonstration.run(writingTo: &machine.console)
+        EntropyDemonstration.run(over: machine.entropy, writingTo: &machine.console)
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()
@@ -180,8 +181,8 @@ private func writeBanner(to console: inout Console) {
 /// devices made with the authority's `grant`. The discovered console then takes the place of
 /// `earlyConsole`, and the memory and page lines say how much RAM the tree describes. The interrupt
 /// controller and the timer's line are taken from the inventory and the timer with `timerGrant`
-/// (`BootTicks.prepare`), and the real-time clock for the domain that drives it. Every device is
-/// then claimed, so the kernel heap starts, taking the memory with it; last, the three devices are
+/// (`BootTicks.prepare`), and the real-time clock and the entropy device for the domains that drive
+/// them. Every device is then claimed, so the kernel heap starts, taking the memory with it; last, the three devices are
 /// handed to the interrupt handler (`BootTicks.start`), so the timer ticks.
 ///
 /// - Context: Early boot; interrupts are unmasked when it returns.
@@ -208,11 +209,12 @@ private func discoverMachine(
     writePageLine(of: memory, to: &console)
     let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
     let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
+    let entropy = discoverVirtioDevice(holding: .entropy, in: &devices, mappingInto: &memory)
 
     // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
-    return DiscoveredMachine(console: console, clock: clock)
+    return DiscoveredMachine(console: console, clock: clock, entropy: entropy)
 }
 
 /// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The
@@ -292,6 +294,22 @@ private func discoverDomainDevice(
 ) -> DomainDevice {
     do {
         return try DomainDevice(discoveredIn: &devices, compatibleWith: name, mappingInto: &memory)
+    } catch {
+        panic(error.reason)
+    }
+}
+
+/// The virtio device of `type`, found among the slots of `devices` for the domain that drives it,
+/// each slot's registers mapped into `memory`; panics when no slot holds such a device.
+///
+/// - Context: Early boot.
+private func discoverVirtioDevice(
+    holding type: VirtioDeviceType,
+    in devices: inout DeviceInventory<DeviceTreeBlob>,
+    mappingInto memory: inout KernelMemory
+) -> VirtioDomainDevice {
+    do {
+        return try VirtioDomainDevice(discoveredIn: &devices, holding: type, mappingInto: &memory)
     } catch {
         panic(error.reason)
     }
