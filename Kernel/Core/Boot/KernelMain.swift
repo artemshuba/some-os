@@ -131,6 +131,7 @@ public func kernelMain() -> Never {
         ContainmentDemonstration.run(writingTo: &machine.console)
         SupervisionDemonstration.run(writingTo: &machine.console)
         ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
+        BufferDemonstration.run(writingTo: &machine.console)
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()

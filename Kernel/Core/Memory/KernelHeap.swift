@@ -6,7 +6,8 @@ import Support
 /// region, from which it hands out thread stacks (``makeThreadStack()``).
 ///
 /// Swift allocates through three C functions, the whole of the runtime's demand on the kernel for
-/// classes, arrays, dictionaries and sets. They are defined here and nowhere else:
+/// classes, arrays, dictionaries and sets. They are defined in `KernelHeap+RuntimeHooks.swift` and
+/// nowhere else, and only they call ``allocate(byteCount:alignment:)`` and ``deallocate(_:)``:
 /// `posix_memalign` (``kernelAllocate(_:_:_:)``), `free` (``kernelDeallocate(_:)``) and
 /// `arc4random_buf` (``kernelHashSeed(_:_:)``). Kernel code never calls them: it allocates by
 /// writing Swift.
@@ -22,6 +23,9 @@ enum KernelHeap {
 
         /// The page frames the heap grows from, and the address space.
         var memory: KernelMemory
+
+        /// How many page frames typed domains' page buffers hold.
+        var bufferPagesInUse = 0
 
         /// Adds a region of `pageCount` pages, taken from the page frames, to the heap.
         mutating func grow(pageCount: Int) {
@@ -73,6 +77,7 @@ enum KernelHeap {
     private static let exceptionThreadStackReturnReason: StaticString = "thread stack returned in exception context"
     private static let exceptionBoxReason: StaticString = "box address space made or ended in exception context"
     private static let exceptionArenaReason: StaticString = "typed domain's arena made or ended in exception context"
+    private static let exceptionBufferReason: StaticString = "page buffer taken or returned in exception context"
 
     /// The heap's state; nil until ``start(with:)``.
     ///
@@ -80,8 +85,8 @@ enum KernelHeap {
     ///
     /// - it is written once, by ``start(with:)``, in thread context;
     /// - after that only the two hooks touch it, through ``allocate(byteCount:alignment:)`` and
-    ///   ``deallocate(_:)``, the thread stacks' ``makeThreadStack()`` and ``returnThreadStack(_:)``,
-    ///   and the readers of the statistics, all in thread context;
+    ///   ``deallocate(_:)``, the hand-outs of thread stacks, boxes' address spaces, arenas and page
+    ///   buffers, and the readers of the statistics, all in thread context;
     /// - the hooks and the thread stacks' calls run only in thread context, which their first step
     ///   makes a checked fact;
     /// - each access holds the kernel lock and finishes before the thread gives it up.
@@ -135,6 +140,14 @@ enum KernelHeap {
         case .some(let current): current.memory.boxIdentifiersInUse
         case .none: 0
         }
+    }
+
+    /// How many page frames typed domains' page buffers hold; zero before ``start(with:)``.
+    ///
+    /// - Context: Thread.
+    static var bufferPagesInUse: Int {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state?.bufferPagesInUse ?? 0
     }
 
     /// Moves `memory` in, adds the first region, and makes allocation legal.
@@ -262,13 +275,48 @@ enum KernelHeap {
         arena.end { run in unsafe state?.memory.returnPages(run) }
     }
 
+    /// A run of `pageCount` page frames of the memory the heap owns, zeroed, for a typed domain's page
+    /// buffer; nil when no run that long is free, also before ``start(with:)``. Panics in an
+    /// exception's handling.
+    ///
+    /// - Context: Thread; panics in any other.
+    static func takeBufferPages(_ pageCount: Int) -> PageFrameRun? {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionBufferReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context.
+        guard let run = try? unsafe state?.memory.takePages(pageCount) else {
+            return nil
+        }
+
+        // Valid for the same reason; the run is the caller's alone from here on.
+        unsafe state?.memory.memory(of: run).initializeMemory(as: UInt8.self, repeating: 0)
+        unsafe state?.bufferPagesInUse += pageCount
+        return run
+    }
+
+    /// Takes back the frames of a page buffer. Panics in an exception's handling.
+    ///
+    /// - Context: Thread; panics in any other.
+    static func returnBufferPages(_ run: consuming PageFrameRun) {
+        guard !ExceptionContext.isActive else {
+            panic(exceptionBufferReason)
+        }
+
+        // Valid by the discipline on `state`: the check above makes this thread context. A buffer
+        // exists only once the heap has started, so `state` is not nil.
+        unsafe state?.bufferPagesInUse -= run.count
+        unsafe state?.memory.returnPages(run)
+    }
+
     /// A payload of `byteCount` bytes at a multiple of `alignment`, from the arena of the typed
     /// domain whose code is running, or else from the kernel's heap, growing it when no free block
     /// fits. Panics instead of failing: before ``start(with:)``, in an exception's handling, and when
     /// the memory is gone.
     ///
     /// - Context: Thread; panics in any other.
-    fileprivate static func allocate(byteCount: Int, alignment: Int) -> UnsafeMutableRawPointer {
+    static func allocate(byteCount: Int, alignment: Int) -> UnsafeMutableRawPointer {
         guard !ExceptionContext.isActive else {
             panic(exceptionAllocationReason)
         }
@@ -313,7 +361,7 @@ enum KernelHeap {
     /// rather than leaving the kernel's heap half changed.
     ///
     /// - Context: Thread; panics in any other.
-    fileprivate static func deallocate(_ pointer: UnsafeMutableRawPointer) {
+    static func deallocate(_ pointer: UnsafeMutableRawPointer) {
         guard !ExceptionContext.isActive else {
             panic(exceptionFreeReason)
         }
@@ -346,52 +394,3 @@ enum KernelHeap {
         return (byteCount + pageBytes - 1) / pageBytes
     }
 }
-
-/// Swift's allocation hook: the runtime calls it as `posix_memalign` for every object, array and
-/// dictionary storage it makes.
-///
-/// It never fails: the runtime's only answer to a failure is a trap, and a panic with a reason says
-/// more. The runtime calls it by its C name from code compiled apart, so it is a node of the call
-/// graph `make test-exception-paths` walks; `@inline(never)` keeps any caller in the kernel's own
-/// modules from folding it away too.
-///
-/// - Context: Thread; panics in any other.
-@c(posix_memalign) @inline(never)
-public func kernelAllocate(
-    _ result: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
-    _ alignment: Int,
-    _ byteCount: Int
-) -> Int32 {
-    unsafe result.pointee = KernelHeap.allocate(byteCount: byteCount, alignment: alignment)
-    return 0
-}
-
-/// Swift's release hook: the runtime calls it as `free` when the last reference to an object, or
-/// to an array's or a dictionary's storage, goes. Nil is ignored, as `free` does.
-///
-/// `@inline(never)` for the same reason as ``kernelAllocate(_:_:_:)``.
-///
-/// - Context: Thread; panics in any other.
-@c(free) @inline(never)
-public func kernelDeallocate(_ pointer: UnsafeMutableRawPointer?) {
-    guard let pointer = unsafe pointer else {
-        return
-    }
-
-    unsafe KernelHeap.deallocate(pointer)
-}
-
-/// Swift's hash seed: the runtime calls it as `arc4random_buf` once, for the seed of every
-/// `Dictionary` and `Set`.
-///
-/// The bytes are constant, so iteration order is the same on every boot, which the boot tests want.
-/// There is no defence against chosen keys, which nothing needs yet.
-///
-/// - Context: Thread.
-@c(arc4random_buf)
-public func kernelHashSeed(_ buffer: UnsafeMutableRawPointer, _ byteCount: Int) {
-    unsafe buffer.initializeMemory(as: UInt8.self, repeating: hashSeedByte, count: byteCount)
-}
-
-/// The byte the hash seed is made of: any constant works.
-private let hashSeedByte: UInt8 = 0x5a

@@ -275,7 +275,7 @@ granted.
   | `Core` can claim any unclaimed node by name through `DomainDevice(discoveredIn:compatibleWith:mappingInto:)` for a driver domain, its registers mapped. | Nothing; the composition root is its one caller, at boot. |
   | Any file of `Drivers` could make an `InterruptLine` from a number. | `make lint`: only `Device.swift` and `InterruptLine.swift` may. |
   | Thread code could call the interrupt handler. | `make lint`: only the vector table calls `kernelInterrupt`. |
-  | Code that says `unsafe` can forge a grant. | `make lint`: five named files may say `unsafe`. |
+  | Code that says `unsafe` can forge a grant. | `make lint`: only the files `UNSAFE_FILES` lists may say `unsafe`. |
   | A `Register` outlives its window, so a right cannot be revoked. | Nothing yet. |
 
   The M1 spec (section 4.2) lists every gap.
@@ -587,12 +587,13 @@ from `arch_preempted` on the preempted thread, which returns when the thread is 
 - **The compiler expects three C functions:** `memset`, `memcpy` and `memmove`. They are in
   `Runtime/CompilerRuntime.S`, in assembly, a byte at a time, because a loop written in Swift
   would be compiled into a call to the function being written. The runtime's allocation
-  functions are Swift, in `KernelHeap.swift` (see "The heap").
+  functions are Swift, in `KernelHeap+RuntimeHooks.swift` (see "The heap").
 
 ## The heap
 
 Swift allocates through three C functions, and the kernel defines them, in
-`Kernel/Core/Memory/KernelHeap.swift` and nowhere else: `posix_memalign`, which the runtime calls
+`Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift` and nowhere else (`make lint` checks it, and
+that only they call `KernelHeap.allocate` and `deallocate`): `posix_memalign`, which the runtime calls
 for every object and every array, dictionary or set storage; `free`, called with no size when the
 last reference goes; and `arc4random_buf`, the hash seed, which writes constant bytes so iteration
 order is the same on every boot. Kernel code never calls them: it writes Swift.
@@ -1061,6 +1062,34 @@ PL031 so.
    at the GIC, nobody waiting) before the second life, which wakes at the alarm the first left and
    then at its own; after it, the line is at rest again and every slot is closed.
 
+## Page buffers
+
+What a driver moves (a disk's blocks, a network's packets, a screen's pixels) is pages of memory
+that pass from domain to domain without being copied.
+
+1. **The frames.** A buffer is a run of page frames from the memory the kernel heap owns
+   (`KernelHeap.takeBufferPages`), zeroed when taken, and reached at their own addresses, where
+   all RAM is mapped. `BufferFrames` (`Kernel/Core/Memory/`) holds the run; its slot is
+   `.buffer`. The frames never move: sending the buffer moves its slot, as for any capability.
+2. **Who pays.** A domain takes pages only from a `PageAllowance` in its grant, whose kernel side
+   is a `PageAccount` counting with `PageQuota` (`Support`, tested on the host). Every buffer
+   taken from it counts against it until the buffer's slot closes, wherever the buffer went: when
+   its last holder drops it, ends with it, or ends with it queued in a channel nobody reads. Then
+   the frames go back to the kernel heap and the pages to the account. There is no other way for a
+   domain to take pages.
+3. **The bytes.** `PageBuffer.withBytes` and `withMutableBytes` (`Kernel/SwiftOS`) lend a `Span`
+   or a `MutableSpan` over the pages to a closure. The span cannot leave the closure (it is not
+   `Escapable`), and the buffer cannot move while it is borrowed, so no reference to the bytes
+   outlives the buffer's holding them: `Tests/Build/Rejected/Domain/KeepsBufferBytes.swift` and
+   `UsesSentBuffer.swift` do not compile. A span returned from a getter would need the experimental
+   `Lifetimes` feature; the closures need nothing.
+4. **The proof.** `BufferDemonstration` grants the filler and the checker an allowance each and
+   the channels between them. They pass one 16 KiB buffer 100 times, each checking every byte the
+   other wrote; the filler then gives it to the kernel, which finds the same `BufferFrames` it
+   made for the filler's first take. The filler is refused past its allowance and gets dropped
+   pages back zeroed, then ends with a buffer queued in a channel nobody reads; the checker faults
+   holding a page. Every buffer frame and every slot is back after both.
+
 ## What is assumed before the device tree is read
 
 Everything the kernel believes about the board before it can ask is in
@@ -1161,6 +1190,7 @@ apart.
 | The handler recognizes the timer, two software signals and the adopted lines, one bit each for shared interrupts 0 to 63. | A device numbered past 63. |
 | GICv2 only, one priority; a shared line goes to the boot core alone, so its interrupt waits for that core, and is delivered at the next switch on any core. | Interrupt latency that matters, a GICv3 board. |
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
+| A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
 | `panic` waits up to one tick for the other cores to halt, then warns if any failed to respond. | A machine that needs a different stop deadline or a way to halt an unresponsive core. |
@@ -1221,7 +1251,8 @@ Built:
   `Serial/` is the PL011, the early console and the console handed over to the discovered port.
 - `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports, and
   `_Volatile`, for `DeviceRegisters`. The only module a typed domain imports: its capabilities
-  (`Console`, `Sender`, `Receiver`, `DeviceRegisters` and `DeviceInterrupt`, each a
+  (`Console`, `Sender`, `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance` and
+  `PageBuffer`, each a
   slot name the domain cannot forge, since their initializers are `package` and domains are built
   without the kernel's package name), typed channels (`makeChannel`, `Pair`), `Transferable`, which
   a message conforms to and whose witness, which only SwiftOS makes, names the capabilities a
@@ -1231,7 +1262,7 @@ Built:
   (`Tools/check-domain.sh`) against `SwiftOS` alone, and imported by `Core`, which starts them.
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
-  real-time clock.
+  real-time clock; `Filler` and `Checker`, which pass a page buffer.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
   `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
@@ -1303,6 +1334,7 @@ Planned **(default)**:
 | Exception vectors, faults, interrupt entry | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
 | The CPU's timer | `Kernel/Arch/aarch64/Timer` | `Timer.swift` |
 | Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `GICv2+SharedLines.swift`, `InterruptLine.swift` |
+| Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |
@@ -1328,7 +1360,7 @@ Planned **(default)**:
 | Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
-| The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift` |
+| The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift`, `KernelHeap+RuntimeHooks.swift` |
 | Whether an exception is being handled | `Kernel/Core/Interrupts` | `ExceptionContext.swift` |
 | The root of hardware rights | `Kernel/Support/Authority` | `BootAuthority.swift` |
 | Device tree reader | `Kernel/Support/DeviceTree` | `DeviceTree.swift` |

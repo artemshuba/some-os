@@ -76,7 +76,7 @@ VOLATILE_FROM_ADDRESS_FILES='Kernel/Drivers/MMIO/Register.swift Kernel/SwiftOS/D
 POINTER_FROM_ADDRESS='Unsafe(Mutable)?(Raw)?Pointer(<[^>]*>)?[[:space:]]*\([[:space:]]*bitPattern:'
 POINTER_FROM_ADDRESS_FILES="Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
-Kernel/Arch/aarch64/Memory/MappedBytes.swift"
+Kernel/Arch/aarch64/Memory/MappedBytes.swift Kernel/SwiftOS/PageBuffer.swift"
 
 # The other right made from a number: an interrupt line, which only a claimed device makes from an
 # entry of its node's `interrupts`. The line's public initializer, which claims a device from the
@@ -135,7 +135,12 @@ Kernel/Arch/host-stub/Threads/Machine+Threads.swift"
 
 # The C names Swift's runtime allocates through: defined once, by the kernel heap.
 RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
-RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap.swift'
+RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift'
+
+# The heap's own allocation and release, which only the runtime's hooks call: kernel code allocates
+# by writing Swift.
+HEAP_ENTRY='KernelHeap\.(allocate|deallocate)\('
+HEAP_ENTRY_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift'
 
 # The other C names the concurrency runtime calls: defined once, together.
 CONCURRENCY_RUNTIME_NAME='@c\((malloc|abort|__cxa_pure_virtual|memset_s|strlen|strncpy|puts|vprintf|vsnprintf)\)'
@@ -188,7 +193,8 @@ Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift
 Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift Kernel/SwiftOS/TaskWaker.swift \
 Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift Kernel/SwiftOS/DeviceRegisters.swift \
 Kernel/Arch/aarch64/Threads/Machine+Abandon.swift \
-Kernel/Core/Domains/OwnCode.swift Kernel/Core/Domains/LentGrant.swift Kernel/Core/Threads/Scheduler+Cores.swift"
+Kernel/Core/Domains/OwnCode.swift Kernel/Core/Domains/LentGrant.swift Kernel/Core/Threads/Scheduler+Cores.swift \
+Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift Kernel/SwiftOS/PageBuffer.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -405,6 +411,7 @@ check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
     "only the early console and a claimed device make an MMIORegion"
 check_confined "$LINE_FROM_ID" "$LINE_FROM_ID_FILES" "only a claimed device makes an InterruptLine"
 check_confined "$RUNTIME_HOOK" "$RUNTIME_HOOK_FILES" "only the kernel heap defines the runtime's allocation hooks"
+check_confined "$HEAP_ENTRY" "$HEAP_ENTRY_FILES" "only the runtime's hooks allocate from the kernel heap directly"
 check_confined "$CONCURRENCY_RUNTIME_NAME" "$CONCURRENCY_RUNTIME_NAME_FILES" \
     "only RuntimeSupport.swift defines the C names the concurrency runtime calls"
 check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" \
@@ -412,7 +419,7 @@ check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" \
 check_confined "$VOLATILE_FROM_ADDRESS" "$VOLATILE_FROM_ADDRESS_FILES" \
     "only a register and a driver domain's device registers make a volatile access from an address"
 check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
-    "only the table memory, the kernel's memory and the device tree's window make a pointer from an address"
+    "only the table memory, the kernel's memory, the device tree's window and a page buffer make a pointer from an address"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
 
 # MARK: - The boot authority

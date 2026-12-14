@@ -55,6 +55,12 @@ package protocol KernelServices: AnyObject, Sendable {
     /// Takes the interrupt delivered on the line of `slot` since it was last armed, if one was.
     func takeInterrupt(_ slot: SlotName) -> InterruptTake
 
+    /// A new buffer of `pageCount` zeroed pages, at least one, paid from the allowance of
+    /// `allowance`, the caller's: its slot, the caller's, where its bytes start and how many.
+    func takePages(_ pageCount: Int, from allowance: SlotName) throws(PageError) -> (
+        slot: SlotName, base: UInt, byteCount: Int
+    )
+
     /// Closes `slot` when the caller holds it: a dropped capability.
     func close(_ slot: SlotName)
 }

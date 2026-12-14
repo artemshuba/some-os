@@ -210,7 +210,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds SwiftOS and the concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -635,13 +635,30 @@ DOMAIN_CLOCK_TAKEN_BACK_LINE := SwiftOS: domain clock: its first life faulted wh
 	back disabled with nobody waiting
 DOMAIN_CLOCK_RETURNED_LINE := SwiftOS: domain clock: its second life finished, and its registers and line came back
 
+# The page buffers' lines (Kernel/Core/Boot/BufferDemonstration.swift, Domains/Filler and
+# Domains/Checker): one buffer passed both ways, the allowance, a buffer left queued and a page held
+# through a fault, and what the kernel saw after.
+DOMAIN_FILLER_PASSES_LINE := SwiftOS: domain filler: passed 16 KiB of zeroed pages to the checker and back 50 \
+	times, every byte as written
+DOMAIN_FILLER_ALLOWANCE_LINE := SwiftOS: domain filler: was refused past its allowance; a buffer it dropped gave \
+	its pages back, zeroed again
+DOMAIN_FILLER_QUEUED_LINE := SwiftOS: domain filler: ends with a buffer queued in a channel nobody reads
+DOMAIN_CHECKER_LINE := SwiftOS: domain checker: checked every byte the filler wrote and wrote its own, then \
+	faults on purpose holding a page
+DOMAIN_FILLER_END_LINE := SwiftOS: domain filler: finished
+DOMAIN_CHECKER_FAULT_LINE := SwiftOS: domain checker: stopped by a fault: a run-time check failed at 0x
+DOMAIN_BUFFER_FRAMES_LINE := SwiftOS: domains filler and checker: passed one 16 KiB buffer 100 times, and the \
+	kernel got it back on the frames it took for it
+DOMAIN_BUFFER_RETURNED_LINE := SwiftOS: domains filler and checker: every page frame and slot came back, from a \
+	queued buffer and a fault
+
 # How many faults the typed domains of a boot take at EL1 and the kernel contains: four of the five
 # ways of ContainmentDemonstration.swift fault the CPU (the fourth, a full heap, is noticed by the
 # heap), shown once and warmed up once, then 40 times each in its turnover of 200: 168. Then
 # SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts,
-# and ClockDemonstration.swift's clock once, in its first life. The exception-log check sets exactly
-# these aside.
-DOMAIN_CPU_FAULTS := 174
+# ClockDemonstration.swift's clock once, in its first life, and BufferDemonstration.swift's checker
+# once, holding a page. The exception-log check sets exactly these aside.
+DOMAIN_CPU_FAULTS := 175
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -692,7 +709,11 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_CRASHER_LAST_LINE)' --expect-line-start '$(DOMAIN_CRASHER_GAVE_UP_LINE)' \
 	--expect-line-start '$(DOMAIN_SUPERVISED_LINE)' \
 	--expect-line-start '$(DOMAIN_CLOCK_FIRST_LINE)' --expect-line-start '$(DOMAIN_CLOCK_ALARMS_LINE)' \
-	--expect-line-start '$(DOMAIN_CLOCK_TAKEN_BACK_LINE)' --expect-line-start '$(DOMAIN_CLOCK_RETURNED_LINE)'
+	--expect-line-start '$(DOMAIN_CLOCK_TAKEN_BACK_LINE)' --expect-line-start '$(DOMAIN_CLOCK_RETURNED_LINE)' \
+	--expect-line-start '$(DOMAIN_FILLER_PASSES_LINE)' --expect-line-start '$(DOMAIN_FILLER_ALLOWANCE_LINE)' \
+	--expect-line-start '$(DOMAIN_FILLER_QUEUED_LINE)' --expect-line-start '$(DOMAIN_CHECKER_LINE)' \
+	--expect-line-start '$(DOMAIN_FILLER_END_LINE)' --expect-line-start '$(DOMAIN_CHECKER_FAULT_LINE)' \
+	--expect-line-start '$(DOMAIN_BUFFER_FRAMES_LINE)' --expect-line-start '$(DOMAIN_BUFFER_RETURNED_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
 # Kernel/Core/Memory/KernelHeap.swift. test-early-allocation and test-interrupt-allocation accept

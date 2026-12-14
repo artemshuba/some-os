@@ -18,11 +18,17 @@ enum SlotContent {
     /// A device's interrupt line (SwiftOS's `DeviceInterrupt`).
     case interrupt(DeviceLine)
 
+    /// A quota of pages (SwiftOS's `PageAllowance`).
+    case allowance(PageAccount)
+
+    /// A run of page frames (SwiftOS's `PageBuffer`).
+    case buffer(BufferFrames)
+
     /// The channel the slot reaches, for either end.
     var channel: Channel? {
         switch self {
         case .sender(let channel), .receiver(let channel): channel
-        case .console, .registers, .interrupt: nil
+        case .console, .registers, .interrupt, .allowance, .buffer: nil
         }
     }
 
@@ -37,7 +43,7 @@ enum SlotContent {
 
     /// What closing the slot does to what it reaches: a console channel loses a writer, and closes
     /// with its last, so its reader stops; a channel loses a sender or its receiver; a device line is
-    /// disabled, and its waiters find it closed. Returns the envelopes that will now never be
+    /// disabled, and its waiters find it closed; a buffer's frames go back. Returns the envelopes that will now never be
     /// received, whose slots the caller closes.
     func endpointClosed() -> [Envelope] {
         switch self {
@@ -52,11 +58,15 @@ enum SlotContent {
         case .receiver(let channel):
             return channel.closeReceiver()
 
-        case .registers:
+        case .registers, .allowance:
             return []
 
         case .interrupt(let line):
             line.close()
+            return []
+
+        case .buffer(let frames):
+            frames.release()
             return []
         }
     }
@@ -72,7 +82,7 @@ enum SlotContent {
         case .interrupt(let line):
             line.reset(droppingWaitersOf: holder)
 
-        case .console, .registers:
+        case .console, .registers, .allowance, .buffer:
             break
         }
     }
@@ -101,7 +111,7 @@ enum SlotContent {
         case .interrupt(let line):
             line.cancelWait(id: id)
 
-        case .console, .registers:
+        case .console, .registers, .allowance, .buffer:
             break
         }
     }

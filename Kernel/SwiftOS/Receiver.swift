@@ -32,15 +32,7 @@ public struct Receiver<Message: Transferable & ~Copyable>: ~Copyable, Transferab
         while true {
             var received: Message?
 
-            let result = KernelLink.services.receive(on: slot, messageType: MessageBox<Message>.messageType) {
-                object in
-                // Valid because the kernel checked that the channel's boxes are `MessageBox<Message>`:
-                // it recorded this type's token when the channel was made, and each send's.
-                let box = unsafe unsafeDowncast(object, to: MessageBox<Message>.self)
-                received = box.message.take()
-            }
-
-            switch result {
+            switch takeQueued(into: &received) {
             case .received:
                 guard let message = received.take() else {
                     preconditionFailure("a received message box was empty")
@@ -54,6 +46,24 @@ public struct Receiver<Message: Transferable & ~Copyable>: ~Copyable, Transferab
             case .empty:
                 try await ChannelWait.suspend(.receive, on: slot)
             }
+        }
+    }
+
+    /// The oldest message, without waiting, from kernel code that holds this receiver; nil when none
+    /// is queued or the channel is closed.
+    package func receiveWithoutWaiting() -> Message? {
+        var received: Message?
+        _ = takeQueued(into: &received)
+        return received.take()
+    }
+
+    /// Takes the oldest queued message, if there is one, into `received`.
+    private func takeQueued(into received: inout Message?) -> ReceiveResult {
+        KernelLink.services.receive(on: slot, messageType: MessageBox<Message>.messageType) { object in
+            // Valid because the kernel checked that the channel's boxes are `MessageBox<Message>`: it
+            // recorded this type's token when the channel was made, and each send's.
+            let box = unsafe unsafeDowncast(object, to: MessageBox<Message>.self)
+            received = box.message.take()
         }
     }
 }

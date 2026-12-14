@@ -165,7 +165,8 @@ The order is **(default)**; it follows what each step needs from the one before.
 - **M5.6 Driver model (owner, 2026-12-14):** a device's driver as a typed domain, on capabilities
   over its registers, its interrupt line and pages of memory. Stage D1 built: shared interrupts
   delivered as wake-ups, `DeviceRegisters` and `DeviceInterrupt`, a clock domain over the PL031.
-  Next: D2 page buffers, D3 virtio and a DMA driver domain.
+  Stage D2 built: `PageBuffer` and `PageAllowance`, pages that move between domains uncopied.
+  Next: D3 virtio and a DMA driver domain.
 - **M6 Devices:** virtio block and storage, a framebuffer and a compositor.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.

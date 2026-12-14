@@ -54,7 +54,7 @@ kernel that the code does not make obvious. Read the group your change touches b
   symbol. Entry points the assembly calls live in `Core`, or are called from `kernelMain`.
 - **The runtime allocates through C names.** In 6.4.3 it calls `posix_memalign` and `free`, and
   `arc4random_buf` for a hash seed, by name from code compiled apart; the toolchain's
-  `_swift_alignedAllocate` names are not called. `KernelHeap.swift` defines the three. A
+  `_swift_alignedAllocate` names are not called. `KernelHeap+RuntimeHooks.swift` defines the three. A
   `Dictionary` of `Int` keys did not need the seed: the linker drops `arc4random_buf` from today's
   image. If a toolchain switches names, the link fails with the new name undefined.
 - **Every allocated input section needs a rule in `kernel.ld`.** The linker puts an unplaced one
@@ -94,6 +94,14 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **Partly consuming a public `~Copyable` struct from another module needs `@frozen`.** Taking
   `device.window` and `device.line` apart in `Core` fails with "cannot partially consume non-frozen
   type"; `DomainDevice` is `@frozen` for this.
+- **A getter cannot return a `Span` or a `MutableSpan`** without the experimental `Lifetimes`
+  feature in 6.4.3 ("'@_lifetime' attribute is only valid when experimental feature Lifetimes is
+  enabled"; "a mutating method cannot return a ~Escapable result"). Lend it to a closure instead,
+  as `PageBuffer.withBytes` does: a closure's span needs no annotation, and the compiler refuses
+  one returned out of it.
+- **An escaping closure cannot consume a noncopyable value it captures** ("cannot be consumed when
+  captured by an escaping closure"), so `Task { send(buffer) }` does not compile. Keep the values
+  in a `final class` the task captures, as the filler's `Leftovers` does.
 - **Swift's `Array` cannot hold a `~Copyable` element** in 6.4.3, and a tuple cannot either. Keep
   noncopyable values in named stored properties, or as plain values (a range) in the tests.
 - **Swift Testing's macros cannot take a noncopyable value.** `#expect(heap.statistics == …)` or
