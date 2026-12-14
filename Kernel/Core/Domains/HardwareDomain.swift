@@ -205,11 +205,12 @@ final class HardwareDomain {
     /// Between the release and the box's entry, and between its exit and the take, the thread
     /// touches only its own box: its tree and its registers, which no other thread reaches.
     private func runWithoutKernelLock(_ space: borrowing BoxAddressSpace, from registers: BoxRegisters) -> BoxStop {
-        InterruptPath.noteDomainCode(of: OwnCode.holderWord(of: holder) ?? Self.noHolderWord)
+        let word = OwnCode.holderWord(of: holder) ?? Self.noHolderWord
         KernelLock.release()
+        InterruptPath.noteDomainCode(of: word)
         let stop = Machine.runBox(space, from: registers)
-        KernelLock.acquire()
         InterruptPath.noteKernelCode()
+        KernelLock.acquire()
         return stop
     }
 

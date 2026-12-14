@@ -45,9 +45,9 @@ public enum EarlyConsole {
     /// could return is the compile error "closure with uninhabited return type 'Never' is missing
     /// call to another never-returning function on all paths".
     ///
-    /// - Important: Only for `panic`. It is valid there because there is one CPU and `panic` masks
-    ///   interrupts before it calls this, so nothing else runs while `body` holds the port. Once
-    ///   other CPUs run, `panic` must stop them first.
+    /// - Important: Only for `panic`. It masks interrupts and asks every other core to halt before
+    ///   taking the port. If a core fails to acknowledge in time, output may interleave and the
+    ///   panic path prints a warning.
     /// - Context: Any, with interrupts masked. Only `panic` calls it.
     public static func stealForPanic(_ body: (consuming Console) -> Never) -> Never {
         body(makePanicPort())

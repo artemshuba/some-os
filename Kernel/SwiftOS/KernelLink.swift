@@ -7,8 +7,8 @@ package enum KernelLink {
     /// - the kernel writes it once, through ``install(_:)``, in thread context, at boot, before it
     ///   makes any capability;
     /// - after that it is only read, in thread context, by capabilities' operations;
-    /// - there is one CPU and the kernel's code is not preempted, so the write and the reads never
-    ///   overlap.
+    /// - installation finishes before the kernel starts any other core. Readers on different
+    ///   cores may overlap, and none overlaps the write.
     nonisolated(unsafe) private static var installed: (any KernelServices)? = nil
 
     /// The installed services. Traps before they are installed.

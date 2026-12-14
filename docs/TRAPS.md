@@ -158,10 +158,12 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **Two cores' ticks keep the same phase.** Each core's timer runs at the same rate from its own
   start, so a check made just after one core's tick finds the other's at the same point every time,
   and a retry at that point fails as the first did. A test that another core's tick might spoil
-  starts just after that core's tick instead (`CoresDemonstration.waitForAnotherCoresTick`).
+  starts just after another core's tick (`CoresDemonstration.waitForIdleCores`).
 - **An idle core is not always asleep.** A core whose tick woke it while another held the kernel
   lock spins for the lock, still running its idle thread; given the lock, it takes a ready thread
-  without any signal. `InterruptPath.isWaitingForInterrupt` says whether a core is in `wfi`.
+  without any signal. The wake test waits for every other core to set its idle mark
+  (`InterruptPath.isWaitingForInterrupt`), since any one of them can take the thread. It reads
+  tick counts before checking the marks again, so a tick in between cannot pass for a wake signal.
 - **A wait for other cores must pause too.** Under `thread=single` QEMU moves to the next core when
   the running one pauses or waits, or after a long slice of its own: a panic that waited a hundredth
   of a second without `YIELD` found a core of four not stopped three times in four.

@@ -84,8 +84,7 @@ enum KernelHeap {
     ///   and the readers of the statistics, all in thread context;
     /// - the hooks and the thread stacks' calls run only in thread context, which their first step
     ///   makes a checked fact;
-    /// - there is one CPU, and the kernel's code is not preempted, so thread context never overlaps
-    ///   itself inside the heap.
+    /// - each access holds the kernel lock and finishes before the thread gives it up.
     ///
     /// Threads keep the last clause true: a kernel thread leaves the CPU only where it asks to, never
     /// inside the heap. A tick preempts only a typed domain's own code, which allocates from its

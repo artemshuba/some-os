@@ -34,7 +34,7 @@ enum CoresDemonstration {
     private static let atOnceWaitTicks = BootTicks.ticksPerSecond
 
     /// How many times the wake-up step tries before it says the thread waited. Each try starts just
-    /// after another core's tick (``waitForAnotherCoresTick(besides:)``), so that core's next tick
+    /// after another core's tick (``waitForIdleCores(besides:count:)``), so that core's next tick
     /// is nearly a tick away; one may still fall, by chance, before the thread runs.
     private static let wakeAttempts = 3
 
@@ -63,7 +63,7 @@ enum CoresDemonstration {
         }
 
         showSpinnersAtOnce(writingTo: &console)
-        showWakeUp(writingTo: &console)
+        showWakeUp(onCores: coreCount, writingTo: &console)
     }
 
     // MARK: - Two domains at once
@@ -126,8 +126,8 @@ enum CoresDemonstration {
 
     /// Makes a thread ready while another core idles, and says whether it ran there before that
     /// core's next tick, in up to ``wakeAttempts`` tries.
-    private static func showWakeUp(writingTo console: inout Console) {
-        for _ in 0..<wakeAttempts where wakesAnIdleCore() {
+    private static func showWakeUp(onCores coreCount: Int, writingTo console: inout Console) {
+        for _ in 0..<wakeAttempts where wakesAnIdleCore(onCores: coreCount) {
             console.write(wakeLine)
             return
         }
@@ -144,23 +144,18 @@ enum CoresDemonstration {
     /// sends, at once, or else its next tick, which the count shows. A core merely idle is not
     /// enough: one its tick woke while the boot thread held the lock waits for the lock, not for an
     /// interrupt, and would take the thread without any signal.
-    private static func wakesAnIdleCore() -> Bool {
+    private static func wakesAnIdleCore(onCores coreCount: Int) -> Bool {
         // A tick's sleep lets the other cores finish what they ran. The boot thread may wake on
         // another core than it slept on, so its core is read after.
         Scheduler.sleep(ticks: 1)
         let core = Machine.coreIndex
-        waitForAnotherCoresTick(besides: core)
+        waitForIdleCores(besides: core, count: coreCount - 1)
 
-        // Which other cores wait, and their ticks, read before the thread is made ready, which
-        // signals them: each core's tick count is read after its mark, so a tick that ends its wait
-        // after the mark was read is counted after the count was too.
-        let waiting = PerCore<Bool> { number in
-            number != core.rawValue && InterruptPath.isWaitingForInterrupt(CoreIndex(rawValue: number) ?? core)
-        }
-
+        // Read the counts first. A tick that ends a wait between these reads must either clear
+        // the mark or change the count we compare with when the thread runs.
         let ticksBefore = PerCore<UInt64> { number in InterruptPath.tickCount(of: CoreIndex(rawValue: number) ?? core) }
 
-        guard anyIsSet(waiting) else {
+        guard waitingCoreCount(besides: core) == coreCount - 1 else {
             return false
         }
 
@@ -177,18 +172,18 @@ enum CoresDemonstration {
 
         let ranOn = record.core.load(ordering: .acquiring)
 
-        guard ranOn != noCore, waiting[ranOn] else {
+        guard ranOn != noCore, ranOn != core.rawValue else {
             return false
         }
 
         return record.ticks.load(ordering: .relaxed) == ticksBefore[ranOn]
     }
 
-    /// Lends the kernel lock until a core other than `core` has counted a tick and waits for an
-    /// interrupt again, so that its next tick is as far off as it can be.
+    /// Lends the kernel lock until another core has ticked and every other core waits again.
     ///
-    /// Lent, not kept: a core its tick wakes needs the lock to look at the run queue and wait again.
-    private static func waitForAnotherCoresTick(besides core: CoreIndex) {
+    /// Any core already spinning for the lock could take the new thread without a wake signal.
+    /// Each needs the lock to look at the empty queue and go back to waiting.
+    private static func waitForIdleCores(besides core: CoreIndex, count: Int) {
         let ticksBefore = PerCore<UInt64> { number in InterruptPath.tickCount(of: CoreIndex(rawValue: number) ?? core) }
 
         lendKernelLock {
@@ -197,10 +192,8 @@ enum CoresDemonstration {
                     continue
                 }
 
-                if InterruptPath.isWaitingForInterrupt(other)
-                    && InterruptPath.tickCount(of: other) != ticksBefore[number]
-                {
-                    return true
+                if InterruptPath.tickCount(of: other) != ticksBefore[number] {
+                    return waitingCoreCount(besides: core) == count
                 }
             }
 
@@ -208,13 +201,17 @@ enum CoresDemonstration {
         }
     }
 
-    /// Whether any core's flag in `flags` is set.
-    private static func anyIsSet(_ flags: PerCore<Bool>) -> Bool {
-        for number in 0..<CoreIndex.limit where flags[number] {
-            return true
+    /// How many other cores are in their idle wait, including cores with nonconsecutive numbers.
+    private static func waitingCoreCount(besides core: CoreIndex) -> Int {
+        var count = 0
+
+        for number in 0..<CoreIndex.limit where number != core.rawValue {
+            if let other = CoreIndex(rawValue: number), InterruptPath.isWaitingForInterrupt(other) {
+                count += 1
+            }
         }
 
-        return false
+        return count
     }
 
     /// Gives the kernel lock up until `isDone` says so, for at most ``lendLimitTicks``, and takes it

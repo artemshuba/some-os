@@ -26,11 +26,11 @@ final class KernelExecutor: SerialExecutor {
 
     /// The jobs enqueued and not yet run, oldest first.
     ///
-    /// Exempt by hand: thread context only, like `queue` in `Scheduler`.
+    /// Exempt by hand: thread context under the kernel lock, like `queue` in `Scheduler`.
     nonisolated(unsafe) private static var jobs: [UnownedJob] = []
 
-    /// Whether the executor thread is running a job. Exempt by hand, as ``jobs`` is. One flag for
-    /// the CPU is right because a job never switches its thread: ``Scheduler`` refuses.
+    /// Whether the executor thread is running a job. Exempt by hand, as ``jobs`` is. One flag is
+    /// enough because a kernel job holds the kernel lock and cannot switch threads.
     nonisolated(unsafe) private static var runningJob = false
 
     /// Signalled after each job is enqueued; the executor thread waits on it with the queue empty.

@@ -25,6 +25,8 @@
 # The exceptions a box takes at EL0 (its calls, its faults, the interrupts that stop it) are the
 # box's, not the kernel's. With `--boxes` there must be at least one, a supervisor call; they and the
 # returns to EL0 are set aside, and every rule above is checked on the rest, the kernel's own.
+# On several cores the twins must overlap: a second entry to EL0 before the first exit, with
+# every entry matched by an exit by the end of the demonstration.
 # Without it, any exception from EL0 fails the check.
 #
 # A typed domain's code runs at EL1, and the kernel contains its failed run-time checks and its stack
@@ -276,6 +278,21 @@ rm -f "$log.box-calls" "$log.box-others" "$log.domain-faults"
 
 if [ "$boxes" -eq 1 ]; then
     [ "$box_call_count" -ge 1 ] || fail "expected a box's supervisor calls from EL0, found none"
+
+    # QEMU logs the return into a box and the exception out of it in execution order under
+    # single-threaded TCG. Only the twins run together. Counting here excludes any time their
+    # threads spend at EL1, including waits for the kernel lock.
+    if [ "$cores" -gt 1 ]; then
+        peak=$(awk -v enter="$RETURN_TO_BOX" -v leave="$FROM_BOX_TO_KERNEL" -v cores="$cores" '
+            index($0, enter) == 1 { active++; if (active > peak) peak = active }
+            $0 == leave { active--; if (active < 0) invalid = 1 }
+            END {
+                if (invalid || active != 0 || peak > cores) exit 1
+                print peak + 0
+            }
+        ' "$log") || fail "unbalanced entries and exits at EL0"
+        [ "$peak" -ge 2 ] || fail "no overlapping runs at EL0"
+    fi
 else
     [ $((box_call_count + box_other_count)) -eq 0 ] ||
         fail "found $((box_call_count + box_other_count)) exception(s) from EL0, where no box runs"
@@ -306,7 +323,7 @@ check_interrupts() {
     # One line of numbers about the log up to the power-off, which is its last hypervisor call:
     # the call's line number (0 when there is none), whether an exception after it is not another
     # core's IRQ, the fault's line number in fault mode, the IRQs, those not taken from EL1 to EL1,
-    # the calls that start a core, the other exceptions, the returns and the returns to the
+    # whether the power-off was handled as PSCI, the other exceptions, the returns and the returns to the
     # preemption point.
     summary=$(awk -v exception="$EXCEPTION_LINE" -v interrupt="$INTERRUPT" -v call="$HYPERVISOR_CALL" \
         -v psci="$HANDLED_AS_PSCI" -v from_kernel="$FROM_KERNEL_TO_KERNEL" -v returned="$RETURN_TO_KERNEL" \
@@ -347,15 +364,16 @@ check_interrupts() {
                     }
                 }
             }
-            print off + 0, late + 0, fault + 0, interrupts + 0, elsewhere + 0, starts + 0, others + 0, returns + 0, preemptions + 0
+            print off + 0, late + 0, fault + 0, interrupts + 0, elsewhere + 0, handled_as_psci(off), others + 0, returns + 0, preemptions + 0
         }
     ' "$kernel_log")
     # shellcheck disable=SC2086
     set -- $summary
     power_off_line=$1 late=$2 fault_line=$3 interrupt_count=$4 elsewhere_count=$5 other_count=$7 return_count=$8
-    preemption_count=$9
+    handled=$6 preemption_count=$9
 
     [ "$power_off_line" -gt 0 ] && [ "$late" -eq 0 ] || fail "the last exception is not a hypervisor call"
+    [ "$handled" -eq 1 ] || fail "the hypervisor call was not handled as PSCI"
     [ "$other_count" -eq 0 ] || fail "found $other_count exception(s) other than IRQs before the power-off"
     [ "$interrupt_count" -ge "$minimum_interrupts" ] ||
         fail "expected at least $minimum_interrupts IRQs before the power-off, found $interrupt_count"
@@ -393,14 +411,13 @@ elif [ "$expected" = power-off ]; then
     else
         [ "$exception_count" -eq 1 ] || fail "expected exactly one exception, found $exception_count"
         exception_line 1 | grep -qF "$HYPERVISOR_CALL" || fail "the one exception is not a hypervisor call"
+        grep -qxF "$HANDLED_AS_PSCI" "$kernel_log" || fail "the hypervisor call was not handled as PSCI"
     fi
-    grep -qxF "$HANDLED_AS_PSCI" "$kernel_log" || fail "the hypervisor call was not handled as PSCI"
     if grep -qE "$FAULT_PATTERN" "$kernel_log"; then
         fail "the log reports a fault"
     fi
 elif [ -n "$minimum_interrupts" ]; then
     check_interrupts 2
-    grep -qxF "$HANDLED_AS_PSCI" "$kernel_log" || fail "the hypervisor call was not handled as PSCI"
 else
     [ "$exception_count" -eq 2 ] || fail "expected exactly two exceptions, found $exception_count"
     exception_line 1 | grep -qF "[$expected_fault]" || fail "the first exception is not [$expected_fault]"

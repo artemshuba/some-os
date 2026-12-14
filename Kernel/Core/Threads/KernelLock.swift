@@ -6,12 +6,12 @@ import Synchronization
 ///
 /// Every discipline the compiler cannot check (the run queue, the kernel heap, the registry, the
 /// executor's jobs, the sleepers) says that thread context never overlaps itself. With several
-/// cores that holds because kernel code runs only under this lock. A typed domain's own code, and
-/// an idle core's wait, run without it, so those run on every core at once.
+/// cores that holds because kernel code runs only under this lock. A typed domain's own code, a box at
+/// EL0 and an idle core's wait run without it, so those run on every core at once.
 ///
 /// - The boot core takes it as the kernel starts, and every other core as it joins the scheduler.
 /// - A thread gives it up only where it stops running kernel code: before a domain's own code
-///   (`OwnCode`), and while its core waits for an interrupt (``waitForInterrupt()``). It takes it
+///   (`OwnCode`), as it runs a box, and during idle waits (``waitForInterrupt()``). It takes it
 ///   back before it runs kernel code again.
 /// - A switch hands it over: the leaving thread holds it on its core, and the thread it switches to
 ///   goes on holding it there.

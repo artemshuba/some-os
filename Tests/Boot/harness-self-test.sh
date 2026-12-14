@@ -85,6 +85,7 @@ BOX_CALL_LOG="$BOX_CALL_LOG"'...with SPSR 0x0\n...with ELR 0x8000000014\n...to E
 BOX_FAULT_LOG='Taking exception 4 [Data Abort] on CPU 0\n...from EL0 to EL1\n...with ESR 0x24/0x9200004f\n'
 BOX_FAULT_LOG="$BOX_FAULT_LOG"'...with FAR 0x40210000\n...with SPSR 0x0\n...with ELR 0x8000000004\n'
 BOX_LOG="$BOX_ENTRY_LOG$BOX_CALL_LOG$BOX_ENTRY_LOG$IRQ_FROM_EL0_LOG$BOX_ENTRY_LOG$BOX_FAULT_LOG"
+BOX_CALL_ON_CORE_1=$(printf '%s' "$BOX_CALL_LOG" | sed 's/on CPU 0/on CPU 1/')
 
 # A typed domain's stack overflow at EL1, which the kernel contained and never returned from; with a
 # failed run-time check (FAULT_LOG), the two kinds of contained fault.
@@ -201,6 +202,12 @@ boot_case qemu-args-follow-the-machine-flags-as-words 1 "$QEMU_ARGS_IN_PLACE" \
 boot_case deliberate-panic-passes 0 'BOOT TEST: panic (expected panic)' \
     "$BANNER$DELIBERATE_PANIC" "$PSCI_LOG" 'exit 0' \
     --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case two-panics-fail 1 'requirement failed: expected one final panic line' \
+    "$BANNER$DELIBERATE_PANIC$LATE_PANIC" "$PSCI_LOG" 'exit 0' \
+    --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case output-after-panic-fails 1 'requirement failed: expected one final panic line' \
+    "$BANNER$DELIBERATE_PANIC$HALF_LINE" "$PSCI_LOG" 'exit 0' \
+    --expect panic --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case wrong-panic-reason-fails 1 'requirement failed: the panic reason is "late panic"' \
     "$BANNER\r\n$LATE_PANIC" '' 'exit 0' \
     --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
@@ -381,6 +388,28 @@ log_case two-cores-are-clean 0 'EXCEPTION LOG: clean' \
     "$work/two-cores.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2
 log_case two-cores-on-one-fail 1 'EXCEPTION LOG: found 1 exception(s) other than IRQs before the power-off' \
     "$work/two-cores.log" power-off --interrupts "$REQUIRED_INTERRUPTS"
+
+# Only the last call can show that the power-off was handled, even when CPU_ON succeeded.
+UNHANDLED_CALL='Taking exception 11 [Hypervisor Call] on CPU 0\n...from EL1 to EL2\n'
+write_log "$work/unhandled-off.log" "$IRQ_LOG$PSCI_LOG$IRQ_LOG$IRQ_LOG$UNHANDLED_CALL"
+log_case a-start-is-no-proof-of-power-off 1 'EXCEPTION LOG: the hypervisor call was not handled as PSCI' \
+    "$work/unhandled-off.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+write_log "$work/unhandled-fault-off.log" "$IRQ_LOG$PSCI_LOG$IRQ_LOG$IRQ_LOG$FAULT_LOG$UNHANDLED_CALL"
+log_case a-start-is-no-proof-of-power-off-after-a-fault 1 'EXCEPTION LOG: the hypervisor call was not handled as PSCI' \
+    "$work/unhandled-fault-off.log" fault:Breakpoint --interrupts "$REQUIRED_INTERRUPTS" --cores 2
+
+# The only boxes run together are the twins. Switching cores between two runs is insufficient.
+BEFORE_TWINS="$IRQ_LOG$PSCI_LOG$IRQ_LOG_ON_CORE_1$IRQ_LOG"
+write_log "$work/overlapping.log" "$BEFORE_TWINS$BOX_ENTRY_LOG$BOX_ENTRY_LOG$BOX_CALL_LOG$BOX_CALL_ON_CORE_1$PSCI_LOG"
+log_case overlapping-boxes-are-clean 0 'EXCEPTION LOG: clean' \
+    "$work/overlapping.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2 --boxes
+write_log "$work/serialized.log" "$BEFORE_TWINS$BOX_ENTRY_LOG$BOX_CALL_LOG$BOX_ENTRY_LOG$BOX_CALL_ON_CORE_1$PSCI_LOG"
+log_case sequential-boxes-on-two-cores-fail 1 'EXCEPTION LOG: no overlapping runs at EL0' \
+    "$work/serialized.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2 --boxes
+write_log "$work/missing-exit.log" "$BEFORE_TWINS$BOX_ENTRY_LOG$BOX_ENTRY_LOG$BOX_CALL_LOG$PSCI_LOG"
+log_case an-unmatched-entry-is-not-overlap 1 'EXCEPTION LOG: unbalanced entries and exits at EL0' \
+    "$work/missing-exit.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2 --boxes
+
 write_log "$work/two-starts.log" "$IRQ_LOG$PSCI_LOG$PSCI_LOG$IRQ_LOG$IRQ_LOG$PSCI_LOG"
 log_case a-start-call-too-many-fails 1 'EXCEPTION LOG: found 1 exception(s) other than IRQs before the power-off' \
     "$work/two-starts.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2

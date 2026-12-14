@@ -5,8 +5,8 @@ import Synchronization
 /// Whether each core is handling an exception: an interrupt, a fault or a panic.
 ///
 /// The kernel heap refuses to allocate or free while the calling core's is set: an interrupt
-/// handler that allocated would race thread context for the heap, which has no lock, and a fault or
-/// a panic may have stopped the heap half-way through a change. The interrupt entry point sets it
+/// handler cannot wait for the kernel lock, which its own core may hold. A fault or a panic may
+/// have stopped the heap half-way through a change. The interrupt entry point sets it
 /// for the interrupt's duration; `kernelFault` and `panic` set it for good, as they never return.
 enum ExceptionContext {
     /// One bit for each core, ``Support/CoreIndex/bit``, set while that core handles an exception.

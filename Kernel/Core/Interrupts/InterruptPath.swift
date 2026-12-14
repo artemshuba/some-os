@@ -182,8 +182,8 @@ enum InterruptPath {
     /// from now, a typed domain's own code or a box, or none for zero. Before the path starts it
     /// records nothing.
     ///
-    /// - Context: Thread, holding the kernel lock: just before giving it up for that code, or just
-    ///   after taking it back.
+    /// - Context: Thread, just after giving up the kernel lock for that code or before waiting
+    ///   to take it back. Only the calling core writes its own record.
     static func noteDomainCode(of holder: UInt64) {
         // Valid by the discipline on `devices`: a read.
         unsafe devices?.domainCode[Machine.coreIndex.rawValue].store(holder, ordering: .relaxed)
@@ -191,7 +191,7 @@ enum InterruptPath {
 
     /// Records that the calling core runs no domain's code from now.
     ///
-    /// - Context: Thread, holding the kernel lock it has just taken back.
+    /// - Context: Thread, before waiting for the kernel lock.
     static func noteKernelCode() {
         noteDomainCode(of: noDomainCode)
     }

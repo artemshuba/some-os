@@ -23,7 +23,7 @@ of `test-boot`. This file says what each step is for and how it fails; it does n
 | `test-hang` | A kernel built to halt is recognized as a hang after its banner, with no marker, no panic and no exception. | Any of those seen. |
 | `test-trap` | A failed run-time check prints its panic line with the trap's syndrome, at the Swift line that failed. | Another line, syndrome or source line. |
 | `test-fault`, `test-fault-null`, `test-fault-write`, `test-fault-execute`, `test-fault-overflow` | Each fault the kernel's mappings make (a read of the closed upper half, a read near address zero, a write to code, a branch to data, a push below the boot stack) prints its panic line with the reason, address and syndrome `Tests/Boot/check-fault.sh` names, and the core QEMU's log says took the fault (a thread runs on any core), takes that one exception and powers off. | `check-fault.sh` names the field that differs. |
-| `test-core-fault` | A read near address zero on the second core, once it ticks, is reported from that core's own fault stack: the panic line names core 1, the boot core stops before it prints (no `CORES_NOT_STOPPED_LINE`), and that core takes the exception and powers off. | As the fault tests. |
+| `test-core-fault` | A read near address zero on the second core, as soon as it enables interrupts, is reported from that core's own fault stack: the panic line names core 1, the boot core stops before it prints (no `CORES_NOT_STOPPED_LINE`), and that core takes the exception and powers off. | As the fault tests. |
 | `test-thread-overflow` | Recursion without end on a thread's stack faults in the guard of slot 3 of the thread-stack region (slot 2 is the second core's thread), after the timer's interrupts. | As the fault tests. |
 | `test-domain-kernel-trap` | A failed check in kernel code running on a typed domain's thread stops the kernel and does not end the domain (rule 19). | The domain ends instead, or another panic. |
 | `test-task-switch` | `Scheduler.yield()` from a task panics with `a task cannot block or switch its thread`, in `Scheduler.swift`, before anything changed. | Another outcome or place. |
@@ -61,9 +61,16 @@ run time.
 
 A boot test leaves its logs in `build/boot-test/<name>/`, named after its target without `test-`
 (`pass` for `test-boot`): `serial.log` (what the kernel printed), `qemu.log` (every exception each
-core took, each "Taking exception" line naming its core as `on CPU n`) and `qemu-stderr.log`. Every
-boot runs on two cores, `-smp 2`, with `-accel tcg,thread=single`, so the lines of one exception
-are never interleaved with another core's. To run one by hand:
+core took, each "Taking exception" line naming its core as `on CPU n`) and `qemu-stderr.log`. Boots
+use two cores by default and four for `test-boot-smp4`. With `-accel tcg,thread=single`, the lines
+of one exception stay together. With `--interrupts`, the last hypervisor call needs its own PSCI
+confirmation, even when an earlier core start was handled. With `--boxes` on multiple cores the
+checker counts each return to EL0 as an entry and each exception from EL0 as an exit. Entries
+and exits must balance and the peak must reach two. The twins are the only boxes the boot runs
+together. A tick that sees both holders in the kernel's records alone cannot prove this, since
+those records also cover the transition into and out of EL0.
+
+To run one by hand:
 
 ```sh
 sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>
@@ -71,5 +78,6 @@ sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output d
 
 The script's header lists its other options: `--expect-reason`, `--expect-line-start`
 (repeatable), `--reject-line-start` (repeatable: no line may start so) and `--qemu-arg`
-(repeatable, appended to QEMU's command line). Every test that expects a panic rejects
-`CORES_NOT_STOPPED_LINE`, the line a panic prints when another core did not stop before it.
+(repeatable, appended to QEMU's command line). A test that expects a panic requires a single
+panic prefix at the start of the final line. It rejects `CORES_NOT_STOPPED_LINE`, the warning
+printed when another core did not stop in time.

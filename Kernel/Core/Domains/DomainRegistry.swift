@@ -40,7 +40,7 @@ enum DomainRegistry {
     ///
     /// - only thread context touches it, through this type's functions, each a single access that
     ///   calls out to nothing that comes back here;
-    /// - there is one CPU and kernel code is not preempted, so thread context never overlaps itself;
+    /// - each access holds the kernel lock and ends before any switch or release of the lock;
     /// - it is changed only by kernel code, so its arrays' storage is the kernel heap's, never an
     ///   arena's.
     ///

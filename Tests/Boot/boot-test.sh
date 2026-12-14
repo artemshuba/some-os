@@ -22,6 +22,7 @@
 # A run whose outcome is the expected one must also meet these requirements:
 #
 #   --expect hang               neither the pass marker nor the panic prefix appears anywhere;
+#   --expect panic              the panic prefix starts the last line and occurs only once;
 #   --expect-reason <reason>    (only with --expect panic; not empty) the first panic line ends
 #                               in " (<file>:<line>)", and its reason, the text between the panic
 #                               prefix and that suffix, is exactly <reason>;
@@ -287,6 +288,20 @@ requirement_failed() {
 }
 
 if [ "$outcome" = "$expected" ]; then
+    # A panic stops all other cores before printing. A second panic or output after the
+    # diagnosis means another writer was still running, even if the first reason was right.
+    if [ "$expected" = panic ]; then
+        BOOT_TEST_TEXT="$PANIC_PREFIX" awk '
+            BEGIN { prefix = ENVIRON["BOOT_TEST_TEXT"] }
+            index($0, prefix) {
+                if (index($0, prefix) != 1 || index(substr($0, length(prefix) + 1), prefix)) bad = 1
+                panics++
+                last = NR
+            }
+            END { exit (bad || panics != 1 || last != NR) }
+        ' "$serial_log" || requirement_failed "expected one final panic line"
+    fi
+
     # A deliberate hang stops before it passes and without panicking; a kernel that printed either
     # and then hung has hung for another reason.
     if [ "$expected" = hang ]; then

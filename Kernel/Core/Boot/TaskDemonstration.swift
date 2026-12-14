@@ -20,7 +20,7 @@ import _Concurrency
 enum TaskDemonstration {
     /// What the parts' tasks found, and the event each part's last task signals.
     ///
-    /// Unchecked: one CPU and a kernel that is not preemptible; the tasks write it on the executor's
+    /// Unchecked: the kernel lock serializes all access. The tasks write it on the executor's
     /// thread, a kernel thread writes one flag, and the boot thread reads it only after the event.
     private final class Findings: @unchecked Sendable {
         var counted = 0

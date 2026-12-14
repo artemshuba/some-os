@@ -36,8 +36,8 @@ enum KernelClock {
     /// What a sleep's cancellation handler needs from its operation: the entry it filed and on
     /// which list. A class, so both closures share it.
     ///
-    /// Unchecked: one CPU and a kernel that is not preemptible, so the operation and the handler
-    /// never run at the same time; both run in thread context.
+    /// Unchecked: the operation and the cancellation handler both run in thread context under
+    /// the kernel lock. Neither switches threads while reading or writing the ticket.
     private final class Ticket: @unchecked Sendable {
         /// The list the entry goes on.
         let measure: Measure

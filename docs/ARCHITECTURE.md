@@ -191,7 +191,8 @@ granted.
    `0x8400_0008` in `x0`, then `hvc #0`. QEMU serves the call itself (`target/arm/tcg/psci.c`,
    `arm_handle_psci_call`) and exits with status 0. If the call returns, the CPU halts.
 7. **`panic`, in `Kernel/Core/Panic/Panic.swift`,** is the one way the kernel stops on an error.
-   It masks interrupts, takes the console over through `EarlyConsole.stealForPanic`, prints
+   It masks interrupts, asks the other cores to halt, waits for their acknowledgments (see
+   "Cores"), takes the console over through `EarlyConsole.stealForPanic`, prints
    `SwiftOS: PANIC: <reason> (<file>:<line>)`, and powers off.
 
 ## Faults
@@ -307,11 +308,12 @@ granted.
    lists them for both save and restore), calls `kernelInterrupt`, restores everything and
    returns with `eret`.
 6. **The handler,** `InterruptPath.handle`: reads `GICC_IAR` (a spurious ID ends here), checks
-   it is the timer's line, moves the core's compare value forward by one tick from its previous
+   the interrupt ID and dispatches it. For the timer it moves the core's compare value forward by one tick from its previous
    deadline, read back from `CNTV_CVAL_EL0` (so the tick does not drift, and the line drops before
    the interrupt ends), adds one to its core's tick counter, and writes the same value to
-   `GICC_EOIR`. The boot core's count is the kernel's time. Any other
-   interrupt panics. `AcknowledgedInterrupt` is `~Copyable` and `complete` consumes it, so ending
+   `GICC_EOIR`. The boot core's count is the kernel's time. A wake signal is completed
+   immediately. A stop signal records the core as stopped and halts it. Any other interrupt
+   panics. `AcknowledgedInterrupt` is `~Copyable` and `complete` consumes it, so ending
    one interrupt twice does not compile.
 7. **The proof.** `make test` requires the timer line and `tick 3`, and
    `check-exception-log.sh --interrupts 3` requires at least three `[IRQ]` exceptions from EL1,
@@ -328,7 +330,7 @@ granted.
    number. `verifyStartState` refuses a boot core the kernel cannot number.
 2. **Its first thread.** `CoreStartup.run`, on the boot core, makes a thread for each other core
    (`Scheduler.makeCoreThread`), on a thread stack, with the core's Swift entry, and keeps it for
-   good. The scheduler never runs it.
+   good. It becomes the idle thread of that core alone.
 3. **The firmware call.** `Machine.startCore` issues `DSB ISH`, so every write of the boot core's
    is visible, and makes the PSCI call `CPU_ON` (`0xC400_0003`) with the core's affinity, the
    physical address of `arch_core_start` and the thread's context word as the context ID (PSCI
@@ -337,7 +339,7 @@ granted.
    interrupts masked, the context ID in `x0` (6.4.3). It runs `_start`'s own steps, shared as
    macros: floating point, `SP_EL1`, the vectors, the granule check, then the kernel's tables
    (`__boot_tables_start`, ASID 0), `TCR`, `MAIR` and `SCTLR` with translation and both caches
-   on. It reads nothing from memory before that, so nothing needs cleaning for it. Then it enters
+   on. It reads the thread context only after that, once its caches are on. Then it enters
    the thread through `arch_enter_context`, the second half of a switch.
 5. **The core's Swift.** `CoreStartup.runStartedCore` turns on its half of the interrupt path (its
    CPU interface, its timer, the timer's line and the two signals below), takes the kernel lock
@@ -376,9 +378,10 @@ granted.
    (`pauseOrHaltForPanic`), and pauses with `YIELD` otherwise: under QEMU's single-threaded TCG a
    spinning core takes half the emulated time from the core it waits for.
 10. **What a domain's own code shares.** Own code runs on any core, without the lock. Its arena,
-    which kernel code on another core may free into, has a lock of its own, taken after the kernel
-    lock, never before; own code changes its arena as kernel code (`OwnCode.withArena`), on the
-    thread's own stack at a raised depth, so nothing that holds the arena's lock can be abandoned.
+    which kernel code on another core may free into, has a lock of its own. Kernel callers
+    already hold the kernel lock. Own code takes only the arena lock (`OwnCode.withArena`),
+    on the kernel stack at a raised depth. Interrupts remain enabled, but a tick cannot preempt
+    the holder. Neither path takes the kernel lock while holding the arena lock.
     Why a job was abandoned is recorded through the thread's fifth word, which points at a
     variable of the `OwnCode.run` that runs it, so two cores abandoning at once write two places.
 11. **A box leaves its tree behind.** After each run of a box, `Machine.runBox` switches `TTBR0`
@@ -392,15 +395,15 @@ granted.
 12. **The proof.** Every boot test runs on `-smp 2` with `-accel tcg,thread=single`, so QEMU logs
     one exception's lines together, and `test-boot-smp4` runs the whole boot on four;
     `test-core-fault` faults on the second core, and requires that the first stopped before the
-    panic printed. Each core records which domain's code it runs without the lock, own code or a
-    box (`InterruptPath.noteDomainCode`); a tick on a core whose record names a domain records
-    another core running another's at that moment (`InterruptPath.domainsSeenAtOnce`). The core's
-    record, not the thread's words: a box's tick is taken at EL1 once the box has left EL0.
-    `CoresDemonstration` shows two spinners running their own code at once that way, and
-    `TwinDemonstration` the two twin boxes running at EL0 at once. It also shows a thread made ready while another core waits in `wfi`
-    (`InterruptPath.isWaitingForInterrupt`, set around the idle wait) running there with that
-    core's tick count unchanged: started just after that core's tick, with the boot thread keeping
-    its own core and lending the lock, so only the wake signal can run it in time.
+    panic printed. Each core records the domain it runs after releasing the kernel lock and clears
+    the record before waiting to reacquire it. A tick samples the records of two cores
+    (`InterruptPath.domainsSeenAtOnce`). The records cover the call into a domain, including
+    the transition between EL1 and EL0 for a box. The boot test independently checks that
+    QEMU entered EL0 twice before either box exited. Only the twins run together.
+    For the wake test, the boot thread lends the lock until another core has ticked and all
+    other cores are waiting. Under the lock it reads their tick counts, checks the wait marks
+    again, then makes a thread ready. It lends the lock while keeping its own core busy.
+    The new thread must run on another core with that core's tick count unchanged.
 
 ## The memory map
 
@@ -615,7 +618,7 @@ order is the same on every boot. Kernel code never calls them: it writes Swift.
   register.
 - **Why the boot claims every device before the heap starts.** The heap's state takes
   `KernelMemory` whole, the mapper with it, and getting it back out would need a way to lend it
-  that nothing has needed yet: the kernel is cooperative, so no lock.
+  that nothing has needed yet. The kernel lock serializes access to the heap and its mapper.
 
 ## Threads
 
@@ -1093,8 +1096,8 @@ apart.
 | A domain's own-code stack is a thread stack, 16 KiB, taken for each life; the kernel stack has no check of its own depth beyond its guard. | A domain that needs a deeper stack, or many domains at once in the thread-stack region. |
 | A supervisor watches one domain, with a fixed budget of 3 restarts in 100 ticks; a stop is for good; the slots lent to every life are those its grant held at the first start. | Supervision trees, restart strategies over several children, a grant that changes between lives. |
 | Only failed run-time checks, overflows of the domain's stack and a full arena are contained; a domain cannot cause another fault in its own code without `unsafe`. A fault in the middle of a runtime operation on shared state, such as a `swift_once`, is not undone. | A domain that faults while it receives, or a runtime with shared state a domain's code drives. |
-| The kernel heap has no lock: kernel code runs on the boot core alone, is never preempted, and its hooks refuse exception context. | A preemptible kernel, or kernel code on a second core (M5.5's kernel lock). |
-| Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A thread that must run on time, or a second CPU. |
+| The kernel lock also protects the kernel heap. Its hooks refuse exception context. | Measurements show the heap needs its own lock. |
+| Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A kernel thread that must run on time. |
 | A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
 | An event remembers one signal, not a count; it wakes one waiter per signal. | A semaphore's count, or a broadcast. |
 | One executor thread for every task; no priorities, no task executors, no main actor. A long job without an `await` holds everyone back. | A task that must run on time, or tasks on several CPUs. |
@@ -1116,13 +1119,13 @@ apart.
 | The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
 | Table writes are ordered for the walker only by the final `dsb ish`; no barrier between filling a new table and linking it. | Real hardware that walks speculatively; QEMU walks only on a miss. |
 | No interrupt stack and no nesting; every register, SIMD included, is saved on every interrupt, 800 bytes on the interrupted thread's 16 KiB stack. | Smaller thread stacks; measured interrupt latency. |
-| One interrupt source, no dispatch table: the handler compares with the timer's line. The handler's devices are one hand-exempted variable. | The second interrupt source; a second CPU. |
+| The handler recognizes the timer and two software signals directly. | Device interrupts that need a dispatch table. |
 | GICv2 only, private interrupts only, one priority, no trigger written. | The console's receive interrupt, virtio (M6), a GICv3 board. |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
-| `panic` stops only its own core: the others run on until its power-off, and may print into its line. | Kernel code on a second core (M5.5's next stage, which stops them first). |
+| `panic` waits up to one tick for the other cores to halt, then warns if any failed to respond. | A machine that needs a different stop deadline or a way to halt an unresponsive core. |
 | The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence; the discovered port is not reprogrammed. | On a real UART: QEMU's model cannot tell a right sequence from a wrong one. |
-| Device tree: the root's children only, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
+| Device tree: the root's children and the children of `/cpus`, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
 | All registers are 32 bits wide, and a register with no read or write side effect has both `load` and `store`. | The first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
 | `MMIORegion(identityMapped:)` trusts its caller to have mapped the addresses; two files may call it. | A driver whose registers are mapped elsewhere than at their own address. |

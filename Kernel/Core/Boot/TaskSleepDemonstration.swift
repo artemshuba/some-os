@@ -22,7 +22,7 @@ import _Concurrency
 enum TaskSleepDemonstration {
     /// What the parts' tasks found, and the event each part's task signals.
     ///
-    /// Unchecked: one CPU and a kernel that is not preemptible; the tasks write it on the executor's
+    /// Unchecked: the kernel lock serializes all access. The tasks write it on the executor's
     /// thread, and the boot thread reads it only after the event.
     private final class Findings: @unchecked Sendable {
         var sleptTicks: UInt64 = 0

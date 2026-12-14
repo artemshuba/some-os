@@ -10,8 +10,9 @@ import Support
 ///
 /// The domain's own code allocates and frees here without the kernel lock, while kernel code on
 /// another core may free into the same arena, so every use of the heap takes the arena's own lock.
-/// It is taken after the kernel lock, never before, and held for one heap call. Own code holds it
-/// with interrupts masked, so its waiter checks for another core's panic, which could not reach it.
+/// It is held for one heap call. Kernel callers already hold the kernel lock. Own code takes
+/// only this lock, on the kernel stack at a raised depth, so a tick can arrive but cannot preempt
+/// the holder. Neither path takes the kernel lock while holding the arena lock.
 ///
 /// A class: the domain and the hooks share one, and the registry finds it by address.
 ///

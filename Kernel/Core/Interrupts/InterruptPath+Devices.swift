@@ -80,7 +80,7 @@ extension InterruptPath {
 
         /// How many ticks `core`'s timer has delivered.
         borrowing func tickCount(of core: CoreIndex) -> UInt64 {
-            ticks[core.rawValue].load(ordering: .relaxed)
+            ticks[core.rawValue].load(ordering: .acquiring)
         }
 
         /// Serves one interrupt on `core`, the core that runs it: takes it from the controller,
@@ -98,7 +98,8 @@ extension InterruptPath {
 
             if interrupt.id == timerLine.id {
                 timer.acknowledgeTick()
-                ticks[core.rawValue].wrappingAdd(1, ordering: .relaxed)
+                // A reader that sees this tick must also see the end of the preceding idle wait.
+                ticks[core.rawValue].wrappingAdd(1, ordering: .releasing)
                 controller.complete(interrupt)
                 return true
             }
