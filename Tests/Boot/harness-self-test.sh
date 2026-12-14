@@ -219,6 +219,14 @@ boot_case second-line-start-missing-fails 1 "requirement failed: no line starts 
     "$BANNER$PASS" '' 'exit 0' --expect pass --expect-line-start "$BANNER_START" \
     --expect-line-start "$HALF_LINE_START" --timeout "$EXIT_TIMEOUT_SECONDS"
 
+# A rejected line start: none may match, whatever the outcome's other lines.
+boot_case rejected-line-start-absent-passes 0 'BOOT TEST: panic (expected panic)' \
+    "$BANNER$DELIBERATE_PANIC" '' 'exit 0' \
+    --expect panic --expect-reason "$REASON" --reject-line-start "$HALF_LINE_START" --timeout "$EXIT_TIMEOUT_SECONDS"
+boot_case rejected-line-start-present-fails 1 "requirement failed: a line starts with \"$HALF_LINE_START\"" \
+    "$BANNER$HALF_LINE$DELIBERATE_PANIC" '' 'exit 0' \
+    --expect panic --expect-reason "$REASON" --reject-line-start "$HALF_LINE_START" --timeout "$EXIT_TIMEOUT_SECONDS"
+
 # The deliberate hang and the hangs that only look like it.
 boot_case deliberate-hang-passes 0 'BOOT TEST: hang (expected hang)' \
     "$BANNER" '' hang --expect hang --expect-line-start "$BANNER_START" --timeout "$HANG_TIMEOUT_SECONDS"

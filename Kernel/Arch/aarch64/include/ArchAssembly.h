@@ -44,6 +44,9 @@ void arch_unmask_interrupts(void);
 /// Executes WFI: returns once an interrupt is pending, masked or not, or earlier. Uses no stack.
 void arch_wait_for_interrupt(void);
 
+/// Executes YIELD: hints that the caller waits in a spin loop. Uses no stack.
+void arch_pause_while_spinning(void);
+
 /// Returns CNTFRQ_EL0: the system counter's frequency in Hz in bits 31:0. Bits 63:32 are RES0.
 uint64_t arch_counter_frequency(void);
 
@@ -167,7 +170,7 @@ uint64_t arch_run_abandonable(void (*entry)(void *), void *argument, uint64_t st
 _Noreturn void arch_abandon(void);
 
 /// Returns the running thread's kernel word `index`: 0 the resume frame, 1 the depth, 3 the
-/// portable kernel's number. Any context; uses no stack.
+/// portable kernel's number. Words 2 and 4, pointers, have accessors of their own. Any context; uses no stack.
 uint64_t arch_thread_word(uint64_t index);
 
 /// Sets the running thread's kernel word `index` to `value`. Any context; uses no stack.
@@ -178,6 +181,13 @@ void *arch_thread_heap(void);
 
 /// Sets the running thread's word 2 to `heap`. Any context; uses no stack.
 void arch_set_thread_heap(void *heap);
+
+/// Returns the running thread's word 4, the portable kernel's record pointer. Any context; uses no
+/// stack.
+void *arch_thread_record(void);
+
+/// Sets the running thread's word 4 to `record`. Any context; uses no stack.
+void arch_set_thread_record(void *record);
 
 // Defined in Threads/register-check.S.
 

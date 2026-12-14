@@ -7,8 +7,8 @@ import Support
 /// - Context: Early boot or thread context, one caller at a time; see ``TranslationTables``.
 enum LiveTranslation {
     /// The value of `TTBR0_EL1` that names the kernel's own tree, as `boot.S` set it: the kernel's
-    /// level 0 table and address space identifier zero. A box's thread switches back to it before
-    /// the box's tables go.
+    /// level 0 table and address space identifier zero. A box's thread switches back to it after
+    /// each run of its box, and again before the box's tables go.
     static var kernelTableBase: UInt64 {
         arch_kernel_translation_table()
     }

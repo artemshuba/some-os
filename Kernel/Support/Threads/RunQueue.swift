@@ -1,19 +1,21 @@
-/// The scheduler's bookkeeping: which thread runs, which wait for their turn, which sleep until a
-/// tick, and which have finished and wait to be reclaimed.
+/// The scheduler's bookkeeping: which thread runs on each core, which wait for their turn, which
+/// sleep until a tick, and which have finished and wait to be reclaimed.
 ///
-/// It decides and does not switch: ``depart(_:)`` takes the running thread off for its departure,
-/// ``takeNext()`` names the thread to run next, and the caller switches to it. Between the two the
-/// caller wakes whoever is due, the departing thread included: a thread that is about to wait can
-/// be made ready again before it leaves, and then it simply goes on. ``switchAway(leaving:)`` does
-/// both steps with nothing between. Turns go round in order: a thread that gives way joins the end of the
-/// ready queue, and the thread at its front runs. When nobody is ready, the idle thread runs; it is
-/// never in the queue, so it runs only when nothing else can.
+/// It decides and does not switch: ``depart(_:on:)`` takes a core's running thread off for its
+/// departure, ``takeNext(on:)`` names the thread that core runs next, and the caller switches to it.
+/// Between the two the caller wakes whoever is due, the departing thread included: a thread that is
+/// about to wait can be made ready again before it leaves, and then it simply goes on.
+/// ``switchAway(leaving:on:)`` does both steps with nothing between. Turns go round in order, one
+/// line for every core: a thread that gives way joins the end of the ready queue, and the thread at
+/// its front runs on whichever core asks next. When nobody is ready, a core runs its own idle thread;
+/// an idle thread is never in the line, so it runs only when nothing else can, and only on its core.
 ///
 /// A finished thread cannot give back the stack it still runs on, so it waits in a list until
-/// ``takeFinished()``. The running thread is never in that list: a thread enters it only as it
-/// leaves the CPU.
+/// ``takeFinished()``. A running thread is never in that list: a thread enters it only as it
+/// leaves its core.
 ///
-/// - Context: Thread, one caller at a time. The queue allocates, as arrays do.
+/// - Context: Thread, one caller at a time, whichever core it runs on. The queue allocates, as
+///   arrays do.
 public struct RunQueue<Thread: Schedulable> {
     /// What becomes of the running thread as it leaves the CPU.
     public enum Departure {
@@ -39,8 +41,14 @@ public struct RunQueue<Thread: Schedulable> {
         let thread: Thread
     }
 
-    /// The thread on the CPU.
-    public private(set) var running: Thread
+    /// The thread on each core; nil for a core that has not joined.
+    private var running = PerCore<Thread?>(repeating: nil)
+
+    /// Each core's thread for when nobody is ready; nil until the core has one.
+    private var idle = PerCore<Thread?>(repeating: nil)
+
+    /// For each core, whether ``depart(_:on:)`` was called and ``takeNext(on:)`` not yet.
+    private var departing = PerCore<Bool>(repeating: false)
 
     /// The threads waiting for a turn, first in line first.
     private var ready: [Thread] = []
@@ -52,12 +60,6 @@ public struct RunQueue<Thread: Schedulable> {
     /// The threads that finished since the last ``takeFinished()``, none of them running.
     private var finished: [Thread] = []
 
-    /// The thread that runs when nobody is ready; nil until ``adoptIdle(_:)``.
-    private var idle: Thread?
-
-    /// Whether ``depart(_:)`` was called and ``takeNext()`` not yet.
-    private var departing = false
-
     /// How many threads wait for a turn, the idle thread not counted.
     public var readyCount: Int { ready.count }
 
@@ -67,21 +69,47 @@ public struct RunQueue<Thread: Schedulable> {
     /// The tick the first sleeper is due at, or nil when nobody sleeps.
     public var nextWakeTick: UInt64? { sleeping.first?.tick }
 
-    /// A queue whose only thread is `running`, the code on the CPU now.
-    public init(running: Thread) {
+    /// A queue whose only thread is `running`, the code on `core` now.
+    public init(running: Thread, on core: CoreIndex) {
         running.state = .running
-        self.running = running
+        self.running[core.rawValue] = running
     }
 
-    /// Makes `thread`, which is new, the idle thread: the one that runs when nobody is ready. It
-    /// never joins the ready queue, and it never sleeps, waits or finishes.
+    /// The thread on `core`, or nil when the core has not joined.
+    public func running(on core: CoreIndex) -> Thread? {
+        running[core.rawValue]
+    }
+
+    /// Whether `core` runs its idle thread: it has joined, and nobody was ready when it last looked.
+    public func isIdling(_ core: CoreIndex) -> Bool {
+        guard let idleThread = idle[core.rawValue] else {
+            return false
+        }
+
+        return running[core.rawValue] === idleThread
+    }
+
+    /// Makes `thread`, which is new, `core`'s idle thread: the one that runs there when nobody is
+    /// ready. It never joins the ready queue, and it never sleeps, waits or finishes.
     ///
-    /// - Important: Traps unless the thread is new and there is no idle thread yet.
-    public mutating func adoptIdle(_ thread: Thread) {
-        precondition(thread.state == .new, "only a new thread can be the idle thread")
-        precondition(idle == nil, "there is one idle thread")
+    /// - Important: Traps unless the thread is new and the core has no idle thread yet.
+    public mutating func adoptIdle(_ thread: Thread, for core: CoreIndex) {
+        precondition(thread.state == .new, "only a new thread can be an idle thread")
+        precondition(idle[core.rawValue] == nil, "a core has one idle thread")
         thread.state = .ready
-        idle = thread
+        idle[core.rawValue] = thread
+    }
+
+    /// Joins `core`, which runs nothing the queue knows of yet, with `thread`, the new thread the
+    /// core already runs: it becomes the core's idle thread, running now.
+    ///
+    /// - Important: Traps unless the thread is new and the core has neither a running nor an idle
+    ///   thread.
+    public mutating func join(_ core: CoreIndex, runningIdle thread: Thread) {
+        precondition(running[core.rawValue] == nil, "a core joins once")
+        adoptIdle(thread, for: core)
+        thread.state = .running
+        running[core.rawValue] = thread
     }
 
     /// Puts `thread`, which is new or waiting, at the end of the line.
@@ -106,26 +134,29 @@ public struct RunQueue<Thread: Schedulable> {
         sleeping.removeFirst(dueCount)
     }
 
-    /// Takes the running thread off the CPU for `departure` and returns the thread to run instead,
-    /// as ``depart(_:)`` then ``takeNext()`` do.
+    /// Takes `core`'s running thread off for `departure` and returns the thread to run there
+    /// instead, as ``depart(_:on:)`` then ``takeNext(on:)`` do.
     ///
     /// - Important: Traps as those two do.
-    public mutating func switchAway(leaving departure: Departure) -> Thread? {
-        depart(departure)
-        return takeNext()
+    public mutating func switchAway(leaving departure: Departure, on core: CoreIndex) -> Thread? {
+        depart(departure, on: core)
+        return takeNext(on: core)
     }
 
-    /// The first step of a switch: records what becomes of the running thread. A thread that stays
-    /// ready joins the end of the line, unless it is the idle thread.
+    /// The first step of a switch on `core`: records what becomes of its running thread. A thread
+    /// that stays ready joins the end of the line, unless it is the core's idle thread.
     ///
-    /// - Important: Traps when the idle thread would sleep, wait or finish, and when the last
-    ///   departure was not followed by ``takeNext()``.
-    public mutating func depart(_ departure: Departure) {
-        precondition(!departing, "a departure is followed by takeNext")
-        departing = true
+    /// - Important: Traps when the core has not joined, when an idle thread would sleep, wait or
+    ///   finish, and when the core's last departure was not followed by ``takeNext(on:)``.
+    public mutating func depart(_ departure: Departure, on core: CoreIndex) {
+        precondition(!departing[core.rawValue], "a departure is followed by takeNext")
 
-        let leaving = running
-        let leavingIsIdle = leaving === idle
+        guard let leaving = running[core.rawValue] else {
+            preconditionFailure("only a core that joined departs")
+        }
+
+        departing[core.rawValue] = true
+        let leavingIsIdle = leaving === idle[core.rawValue]
 
         switch departure {
         case .staysReady:
@@ -148,24 +179,24 @@ public struct RunQueue<Thread: Schedulable> {
         }
     }
 
-    /// The second step of a switch: the first thread in line, or the idle thread when nobody is,
-    /// now marked running. Returns nil when that is the thread that departed: it stays ready with
-    /// nobody before it, or was made ready again since, and goes on running.
+    /// The second step of a switch on `core`: the first thread in line, or the core's idle thread
+    /// when nobody is, now marked running there. Returns nil when that is the thread that departed:
+    /// it stays ready with nobody before it, or was made ready again since, and goes on running.
     ///
-    /// - Important: Traps unless ``depart(_:)`` came first, and when nobody is ready and there is
-    ///   no idle thread.
-    public mutating func takeNext() -> Thread? {
-        precondition(departing, "takeNext follows a departure")
-        departing = false
+    /// - Important: Traps unless ``depart(_:on:)`` came first on the core, and when nobody is ready
+    ///   and the core has no idle thread.
+    public mutating func takeNext(on core: CoreIndex) -> Thread? {
+        precondition(departing[core.rawValue], "takeNext follows a departure")
+        departing[core.rawValue] = false
 
-        let next = nextInLine()
+        let next = nextInLine(for: core)
         next.state = .running
 
-        guard next !== running else {
+        guard next !== running[core.rawValue] else {
             return nil
         }
 
-        running = next
+        running[core.rawValue] = next
         return next
     }
 
@@ -182,18 +213,18 @@ public struct RunQueue<Thread: Schedulable> {
         sleeping.insert(Sleeper(tick: tick, thread: thread), at: position)
     }
 
-    /// The first thread in line, taken out of it, or the idle thread when nobody is.
+    /// The first thread in line, taken out of it, or `core`'s idle thread when nobody is.
     ///
-    /// - Important: Traps when nobody is ready and there is no idle thread.
-    private mutating func nextInLine() -> Thread {
+    /// - Important: Traps when nobody is ready and the core has no idle thread.
+    private mutating func nextInLine(for core: CoreIndex) -> Thread {
         if !ready.isEmpty {
             return ready.removeFirst()
         }
 
-        guard let idle else {
+        guard let idleThread = idle[core.rawValue] else {
             preconditionFailure("a thread that leaves needs another to run, or an idle thread")
         }
 
-        return idle
+        return idleThread
     }
 }

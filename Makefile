@@ -245,7 +245,7 @@ poison-probe = $(if $(call probe-address,$(1),$(2)),--qemu-arg -device --qemu-ar
 define fault-test
 @$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-$(1) \
 	SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -D$(2)'
-sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 	$(BUILD_DIR)/selftest-$(1)/kernel.elf $(BUILD_DIR)/boot-test/$(1)
 sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(3)' $(BUILD_DIR)/boot-test/$(1)/qemu.log
 sh Tests/Boot/check-fault.sh $(1) $(BUILD_DIR)/boot-test/$(1) $(BUILD_DIR)/selftest-$(1)/kernel.elf \
@@ -470,6 +470,19 @@ LAST_TICK_LINE := SwiftOS: tick $(TICK_INTERRUPTS)
 # its own timer: the text of `run(writingTo:)` in Kernel/Core/Boot/CoreStartup.swift. test-boot
 # requires it.
 CORES_LINE := SwiftOS: cpus: $(QEMU_CORES) started, each ticking on its own timer
+
+# The two lines of the cores' demonstration, which the normal boot prints after the cores' line when
+# more than one core runs: `spinnersLine` and `wakeLine` in Kernel/Core/Boot/CoresDemonstration.swift.
+# test-boot requires both, with QEMU_CORES above 1.
+CORES_AT_ONCE_LINE := SwiftOS: domains spinner and twin: ran their own code at once, on two cores
+CORES_WAKE_LINE := SwiftOS: cores: a thread made ready while another core idled ran there before its next tick
+cores-line-arguments = $(if $(filter-out 1,$(QEMU_CORES)),--expect-line-start '$(CORES_AT_ONCE_LINE)' \
+	--expect-line-start '$(CORES_WAKE_LINE)')
+
+# The line a panic prints before its own when another core did not stop in time:
+# `coresNotStoppedLine` in Kernel/Core/Panic/Panic.swift. Every test that expects a panic rejects it,
+# so a panic that stopped no other core fails.
+CORES_NOT_STOPPED_LINE := SwiftOS: a core did not stop before the panic
 
 # The four lines of the heap's demonstration, which the normal boot prints after its ticks: the text
 # of `lineStart` and the lines' words in Kernel/Core/Boot/HeapDemonstration.swift. The first region
@@ -892,7 +905,7 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
 		--expect-line-start '$(call page-line,$(KERNEL),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
 		--expect-line-start '$(TIMER_LINE_START)' --expect-line-start '$(LAST_TICK_LINE)' \
-		--expect-line-start '$(CORES_LINE)' \
+		--expect-line-start '$(CORES_LINE)' $(cores-line-arguments) \
 		--expect-line-start '$(HEAP_REGION_LINE)' --expect-line-start '$(HEAP_COLLECTIONS_LINE)' \
 		--expect-line-start '$(HEAP_COPY_LINE)' --expect-line-start '$(HEAP_RETURNED_LINE)' \
 		--expect-line-start '$(THREAD_ORDER_LINE)' --expect-line-start '$(THREAD_END_LINE)' \
@@ -921,7 +934,7 @@ test-boot-max: $(KERNEL)
 # timer's interrupts before it and its power-off.
 test-panic:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-panic SELFTEST_DEFINES=-DSELFTEST_PANIC
-	sh $(BOOT_TEST) --expect panic --expect-reason '$(SELFTEST_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(SELFTEST_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-panic/kernel.elf $(BUILD_DIR)/boot-test/panic
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-panic/kernel.elf) \
@@ -939,7 +952,7 @@ test-hang:
 # of that trap, with the trap's syndrome at its end, then the power-off.
 test-trap:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-trap SELFTEST_DEFINES=-DSELFTEST_TRAP
-	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-trap/kernel.elf $(BUILD_DIR)/boot-test/trap
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/trap/qemu.log
 	sh Tests/Boot/check-fault.sh trap $(BUILD_DIR)/boot-test/trap $(BUILD_DIR)/selftest-trap/kernel.elf \
@@ -950,7 +963,7 @@ test-trap:
 test-fault:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-fault \
 		SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -DSELFTEST_FAULT'
-	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-fault/kernel.elf $(BUILD_DIR)/boot-test/fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' $(BUILD_DIR)/boot-test/fault/qemu.log
 	sh Tests/Boot/check-fault.sh fault $(BUILD_DIR)/boot-test/fault $(BUILD_DIR)/selftest-fault/kernel.elf \
@@ -978,7 +991,7 @@ test-fault-overflow:
 test-core-fault:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-core-fault \
 		SELFTEST_DEFINES='$(DELIBERATE_FAULT_DEFINE) -DSELFTEST_CORE_FAULT'
-	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-core-fault/kernel.elf $(BUILD_DIR)/boot-test/core-fault
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) \
 		$(BUILD_DIR)/boot-test/core-fault/qemu.log
@@ -992,7 +1005,7 @@ test-core-fault:
 test-thread-overflow:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-thread-overflow \
 		SELFTEST_DEFINES=-DSELFTEST_THREAD_OVERFLOW
-	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-thread-overflow/kernel.elf $(BUILD_DIR)/boot-test/thread-overflow
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(FAULT_EXCEPTION_NAME)' \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-thread-overflow/kernel.elf) \
@@ -1006,7 +1019,7 @@ test-thread-overflow:
 test-domain-kernel-trap:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-domain-kernel-trap \
 		SELFTEST_DEFINES=-DSELFTEST_DOMAIN_KERNEL_TRAP
-	sh $(BOOT_TEST) --expect panic --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf $(BUILD_DIR)/boot-test/domain-kernel-trap
 	sh $(EXCEPTION_LOG_CHECK) --expect 'fault:$(TRAP_EXCEPTION_NAME)' --interrupts $(TICK_INTERRUPTS) --boxes \
 		$(call preemption-point,$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf) \
@@ -1046,7 +1059,7 @@ test-stack-starvation:
 test-task-switch:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-task-switch \
 		SELFTEST_DEFINES=-DSELFTEST_TASK_SWITCH
-	sh $(BOOT_TEST) --expect panic --expect-reason '$(TASK_SWITCH_PANIC_REASON)' \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(TASK_SWITCH_PANIC_REASON)' \
 		--expect-line-start '$(TASK_SWITCH_PANIC_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-task-switch/kernel.elf $(BUILD_DIR)/boot-test/task-switch
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
@@ -1067,7 +1080,7 @@ test-memory: $(KERNEL)
 # inventory's refusal as a panic, then the power-off.
 test-second-owner:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-second-owner SELFTEST_DEFINES=-DSELFTEST_SECOND_OWNER
-	sh $(BOOT_TEST) --expect panic --expect-reason '$(SECOND_OWNER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(SECOND_OWNER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-second-owner/kernel.elf $(BUILD_DIR)/boot-test/second-owner
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/second-owner/qemu.log
 
@@ -1075,7 +1088,7 @@ test-second-owner:
 # line, then the inventory's refusal of the interrupt controller as a panic, then the power-off: the
 # kernel drives only the controller the device tree describes, and refuses one it has no driver for.
 test-other-controller: $(KERNEL)
-	sh $(BOOT_TEST) --expect panic --expect-reason '$(OTHER_CONTROLLER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(OTHER_CONTROLLER_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(BOOT_MEMORY_LINE)' --qemu-arg -machine --qemu-arg $(OTHER_CONTROLLER) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/other-controller
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/other-controller/qemu.log
@@ -1105,7 +1118,7 @@ test-boot-stub-exclusives: $(KERNEL) | check-tools
 test-early-allocation:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-early-allocation \
 		SELFTEST_DEFINES=-DSELFTEST_EARLY_ALLOCATION
-	sh $(BOOT_TEST) --expect panic --expect-reason '$(EARLY_ALLOCATION_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(EARLY_ALLOCATION_PANIC_REASON)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-early-allocation/kernel.elf $(BUILD_DIR)/boot-test/early-allocation
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/early-allocation/qemu.log
 
@@ -1114,7 +1127,7 @@ test-early-allocation:
 test-interrupt-allocation:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-interrupt-allocation \
 		SELFTEST_DEFINES=-DSELFTEST_INTERRUPT_ALLOCATION
-	sh $(BOOT_TEST) --expect panic --expect-reason '$(INTERRUPT_ALLOCATION_PANIC_REASON)' \
+	sh $(BOOT_TEST) --expect panic --reject-line-start '$(CORES_NOT_STOPPED_LINE)' --expect-reason '$(INTERRUPT_ALLOCATION_PANIC_REASON)' \
 		--timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-interrupt-allocation/kernel.elf $(BUILD_DIR)/boot-test/interrupt-allocation
 	sh $(EXCEPTION_LOG_CHECK) --expect fault:$(IRQ_EXCEPTION_NAME) $(BUILD_DIR)/boot-test/interrupt-allocation/qemu.log

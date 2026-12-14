@@ -285,6 +285,7 @@ enum KernelHeap {
             panic(earlyAllocationReason)
         }
 
+        KernelLock.requireHeld()
         let alignment = max(alignment, smallestAlignment)
 
         // Valid for the same reason.
@@ -332,6 +333,8 @@ enum KernelHeap {
             guard unsafe state != nil else {
                 panic(earlyFreeReason)
             }
+
+            KernelLock.requireHeld()
 
             // Valid for the same reason.
             unsafe state?.heap.deallocate(pointer)

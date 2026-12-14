@@ -47,6 +47,15 @@ extension Machine {
         set { arch_set_thread_word(holderWord, newValue) }
     }
 
+    /// A pointer the portable kernel keeps per thread: where code that abandons records why, for
+    /// the code it returns to. Only stored here, never followed.
+    ///
+    /// - Context: Any, a fault's included; set in thread context.
+    public static var threadRecord: UnsafeMutableRawPointer? {
+        get { unsafe arch_thread_record() }
+        set { unsafe arch_set_thread_record(newValue) }
+    }
+
     /// Calls `entry(argument)` so that a fault in it can be abandoned, on `stack`: saves a resume
     /// point on the thread's stack, runs `entry` at depth 0 on `stack`, and returns false when it
     /// returns, or true when ``abandon()`` discarded it. Either way this is one ordinary return, on

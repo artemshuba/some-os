@@ -18,6 +18,9 @@ SwiftOS: timer interrupt 27, counter at 62500000 Hz, ticking at 100 Hz
 SwiftOS: tick 1
 SwiftOS: tick 2
 SwiftOS: tick 3
+SwiftOS: cpus: 2 started, each ticking on its own timer
+SwiftOS: domains spinner and twin: ran their own code at once, on two cores
+SwiftOS: cores: a thread made ready while another core idled ran there before its next tick
 SwiftOS: heap: …
 SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
 SwiftOS: threads: both finished, stacks returned
@@ -82,8 +85,9 @@ SwiftOS: domains under supervision: every capability and thread stack came back
 SwiftOS: BOOT PASS
 ```
 
-One CPU runs. Interrupts are masked until the interrupt controller and the timer are set up, and
-then the timer interrupts the kernel 100 times a second. A CPU fault or a
+Two cores run, under one kernel lock that typed domains' own code runs without. Interrupts are
+masked until the interrupt controller and the timer are set up, and then each core's timer
+interrupts it 100 times a second. A CPU fault or a
 failed Swift run-time check prints its cause through `panic` and powers off, unless a typed
 domain's own code took it: then it ends that domain alone. Every right to touch
 hardware comes from one value that exists once per boot. The kernel reads the device tree QEMU
@@ -335,13 +339,60 @@ granted.
    (`__boot_tables_start`, ASID 0), `TCR`, `MAIR` and `SCTLR` with translation and both caches
    on. It reads nothing from memory before that, so nothing needs cleaning for it. Then it enters
    the thread through `arch_enter_context`, the second half of a switch.
-5. **The core's Swift.** `CoreStartup.runStartedCore` turns on its half of the interrupt path and
-   waits in `wfi` for good. The boot core waits until each started core has counted three ticks,
-   at most a second, then prints `SwiftOS: cpus: 2 started, each ticking on its own timer`.
-   Kernel code still runs on the boot core alone; the kernel lock that lets the others run it is
-   M5.5's next stage.
-6. **The proof.** Every boot test runs on `-smp 2` with `-accel tcg,thread=single`, so QEMU logs
-   one exception's lines together; `test-core-fault` faults on the second core.
+5. **The core's Swift.** `CoreStartup.runStartedCore` turns on its half of the interrupt path (its
+   CPU interface, its timer, the timer's line and the two signals below), takes the kernel lock
+   and joins the scheduler (`Scheduler.joinThisCore`): its first thread becomes its idle thread.
+   The boot core waits, without the lock, until each started core has counted three ticks, at
+   most a second, then prints `SwiftOS: cpus: 2 started, each ticking on its own timer`.
+6. **The kernel lock** (`Threads/KernelLock.swift`). Every discipline the kernel keeps by hand
+   says that thread context never overlaps itself; with several cores that holds because kernel
+   code runs only under one lock, a `SpinLock` (`Support`) with the number of the core that holds
+   it. The boot core takes it as `kernelMain` starts. A thread gives it up only where it stops
+   running kernel code: as it enters a typed domain's own code (`OwnCode.giveKernelLockUp`), and
+   while its core waits for an interrupt (`KernelLock.waitForInterrupt`); it takes it back before
+   it runs kernel code again: a kernel entry from own code (`TypedDomain.asKernel`), a preemption
+   (`OwnCode.yieldPreempted`), the end of own code. A switch hands it over: the thread switched to
+   goes on holding it on the same core. The lock is taken only once the depth is raised, so a
+   tick never preempts a thread that waits for it. `Scheduler` and `KernelHeap` check it
+   (`KernelLock.requireHeld`); a second take by one core is a panic, not a hang.
+7. **One run queue, an idle thread per core.** `RunQueue` (`Support`) keeps one line of ready
+   threads for every core, and for each core its running thread and its idle thread
+   (`running(on:)`, `takeNext(on:)`, `join(_:runningIdle:)`). A core whose thread gives way takes
+   the thread at the front of the line, or its own idle thread. An idle core masks interrupts,
+   gives the lock up and waits in `wfi`, so a signal sent just after the release still ends the
+   wait: a pending interrupt ends `wfi` while masked (Arm DDI 0487 M.d, D1.7.2.1).
+8. **Signals between cores** (`GICv2+Signals.swift`, `CoreSignal`). A software-generated
+   interrupt, written to `GICD_SGIR` with a target list (IHI 0048B.b, 4.3.15); each core learns
+   its own target bit from `GICD_ITARGETSR0` (4.3.12). Signal 0 wakes an idle core: the scheduler
+   sends it, after a thread is made ready, to as many idle cores as there are ready threads, so a
+   woken thread runs at once and not at that core's next tick. Signal 1 stops a core for a panic.
+9. **A panic stops the others first.** The first core to panic wins an atomic flag and sends
+   signal 1 to every core that joined; each halts in its handler and sets its bit in a mask. The
+   panicking core waits up to a tick for every bit, then prints alone; a core that did not stop
+   in time is named by a line before the panic's (`SwiftOS: a core did not stop before the
+   panic`), which every panic test rejects. A core that panics second halts in silence. A core
+   waiting for a lock with interrupts masked checks the flag each time round
+   (`pauseOrHaltForPanic`), and pauses with `YIELD` otherwise: under QEMU's single-threaded TCG a
+   spinning core takes half the emulated time from the core it waits for.
+10. **What a domain's own code shares.** Own code runs on any core, without the lock. Its arena,
+    which kernel code on another core may free into, has a lock of its own, taken after the kernel
+    lock, never before; own code changes its arena as kernel code (`OwnCode.withArena`), on the
+    thread's own stack at a raised depth, so nothing that holds the arena's lock can be abandoned.
+    Why a job was abandoned is recorded through the thread's fifth word, which points at a
+    variable of the `OwnCode.run` that runs it, so two cores abandoning at once write two places.
+11. **A box leaves its tree behind.** After each run of a box, `Machine.runBox` switches `TTBR0`
+    back to the kernel's tree: the box's thread may next run on another core, and its box end
+    there, while a core that kept the box's tree would walk tables given back. Boxes still run
+    holding the kernel lock; giving it up for them is M5.5's next stage.
+12. **The proof.** Every boot test runs on `-smp 2` with `-accel tcg,thread=single`, so QEMU logs
+    one exception's lines together; `test-core-fault` faults on the second core, and requires that
+    the first stopped before the panic printed. `CoresDemonstration` shows two spinners running
+    their own code at once: a tick that interrupts one domain's own code records another core
+    running another's at that moment (`InterruptPath.domainsSeenAtOnce`, from each core's
+    `noteOwnCode`). It also shows a thread made ready while another core waits in `wfi`
+    (`InterruptPath.isWaitingForInterrupt`, set around the idle wait) running there with that
+    core's tick count unchanged: started just after that core's tick, with the boot thread keeping
+    its own core and lending the lock, so only the wake signal can run it in time.
 
 ## The memory map
 
@@ -594,14 +645,15 @@ holds.
   applies the decision: it reads both contexts, lets go of the threads, then switches, so no
   reference survives on a finished thread's stack. A thread cannot give back the stack it runs on,
   so whichever thread runs next takes the finished threads' stacks back to `KernelHeap`. The run
-  queue is the kernel's third hand-exempted variable: thread context only, which each entry point
-  checks, and never across a switch.
+  queue is the kernel's third hand-exempted variable: thread context only, under the kernel lock,
+  both of which each entry point checks, and never across a switch.
 - **Sleeping and the idle thread.** `Scheduler.sleep(ticks:)` files the thread under the tick it is
   due, in a list sorted by tick. The interrupt handler only counts ticks; before every switch the
   scheduler reads the count and moves the due sleepers to the end of the ready queue. When nobody
-  is ready the idle thread runs, the one thread never in the queue: it gives way if anyone is
-  ready, and otherwise waits in `wfi` for the next interrupt. A tick that lands between its look
-  and its `wfi` is seen at the next one, so a sleeper may wake one tick late.
+  is ready a core runs its idle thread, never in the queue: it gives way if anyone is ready, and
+  otherwise gives the kernel lock up and waits in `wfi` for the next interrupt, with interrupts
+  masked from before the release, so a tick or a signal that lands after its look still ends the
+  wait (Cores, item 7).
 - **Events and joining.** An `Event` keeps its waiters and one remembered signal in a `WaitQueue`
   (`Support`): a wait with a signal pending takes it and goes on; otherwise the thread blocks
   until a `signal()` makes it ready, first come first served. `join()` adds the running thread to
@@ -865,8 +917,9 @@ the domains.
   frame, on its kernel stack. `arch_preempted` calls `kernelPreempted`, which raises the depth, unmasks, and calls
   `Scheduler.yield()` as kernel code; back on the CPU, it masks, lowers the depth and returns, and
   `arch_preempted` restores the frame and returns to the instruction. Kernel code is never
-  preempted, so nothing the kernel keeps by hand changes; a domain's arena changes run with
-  interrupts masked, as another thread's kernel code may free into the same arena. A channel wait
+  preempted, so nothing the kernel keeps by hand changes; a domain's arena changes run as kernel
+  code under the arena's own lock, as another core's kernel code may free into the same arena
+  (Cores, item 10). A channel wait
   may be preempted between finding the channel full or empty and registering, so the registration
   checks again and wakes the task at once when the channel changed (`ChannelState.waitToSend`).
 - **Stop.** `TypedDomain.stop()` asks the domain to stop, for good: its thread looks between jobs,

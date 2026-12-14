@@ -40,6 +40,10 @@ public enum Machine {
         notHosted()
     }
 
+    public static func pauseWhileSpinning() {
+        notHosted()
+    }
+
     #if SELFTEST_DELIBERATE_FAULT
         public static func faultOnPurpose(_ fault: DeliberateFault) -> Never {
             notHosted()

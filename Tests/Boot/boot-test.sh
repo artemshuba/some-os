@@ -2,7 +2,8 @@
 # Boots a kernel headless in QEMU under a timeout and says how the boot ended.
 #
 # Usage: boot-test.sh --expect pass|panic|hang [--expect-reason <reason>]
-#                     [--expect-line-start <text>]... [--qemu-arg <argument>]...
+#                     [--expect-line-start <text>]... [--reject-line-start <text>]...
+#                     [--qemu-arg <argument>]...
 #                     --timeout <seconds> <kernel.elf> <output dir>
 #
 # The kernel's serial port goes to <output dir>/serial-raw.log, and the same text without carriage
@@ -26,6 +27,8 @@
 #                               prefix and that suffix, is exactly <reason>;
 #   --expect-line-start <text>  a line starts with <text>. May be given more than once; every one
 #                               must match.
+#   --reject-line-start <text>  no line starts with <text>. May be given more than once; none may
+#                               match.
 #
 # Each --qemu-arg <argument> is appended to QEMU's command line, in order, after the machine flags,
 # as one word. A later `-m` or `-machine` option replaces an earlier one, so this also changes the
@@ -96,7 +99,8 @@ QEMU_MACHINE_FLAGS="${QEMU_MACHINE_FLAGS:-$DEFAULT_MACHINE_FLAGS}"
 
 usage() {
     echo "usage: $0 --expect pass|panic|hang [--expect-reason <reason>]" >&2
-    echo "       [--expect-line-start <text>]... [--qemu-arg <argument>]..." >&2
+    echo "       [--expect-line-start <text>]... [--reject-line-start <text>]..." >&2
+    echo "       [--qemu-arg <argument>]..." >&2
     echo "       --timeout <seconds> <kernel.elf> <output dir>" >&2
     exit 2
 }
@@ -113,6 +117,7 @@ timeout_seconds=''
 # The texts lines must start with, and QEMU's extra arguments: each entry followed by a line
 # break, empty when there are none.
 expected_line_starts=''
+rejected_line_starts=''
 qemu_args=''
 
 while [ $# -gt 0 ]; do
@@ -127,6 +132,11 @@ while [ $# -gt 0 ]; do
         --expect-line-start)
             [ $# -ge 2 ] || usage
             expected_line_starts="$expected_line_starts$2$newline"
+            shift 2
+            ;;
+        --reject-line-start)
+            [ $# -ge 2 ] || usage
+            rejected_line_starts="$rejected_line_starts$2$newline"
             shift 2
             ;;
         --qemu-arg) [ $# -ge 2 ] || usage; qemu_args="$qemu_args$2$newline"; shift 2 ;;
@@ -304,6 +314,14 @@ if [ "$outcome" = "$expected" ]; then
         fi
     done << EOF
 $expected_line_starts
+EOF
+
+    while IFS= read -r line_start; do
+        if [ -n "$line_start" ] && has_line_starting_with "$line_start"; then
+            requirement_failed "a line starts with \"$line_start\""
+        fi
+    done << EOF
+$rejected_line_starts
 EOF
 fi
 

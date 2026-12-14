@@ -14,8 +14,9 @@
 //   word 1   the kernel depth: how many kernel entries the running code is inside
 //   word 2   the allocation heap: a pointer the portable kernel stores, or null
 //   word 3   the holder: a number the portable kernel stores
+//   word 4   the record: a pointer the portable kernel stores, or null
 //
-// Core decides what the last two mean; this file only keeps them per thread. Every routine follows
+// Core decides what the last three mean; this file only keeps them per thread. Every routine follows
 // the C calling convention and is declared in `include/ArchAssembly.h`, but
 // `arch_call_closure_on_kernel_stack`, which follows Swift's and is declared in
 // `Machine+Abandon.swift`.
@@ -26,7 +27,8 @@
     .equ    WORD_RESUME_FRAME, 0
     .equ    WORD_DEPTH, 8
     .equ    WORD_HEAP, 16
-    .equ    WORD_COUNT, 4
+    .equ    WORD_RECORD, 32
+    .equ    WORD_COUNT, 5
     .equ    WORD_BYTES, 8
 
 // The resume frame, from the SP word 0 holds. Its layout is private to this file.
@@ -263,6 +265,32 @@ arch_set_thread_heap:
     str     x0, [x9, #WORD_HEAP]
     ret
     .size   arch_set_thread_heap, . - arch_set_thread_heap
+
+// arch_thread_record: returns the running thread's word 4, as the pointer it was stored as.
+//
+// Exception level: EL1, any context.
+// Returns: x0. Clobbers: x9. Stack: none.
+    .section .text.arch_thread_record, "ax"
+    .global arch_thread_record
+    .type   arch_thread_record, %function
+arch_thread_record:
+    thread_words x9
+    ldr     x0, [x9, #WORD_RECORD]
+    ret
+    .size   arch_thread_record, . - arch_thread_record
+
+// arch_set_thread_record: sets the running thread's word 4 to a pointer.
+//
+// Exception level: EL1, any context.
+// Reads: x0, the pointer. Clobbers: x9. Stack: none.
+    .section .text.arch_set_thread_record, "ax"
+    .global arch_set_thread_record
+    .type   arch_set_thread_record, %function
+arch_set_thread_record:
+    thread_words x9
+    str     x0, [x9, #WORD_RECORD]
+    ret
+    .size   arch_set_thread_record, . - arch_set_thread_record
 
 // The words themselves: one set per thread, all zero when the thread is made.
     .section .tbss.arch_thread_words, "awT", %nobits

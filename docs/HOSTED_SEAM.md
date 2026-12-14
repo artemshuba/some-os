@@ -35,10 +35,11 @@ So the seam has not rotted in the build's sense. What has piled up is in the sha
 | `ThreadStack`, `ThreadContext`, `makeContext`, `adoptBootContext`, `switchContext` | `Scheduler`, `KernelThread` | A stack from the host's memory and a context switch: `ucontext`, or a host thread per kernel thread with a hand-off. |
 | `calleeSavedRegistersSurvive` | `ThreadDemonstration` | The switch's own check; the hosted switch has its own. |
 | `counterFrequency`, `readCounter` | `KernelClock`, `TaskSleepDemonstration` | `mach_absolute_time` and its timebase. |
-| `maskInterrupts`, `unmaskInterrupts`, `waitForInterrupt` | `OwnCode`, `InterruptPath`, `Scheduler`, `Panic` | Blocking and unblocking the host's signals; `sigsuspend`. |
+| `maskInterrupts`, `unmaskInterrupts`, `waitForInterrupt` | `OwnCode`, `InterruptPath`, `KernelLock`, `CoreStartup`, `Panic` | Blocking and unblocking the host's signals; `sigsuspend`. |
+| `pauseWhileSpinning` | `KernelLock`, `DomainArena`, `CoresDemonstration` (through `pauseOrHaltForPanic`) | `sched_yield`, or nothing. |
 | `powerOff`, `halt` | `KernelMain`, `Panic` | Leaving the process. |
 | `coreIndex`, `Timer.startOnThisCore` (M5.5, 2026-12-14) | `InterruptPath`, `ExceptionContext` | The calling host thread's number among the kernel's, and a tick timer per host thread. |
-| `kernelDepth`, `canAbandon`, `threadHeap`, `threadHolder`, `enterKernel`, `leaveKernel` | `OwnCode`, `TypedDomain` | Thread-local words. |
+| `kernelDepth`, `canAbandon`, `threadHeap`, `threadHolder`, `threadRecord`, `enterKernel`, `leaveKernel` | `OwnCode`, `TypedDomain`, `InterruptPath` | Thread-local words. |
 | `runAbandonable`, `abandon`, `onKernelStack` | `OwnCode`, `TypedDomain` | A jump back to a saved point (`setjmp`/`longjmp`), with own code on a second stack. |
 | `Fault` and its `isFromOwnCode`, `isRunTimeCheckFailure`, `isThreadStackOverflow`, `instructionAddress`, `accessAddress`, `reason`, `writeDetails` | `DomainFault`, `OwnCode`, `Panic` | What a `SIGSEGV`, `SIGBUS` or `SIGTRAP` and its `siginfo` say. |
 | `KernelMemory` and its page frames (`takePages`, `returnPages`, `memory(of:)`, `pageCount`, `freePageCount`), its thread stacks (`makeThreadStack`, `returnThreadStack`, `threadStacksInUse`), `MemoryError` | `KernelHeap`, `Scheduler`, `TypedDomain` | One region the host maps, cut into the same frames. |

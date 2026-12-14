@@ -5,14 +5,21 @@ import Support
 ///
 /// Nothing outside the domain points into it, so when the domain ends the run goes back whole, with
 /// whatever is still in use (``KernelHeap/endArena(_:)``). Ending reads only the region's header,
-/// which nothing writes after the region is added: a fault that abandons the domain's code in the
-/// middle of an allocation may leave the blocks' headers half changed, never that one. The allocation hooks send a domain's
+/// which nothing writes after the region is added. The allocation hooks send a domain's
 /// allocations here, and free into it by address (``KernelHeap``).
+///
+/// The domain's own code allocates and frees here without the kernel lock, while kernel code on
+/// another core may free into the same arena, so every use of the heap takes the arena's own lock.
+/// It is taken after the kernel lock, never before, and held for one heap call. Own code holds it
+/// with interrupts masked, so its waiter checks for another core's panic, which could not reach it.
 ///
 /// A class: the domain and the hooks share one, and the registry finds it by address.
 ///
-/// - Context: Thread.
+/// - Context: Thread, holding the kernel lock or running the domain's own code.
 final class DomainArena {
+    /// The lock every use of ``heap`` takes.
+    private let lock = SpinLock()
+
     /// The heap over the run; nil once the arena has ended.
     private var heap: Heap?
 
@@ -24,6 +31,14 @@ final class DomainArena {
 
     /// How many bytes the domain holds now, headers included.
     var bytesInUse: Int {
+        takeLock()
+        defer { lock.release() }
+
+        return unlockedBytesInUse
+    }
+
+    /// ``bytesInUse``, for a caller that holds the lock.
+    private var unlockedBytesInUse: Int {
         heap?.statistics.bytesInUse ?? 0
     }
 
@@ -35,18 +50,34 @@ final class DomainArena {
     /// A payload of `byteCount` bytes at a multiple of `alignment`, or nil when the arena is full or
     /// has ended.
     func allocate(byteCount: Int, alignment: Int) -> UnsafeMutableRawPointer? {
+        takeLock()
+        defer { lock.release() }
+
         let pointer = unsafe heap?.allocate(byteCount: byteCount, alignment: alignment)
-        peakBytesInUse = max(peakBytesInUse, bytesInUse)
+        peakBytesInUse = max(peakBytesInUse, unlockedBytesInUse)
         return unsafe pointer ?? nil
     }
 
     /// Gives the block at `pointer`, which lies in the arena, back to it.
     func deallocate(_ pointer: UnsafeMutableRawPointer) {
+        takeLock()
+        defer { lock.release() }
+
         unsafe heap?.deallocate(pointer)
     }
 
-    /// Ends the arena and hands `give` its page frames, with whatever it still held.
+    /// Ends the arena and hands `give` its page frames, with whatever it still held. The heap is
+    /// taken out under the lock and ended after, so `give` runs without it.
     func end(givingFramesTo give: (consuming PageFrameRun) -> Void) {
-        heap.take()?.end(givingFramesTo: give)
+        takeLock()
+        let ended = heap.take()
+        lock.release()
+
+        ended?.end(givingFramesTo: give)
+    }
+
+    /// Takes the lock, halting meanwhile if another core panics.
+    private func takeLock() {
+        lock.acquire(whileSpinning: pauseOrHaltForPanic)
     }
 }

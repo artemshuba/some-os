@@ -134,6 +134,16 @@ require_equal "$MAKEFILE" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
     "$(make_value TICK_INTERRUPTS)" \
     "the number of ticks (ticksBeforeEnd, TICK_INTERRUPTS)"
 
+# The cores' demonstration's lines, and the line a panic prints when a core did not stop, are the
+# kernel's literals without their line feed.
+CORES_DEMONSTRATION=Kernel/Core/Boot/CoresDemonstration.swift
+require_literal "$CORES_DEMONSTRATION" "$(make_value CORES_AT_ONCE_LINE)\\n" \
+    "the line of two domains at once (spinnersLine, CORES_AT_ONCE_LINE)"
+require_literal "$CORES_DEMONSTRATION" "$(make_value CORES_WAKE_LINE)\\n" \
+    "the line of the idle core woken (wakeLine, CORES_WAKE_LINE)"
+require_literal "$PANIC" "$(make_value CORES_NOT_STOPPED_LINE)\\n" \
+    "the line of a core that did not stop (coresNotStoppedLine, CORES_NOT_STOPPED_LINE)"
+
 # The cores' line is the kernel's start, the number of cores, then the kernel's end without its line
 # feed.
 cores_line=$(make_value CORES_LINE)

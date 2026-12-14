@@ -136,6 +136,17 @@ public enum Machine {
         arch_wait_for_interrupt()
     }
 
+    /// Tells the CPU that the code waits in a spin loop, for another core to change something: a
+    /// hint, which changes nothing the code sees. Under QEMU's TCG, which runs every core on one
+    /// host thread in turn, it hands the host thread to the next core sooner, so the core the
+    /// waiter waits for runs; measured on the stack-starvation boot test, which is slower than its
+    /// limit without it.
+    ///
+    /// - Context: Any.
+    public static func pauseWhileSpinning() {
+        arch_pause_while_spinning()
+    }
+
     #if SELFTEST_DELIBERATE_FAULT
         /// Takes `fault` on purpose. Only the self-test kernels do this.
         ///

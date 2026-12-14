@@ -79,6 +79,9 @@ public func kernelMain() -> Never {
 
     var console = EarlyConsole.open(authority.earlyConsole)
     verifyStartState()
+
+    // The boot core runs kernel code from here, so it holds the kernel lock; no other core runs yet.
+    KernelLock.acquire()
     writeBanner(to: &console)
 
     #if SELFTEST_HANG
@@ -116,7 +119,8 @@ public func kernelMain() -> Never {
         // capabilities included, whether or not a domain has started.
         DomainServices.install()
         BootTicks.wait(writingTo: &console)
-        CoreStartup.run(writingTo: &console)
+        let coreCount = CoreStartup.run(writingTo: &console)
+        CoresDemonstration.run(onCores: coreCount, writingTo: &console)
         HeapDemonstration.run(writingTo: &console)
         ThreadDemonstration.run(writingTo: &console)
         TaskDemonstration.run(writingTo: &console)

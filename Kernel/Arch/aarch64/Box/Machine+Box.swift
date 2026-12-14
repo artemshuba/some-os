@@ -9,10 +9,15 @@ extension Machine {
     /// EL1 the moment this function's assembly restores the thread's interrupt mask, and served by
     /// the kernel's own interrupt path, before this returns ``BoxStop/interrupt``.
     ///
-    /// - Context: Thread, the box's own, with interrupts unmasked. Returns with the box's tree still
-    ///   active, which maps the kernel as its own does.
+    /// It returns with the kernel's own tree active again. The box's thread may next run on another
+    /// core, and its box may end there; a core that kept the box's tree would then walk tables that
+    /// were given back. The box's entries in the TLB are tagged with its identifier, so the switch
+    /// back needs no invalidation.
+    ///
+    /// - Context: Thread, the box's own, with interrupts unmasked.
     public static func runBox(_ space: borrowing BoxAddressSpace, from registers: BoxRegisters) -> BoxStop {
         let reason = arch_run_box(registers.frameAddress, space.tableBase)
+        arch_set_translation_table_base(LiveTranslation.kernelTableBase)
 
         guard reason == UInt64(BOX_STOPPED_SYNCHRONOUS) else {
             return .interrupt

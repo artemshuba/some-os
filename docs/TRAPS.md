@@ -129,12 +129,38 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **Threads are cooperative.** A thread keeps the CPU until it calls `Scheduler.yield()`,
   `sleep(ticks:)` or `exit()`, waits on an `Event` or joins a thread; a loop that waits without
   any of those starves every other thread, though interrupts still arrive. When nobody is ready
-  the idle thread runs `wfi`, so a sleeper may wake one tick late. `Scheduler` panics in exception
+  a core runs its idle thread, which gives the kernel lock up and waits in `wfi`. `Scheduler` panics in exception
   context, and no Swift code outside it switches threads (`make lint`). A thread ends by returning
   from its body: `Scheduler.exit()` is private, since a call from inside a body would skip the
   body's releases and `defer`s (`Tests/Build/Rejected/Core/`). Do not hold a reference to a thread
   across a switch in new scheduler code: on a thread that finishes, it stays on the dead stack for
   ever, so the object leaks.
+- **A thread may wake on another core.** After a sleep, a wait or a yield the thread goes on on
+  whichever core took it: read `Machine.coreIndex` again after anything that may switch. A value
+  read before is the core it slept on (the cores' demonstration once checked the wrong core so).
+- **Kernel code that waits must give the kernel lock up.** A loop that waits for another core with
+  the lock held waits for ever, or until a tick: the other core needs the lock to do anything.
+  Wait as the idle thread does (`KernelLock.waitForInterrupt`). Whatever a loop waits for while
+  the lock is lent, it must touch nothing of the kernel's.
+- **A CPU register outlives the thread that set it.** `TTBR0_EL1`, `FPCR`, `FPSR` and `TPIDR_EL0`
+  belong to the core, not the thread: a value a thread leaves there stays on that core when the
+  thread moves to another. A box's tree left in `TTBR0` after the box's thread moved, then freed on
+  the other core, made the first core fault on its own code; `Machine.runBox` now switches back
+  after each run.
+- **A spinning core slows the one it waits for, under TCG.** With `-accel tcg,thread=single` QEMU
+  runs every core on one host thread in turn, so a core spinning for a lock spends emulated time the
+  holder needs; the stack-starvation test passed its ten seconds without the `YIELD` in every lock
+  wait (`Machine.pauseWhileSpinning`).
+- **Two cores' ticks keep the same phase.** Each core's timer runs at the same rate from its own
+  start, so a check made just after one core's tick finds the other's at the same point every time,
+  and a retry at that point fails as the first did. A test that another core's tick might spoil
+  starts just after that core's tick instead (`CoresDemonstration.waitForAnotherCoresTick`).
+- **An idle core is not always asleep.** A core whose tick woke it while another held the kernel
+  lock spins for the lock, still running its idle thread; given the lock, it takes a ready thread
+  without any signal. `InterruptPath.isWaitingForInterrupt` says whether a core is in `wfi`.
+- **A wait for other cores must pause too.** Under `thread=single` QEMU moves to the next core when
+  the running one pauses or waits, or after a long slice of its own: a panic that waited a hundredth
+  of a second without `YIELD` found a core of four not stopped three times in four.
 - **Tasks run on one kernel thread, and must not block or switch it.** `KernelExecutor` runs every
   job on its thread, sixteen at a time, then yields. In a task's code `Scheduler.yield`, `sleep`
   (zero ticks too), `Event.wait` and `join` panic ("a task cannot block or switch its thread"): a

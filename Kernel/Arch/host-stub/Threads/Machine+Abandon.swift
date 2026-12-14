@@ -18,6 +18,11 @@ extension Machine {
         set { notHosted() }
     }
 
+    public static var threadRecord: UnsafeMutableRawPointer? {
+        get { notHosted() }
+        set { notHosted() }
+    }
+
     public static func runAbandonable(
         _ entry: @convention(c) (UnsafeMutableRawPointer?) -> Void,
         argument: UnsafeMutableRawPointer,

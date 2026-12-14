@@ -106,14 +106,13 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # heap's state, written once and touched after only in thread context; the scheduler's run queue,
 # touched only in thread context and never across a switch; the executor's job queue, and the
 # clock's sleeping tasks, touched only in thread context and never across a switch; the typed domains'
-# registry, touched only in thread context by kernel code; the fault that ended a typed domain's
-# code, written and read by one thread around an abandon, with nothing in between; and SwiftOS's
-# link to the kernel, written once before any domain runs; and the started cores' first threads,
-# touched only in thread context on the boot core.
+# registry, touched only in thread context by kernel code; SwiftOS's link to the kernel, written
+# once before any domain runs; and the started cores' first threads, touched only in thread context
+# under the kernel lock.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift Kernel/Core/Concurrency/KernelExecutor.swift \
-Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift Kernel/Core/Domains/OwnCode.swift \
+Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift \
 Kernel/SwiftOS/KernelLink.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
@@ -143,11 +142,13 @@ SILGEN_NAME='@_silgen_name'
 SILGEN_NAME_FILES='Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Arch/aarch64/Threads/Machine+Abandon.swift'
 
 # Interrupts are first unmasked in one place, after the handler has its devices: defined by
-# `Machine` (and declared by the stub Arch), called by the interrupt path. After that only a typed domain's own code masks them for a
-# span and unmasks them after it: around its arena's changes, and at a preemption while it yields.
+# `Machine` (and declared by the stub Arch), called by the interrupt path. After that only a typed
+# domain's own code masks them for a span and unmasks them after it: around its arena's changes,
+# and at a preemption while it yields; and an idle core masks them across giving the kernel lock up
+# and its wait, so no signal is lost between the two.
 UNMASK_INTERRUPTS='(^|[^A-Za-z0-9_])unmaskInterrupts([^A-Za-z0-9_]|$)'
 UNMASK_INTERRUPTS_FILES="Kernel/Arch/aarch64/Machine/Machine.swift Kernel/Core/Interrupts/InterruptPath.swift \
-Kernel/Core/Domains/OwnCode.swift Kernel/Arch/host-stub/Machine/Machine.swift"
+Kernel/Core/Domains/OwnCode.swift Kernel/Core/Threads/KernelLock.swift Kernel/Arch/host-stub/Machine/Machine.swift"
 
 # The interrupt handler's entry point runs only when the CPU takes an interrupt: the vector table
 # calls it, and no Swift code but its definition names it. Called from thread context, the handler

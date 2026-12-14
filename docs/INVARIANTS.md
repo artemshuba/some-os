@@ -109,8 +109,8 @@ them here when the owner or the code says otherwise.
     code inside a job; its thread then yields as kernel code, at a raised depth, so kernel code, a
     domain's kernel entries included, is never preempted and the kernel's hand-kept disciplines
     hold. Own code never switches its thread itself (`Scheduler.requireMaySwitch()`). Own code that
-    changes shared state does it with interrupts masked (an arena's changes), or the kernel checks
-    again when it registers (a channel wait). A stop is for good. A restarted domain keeps its
+    changes shared state does it as kernel code under a lock (an arena's changes), or the kernel
+    checks again when it registers (a channel wait). A stop is for good. A restarted domain keeps its
     holder, and the slots its grant held at its first start are lent to every life and closed only
     when it is dismissed; whatever else a life held closes at that life's end **(default)**.
 21. **Which stack a typed domain's code runs on.** Its own code runs on a stack of its own,
@@ -120,3 +120,9 @@ them here when the owner or the code says otherwise.
     stack faults alone, whatever it calls next. `SP_EL0` comes back at every return to own code,
     from the interrupt frame or the kernel-stack call, and is not part of a context switch (owner,
     2026-12-14, M5).
+22. **Kernel code runs under the kernel lock.** One core at a time holds it, and only that core
+    touches the state the kernel keeps by hand. A thread gives it up only to run a typed domain's
+    own code, or while its core waits for an interrupt, and takes it back, at a raised depth,
+    before kernel code runs again; a switch hands it to the next thread on the same core. Every
+    other lock is taken after it and held for one call, and a core that panics stops every other
+    before it prints **(default)**.

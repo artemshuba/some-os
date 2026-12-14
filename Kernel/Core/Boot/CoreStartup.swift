@@ -4,9 +4,10 @@ import Support
 
 /// Starts every other core the device tree describes, and waits until each ticks on its own timer.
 ///
-/// A started core enters a thread of its own (``Scheduler/makeCoreThread(running:)``), turns on its
-/// half of the interrupt path, and then waits for interrupts for good: it runs no kernel thread
-/// code, so kernel code still runs on the boot core alone. Its ticks only count.
+/// A started core enters a thread of its own (``Scheduler/makeCoreThread(for:running:)``), turns on
+/// its half of the interrupt path, takes the kernel lock and joins the scheduler, whose thread
+/// becomes its idle thread: from then on it runs whichever thread is ready, and the domains' own
+/// code without the lock.
 enum CoreStartup {
     /// The start of the line that says how many cores run.
     private static let lineStart: StaticString = "SwiftOS: cpus: "
@@ -24,16 +25,18 @@ enum CoreStartup {
     /// Why the boot stops when a started core has not counted its ticks in time.
     private static let silentCoreReason: StaticString = "a started core did not tick"
 
-    /// Starts the other cores, waits for their ticks, and writes how many cores run.
+    /// Starts the other cores, waits for their ticks, writes how many cores run and returns it.
     ///
     /// - Context: Thread, on the boot core, after the interrupt path has started.
-    static func run(writingTo console: inout Console) {
+    static func run(writingTo console: inout Console) -> Int {
         let started = startOtherCores()
         waitForTicks(of: started)
 
+        let coreCount = started.count + 1
         console.write(lineStart)
-        console.write(decimal: UInt64(started.count + 1))
+        console.write(decimal: UInt64(coreCount))
         console.write(lineEnd)
+        return coreCount
     }
 
     /// Starts each core of the device tree other than the calling one, and returns their numbers.
@@ -49,7 +52,7 @@ enum CoreStartup {
                 continue
             }
 
-            let context = Scheduler.makeCoreThread { CoreStartup.runStartedCore() }
+            let context = Scheduler.makeCoreThread(for: core) { CoreStartup.runStartedCore() }
 
             do {
                 try Machine.startCore(affinity: affinity, on: context)
@@ -64,7 +67,8 @@ enum CoreStartup {
     }
 
     /// Waits until each of `cores` has counted ``ticksRequired`` ticks, for at most
-    /// ``tickWaitLimit`` of the boot core's.
+    /// ``tickWaitLimit`` of the boot core's. It waits without the kernel lock, which the started
+    /// cores take to join the scheduler.
     private static func waitForTicks(of cores: [CoreIndex]) {
         let deadline = InterruptPath.tickCount + tickWaitLimit
 
@@ -73,12 +77,13 @@ enum CoreStartup {
                 panic(silentCoreReason)
             }
 
-            Machine.waitForInterrupt()
+            KernelLock.waitForInterrupt()
         }
     }
 
     /// The first code a started core runs in Swift, in its thread, with interrupts masked: turns on
-    /// its half of the interrupt path, and then waits for interrupts for good.
+    /// its half of the interrupt path, which unmasks them, takes the kernel lock and joins the
+    /// scheduler for good.
     private static func runStartedCore() {
         InterruptPath.startThisCore()
 
@@ -88,8 +93,7 @@ enum CoreStartup {
             Machine.faultOnPurpose(.readNull)
         #endif
 
-        while true {
-            Machine.waitForInterrupt()
-        }
+        KernelLock.acquire()
+        Scheduler.joinThisCore()
     }
 }

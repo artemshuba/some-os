@@ -166,6 +166,21 @@ arch_wait_for_interrupt:
     ret
     .size   arch_wait_for_interrupt, . - arch_wait_for_interrupt
 
+// arch_pause_while_spinning: YIELD, the hint that the code waits in a spin loop, so that the PE
+// may give its time to other work (Arm DDI 0487 M.d, C6.2.508 and B1.5.3). It changes nothing the
+// code can see.
+//
+// Exception level: EL1.
+// Reads: nothing. Clobbers: nothing.
+// Stack: none.
+    .section .text.arch_pause_while_spinning, "ax"
+    .global arch_pause_while_spinning
+    .type   arch_pause_while_spinning, %function
+arch_pause_while_spinning:
+    yield
+    ret
+    .size   arch_pause_while_spinning, . - arch_pause_while_spinning
+
 // arch_counter_frequency: returns CNTFRQ_EL0, how many times a second the system counter advances.
 // Its bits 31:0 hold the frequency in Hz; bits 63:32 are RES0 (Arm DDI 0487 M.d, D24.10.1).
 //

@@ -30,74 +30,17 @@ public func kernelInterrupt() -> Bool {
 /// handler serves its interrupts with the same three: the controller's CPU interface and private
 /// lines, and the timer, are each core's own behind the same addresses and registers, so a core's
 /// handler only borrows them and acts on its own. What the handlers tell thread context is how
-/// many ticks each core's timer has delivered, which thread context only reads.
+/// many ticks each core's timer has delivered, which thread context only reads, and which two typed
+/// domains a tick last found running their own code at once on two cores
+/// (``domainsSeenAtOnce``).
 ///
-/// A handler allocates nothing, takes no lock, has no loop and prints nothing. Its one way out
-/// other than returning is `panic`, on an interrupt nothing enabled.
+/// Cores signal each other through the same controller: ``wake(_:)`` gets an idle core out of its
+/// wait, as the scheduler has a thread for it, and ``stopOtherCores()`` halts every other core for
+/// a panic.
+///
+/// A handler allocates nothing, takes no lock, loops only over the cores and prints nothing. Its ways out other
+/// than returning are `panic`, on an interrupt nothing enabled, and a halt, on the stop signal.
 enum InterruptPath {
-    /// The devices the handlers serve interrupts with, and their counts.
-    private struct Devices: ~Copyable {
-        /// The controller each handler acknowledges and completes interrupts at, at its own core's
-        /// CPU interface.
-        let controller: InterruptController
-
-        /// The timers whose ticks the handlers acknowledge, each its own core's.
-        let timer: Timer
-
-        /// The timers' interrupt line, a private one with the same number on every core (Arm DDI
-        /// 0487 M.d, D12.2.4), which tells a tick from any other interrupt.
-        let timerLine: InterruptLine
-
-        /// The core whose ticks are the kernel's time: the boot core, which started the path.
-        let timekeeper: CoreIndex
-
-        /// How many ticks each core's timer has delivered since that core joined the path, by
-        /// core number. Each counter is written only by its own core's handler, in one atomic add.
-        let ticks: PerCore<Atomic<UInt64>>
-
-        /// How many ticks the timekeeper's timer has delivered: the kernel's time.
-        var time: UInt64 {
-            tickCount(of: timekeeper)
-        }
-
-        /// How many ticks `core`'s timer has delivered.
-        borrowing func tickCount(of core: CoreIndex) -> UInt64 {
-            ticks[core.rawValue].load(ordering: .relaxed)
-        }
-
-        /// Serves one interrupt on `core`, the core that runs it: takes it from the controller,
-        /// acknowledges the timer's tick and counts it, and completes it at the controller.
-        /// Returns whether it was a tick.
-        ///
-        /// The timer moves its deadline before the interrupt is completed, because its interrupt
-        /// is level-sensitive: completed first, it would still be asserted and be taken again at
-        /// once.
-        borrowing func serve(on core: CoreIndex) -> Bool {
-            // Nil here is a withdrawn interrupt, which needs no completion.
-            guard let interrupt = controller.acknowledge() else {
-                return false
-            }
-
-            guard interrupt.id == timerLine.id else {
-                panic(InterruptPath.unexpectedInterruptReason)
-            }
-
-            timer.acknowledgeTick()
-            ticks[core.rawValue].wrappingAdd(1, ordering: .relaxed)
-            controller.complete(interrupt)
-            return true
-        }
-
-        /// Turns on the calling core's own half of the devices: its CPU interface, its timer, and
-        /// the timer's line at its bank of the controller. The timer starts before its line is
-        /// enabled, so a deadline the core's timer held from before is gone by then.
-        borrowing func startThisCore() throws(DiscoveryError) {
-            controller.prepareThisCore()
-            timer.startOnThisCore()
-            try controller.enable(timerLine)
-        }
-    }
-
     /// How many ticks the boot core's timer has delivered since the path started: the kernel's
     /// time.
     ///
@@ -135,9 +78,16 @@ enum InterruptPath {
     /// ever.
     private static let notStartedReason: StaticString = "an interrupt arrived before the interrupt path started"
 
-    /// Why the handler stops the kernel when an interrupt arrives that it has no line for. Only the
-    /// timer's line is enabled, so another interrupt means the controller was left with one on.
-    private static let unexpectedInterruptReason: StaticString = "an interrupt arrived that nothing enabled"
+    /// Why the path cannot start: a signal number the controller does not have.
+    private static let noSignalReason: StaticString = "the interrupt controller has no signal between cores"
+
+    /// The signal numbers the kernel uses: 0 to wake an idle core, 1 to stop a core for a panic.
+    private static let wakeSignalNumber: UInt32 = 0
+    private static let stopSignalNumber: UInt32 = 1
+
+    /// How long a panic waits for the other cores to stop, in parts of a second: a hundredth, a
+    /// tick, far longer than a signal takes to arrive.
+    private static let stopWaitDivisor: UInt64 = 100
 
     /// How many ticks `core`'s timer has delivered since the core joined the path; zero before.
     ///
@@ -160,16 +110,34 @@ enum InterruptPath {
         timer: consuming Timer,
         timerLine: consuming InterruptLine
     ) {
+        guard let wakeSignal = CoreSignal(number: wakeSignalNumber),
+            let stopSignal = CoreSignal(number: stopSignalNumber)
+        else {
+            panic(noSignalReason)
+        }
+
+        let core = Machine.coreIndex
+
         // Valid by the first half of the discipline on `devices`: this is the one write, and
         // interrupts are still masked.
         unsafe devices = Devices(
             controller: controller,
             timer: timer,
             timerLine: timerLine,
-            timekeeper: Machine.coreIndex,
-            ticks: PerCore { _ in Atomic(0) }
+            timekeeper: core,
+            ticks: PerCore { _ in Atomic(0) },
+            wakeSignal: wakeSignal,
+            stopSignal: stopSignal,
+            targets: PerCore { _ in Atomic(0) },
+            stopped: Atomic(0),
+            ownCode: PerCore { _ in Atomic(0) },
+            ownCodeAtOnce: Atomic(0),
+            waitingForInterrupt: PerCore { _ in Atomic(false) }
         )
 
+        // Valid by the second half of the discipline: a read. The controller is on, and the boot
+        // core's timer line was enabled with it.
+        unsafe devices?.enableSignals(on: core)
         Machine.unmaskInterrupts()
     }
 
@@ -180,7 +148,7 @@ enum InterruptPath {
     static func startThisCore() {
         do {
             // Valid by the second half of the discipline on `devices`: a read.
-            guard try unsafe devices?.startThisCore() != nil else {
+            guard try unsafe devices?.startThisCore(Machine.coreIndex) != nil else {
                 panic(notStartedReason)
             }
         } catch {
@@ -190,6 +158,103 @@ enum InterruptPath {
         Machine.unmaskInterrupts()
     }
 
+    /// The holder words of the last two typed domains a tick found running their own code at once,
+    /// on two cores, or nil when no tick has since ``forgetDomainsSeenAtOnce()``.
+    ///
+    /// - Context: Thread.
+    static var domainsSeenAtOnce: (UInt64, UInt64)? {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.domainsSeenAtOnce
+    }
+
+    /// Forgets the domains ticks have found running at once.
+    ///
+    /// - Context: Thread.
+    static func forgetDomainsSeenAtOnce() {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.ownCodeAtOnce.store(0, ordering: .relaxed)
+    }
+
+    /// Records that the calling core runs the own code of the domain whose holder word is
+    /// `holder` from now, or none for zero. Before the path starts it records nothing.
+    ///
+    /// - Context: Thread, holding the kernel lock: just before giving it up for own code, or just
+    ///   after taking it back.
+    static func noteOwnCode(of holder: UInt64) {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.ownCode[Machine.coreIndex.rawValue].store(holder, ordering: .relaxed)
+    }
+
+    /// Records whether the calling core waits for an interrupt from now. Before the path starts
+    /// it records nothing.
+    ///
+    /// - Context: Thread, with interrupts masked: around the idle core's wait.
+    static func noteWaitingForInterrupt(_ waiting: Bool) {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.waitingForInterrupt[Machine.coreIndex.rawValue].store(waiting, ordering: .releasing)
+    }
+
+    /// Whether `core` waits for an interrupt now: it gave the kernel lock up to wait, and nothing
+    /// has ended the wait yet.
+    ///
+    /// - Context: Thread.
+    static func isWaitingForInterrupt(_ core: CoreIndex) -> Bool {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.waitingForInterrupt[core.rawValue].load(ordering: .acquiring) ?? false
+    }
+
+    /// Gets `core` out of its wait for an interrupt, when it has joined the path.
+    ///
+    /// - Context: Thread.
+    static func wake(_ core: CoreIndex) {
+        // Valid by the discipline on `devices`: a read.
+        guard let signal = unsafe devices?.wakeSignal else {
+            return
+        }
+
+        _ = unsafe devices?.send(signal, to: core.bit, from: Machine.coreIndex)
+    }
+
+    /// Halts every other core that has joined the path, and waits a while for them to say so;
+    /// returns whether every one did. Before the path has started no other core runs, and it
+    /// returns true at once.
+    ///
+    /// - Context: Any, with interrupts masked: a panic's.
+    static func stopOtherCores() -> Bool {
+        // Valid by the discipline on `devices`: a read.
+        guard let signal = unsafe devices?.stopSignal,
+            let sentTo = unsafe devices?.send(signal, to: UInt8.max, from: Machine.coreIndex)
+        else {
+            return true
+        }
+
+        let start = Machine.readCounter()
+        let limit = Machine.counterFrequency / stopWaitDivisor
+
+        while Machine.readCounter() &- start < limit {
+            // Valid by the discipline on `devices`: a read.
+            let stopped = unsafe devices?.stopped.load(ordering: .acquiring) ?? 0
+
+            if stopped & sentTo == sentTo {
+                return true
+            }
+
+            // Under QEMU's single-threaded TCG the cores asked to stop need this core's time.
+            Machine.pauseWhileSpinning()
+        }
+
+        return false
+    }
+
+    /// Records that the calling core halts of its own accord, for another core's panic: the
+    /// panicking core then waits for it no longer.
+    ///
+    /// - Context: Any.
+    static func noteThisCoreStopped() {
+        // Valid by the discipline on `devices`: a read.
+        unsafe devices?.stopped.bitwiseOr(Machine.coreIndex.bit, ordering: .releasing)
+    }
+
     /// Serves one interrupt on the calling core; returns whether it was a tick.
     ///
     /// File-private, so that only ``kernelInterrupt()`` calls it, and so only the CPU taking an
@@ -197,9 +262,16 @@ enum InterruptPath {
     ///
     /// - Context: Interrupt.
     fileprivate static func handle() -> Bool {
+        let core = Machine.coreIndex
+
         // Valid by the second half of the discipline on `devices`: a read.
-        guard let ticked = unsafe devices?.serve(on: Machine.coreIndex) else {
+        guard let ticked = unsafe devices?.serve(on: core) else {
             panic(notStartedReason)
+        }
+
+        if ticked && OwnCode.isRunning {
+            // Valid for the same reason.
+            unsafe devices?.noteTick(inOwnCodeOf: Machine.threadHolder, on: core)
         }
 
         #if SELFTEST_INTERRUPT_ALLOCATION

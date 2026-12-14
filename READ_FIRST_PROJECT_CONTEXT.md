@@ -138,6 +138,7 @@ that touches it, and to change.
 20. **What a tick preempts, and what a restart keeps:** only a domain's own code is preempted
     **(default)**.
 21. **Which stack a typed domain's code runs on:** its own, through `SP_EL0`.
+22. **Kernel code runs under the kernel lock:** given up only for own code and an idle wait.
 
 ## Milestones
 
@@ -153,10 +154,11 @@ The order is **(default)**; it follows what each step needs from the one before.
 - **M4 Hardware domains (done):** boxes at EL0, the trap interface, the ELF loader, picolibc.
 - **M5 Typed domains (stages 1–4 built):** typed domains, channels and moving capabilities,
   contained faults, preemption, stop, restart and supervision.
-- **M5.5 Cores (stage 1 built; owner, 2026-12-14):** every core of the machine under one kernel
+- **M5.5 Cores (stages 1–2 built; owner, 2026-12-14):** every core of the machine under one kernel
   lock along the depth boundary, one run queue and one executor for every core, every boot test on
-  two cores. Stage 1: a second core starts and ticks on its own timer; kernel code still runs on
-  the boot core alone.
+  two cores. Stage 1: a second core starts and ticks on its own timer. Stage 2: the kernel lock,
+  a run queue for every core with an idle thread each, the wake-up and stop signals, typed
+  domains' own code on several cores at once; boxes still run holding the lock.
 - **M6 Devices:** virtio block and storage, a framebuffer and a compositor.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.

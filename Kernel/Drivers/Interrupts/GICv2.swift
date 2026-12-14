@@ -216,8 +216,9 @@ public struct GICv2: ~Copyable {
 
     // MARK: - State
 
-    /// The Distributor's registers, owned for the life of the driver.
-    private let distributor: MMIORegion
+    /// The Distributor's registers, owned for the life of the driver. Internal for the signals
+    /// between cores (`GICv2+Signals.swift`).
+    let distributor: MMIORegion
 
     /// The CPU interface's registers, owned for the life of the driver.
     private let interface: MMIORegion
@@ -305,6 +306,15 @@ public struct GICv2: ~Copyable {
             throw .unsupportedInterruptSpecifier
         }
 
+        enablePrivate(id)
+    }
+
+    /// Gives the calling core's private interrupt `id`, below 32, the kernel's one priority, then
+    /// enables it: the priority first, so the interrupt is never forwarded at its reset priority.
+    /// Its priority and enable bit are the core's own (Arm IHI 0048B.b, 4.3.5 and 4.3.11).
+    ///
+    /// - Context: Early boot or a core's start, with interrupts masked.
+    borrowing func enablePrivate(_ id: UInt32) {
         // The priority register is read and written back, so the other three interrupts it holds
         // keep their priorities.
         let priorities: Register<Priorities> = distributor.register(
