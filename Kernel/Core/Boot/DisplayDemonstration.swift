@@ -18,9 +18,15 @@ enum DisplayDemonstration {
     /// The start of every line about one typed domain, as ``TypedDomainDemonstration``'s.
     private static let lineStart = TypedDomainDemonstration.lineStart
 
-    /// How long the frame stays on the screen after the display says it is shown: time enough for
-    /// the display test to see the line and take its screenshot, in every boot that runs this.
-    private static let screenHold = Duration.seconds(1)
+    #if DISPLAY_WATCHED
+        /// How long the frame stays on the screen after the display says it is shown, in a kernel
+        /// built to be watched in QEMU's window (`make run-display`): time enough to look at it.
+        private static let screenHold = Duration.seconds(10)
+    #else
+        /// How long the frame stays on the screen after the display says it is shown: time enough
+        /// for the display test to see the line and take its screenshot, in every boot that runs this.
+        private static let screenHold = Duration.seconds(1)
+    #endif
 
     /// How many words each of the display's channels with the kernel holds: one.
     private static let holdCapacity = 1

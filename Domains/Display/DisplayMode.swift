@@ -10,7 +10,7 @@ struct DisplayMode {
 
     /// The bytes of a frame of this size.
     var frameByteCount: Int {
-        width * height * TestPattern.pixelByteCount
+        width * height * Pixels.pixelByteCount
     }
 
     /// The pages of a frame of this size.

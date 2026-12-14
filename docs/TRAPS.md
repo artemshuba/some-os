@@ -223,7 +223,8 @@ kernel that the code does not make obvious. Read the group your change touches b
   end resets its GPU, and QEMU's reset takes the scanout off the screen (observed with
   `-no-shutdown`: a black screen with a line of text). So the kernel holds the display for a
   second after its line (`DisplayDemonstration.screenHold`), and `make test-display` takes the
-  screenshot in that second; it took it 0.01 s after the line.
+  screenshot in that second; it took it 0.01 s after the line. In QEMU's window that second is a
+  flash, so `make run-display` boots a kernel built to hold for ten.
 - **The display test replaces `-monitor none`.** `QEMU_MACHINE_FLAGS` turns the monitor off;
   `with-monitor` swaps that for a Unix socket, so a change to the flags' monitor spelling breaks
   the swap, and the capture then finds no socket.

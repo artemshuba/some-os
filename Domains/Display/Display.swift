@@ -1,15 +1,15 @@
 import SwiftOS
 
-/// A driver domain: it drives the machine's virtio GPU in 2D and shows a test pattern.
+/// A driver domain: it drives the machine's virtio GPU in 2D and shows the Swift logo.
 ///
-/// It asks the GPU for its screen's size, makes a resource of that size on the host, draws eight
-/// colour bars into a frame of its own pages, attaches the frame to the device, which may read it
+/// It asks the GPU for its screen's size, makes a resource of that size on the host, draws the
+/// logo into a frame of its own pages (``SwiftLogo``), attaches the frame to the device, which may read it
 /// from then on, and has the screen show it (virtio 1.3, 5.7.6.1 and 5.7.6.2). The kernel writes
 /// the memory entries that name the frame's pages; the domain writes only the commands.
 ///
 /// Then it lets the frame go while the device still backs the resource with it, draws white into
 /// pages it takes again, and has the device show the resource once more: the screen still shows the
-/// bars, as the kernel keeps an attached frame's pages until the device is reset. It says its frame
+/// logo, as the kernel keeps an attached frame's pages until the device is reset. It says its frame
 /// is shown and waits until the kernel lets it end, so that the screen can be checked meanwhile.
 public enum Display: DomainProgram {
     public static let name: StaticString = "display"
@@ -28,7 +28,7 @@ public enum Display: DomainProgram {
     /// The scanout it shows the resource on: the first.
     private static let scanoutID: UInt32 = 0
 
-    /// `VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM`, the layout of ``TestPattern``'s pixels.
+    /// `VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM`, the layout of ``Pixels``.
     private static let pixelFormat: UInt32 = 2
 
     /// The words of the first scanout's entry in the display information: x, y, width, height,
@@ -64,7 +64,7 @@ public enum Display: DomainProgram {
             return
         }
 
-        await grant.console.write("showed eight bars through a frame of \(mode.framePages) pages its device keeps")
+        await grant.console.write("showed the Swift logo through a frame of \(mode.framePages) pages its device keeps")
 
         guard await showAfterLettingGo(frame, in: mode, &control, grant) else {
             return
@@ -93,7 +93,7 @@ public enum Display: DomainProgram {
         return DisplayMode(width: Int(reply.words[widthWord]), height: Int(reply.words[heightWord]))
     }
 
-    /// Makes the resource, draws the bars into a frame, attaches it as the resource's backing, and
+    /// Makes the resource, draws the logo into a frame, attaches it as the resource's backing, and
     /// has the first scanout show it; returns the frame, or nil after a line.
     private static func showPattern(
         in mode: DisplayMode,
@@ -115,7 +115,7 @@ public enum Display: DomainProgram {
             return nil
         }
 
-        pages.withMutableBytes { bytes in TestPattern.draw(into: &bytes, width: mode.width, height: mode.height) }
+        pages.withMutableBytes { bytes in SwiftLogo.draw(into: &bytes, width: mode.width, height: mode.height) }
         let frame: AttachedBuffer
 
         do throws(VirtioError) {
@@ -154,7 +154,7 @@ public enum Display: DomainProgram {
             return false
         }
 
-        other.withMutableBytes { bytes in TestPattern.fill(&bytes, with: TestPattern.full) }
+        other.withMutableBytes { bytes in Pixels.fill(&bytes, with: .white) }
         let shown = await present(mode, &control, grant)
         _ = consume other
         return shown

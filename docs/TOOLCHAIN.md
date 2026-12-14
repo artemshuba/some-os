@@ -31,9 +31,9 @@ owner first, naming the package, its source and its size.
   `github.com/picolibc/picolibc/releases/download/1.8.12/`, SHA-256 as the release publishes it,
   pinned in `Tools/build-picolibc.sh`; git-ignored). Every kernel build needs it: the script runs
   picolibc's own CMake build with the toolchain's `clang` into `build/picolibc/`.
-- **CMake 4.4.5,** already on the owner's Mac from Homebrew (`/opt/homebrew/bin/cmake`, found on
-  `PATH`; `make CMAKE=...` overrides it). Only the picolibc step runs it, with its Makefile
-  generator; `ninja` is there too and unused. `meson`, picolibc's other build, is not installed.
+- **CMake 4.5.1** from Homebrew (`/opt/homebrew/bin/cmake`, found on `PATH`; `make CMAKE=...`
+  overrides it), installed again with QEMU on 2026-12-14 after Homebrew's packages were lost. Only
+  the picolibc step runs it, with its Makefile generator. `meson`, picolibc's other build, is not installed.
 - Not installed and not needed: `swiftly`, a separate `lld`, `gdb`, `meson`.
 - **Arm's documents,** downloaded by the owner, are in `artifacts/reference/` (git-ignored, never
   committed): the Arm ARM (DDI 0487 M.d), GICv3/v4 (IHI 0069 H.b), GICv2 (IHI 0048 B.b), PSCI

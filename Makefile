@@ -106,8 +106,12 @@ QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu 
 # and test-boot checks after the boot. A `-blockdev` of the `file` driver is a raw image.
 NULL_DISK := driver=null-co,node-name=disk,size=1048576,read-zeroes=on
 DISK_IMAGE_TOOL := Tools/disk-image.py
-RUN_DISK_IMAGE := $(BUILD_DIR)/disk.img
+RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
+
+# with-window: the machine flags $(1) with the GPU's screen in a window of QEMU's macOS display,
+# `cocoa`, instead of nowhere.
+with-window = $(subst -display none,-display cocoa,$(1))
 
 # The number of cores of QEMU_MACHINE_FLAGS, its `-smp`, which check-exception-log.sh is told.
 QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHINE_FLAGS))))
@@ -341,6 +345,10 @@ MACOS_SDK = $(shell xcrun --show-sdk-path)
 # normal kernel; the test targets set it for the kernels they build.
 SELFTEST_DEFINES ?=
 
+# Compile-time conditions for a kernel built for one way of watching it, such as
+# -DDISPLAY_WATCHED for `make run-display`. Empty for the normal kernel.
+VARIANT_DEFINES ?=
+
 # The condition every fault test's kernel is built with beside the one that picks its fault: it
 # compiles `Machine.faultOnPurpose` and `DeliberateFault` in Kernel/Arch/aarch64/Machine.
 DELIBERATE_FAULT_DEFINE := -DSELFTEST_DELIBERATE_FAULT
@@ -363,7 +371,7 @@ SWIFT_FLAGS := \
 	-Xfrontend -disable-stack-protector \
 	-Xfrontend -function-sections \
 	-Xcc -ffreestanding \
-	$(SELFTEST_DEFINES)
+	$(SELFTEST_DEFINES) $(VARIANT_DEFINES)
 
 # Where each module finds the modules it imports: only its own dependencies, so an import across
 # the layering fails to build instead of relying on lint. `Synchronization` comes with the
@@ -720,12 +728,12 @@ DOMAIN_SCRIBE_END_LINE := SwiftOS: domain scribe: finished
 DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
 
 # The display's lines (Kernel/Core/Boot/DisplayDemonstration.swift and Domains/Display): the screen
-# its GPU reports, the bars it shows through a frame attached to the device, the same frame shown
+# its GPU reports, the Swift logo it shows through a frame attached to the device, the same frame shown
 # again after the display let it go, how it ended, and the kernel's word that the frame's pages
 # waited for the device's reset.
 DOMAIN_DISPLAY_MODE_LINE := SwiftOS: domain display: found a 640x480 screen on its first scanout
-DOMAIN_DISPLAY_SHOWN_LINE := SwiftOS: domain display: showed eight bars through a frame of 300 pages its device \
-	keeps
+DOMAIN_DISPLAY_SHOWN_LINE := SwiftOS: domain display: showed the Swift logo through a frame of 300 pages its \
+	device keeps
 DOMAIN_DISPLAY_LET_GO_LINE := SwiftOS: domain display: let go of its frame, drew white into another, and had its \
 	device show the first again
 DOMAIN_DISPLAY_END_LINE := SwiftOS: domain display: finished
@@ -885,7 +893,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: build run test debug lint help tools clean check-tools FORCE
+.PHONY: build run run-display test debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
@@ -904,6 +912,18 @@ build: $(KERNEL)
 run: $(KERNEL)
 	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)
 	$(QEMU) $(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(RUN_DISK_IMAGE)) -serial stdio -kernel $(KERNEL)
+
+# The kernel `make run-display` boots: built with DISPLAY_WATCHED, so the display's frame stays on
+# the screen long enough to look at.
+RUN_DISPLAY_DIR = $(BUILD_DIR)/run-display
+
+# run-display: boots like `run`, with QEMU's screen in a window and a kernel that keeps the display's
+# Swift logo on it for ten seconds instead of one. The window closes when the kernel powers off.
+run-display:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(RUN_DISPLAY_DIR) VARIANT_DEFINES=-DDISPLAY_WATCHED
+	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)
+	$(QEMU) $(call with-disk-image,$(call with-window,$(QEMU_MACHINE_FLAGS)),$(RUN_DISK_IMAGE)) -serial stdio \
+		-kernel $(RUN_DISPLAY_DIR)/kernel.elf
 
 # test: runs the harness self-test, the host tests, the rejected sources, the boot tests and the
 # check of the kernel's instructions, stopping at the first failure.
@@ -1088,6 +1108,7 @@ DISPLAY_TEST_DIR = $(BUILD_DIR)/boot-test/display
 DISPLAY_MONITOR = $(DISPLAY_TEST_DIR)/monitor.sock
 DISPLAY_SCREENSHOT = $(DISPLAY_TEST_DIR)/screen.ppm
 DISPLAY_CHECK := Tests/Boot/check-display.py
+DISPLAY_BIRD := Domains/Display/SwiftBird.swift
 
 # with-monitor: the machine flags $(1) with QEMU's monitor on the socket $(2), for a test to send it
 # commands, instead of none.
@@ -1097,8 +1118,8 @@ with-monitor = $(subst -monitor none,-monitor unix:$(2)$(comma)server=on$(comma)
 # display script waits for the display's word that its frame is shown again after it let it go,
 # and has the monitor take a screenshot, which the kernel's one-second hold leaves time for; the
 # boot must pass, the kernel saying the frame waited for the device's reset. Then every pixel of
-# the screenshot must be the display's eight bars: the device drew the frame, and still read its
-# pages after the display let them go.
+# the screenshot must be the display's Swift logo, drawn again by the script: the device drew the
+# frame, and still read its pages after the display let them go.
 test-display: $(KERNEL)
 	mkdir -p $(DISPLAY_TEST_DIR)
 	rm -f $(DISPLAY_TEST_DIR)/serial-raw.log $(DISPLAY_MONITOR) $(DISPLAY_SCREENSHOT)
@@ -1109,7 +1130,7 @@ test-display: $(KERNEL)
 		--expect-line-start '$(DOMAIN_DISPLAY_LET_GO_LINE)' --expect-line-start '$(DISPLAY_KEPT_LINE)' \
 		$(KERNEL) $(DISPLAY_TEST_DIR); \
 	booted=$$?; wait $$!; captured=$$?; [ $$booted -eq 0 ] && [ $$captured -eq 0 ]
-	python3 -I $(DISPLAY_CHECK) check $(DISPLAY_SCREENSHOT)
+	python3 -I $(DISPLAY_CHECK) check $(DISPLAY_SCREENSHOT) $(DISPLAY_BIRD)
 
 # test-boot-smp4: test-boot on four cores, the most the other boot tests' two leave untried: every
 # line the same, the cores' line saying four. Its logs are in build/boot-test/pass-smp4.

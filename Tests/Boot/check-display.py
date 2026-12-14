@@ -7,15 +7,21 @@ capture <serial log> <monitor socket> <line> <screenshot> <timeout>
     kernel keeps the frame on the screen for a second after the line
     (Kernel/Core/Boot/DisplayDemonstration.swift, `screenHold`). Gives up after <timeout> seconds.
 
-check <screenshot>
-    Requires the screenshot to be the machine's 640x480 screen showing the display domain's eight
-    bars, every pixel (Domains/Display/TestPattern.swift).
+check <screenshot> <bird>
+    Requires the screenshot to be the machine's 640x480 screen showing the display domain's Swift
+    logo (Domains/Display/SwiftLogo.swift). It draws the logo again, the same way, from the bird's
+    curves in <bird> (Domains/Display/SwiftBird.swift): every pixel wholly inside or outside a
+    shape must be its colour exactly, and every pixel on a border its colour within
+    BORDER_SAMPLES samples of the coverage either way, as the domain computes in 32-bit floats and
+    this check in 64.
 
 Prints one line starting "DISPLAY:" and exits 0 when the step held, 1 when it did not. Run with
 `python3 -I`.
 """
 
+import math
 import os
+import re
 import socket
 import sys
 import time
@@ -24,18 +30,41 @@ import time
 WIDTH = 640
 HEIGHT = 480
 
-# The bars from the left, as red, green and blue: white, yellow, cyan, green, magenta, red, blue,
-# black (TestPattern.colour(ofBar:)).
-BARS = [
-    (255, 255, 255),
-    (255, 255, 0),
-    (0, 255, 255),
-    (0, 255, 0),
-    (255, 0, 255),
-    (255, 0, 0),
-    (0, 0, 255),
-    (0, 0, 0),
-]
+# The colours of the logo, as red, green and blue (Domains/Display/Colour.swift).
+BLACK = (0, 0, 0)
+WHITE = (255, 255, 255)
+SWIFT_ORANGE = (0xF0, 0x51, 0x38)
+
+# The logo's sizes (Domains/Display/SwiftLogo.swift): the square's side as a share of the screen's
+# height, its corners' radius as a share of its side, and the bird's width as a share of the side.
+SIDE_SHARE = 0.8
+RADIUS_SHARE = 0.225
+BIRD_SHARE = 0.7
+
+# The bird's width and middle in its own units (Domains/Display/SwiftBird.swift).
+BIRD_WIDTH = 15
+BIRD_MIDDLE = (7.5, 7.03)
+
+# The bird's curves: each case of SwiftBird.drawn(_:), four points each.
+BIRD_CASE = re.compile(r"^\s*(?:case \d+|default):\s*Cubic\((.*)\)\s*$")
+BIRD_POINT = re.compile(r"Point\((-?[0-9.]+), (-?[0-9.]+)\)")
+BIRD_CURVES = 16
+
+# How far along its tangent each control of a quarter circle lies, as a share of the radius
+# (Domains/Display/RoundedSquare.swift).
+QUARTER_CIRCLE_CONTROL = 0.552285
+
+# How the domain fills (Domains/Display/OutlineFiller.swift): samples along a pixel's side, and the
+# straight edges each curve is cut into.
+SAMPLES_PER_SIDE = 4
+SAMPLES_PER_PIXEL = SAMPLES_PER_SIDE * SAMPLES_PER_SIDE
+EDGES_PER_CURVE = 16
+
+# How many samples a border pixel's coverage may differ by from this check's, either way.
+BORDER_SAMPLES = 2
+
+# How far a channel may differ from the nearest colour that coverage allows: its rounding.
+CHANNEL_ROUNDING = 1
 
 # How often the serial log is read while waiting for the line, in seconds.
 POLL_SECONDS = 0.01
@@ -60,11 +89,11 @@ def main(arguments):
     if len(arguments) == 6 and arguments[0] == "capture":
         return capture(arguments[1], arguments[2], arguments[3].encode(), arguments[4], float(arguments[5]))
 
-    if len(arguments) == 2 and arguments[0] == "check":
-        return check(arguments[1])
+    if len(arguments) == 3 and arguments[0] == "check":
+        return check(arguments[1], arguments[2])
 
     print("usage: check-display.py capture <serial log> <monitor socket> <line> <screenshot> <timeout>")
-    print("       check-display.py check <screenshot>")
+    print("       check-display.py check <screenshot> <bird>")
     return 2
 
 
@@ -122,8 +151,8 @@ def read_until_prompt(connection):
         answer += part
 
 
-def check(screenshot):
-    """Compares every pixel of the screenshot with the bars."""
+def check(screenshot, bird_source):
+    """Compares every pixel of the screenshot with the logo drawn again."""
     try:
         with open(screenshot, "rb") as file:
             data = file.read()
@@ -143,19 +172,153 @@ def check(screenshot):
         print("DISPLAY: the screen is %dx%d, not %dx%d" % (width, height, WIDTH, HEIGHT))
         return 1
 
+    bird = bird_curves(bird_source)
+
+    if bird is None:
+        print("DISPLAY: cannot read %d curves of four points from %s" % (BIRD_CURVES, bird_source))
+        return 1
+
+    square_cover, bird_cover = logo_coverage(bird)
+    borders = 0
+
     for row in range(HEIGHT):
         for column in range(WIDTH):
             start = (row * WIDTH + column) * PIXEL_BYTES
             seen = tuple(pixels[start:start + PIXEL_BYTES])
-            expected = BARS[column * len(BARS) // WIDTH]
+            square, inside = square_cover[row][column], bird_cover[row][column]
 
-            if seen != expected:
-                print("DISPLAY: pixel (%d, %d) is %s, not %s as bar %d" % (
-                    column, row, seen, expected, column * len(BARS) // WIDTH))
+            if square in (0, SAMPLES_PER_PIXEL) and inside in (0, SAMPLES_PER_PIXEL):
+                expected = logo_colour(square, inside)
+
+                if seen != expected:
+                    print("DISPLAY: pixel (%d, %d) is %s, not %s" % (column, row, seen, expected))
+                    return 1
+
+                continue
+
+            borders += 1
+            low, high = colour_range(square, inside)
+
+            if not all(low[channel] - CHANNEL_ROUNDING <= seen[channel] <= high[channel] + CHANNEL_ROUNDING
+                       for channel in range(3)):
+                print("DISPLAY: border pixel (%d, %d) is %s, outside %s to %s" % (column, row, seen, low, high))
                 return 1
 
-    print("DISPLAY: the screen showed the eight bars, all %d pixels as drawn" % (WIDTH * HEIGHT))
+    print("DISPLAY: the screen showed the Swift logo: %d pixels exactly as drawn, %d on its borders within %d "
+          "samples" % (WIDTH * HEIGHT - borders, borders, BORDER_SAMPLES))
     return 0
+
+
+def bird_curves(path):
+    """The bird's curves, four points each in its own units, read from SwiftBird.swift; None when the
+    file does not hold BIRD_CURVES of them."""
+    curves = []
+
+    with open(path) as file:
+        for line in file:
+            match = BIRD_CASE.match(line)
+
+            if match:
+                points = [(float(x), float(y)) for x, y in BIRD_POINT.findall(match.group(1))]
+
+                if len(points) != 4:
+                    return None
+
+                curves.append(points)
+
+    return curves if len(curves) == BIRD_CURVES else None
+
+
+def logo_coverage(bird):
+    """How many samples of each pixel lie in the square and in the bird, as SwiftLogo places them."""
+    centre = (WIDTH / 2, HEIGHT / 2)
+    side = HEIGHT * SIDE_SHARE
+    scale = side * BIRD_SHARE / BIRD_WIDTH
+    offset = (centre[0] - BIRD_MIDDLE[0] * scale, centre[1] - BIRD_MIDDLE[1] * scale)
+    placed = [[(x * scale + offset[0], y * scale + offset[1]) for x, y in curve] for curve in bird]
+    return coverage(square_curves(centre, side / 2, side * RADIUS_SHARE)), coverage(placed)
+
+
+def square_curves(centre, half, radius):
+    """The rounded square's eight curves, clockwise from its top side (RoundedSquare.curve(_:))."""
+    near = half - radius
+    reach = radius * (1 - QUARTER_CIRCLE_CONTROL)
+
+    def at(x, y):
+        return (centre[0] + x, centre[1] + y)
+
+    def line(start, end):
+        return [start, start, end, end]
+
+    return [
+        line(at(-near, -half), at(near, -half)),
+        [at(near, -half), at(half - reach, -half), at(half, -half + reach), at(half, -near)],
+        line(at(half, -near), at(half, near)),
+        [at(half, near), at(half, half - reach), at(half - reach, half), at(near, half)],
+        line(at(near, half), at(-near, half)),
+        [at(-near, half), at(-half + reach, half), at(-half, half - reach), at(-half, near)],
+        line(at(-half, near), at(-half, -near)),
+        [at(-half, -near), at(-half, -half + reach), at(-half + reach, -half), at(-near, -half)],
+    ]
+
+
+def coverage(curves):
+    """How many of each pixel's samples lie inside the outline, by the even-odd rule, as
+    OutlineFiller counts them: rows of pixels, each a list of counts."""
+    edges = []
+
+    for curve in curves:
+        points = [cubic_point(curve, step / EDGES_PER_CURVE) for step in range(EDGES_PER_CURVE + 1)]
+
+        for start, end in zip(points, points[1:]):
+            if start[1] != end[1]:
+                edges.append((start, end) if start[1] < end[1] else (end, start))
+
+    counts = [[0] * WIDTH for _ in range(HEIGHT)]
+
+    for row in range(HEIGHT):
+        for sample_row in range(SAMPLES_PER_SIDE):
+            y = row + (sample_row + 0.5) / SAMPLES_PER_SIDE
+            crossings = sorted(top[0] + (y - top[1]) * (bottom[0] - top[0]) / (bottom[1] - top[1])
+                               for top, bottom in edges if top[1] <= y < bottom[1])
+
+            for left, right in zip(crossings[0::2], crossings[1::2]):
+                first = max(0, math.ceil(left * SAMPLES_PER_SIDE - 0.5))
+                end = min(WIDTH * SAMPLES_PER_SIDE, math.ceil(right * SAMPLES_PER_SIDE - 0.5))
+
+                for sample in range(first, end):
+                    counts[row][sample // SAMPLES_PER_SIDE] += 1
+
+    return counts
+
+
+def cubic_point(curve, t):
+    """The point a fraction t of the way along the cubic curve of four points."""
+    rest = 1 - t
+    weights = (rest * rest * rest, 3 * rest * rest * t, 3 * rest * t * t, t * t * t)
+    return (sum(weight * point[0] for weight, point in zip(weights, curve)),
+            sum(weight * point[1] for weight, point in zip(weights, curve)))
+
+
+def logo_colour(square, inside):
+    """The colour of a pixel with these samples in the square and in the bird: orange over black,
+    then white over that, each rounded as Colour.covered(by:share:of:) does."""
+    return mix(mix(BLACK, SWIFT_ORANGE, square), WHITE, inside)
+
+
+def mix(under, over, share):
+    """under with share parts in SAMPLES_PER_PIXEL of over on it, each channel rounded."""
+    return tuple((u * (SAMPLES_PER_PIXEL - share) + o * share + SAMPLES_PER_PIXEL // 2) // SAMPLES_PER_PIXEL
+                 for u, o in zip(under, over))
+
+
+def colour_range(square, inside):
+    """The lowest and highest of each channel a pixel can have when its coverages are within
+    BORDER_SAMPLES of these."""
+    colours = [logo_colour(s, i)
+               for s in range(max(0, square - BORDER_SAMPLES), min(SAMPLES_PER_PIXEL, square + BORDER_SAMPLES) + 1)
+               for i in range(max(0, inside - BORDER_SAMPLES), min(SAMPLES_PER_PIXEL, inside + BORDER_SAMPLES) + 1)]
+    return tuple(min(c[k] for c in colours) for k in range(3)), tuple(max(c[k] for c in colours) for k in range(3))
 
 
 def ppm_header(data):
