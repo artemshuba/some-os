@@ -224,7 +224,13 @@ kernel that the code does not make obvious. Read the group your change touches b
   `-no-shutdown`: a black screen with a line of text). So the kernel holds the display for a
   second after its line (`DisplayDemonstration.screenHold`), and `make test-display` takes the
   screenshot in that second; it took it 0.01 s after the line. In QEMU's window that second is a
-  flash, so `make run-display` boots a kernel built to hold for ten.
+  flash, so `make run-display` boots a kernel built to hold for thirty.
+- **QEMU's window on a Retina display shows a quarter of the screen until it is resized.** The
+  cocoa display opens a window of 320x240 points for the 640x480 screen and draws the screen's
+  lower left quarter in it at twice its size (QEMU 11.1.4, observed 2026-12-14 with
+  `screencapture`). With `zoom-to-fit=on`, resizing the window once makes it show the whole screen
+  scaled to the window; without it, the window has no such scaling. `make run-display` turns it on
+  and holds the screen thirty seconds, time to drag a corner.
 - **The display test replaces `-monitor none`.** `QEMU_MACHINE_FLAGS` turns the monitor off;
   `with-monitor` swaps that for a Unix socket, so a change to the flags' monitor spelling breaks
   the swap, and the capture then finds no socket.

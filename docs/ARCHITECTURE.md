@@ -1233,9 +1233,9 @@ The display domain (`Domains/Display`) drives the virtio GPU in 2D, on its contr
    frame of 300 pages, draws the Swift logo into it, attaches it to the device and sends
    `RESOURCE_ATTACH_BACKING` with its memory entry; `SET_SCANOUT` puts the resource on the
    screen; `TRANSFER_TO_HOST_2D` and `RESOURCE_FLUSH` show it (5.7.6.1, 5.7.6.2). The logo is
-   drawn from outlines, in Swift, by the domain (`SwiftLogo`): an orange square with rounded
-   corners, and the bird, sixteen cubic curves taken from DocC-Render's Swift icon in the
-   toolchain (`SwiftBird`). `OutlineFiller` cuts each curve into 16 straight edges, samples every
+   drawn from an outline, in Swift, by the domain (`SwiftLogo`): the bird, small and white in the
+   middle of a black screen, a fifth of its height wide, sixteen cubic curves taken from
+   DocC-Render's Swift icon in the toolchain (`SwiftBird`). `OutlineFiller` cuts each curve into 16 straight edges, samples every
    pixel on a grid of four by four with the even-odd rule, and blends the colour over the pixel in
    the share of its samples inside, so the borders are smooth.
 3. **Letting go.** The domain drops its frame while the resource is still backed by it, takes 300
@@ -1248,9 +1248,10 @@ The display domain (`Domains/Display`) drives the virtio GPU in 2D, on its contr
    so `make test-display` has time to take a screenshot through QEMU's monitor before the reset
    replaces the screen. `check-display.py` draws the logo again the same way, from the bird's
    curves in `SwiftBird.swift`: a pixel wholly inside or outside a shape must match exactly, and a
-   border pixel within two samples of coverage, as the domain computes in 32-bit floats. `make run-display` boots a
-   kernel built with `DISPLAY_WATCHED`, whose hold is ten seconds, with QEMU's screen in a window
-   (`-display cocoa` in place of `-display none`), so a person can see the logo.
+   border pixel within two samples of coverage, as the domain computes in 32-bit floats.
+   `make run-display` boots a kernel built with `DISPLAY_WATCHED`, whose hold is thirty seconds,
+   with QEMU's screen in a window (`-display cocoa,zoom-to-fit=on` in place of `-display none`), so
+   a person can see the logo once they resize the window.
 
 ## What is assumed before the device tree is read
 
@@ -1354,7 +1355,7 @@ apart.
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
-| The display shows one resource on its first scanout at the size it reports, and copies a whole frame each time. It draws one picture, filled outlines in solid colours, with no gradients, text or images. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes; no `DETACH_BACKING`. | Several screens, damage rectangles, page flips between resources, or the compositor of stage E5. |
+| The display shows one resource on its first scanout at the size it reports, and copies a whole frame each time. It draws one picture, filled outlines in solid colours, with no gradients, text or images; white on black, so the screenshot does not show the order of the colour channels. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes; no `DETACH_BACKING`. | Several screens, damage rectangles, page flips between resources, or the compositor of stage E5. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |

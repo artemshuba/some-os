@@ -110,8 +110,10 @@ RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
 
 # with-window: the machine flags $(1) with the GPU's screen in a window of QEMU's macOS display,
-# `cocoa`, instead of nowhere.
-with-window = $(subst -display none,-display cocoa,$(1))
+# `cocoa`, instead of nowhere. On a Retina display QEMU opens the window at half the screen's size
+# and draws a quarter of the screen in it at twice its size; `zoom-to-fit=on` scales the whole
+# screen to the window once the window is resized (docs/TRAPS.md).
+with-window = $(subst -display none,-display cocoa$(comma)zoom-to-fit=on,$(1))
 
 # The number of cores of QEMU_MACHINE_FLAGS, its `-smp`, which check-exception-log.sh is told.
 QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHINE_FLAGS))))
@@ -918,7 +920,8 @@ run: $(KERNEL)
 RUN_DISPLAY_DIR = $(BUILD_DIR)/run-display
 
 # run-display: boots like `run`, with QEMU's screen in a window and a kernel that keeps the display's
-# Swift logo on it for ten seconds instead of one. The window closes when the kernel powers off.
+# Swift logo on it for thirty seconds instead of one, time to resize the window, which shows the
+# whole screen only after that. The window closes when the kernel powers off.
 run-display:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(RUN_DISPLAY_DIR) VARIANT_DEFINES=-DDISPLAY_WATCHED
 	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)

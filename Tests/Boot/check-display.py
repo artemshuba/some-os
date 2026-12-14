@@ -9,9 +9,9 @@ capture <serial log> <monitor socket> <line> <screenshot> <timeout>
 
 check <screenshot> <bird>
     Requires the screenshot to be the machine's 640x480 screen showing the display domain's Swift
-    logo (Domains/Display/SwiftLogo.swift). It draws the logo again, the same way, from the bird's
-    curves in <bird> (Domains/Display/SwiftBird.swift): every pixel wholly inside or outside a
-    shape must be its colour exactly, and every pixel on a border its colour within
+    bird (Domains/Display/SwiftLogo.swift). It draws the bird again, the same way, from its curves
+    in <bird> (Domains/Display/SwiftBird.swift): every pixel wholly inside or outside it must be its
+    colour exactly, and every pixel on a border its colour within
     BORDER_SAMPLES samples of the coverage either way, as the domain computes in 32-bit floats and
     this check in 64.
 
@@ -30,16 +30,13 @@ import time
 WIDTH = 640
 HEIGHT = 480
 
-# The colours of the logo, as red, green and blue (Domains/Display/Colour.swift).
+# The colours of the screen, as red, green and blue (Domains/Display/Colour.swift): the ground and
+# the bird.
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
-SWIFT_ORANGE = (0xF0, 0x51, 0x38)
 
-# The logo's sizes (Domains/Display/SwiftLogo.swift): the square's side as a share of the screen's
-# height, its corners' radius as a share of its side, and the bird's width as a share of the side.
-SIDE_SHARE = 0.8
-RADIUS_SHARE = 0.225
-BIRD_SHARE = 0.7
+# The bird's width as a share of the screen's height (Domains/Display/SwiftLogo.swift).
+BIRD_SHARE = 0.2
 
 # The bird's width and middle in its own units (Domains/Display/SwiftBird.swift).
 BIRD_WIDTH = 15
@@ -49,10 +46,6 @@ BIRD_MIDDLE = (7.5, 7.03)
 BIRD_CASE = re.compile(r"^\s*(?:case \d+|default):\s*Cubic\((.*)\)\s*$")
 BIRD_POINT = re.compile(r"Point\((-?[0-9.]+), (-?[0-9.]+)\)")
 BIRD_CURVES = 16
-
-# How far along its tangent each control of a quarter circle lies, as a share of the radius
-# (Domains/Display/RoundedSquare.swift).
-QUARTER_CIRCLE_CONTROL = 0.552285
 
 # How the domain fills (Domains/Display/OutlineFiller.swift): samples along a pixel's side, and the
 # straight edges each curve is cut into.
@@ -152,7 +145,7 @@ def read_until_prompt(connection):
 
 
 def check(screenshot, bird_source):
-    """Compares every pixel of the screenshot with the logo drawn again."""
+    """Compares every pixel of the screenshot with the bird drawn again."""
     try:
         with open(screenshot, "rb") as file:
             data = file.read()
@@ -178,17 +171,17 @@ def check(screenshot, bird_source):
         print("DISPLAY: cannot read %d curves of four points from %s" % (BIRD_CURVES, bird_source))
         return 1
 
-    square_cover, bird_cover = logo_coverage(bird)
+    bird_cover = bird_coverage(bird)
     borders = 0
 
     for row in range(HEIGHT):
         for column in range(WIDTH):
             start = (row * WIDTH + column) * PIXEL_BYTES
             seen = tuple(pixels[start:start + PIXEL_BYTES])
-            square, inside = square_cover[row][column], bird_cover[row][column]
+            inside = bird_cover[row][column]
 
-            if square in (0, SAMPLES_PER_PIXEL) and inside in (0, SAMPLES_PER_PIXEL):
-                expected = logo_colour(square, inside)
+            if inside in (0, SAMPLES_PER_PIXEL):
+                expected = bird_colour(inside)
 
                 if seen != expected:
                     print("DISPLAY: pixel (%d, %d) is %s, not %s" % (column, row, seen, expected))
@@ -197,14 +190,14 @@ def check(screenshot, bird_source):
                 continue
 
             borders += 1
-            low, high = colour_range(square, inside)
+            low, high = colour_range(inside)
 
             if not all(low[channel] - CHANNEL_ROUNDING <= seen[channel] <= high[channel] + CHANNEL_ROUNDING
                        for channel in range(3)):
                 print("DISPLAY: border pixel (%d, %d) is %s, outside %s to %s" % (column, row, seen, low, high))
                 return 1
 
-    print("DISPLAY: the screen showed the Swift logo: %d pixels exactly as drawn, %d on its borders within %d "
+    print("DISPLAY: the screen showed the Swift bird: %d pixels exactly as drawn, %d on its border within %d "
           "samples" % (WIDTH * HEIGHT - borders, borders, BORDER_SAMPLES))
     return 0
 
@@ -229,37 +222,11 @@ def bird_curves(path):
     return curves if len(curves) == BIRD_CURVES else None
 
 
-def logo_coverage(bird):
-    """How many samples of each pixel lie in the square and in the bird, as SwiftLogo places them."""
-    centre = (WIDTH / 2, HEIGHT / 2)
-    side = HEIGHT * SIDE_SHARE
-    scale = side * BIRD_SHARE / BIRD_WIDTH
-    offset = (centre[0] - BIRD_MIDDLE[0] * scale, centre[1] - BIRD_MIDDLE[1] * scale)
-    placed = [[(x * scale + offset[0], y * scale + offset[1]) for x, y in curve] for curve in bird]
-    return coverage(square_curves(centre, side / 2, side * RADIUS_SHARE)), coverage(placed)
-
-
-def square_curves(centre, half, radius):
-    """The rounded square's eight curves, clockwise from its top side (RoundedSquare.curve(_:))."""
-    near = half - radius
-    reach = radius * (1 - QUARTER_CIRCLE_CONTROL)
-
-    def at(x, y):
-        return (centre[0] + x, centre[1] + y)
-
-    def line(start, end):
-        return [start, start, end, end]
-
-    return [
-        line(at(-near, -half), at(near, -half)),
-        [at(near, -half), at(half - reach, -half), at(half, -half + reach), at(half, -near)],
-        line(at(half, -near), at(half, near)),
-        [at(half, near), at(half, half - reach), at(half - reach, half), at(near, half)],
-        line(at(near, half), at(-near, half)),
-        [at(-near, half), at(-half + reach, half), at(-half, half - reach), at(-half, near)],
-        line(at(-half, near), at(-half, -near)),
-        [at(-half, -near), at(-half, -half + reach), at(-half + reach, -half), at(-near, -half)],
-    ]
+def bird_coverage(bird):
+    """How many samples of each pixel lie in the bird, as SwiftLogo places it."""
+    scale = HEIGHT * BIRD_SHARE / BIRD_WIDTH
+    offset = (WIDTH / 2 - BIRD_MIDDLE[0] * scale, HEIGHT / 2 - BIRD_MIDDLE[1] * scale)
+    return coverage([[(x * scale + offset[0], y * scale + offset[1]) for x, y in curve] for curve in bird])
 
 
 def coverage(curves):
@@ -300,10 +267,10 @@ def cubic_point(curve, t):
             sum(weight * point[1] for weight, point in zip(weights, curve)))
 
 
-def logo_colour(square, inside):
-    """The colour of a pixel with these samples in the square and in the bird: orange over black,
-    then white over that, each rounded as Colour.covered(by:share:of:) does."""
-    return mix(mix(BLACK, SWIFT_ORANGE, square), WHITE, inside)
+def bird_colour(inside):
+    """The colour of a pixel with these samples in the bird: white over black, rounded as
+    Colour.covered(by:share:of:) does."""
+    return mix(BLACK, WHITE, inside)
 
 
 def mix(under, over, share):
@@ -312,11 +279,10 @@ def mix(under, over, share):
                  for u, o in zip(under, over))
 
 
-def colour_range(square, inside):
-    """The lowest and highest of each channel a pixel can have when its coverages are within
-    BORDER_SAMPLES of these."""
-    colours = [logo_colour(s, i)
-               for s in range(max(0, square - BORDER_SAMPLES), min(SAMPLES_PER_PIXEL, square + BORDER_SAMPLES) + 1)
+def colour_range(inside):
+    """The lowest and highest of each channel a pixel can have when its coverage is within
+    BORDER_SAMPLES of this."""
+    colours = [bird_colour(i)
                for i in range(max(0, inside - BORDER_SAMPLES), min(SAMPLES_PER_PIXEL, inside + BORDER_SAMPLES) + 1)]
     return tuple(min(c[k] for c in colours) for k in range(3)), tuple(max(c[k] for c in colours) for k in range(3))
 

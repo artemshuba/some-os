@@ -1,24 +1,5 @@
 /// A colour of the screen, a byte for each of red, green and blue.
 struct Colour: Equatable {
-    /// A channel at its full value.
-    private static let full: UInt8 = 0xff
-
-    /// A channel off.
-    private static let none: UInt8 = 0
-
-    /// The red of the Swift logo's orange, #F05138 (Swift.org's brand colour).
-    private static let orangeRed: UInt8 = 0xf0
-
-    /// The green of the Swift logo's orange.
-    private static let orangeGreen: UInt8 = 0x51
-
-    /// The blue of the Swift logo's orange.
-    private static let orangeBlue: UInt8 = 0x38
-
-    let red: UInt8
-    let green: UInt8
-    let blue: UInt8
-
     /// Black, every channel off.
     static var black: Colour {
         Colour(red: none, green: none, blue: none)
@@ -29,10 +10,15 @@ struct Colour: Equatable {
         Colour(red: full, green: full, blue: full)
     }
 
-    /// The Swift logo's orange.
-    static var swiftOrange: Colour {
-        Colour(red: orangeRed, green: orangeGreen, blue: orangeBlue)
-    }
+    /// A channel at its full value.
+    private static let full: UInt8 = 0xff
+
+    /// A channel off.
+    private static let none: UInt8 = 0
+
+    let red: UInt8
+    let green: UInt8
+    let blue: UInt8
 
     /// This colour with `share` parts in `whole` of `other` over it, each channel rounded to the
     /// nearest; `share` lies in `0...whole`.

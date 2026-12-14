@@ -69,7 +69,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 |---|---|
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk a fresh image in `build/disk.img`; it powers off at the end, so the command returns. |
-| `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the display's Swift logo on it for ten seconds instead of one; the window closes when the kernel powers off. |
+| `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the display's Swift logo on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
 | `make test` | Every check in `docs/TESTING.md`, stopping at the first failure. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |
 | `make lint` | The formatter, then the source tree's rules (`Tests/Lint/source-checks.sh`) and the boot strings' agreement (`Tests/Lint/boot-strings.sh`). |

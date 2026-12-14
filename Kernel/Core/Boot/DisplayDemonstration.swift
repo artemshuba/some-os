@@ -20,8 +20,9 @@ enum DisplayDemonstration {
 
     #if DISPLAY_WATCHED
         /// How long the frame stays on the screen after the display says it is shown, in a kernel
-        /// built to be watched in QEMU's window (`make run-display`): time enough to look at it.
-        private static let screenHold = Duration.seconds(10)
+        /// built to be watched in QEMU's window (`make run-display`): time enough to resize the
+        /// window, which shows the whole screen only after that, and to look at it.
+        private static let screenHold = Duration.seconds(30)
     #else
         /// How long the frame stays on the screen after the display says it is shown: time enough
         /// for the display test to see the line and take its screenshot, in every boot that runs this.
