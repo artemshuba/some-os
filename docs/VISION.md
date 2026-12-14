@@ -2,7 +2,7 @@
 
 The concept and the target architecture, approved by the owner on 2026-12-11. This file says where
 the system is going; `ARCHITECTURE.md` (once it exists) says what is built. Last updated:
-2026-12-11.
+2026-12-14.
 
 ## The idea
 
@@ -11,9 +11,13 @@ with hardware isolation kept for everything the type system cannot vouch for. Wh
 the system in Swift runs fast and safe in one address space; foreign code runs in a hardware box
 with limited rights. Both live under one model of authority: capabilities.
 
-The reference point is Microsoft's Singularity, rebuilt with what Swift has in 2026 and Sing# had to
-invent: ownership without a garbage collector, actors, structured concurrency and compile-time
-data-race checking.
+**Related work** (owner, 2026-12-14). Isolating a system's own software by its language is an old
+idea: Microsoft Research's Singularity did it in C# with a garbage collector, and Theseus, RedLeaf
+and Tock do it in Rust. SwiftOS takes single ideas from several systems (capabilities from Mach and
+seL4, restarting what fails from MINIX 3 and Erlang, one kernel for many products from Darwin) and
+follows none of them. What is its own: ownership without a garbage collector, the kernel as the
+executor of Swift's concurrency, typed domains and hardware boxes under one model of authority, and
+the same system on a machine and hosted in a Mac application.
 
 ## Principles
 
