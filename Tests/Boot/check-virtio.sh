@@ -1,8 +1,9 @@
 #!/bin/sh
 # Check the setups of the virtio devices in test-boot: the entropy device's two, one for each
-# life of its domain, the block device's one and the GPU's one, in that order. QEMU 11.1.4 traces
-# the offset in field 4 and the written value in field 6. Virtio 1.3, 3.1.1 and 4.2.3.2 put
-# discovery after the driver has read back FEATURES_OK and before DRIVER_OK.
+# life of its domain, the block device's one and the GPU's two, one for each life of the display,
+# in that order. QEMU 11.1.4 traces the offset in field 4 and the written value in field 6. Virtio
+# 1.3, 3.1.1 and 4.2.3.2 put discovery after the driver has read back FEATURES_OK and before
+# DRIVER_OK.
 #
 # Then the chains each device took (`virtqueue_pop`, with its queue in field 3, and how many
 # descriptors the device writes in field 7 and reads in field 9), counted by that shape; the
@@ -13,8 +14,11 @@
 #   2+1 twice; the scribe's write, 1+2; and its flush, a header and a status alone, 1+1
 #   (Domains/Disk/VirtioBlockRequest.swift). The scribe's read past the end never reaches the
 #   device;
-# - the display sends seven commands of a command and a response, 1+1, and attaches its frame with
-#   a command, the memory entry the kernel writes and a response, 1+2 (Domains/Display/GPUControl.swift).
+# - each life of the display sends three commands of a command and a response, 1+1, to find the
+#   screen, make the resource and show it, and attaches its frame with a command, the memory entry
+#   the kernel writes and a response, 1+2 (Domains/Display/GPUControl.swift); then it shows each
+#   frame with two commands, 1+1: the first life frames 1 to 40, the second 41 to 120. So 246
+#   commands and two attachments.
 set -eu
 export LC_ALL=C
 
@@ -59,7 +63,7 @@ awk '
     }
     END {
         if (failed) exit 1
-        if (setups != 4 || phase != "reset") fail("expected four setups and a final reset")
+        if (setups != 5 || phase != "reset") fail("expected five setups and a final reset")
         if (devices != 3 || length(chains) != 7) fail("expected three devices to take chains of seven shapes")
         if (chains["1:1+0"] != 1 || chains["1:2+0"] != 3) {
             fail("expected the entropy device to take one request of one written descriptor and three chains of two")
@@ -67,9 +71,9 @@ awk '
         if (chains["2:2+1"] != 2 || chains["2:1+2"] != 1 || chains["2:1+1"] != 1) {
             fail("expected the block device to take two reads, a write and a flush")
         }
-        if (chains["3:1+1"] != 7 || chains["3:1+2"] != 1) {
-            fail("expected the GPU to take seven commands and an attachment with its memory entry")
+        if (chains["3:1+1"] != 246 || chains["3:1+2"] != 2) {
+            fail("expected the GPU to take 246 commands and two attachments with their memory entries")
         }
-        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device two reads, a write and a flush, and the GPU seven commands and an attachment"
+        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device two reads, a write and a flush, and the GPU 246 commands and two attachments"
     }
 ' "$1"

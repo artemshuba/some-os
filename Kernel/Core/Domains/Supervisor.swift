@@ -47,6 +47,11 @@ final class Supervisor {
     /// Whether it gave up: a fault ended a life past the budget.
     private(set) var gaveUp = false
 
+    /// What the supervising thread does once it let the domain go, after the last life's end: what
+    /// the kernel keeps for the domain's lives, a channel that gives each to a peer, can close then.
+    /// Set before the start.
+    var whenLetGo: (() -> Void)?
+
     /// The restarts it may still make.
     private var budget = RestartBudget(limit: Supervisor.restartLimit, windowTicks: Supervisor.restartWindowTicks)
 
@@ -76,6 +81,7 @@ final class Supervisor {
         } catch {
             domain.endUnstarted(for: error.reason)
             record(domain.join())
+            whenLetGo?()
             return
         }
 
@@ -101,6 +107,7 @@ final class Supervisor {
         } catch {
             domain.endUnstarted(for: error.reason)
             record(domain.join())
+            whenLetGo?()
             return
         }
 
@@ -141,6 +148,8 @@ final class Supervisor {
         if startOnFreshGrant == nil {
             domain.dismiss()
         }
+
+        whenLetGo?()
     }
 
     /// Starts the life after a fault: on the same grant, or as a new domain on a fresh one.

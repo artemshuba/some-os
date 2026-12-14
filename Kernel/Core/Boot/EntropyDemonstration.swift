@@ -77,7 +77,7 @@ enum EntropyDemonstration {
 
         let endings = supervisor.recentEndings
         let faultedThenFinished =
-            livesStarted == lifeCount && endings.count == lifeCount && isFault(endings[0]) && isFinish(endings[1])
+            livesStarted == lifeCount && endings.count == lifeCount && endings[0].isFaultInCode && endings[1].isFinish
 
         writeLineStart(to: &console)
         console.write(
@@ -98,24 +98,6 @@ enum EntropyDemonstration {
                 : "its second life never waited for the device, or its line interrupted unarmed\n")
 
         return faultedThenFinished && account.pagesInUse == 0
-    }
-
-    /// Whether `ending` is a fault in the domain's own code.
-    private static func isFault(_ ending: DomainEnd) -> Bool {
-        if case .faultedInCode = ending {
-            return true
-        }
-
-        return false
-    }
-
-    /// Whether `ending` is the domain's first task returning.
-    private static func isFinish(_ ending: DomainEnd) -> Bool {
-        if case .finished = ending {
-            return true
-        }
-
-        return false
     }
 
     /// Writes the start of a line about the entropy domains, up to their name, a colon and a space.

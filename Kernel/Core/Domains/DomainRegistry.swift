@@ -162,6 +162,9 @@ enum DomainRegistry {
 
     /// Ends `holder`'s part in every channel and device line: forgets its waiting tasks and
     /// disables its lines, then closes every slot it held but those in `lent`, waking the other ends.
+    /// Its devices are reset first, whatever their slots' places in the table: an attached buffer
+    /// whose slot closes with them, or with a message that never arrives, then goes straight back,
+    /// and one held elsewhere stops being attached before anything else closes.
     ///
     /// A domain's end calls it before its arena goes: after it, no kernel record points into the
     /// arena, as no waiter is left, on a lent slot either.
@@ -172,7 +175,11 @@ enum DomainRegistry {
             content(of: slot, heldBy: holder)?.holderEnded(holder)
         }
 
-        for content in unsafe state.slots.closeAll(heldBy: holder, sparing: lent) {
+        let closed = unsafe state.slots.closeAll(heldBy: holder, sparing: lent)
+        let devices = closed.filter { $0.resetsDevice }
+        let others = closed.filter { !$0.resetsDevice }
+
+        for content in devices + others {
             closeEndpoint(content)
         }
     }

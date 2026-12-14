@@ -35,6 +35,15 @@ enum SlotContent {
         }
     }
 
+    /// Whether closing the slot resets a device: a virtio device's.
+    var resetsDevice: Bool {
+        if case .virtio = self {
+            return true
+        }
+
+        return false
+    }
+
     /// What opening a slot does to what it reaches: a console channel counts one more writer. A
     /// channel counts its first sender and its receiver when it is made, and a duplicate sender when
     /// it is duplicated.

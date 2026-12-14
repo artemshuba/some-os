@@ -1,19 +1,19 @@
 import SwiftOS
 
-/// The kernel's ends of the display domain's two channels, which keep its frame on the screen a
-/// while after it says the frame is shown: a kernel task receives the display's word, sleeps, then
-/// closes the channel the display waits on, and signals ``done``.
+/// The kernel's ends of two channels with the domain that shows the screen, which keep its last
+/// frame on the screen a while after it says the frame is shown: a kernel task receives the
+/// domain's word, sleeps, then closes the channel the domain waits on, and signals ``done``.
 ///
 /// Unchecked: the kernel lock serializes all access. The task alone uses the channels; the boot
 /// thread waits on ``done`` and reads nothing.
 final class ScreenHold: @unchecked Sendable {
-    /// Signalled once the task let the display go.
+    /// Signalled once the task let the domain go.
     let done = Event()
 
-    /// Where the display says its frame is shown, until the task is done with it.
+    /// Where the domain says its last frame is shown, until the task is done with it.
     private var shown: Receiver<Bool>?
 
-    /// The channel the display waits on before it ends, until the task closes it.
+    /// The channel the domain waits on before it ends, until the task closes it.
     private var hold: Sender<Bool>?
 
     /// The kernel's ends: the receiver of `shown` and the sender of `hold`.
@@ -22,7 +22,7 @@ final class ScreenHold: @unchecked Sendable {
         self.hold = consume hold
     }
 
-    /// Waits for the display's word, or its end, then keeps its frame on the screen for `duration`,
+    /// Waits for the domain's word, or its end, then keeps its frame on the screen for `duration`,
     /// then lets it go and signals ``done``. Runs once, on the kernel's executor.
     func keep(for duration: Duration) async {
         if let receiver = shown.take() {

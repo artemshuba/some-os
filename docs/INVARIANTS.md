@@ -150,10 +150,11 @@ them here when the owner or the code says otherwise.
     attached to the device, whose memory entries the kernel writes into the queue's page, and keeps
     the device's transport and rings. A buffer the device may write is the kernel's from its
     submission until its domain takes it back from the device; an attached buffer the device may
-    read from its attachment on. The frames of either go back to the pool only once the device
-    returned the buffer or was reset: an attached buffer's slot that closes earlier leaves its
-    frames with the device's port until the reset; `BufferFrames.release` traps otherwise (owner,
-    2026-12-14, M5.6; widened to attached buffers by the M6 spec).
+    read from its attachment until the device's reset, which ends every attachment. The frames of
+    either go back to the pool only once the device returned the buffer or was reset: an attached
+    buffer's slot that closes earlier leaves its frames with the device's port until the reset;
+    `BufferFrames.release` traps otherwise (owner, 2026-12-14, M5.6; widened to attached buffers by
+    the M6 spec).
 25. **A driver's next life starts from a reset device.** A domain that drives a device is
     supervised on a fresh grant (`Supervisor.start(_:grantingEachLife:)`): each life is a domain of
     its own, whose end closes every slot it held, so the device is reset and its buffers come back

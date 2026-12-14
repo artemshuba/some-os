@@ -1,8 +1,9 @@
+import Screen
 import SwiftOS
 
-/// What the display domain is started with: its console, the virtio GPU, its allowance of pages,
-/// and two channels with the kernel: one to say its frame is shown, one the kernel closes when the
-/// frame may go.
+/// What each life of the display domain is started with: its console, the virtio GPU, its allowance
+/// of pages, the two channels its frame travels on to the compositor and back, and after which
+/// frame, if any, it faults on purpose.
 public struct DisplayGrant: ~Copyable, Sendable {
     /// The domain's console.
     public let console: Console
@@ -13,23 +14,29 @@ public struct DisplayGrant: ~Copyable, Sendable {
     /// The pages it may take: ``Display/allowancePages``.
     public let allowance: PageAllowance
 
-    /// Where it says its frame is on the screen.
-    public let shown: Sender<Bool>
+    /// Where it hands its frame over to be drawn into.
+    public let frames: Sender<AttachedBuffer>
 
-    /// What it waits on before it ends, its frame still shown: the kernel closes it.
-    public let hold: Receiver<Bool>
+    /// Where the frame comes back, drawn, to be shown.
+    public let drawn: Receiver<AttachedBuffer>
+
+    /// After how many frames shown the life faults on purpose, once it handed the last back; nil for
+    /// a life that never does.
+    public let faultsAfterFrames: Int?
 
     public init(
         console: consuming Console,
         device: consuming VirtioDevice,
         allowance: consuming PageAllowance,
-        shown: consuming Sender<Bool>,
-        hold: consuming Receiver<Bool>
+        frames: consuming Sender<AttachedBuffer>,
+        drawn: consuming Receiver<AttachedBuffer>,
+        faultsAfterFrames: Int?
     ) {
         self.console = console
         self.device = device
         self.allowance = allowance
-        self.shown = shown
-        self.hold = hold
+        self.frames = frames
+        self.drawn = drawn
+        self.faultsAfterFrames = faultsAfterFrames
     }
 }

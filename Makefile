@@ -240,7 +240,8 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds SwiftOS, the protocols and the concurrency
 # runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe Display
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
+	Painter Compositor Display
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -249,7 +250,7 @@ DOMAIN_CHECK := Tools/check-domain.sh
 # the domains that serve it and those that use it import. A message that carries a capability needs
 # a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
 # follows the domain rules, importing SwiftOS alone.
-PROTOCOLS := Block
+PROTOCOLS := Block Screen
 PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
 PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
 
@@ -728,17 +729,29 @@ DOMAIN_DISK_SERVED_LINE := SwiftOS: domain disk: served 4 requests, 3 of them on
 DOMAIN_SCRIBE_END_LINE := SwiftOS: domain scribe: finished
 DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
 
-# The display's lines (Kernel/Core/Boot/DisplayDemonstration.swift and Domains/Display): the screen
-# its GPU reports, the Swift logo it shows through a frame attached to the device, the same frame shown
-# again after the display let it go, how it ended, and the kernel's word that the frame's pages
-# waited for the device's reset.
+# The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
+# and Domains/Display): the screen the GPU reports and the frame each life of the display attaches,
+# the first life's fault after frame 40, the frames each life showed, the painter's frames back in
+# order, how the domains ended, and the kernel's word on the display's lives and on its frames: the
+# first life's frame stopped being attached at the reset, and the frame the compositor let go of
+# waited for the device's next reset.
 DOMAIN_DISPLAY_MODE_LINE := SwiftOS: domain display: found a 640x480 screen on its first scanout
-DOMAIN_DISPLAY_SHOWN_LINE := SwiftOS: domain display: showed the Swift logo through a frame of 300 pages its \
-	device keeps
-DOMAIN_DISPLAY_LET_GO_LINE := SwiftOS: domain display: let go of its frame, drew white into another, and had its \
-	device show the first again
+DOMAIN_DISPLAY_FRAME_LINE := SwiftOS: domain display: attached a frame of 300 pages, and hands it to the compositor
+DOMAIN_DISPLAY_FAULT_LINE := SwiftOS: domain display: showed 40 frames, and faults on purpose
+DOMAIN_DISPLAY_SHOWN_LINE := SwiftOS: domain display: showed 80 frames
+DOMAIN_DISPLAY_FAULTED_LINE := SwiftOS: domain display: stopped by a fault: a run-time check failed at 0x
 DOMAIN_DISPLAY_END_LINE := SwiftOS: domain display: finished
-DISPLAY_KEPT_LINE := SwiftOS: display: the frame its domain let go of went back only after its device was reset
+DOMAIN_PAINTER_LINE := SwiftOS: domain painter: drew 120 frames into 2 surfaces, and had each frame back in order, \
+	shown
+DOMAIN_PAINTER_END_LINE := SwiftOS: domain painter: finished
+DOMAIN_COMPOSITOR_LINE := SwiftOS: domain compositor: showed frames 1 to 40 and 41 to 120, each run through one \
+	life of the display
+DOMAIN_COMPOSITOR_END_LINE := SwiftOS: domain compositor: finished
+DISPLAY_LIVES_LINE := SwiftOS: display: its first life faulted, and its next life started on a fresh grant over \
+	a reset device
+DISPLAY_DETACHED_LINE := SwiftOS: display: the frame the first life handed over stopped being attached when the \
+	device was reset
+DISPLAY_KEPT_LINE := SwiftOS: display: the frame the compositor let go of went back only after its device was reset
 
 # What the kernel saw of the driver domains' holdings after the entropy, the disk and the display
 # demonstrations (Kernel/Core/Boot/DriverDemonstration.swift).
@@ -754,9 +767,10 @@ VIRTIO_LINE := SwiftOS: virtio: entropy at 0x000000000a003e00, block at 0x000000
 # heap), shown once and warmed up once, then 40 times each in its turnover of 200: 168. Then
 # SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts,
 # ClockDemonstration.swift's clock once, in its first life, BufferDemonstration.swift's checker
-# once, holding a page, and EntropyDemonstration.swift's entropy domain once, in its first life.
-# The exception-log check sets exactly these aside.
-DOMAIN_CPU_FAULTS := 176
+# once, holding a page, EntropyDemonstration.swift's entropy domain once, in its first life, and
+# DisplayDemonstration.swift's display once, in its first life. The exception-log check sets exactly
+# these aside.
+DOMAIN_CPU_FAULTS := 177
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -820,8 +834,12 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_SCRIBE_LINE)' --expect-line-start '$(DOMAIN_SCRIBE_REFUSED_LINE)' \
 	--expect-line-start '$(DOMAIN_DISK_SERVED_LINE)' --expect-line-start '$(DOMAIN_SCRIBE_END_LINE)' \
 	--expect-line-start '$(DOMAIN_DISK_END_LINE)' \
-	--expect-line-start '$(DOMAIN_DISPLAY_MODE_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_SHOWN_LINE)' \
-	--expect-line-start '$(DOMAIN_DISPLAY_LET_GO_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_END_LINE)' \
+	--expect-line-start '$(DOMAIN_DISPLAY_MODE_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_FRAME_LINE)' \
+	--expect-line-start '$(DOMAIN_DISPLAY_FAULT_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_SHOWN_LINE)' \
+	--expect-line-start '$(DOMAIN_DISPLAY_FAULTED_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_END_LINE)' \
+	--expect-line-start '$(DOMAIN_PAINTER_LINE)' --expect-line-start '$(DOMAIN_PAINTER_END_LINE)' \
+	--expect-line-start '$(DOMAIN_COMPOSITOR_LINE)' --expect-line-start '$(DOMAIN_COMPOSITOR_END_LINE)' \
+	--expect-line-start '$(DISPLAY_LIVES_LINE)' --expect-line-start '$(DISPLAY_DETACHED_LINE)' \
 	--expect-line-start '$(DISPLAY_KEPT_LINE)' \
 	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' --expect-line-start '$(VIRTIO_LINE)'
 
@@ -1155,26 +1173,27 @@ DISPLAY_TEST_DIR = $(BUILD_DIR)/boot-test/display
 DISPLAY_MONITOR = $(DISPLAY_TEST_DIR)/monitor.sock
 DISPLAY_SCREENSHOT = $(DISPLAY_TEST_DIR)/screen.ppm
 DISPLAY_CHECK := Tests/Boot/check-display.py
-DISPLAY_BIRD := Domains/Display/SwiftBird.swift
+DISPLAY_BIRD := Domains/Painter/SwiftBird.swift
 
 # with-monitor: the machine flags $(1) with QEMU's monitor on the socket $(2), for a test to send it
 # commands, instead of none.
 with-monitor = $(subst -monitor none,-monitor unix:$(2)$(comma)server=on$(comma)wait=off,$(1))
 
 # test-display: boots the normal kernel with its monitor on a socket. While the boot runs, the
-# display script waits for the display's word that its frame is shown again after it let it go,
-# and has the monitor take a screenshot, which the kernel's one-second hold leaves time for; the
-# boot must pass, the kernel saying the frame waited for the device's reset. Then every pixel of
-# the screenshot must be the display's Swift logo, drawn again by the script: the device drew the
-# frame, and still read its pages after the display let them go.
+# display script waits for the compositor's word that the last frame is shown, through the
+# display's second life, and has the monitor take a screenshot, which the kernel's one-second hold
+# leaves time for; the boot must pass, the kernel saying the frame the compositor let go of waited
+# for the device's reset. Then every pixel of the screenshot must be the painter's last frame, the
+# Swift bird and the full bar under it, drawn again by the script: the frames reached the screen
+# through the display's next life after its first faulted.
 test-display: $(KERNEL)
 	mkdir -p $(DISPLAY_TEST_DIR)
 	rm -f $(DISPLAY_TEST_DIR)/serial-raw.log $(DISPLAY_MONITOR) $(DISPLAY_SCREENSHOT)
 	python3 -I $(DISPLAY_CHECK) capture $(DISPLAY_TEST_DIR)/serial-raw.log $(DISPLAY_MONITOR) \
-		'$(DOMAIN_DISPLAY_LET_GO_LINE)' $(DISPLAY_SCREENSHOT) $(BOOT_TIMEOUT_SECONDS) & \
+		'$(DOMAIN_COMPOSITOR_LINE)' $(DISPLAY_SCREENSHOT) $(BOOT_TIMEOUT_SECONDS) & \
 	QEMU_MACHINE_FLAGS='$(call with-monitor,$(QEMU_MACHINE_FLAGS),$(DISPLAY_MONITOR))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
-		--expect-line-start '$(DOMAIN_DISPLAY_LET_GO_LINE)' --expect-line-start '$(DISPLAY_KEPT_LINE)' \
+		--expect-line-start '$(DOMAIN_COMPOSITOR_LINE)' --expect-line-start '$(DISPLAY_KEPT_LINE)' \
 		$(KERNEL) $(DISPLAY_TEST_DIR); \
 	booted=$$?; wait $$!; captured=$$?; [ $$booted -eq 0 ] && [ $$captured -eq 0 ]
 	python3 -I $(DISPLAY_CHECK) check $(DISPLAY_SCREENSHOT) $(DISPLAY_BIRD)

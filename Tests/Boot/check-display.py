@@ -1,19 +1,20 @@
 """The display test's two steps (`make test-display`).
 
 capture <serial log> <monitor socket> <line> <screenshot> <timeout>
-    Waits until the kernel's serial log holds <line>, the display domain's word that its frame is
+    Waits until the kernel's serial log holds <line>, the compositor's word that the last frame is
     on the screen, then has QEMU's monitor write the screen to <screenshot> (`screendump`, a binary
     PPM: `P6`, the width, the height and 255, then the pixels' red, green and blue bytes). The
-    kernel keeps the frame on the screen for a second after the line
+    kernel keeps the last frame on the screen for a second after the line
     (Kernel/Core/Boot/DisplayDemonstration.swift, `screenHold`). Gives up after <timeout> seconds.
 
 check <screenshot> <bird>
-    Requires the screenshot to be the machine's 640x480 screen showing the display domain's Swift
-    bird (Domains/Display/SwiftLogo.swift). It draws the bird again, the same way, from its curves
-    in <bird> (Domains/Display/SwiftBird.swift): every pixel wholly inside or outside it must be its
-    colour exactly, and every pixel on a border its colour within
-    BORDER_SAMPLES samples of the coverage either way, as the domain computes in 32-bit floats and
-    this check in 64.
+    Requires the screenshot to be the machine's 640x480 screen showing the painter's last frame: the
+    Swift bird (Domains/Painter/SwiftLogo.swift) and under it the bar, full
+    (Domains/Painter/ProgressBar.swift). It draws the bird again, the same way, from its curves in
+    <bird> (Domains/Painter/SwiftBird.swift): every pixel of the bar, and every pixel wholly inside or
+    outside the bird, must be its colour exactly, and every pixel on the bird's border its colour
+    within BORDER_SAMPLES samples of the coverage either way, as the domain computes in 32-bit floats
+    and this check in 64. A frame before the last leaves track pixels at the bar's right end.
 
 Prints one line starting "DISPLAY:" and exits 0 when the step held, 1 when it did not. Run with
 `python3 -I`.
@@ -30,15 +31,29 @@ import time
 WIDTH = 640
 HEIGHT = 480
 
-# The colours of the screen, as red, green and blue (Domains/Display/Colour.swift): the ground and
-# the bird.
+# The colours of the screen, as red, green and blue (Domains/Painter/Colour.swift): the ground, and
+# the bird and the bar's filled part.
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 
-# The bird's width as a share of the screen's height (Domains/Display/SwiftLogo.swift).
+# The bar's track, its colour where it is not filled (Domains/Painter/ProgressBar.swift).
+TRACK = (0x40, 0x40, 0x40)
+
+# The bar's width, height and top row in pixels, centred across the screen
+# (Domains/Painter/ProgressBar.swift).
+BAR_WIDTH = 144
+BAR_HEIGHT = 4
+BAR_TOP = 312
+
+# The frames the painter draws, and the one the screenshot must show: the last
+# (Domains/Painter/Painter.swift).
+FRAME_COUNT = 120
+SHOWN_FRAME = FRAME_COUNT
+
+# The bird's width as a share of the screen's height (Domains/Painter/SwiftLogo.swift).
 BIRD_SHARE = 0.2
 
-# The bird's width and middle in its own units (Domains/Display/SwiftBird.swift).
+# The bird's width and middle in its own units (Domains/Painter/SwiftBird.swift).
 BIRD_WIDTH = 15
 BIRD_MIDDLE = (7.5, 7.03)
 
@@ -47,7 +62,7 @@ BIRD_CASE = re.compile(r"^\s*(?:case \d+|default):\s*Cubic\((.*)\)\s*$")
 BIRD_POINT = re.compile(r"Point\((-?[0-9.]+), (-?[0-9.]+)\)")
 BIRD_CURVES = 16
 
-# How the domain fills (Domains/Display/OutlineFiller.swift): samples along a pixel's side, and the
+# How the domain fills (Domains/Painter/OutlineFiller.swift): samples along a pixel's side, and the
 # straight edges each curve is cut into.
 SAMPLES_PER_SIDE = 4
 SAMPLES_PER_PIXEL = SAMPLES_PER_SIDE * SAMPLES_PER_SIDE
@@ -178,6 +193,15 @@ def check(screenshot, bird_source):
         for column in range(WIDTH):
             start = (row * WIDTH + column) * PIXEL_BYTES
             seen = tuple(pixels[start:start + PIXEL_BYTES])
+            bar = bar_colour(column, row)
+
+            if bar is not None:
+                if seen != bar:
+                    print("DISPLAY: bar pixel (%d, %d) is %s, not %s" % (column, row, seen, bar))
+                    return 1
+
+                continue
+
             inside = bird_cover[row][column]
 
             if inside in (0, SAMPLES_PER_PIXEL):
@@ -197,9 +221,21 @@ def check(screenshot, bird_source):
                 print("DISPLAY: border pixel (%d, %d) is %s, outside %s to %s" % (column, row, seen, low, high))
                 return 1
 
-    print("DISPLAY: the screen showed the Swift bird: %d pixels exactly as drawn, %d on its border within %d "
-          "samples" % (WIDTH * HEIGHT - borders, borders, BORDER_SAMPLES))
+    print("DISPLAY: the screen showed frame %d, the Swift bird and the bar: %d pixels exactly as drawn, %d on the "
+          "bird's border within %d samples" % (SHOWN_FRAME, WIDTH * HEIGHT - borders, borders, BORDER_SAMPLES))
     return 0
+
+
+def bar_colour(column, row):
+    """The colour of the bar at frame SHOWN_FRAME at the pixel, or None outside the bar: the filled
+    columns from the left, a share of the track rounded down, then the track."""
+    left = (WIDTH - BAR_WIDTH) // 2
+
+    if not (left <= column < left + BAR_WIDTH and BAR_TOP <= row < BAR_TOP + BAR_HEIGHT):
+        return None
+
+    filled = BAR_WIDTH * SHOWN_FRAME // FRAME_COUNT
+    return WHITE if column - left < filled else TRACK
 
 
 def bird_curves(path):

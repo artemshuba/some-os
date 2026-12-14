@@ -69,7 +69,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 |---|---|
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk a fresh image in `build/disk.img`; it powers off at the end, so the command returns. |
-| `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the display's Swift logo on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
+| `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
 | `make test` | Every check in `docs/TESTING.md`, stopping at the first failure. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |
 | `make lint` | The formatter, then the source tree's rules (`Tests/Lint/source-checks.sh`) and the boot strings' agreement (`Tests/Lint/boot-strings.sh`). |
@@ -77,7 +77,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
-| `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the display domain's frame is on the screen, and checks every pixel. Part of `make test`. |
+| `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the painter's last frame is on the screen, shown through the display's second life, and checks every pixel. Part of `make test`. |
 | `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
 | `make host` | Not defined until the hosted track. |
@@ -184,7 +184,11 @@ The order is **(default)**; it follows what each step needs from the one before.
   built: the disk domain over virtio-blk, its `Block` protocol in the new `Protocols/` layer, the
   scribe as its client, and the host's check of the disk image. Stage E4 built: the display domain
   over virtio-gpu, buffers attached to a device (`AttachedBuffer`), whose memory entries the
-  kernel writes, and `make test-display`, which checks a screenshot pixel by pixel.
+  kernel writes, and `make test-display`, which checks a screenshot pixel by pixel. Stage E5
+  built: the painter and the compositor over the `Screen` protocol, the display supervised on a
+  fresh grant for each life, whose first life faults halfway through 120 frames while the screen
+  goes on; a device's reset ends every attachment, and a domain's devices are reset before its
+  other slots close.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

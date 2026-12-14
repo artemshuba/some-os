@@ -1169,7 +1169,10 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    still holds, returned or not; `BufferFrames.release` traps for frames still in flight
    (invariant 24). An attached buffer's slot that closes while the device is live leaves its
    frames with the port (`letGo`), which gives them back at the device's reset; once reset, at
-   once. A driver is therefore never restarted on its old grant: it would keep the
+   once. The reset also ends the attachment of every attached buffer whose slot is still open,
+   sent away or held by another domain: the buffer stays its holder's, no longer in flight, and no
+   request can name it. When a domain ends, its device slots close before its other slots, so an
+   attached buffer that closes with it goes back at once. A driver is therefore never restarted on its old grant: it would keep the
    device and its requests, with no `VirtioRequest` left to collect them, and their pages would
    still count against its allowance. Its supervisor starts each life on a fresh grant
    (invariant 25), minted over the same port once the last life's slots have closed, so the next
@@ -1221,37 +1224,62 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
 
 ## The display
 
-The display domain (`Domains/Display`) drives the virtio GPU in 2D, on its control queue.
+Three typed domains bring a starting screen to the virtio GPU: the painter draws it, the
+compositor brings each frame to the display, and the display drives the device. The display is a
+driver, supervised on a fresh grant for each life; the painter and the compositor outlive it. Their
+messages are the `Screen` protocol (`Protocols/Screen`): `Screen`, the one size of every frame,
+640x480 pixels of 4 bytes in `B8G8R8X8_UNORM`; `Surface`, a painter's pages and the number of the
+frame drawn into them; and `DisplayLink`, the two channel ends of one life of the display.
 
 1. **Commands.** `GPUControl` keeps one page for every command and its response: the command, a
    24-byte `virtio_gpu_ctrl_hdr` and its 32-bit words, at the page's start, which the device reads;
    the response at 2 KiB, 512 bytes the device writes. Every command asks for a fence
    (`VIRTIO_GPU_FLAG_FENCE`), so the device answers once it is done (virtio 1.3, 5.7.6.5). A
    response other than `OK_NODATA` or `OK_DISPLAY_INFO` stops the domain with a line.
-2. **Setup.** `GET_DISPLAY_INFO` gives the first scanout's size, 640x480 from the machine flags;
-   `RESOURCE_CREATE_2D` makes resource 1 of that size in `B8G8R8X8_UNORM`; the domain takes a
-   frame of 300 pages, draws the Swift logo into it, attaches it to the device and sends
-   `RESOURCE_ATTACH_BACKING` with its memory entry; `SET_SCANOUT` puts the resource on the
-   screen; `TRANSFER_TO_HOST_2D` and `RESOURCE_FLUSH` show it (5.7.6.1, 5.7.6.2). The logo is
-   drawn from an outline, in Swift, by the domain (`SwiftLogo`): the bird, small and white in the
-   middle of a black screen, a fifth of its height wide, sixteen cubic curves taken from
-   DocC-Render's Swift icon in the toolchain (`SwiftBird`). `OutlineFiller` cuts each curve into 16 straight edges, samples every
-   pixel on a grid of four by four with the even-odd rule, and blends the colour over the pixel in
-   the share of its samples inside, so the borders are smooth.
-3. **Letting go.** The domain drops its frame while the resource is still backed by it, takes 300
-   pages again, fills them white, and shows the resource once more. The kernel kept the frame's
-   pages, so the screen still shows the logo; had it freed them, the new pages would be the same
-   frames and the screen white. When the display ends, its device is reset and the port gives the
-   frame back; the kernel says so.
-4. **The hold.** After it showed the frame again, the display says so on a channel to the kernel
-   and waits on a channel the kernel closes: a kernel task (`ScreenHold`) sleeps a second first,
-   so `make test-display` has time to take a screenshot through QEMU's monitor before the reset
-   replaces the screen. `check-display.py` draws the logo again the same way, from the bird's
-   curves in `SwiftBird.swift`: a pixel wholly inside or outside a shape must match exactly, and a
-   border pixel within two samples of coverage, as the domain computes in 32-bit floats.
-   `make run-display` boots a kernel built with `DISPLAY_WATCHED`, whose hold is thirty seconds,
-   with QEMU's screen in a window (`-display cocoa,zoom-to-fit=on` in place of `-display none`), so
-   a person can see the logo once they resize the window.
+2. **Setup, in each life of the display.** `GET_DISPLAY_INFO` gives the first scanout's size,
+   which must be the screen's, 640x480 from the machine flags; `RESOURCE_CREATE_2D` makes resource
+   1 of that size; the domain takes a frame of 300 pages, attaches it to the device and sends
+   `RESOURCE_ATTACH_BACKING` with its memory entry, which the kernel writes; `SET_SCANOUT` puts the
+   resource on the screen (5.7.6.1, 5.7.6.2). Then it hands the frame over to the compositor on
+   its life's `frames` channel.
+3. **The painter.** It draws into two surfaces of its own pages: the Swift bird once into each,
+   then frame after frame only the bar under it, which fills over 120 frames, as a computer shows
+   while it starts. The bird is drawn from an outline, in Swift (`SwiftLogo`): small and white in
+   the middle of a black screen, a fifth of its height wide, sixteen cubic curves taken from
+   DocC-Render's Swift icon in the toolchain (`SwiftBird`). `OutlineFiller` cuts each curve into 16
+   straight edges, samples every pixel on a grid of four by four with the even-odd rule, and blends
+   the colour over the pixel in the share of its samples inside, so the borders are smooth. The
+   bar (`ProgressBar`) is 144 pixels of dark gray track, filled white from the left, `144 * n /
+   120` columns at frame n. While the compositor shows one surface, the painter draws the next
+   frame into the other; a surface moves to the compositor and back uncopied.
+4. **The compositor.** For each surface, it copies the surface into the display's frame, the one
+   copy, gives the frame back to the display on `drawn`, and once the display hands the frame over
+   again, gives the surface back to the painter. The display, given the frame, sends
+   `TRANSFER_TO_HOST_2D` and `RESOURCE_FLUSH`, the whole screen each time.
+5. **A life ends.** The display's first life faults on purpose after frame 40, once it handed the
+   frame back. Its end resets the device first (`DomainRegistry.end` closes device slots before
+   the others), and the reset ends every attachment the port recorded: the frame, in the channel
+   or with the compositor, stays a buffer but no longer an attached one, so no request can name it,
+   and its pages go back when the compositor drops it. The compositor, finding its channels closed,
+   waits for the next link: the kernel's grant maker (`DisplayLives`) makes each life's two
+   channels, gives the display its ends, and sends the compositor the other two on `displays`. The
+   next life sets the device up again, attaches a new frame, and the compositor shows frame 41
+   through it; the painter only waits a little longer. Each life has a page account of its own, so
+   the first life's frame never counts against the second. When the supervisor lets the display go,
+   it closes `displays` (`Supervisor.whenLetGo`), so the compositor never waits for a life that
+   will not come.
+6. **The hold.** After the last frame the compositor drops the display's frame, while the device
+   could still read it: the port keeps its pages until the device's reset, as in E4. It says the
+   last frame is shown on a channel to the kernel and waits on a channel the kernel closes: a
+   kernel task (`ScreenHold`) sleeps a second first, so `make test-display` has time to take a
+   screenshot through QEMU's monitor before the reset replaces the screen. `check-display.py` draws
+   frame 120 again, from the bird's curves in `SwiftBird.swift` and the bar's numbers: a pixel of
+   the bar, or wholly inside or outside the bird, must match exactly, and a border pixel within two
+   samples of coverage, as the domain computes in 32-bit floats. The compositor's end closes
+   `drawn`, the display's second life ends, the device is reset, and the kernel says which frames
+   went back when. `make run-display` boots a kernel built with `DISPLAY_WATCHED`, whose hold is
+   thirty seconds, with QEMU's screen in a window (`-display cocoa,zoom-to-fit=on` in place of
+   `-display none`), so a person can see the screen once they resize the window.
 
 ## What is assumed before the device tree is read
 
@@ -1355,7 +1383,7 @@ apart.
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
-| The display shows one resource on its first scanout at the size it reports, and copies a whole frame each time. It draws one picture, filled outlines in solid colours, with no gradients, text or images; white on black, so the screenshot does not show the order of the colour channels. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes; no `DETACH_BACKING`. | Several screens, damage rectangles, page flips between resources, or the compositor of stage E5. |
+| The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
@@ -1432,10 +1460,12 @@ Built:
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
   real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
-  virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, and `Display`, which
+  virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Painter`, which draws a
+  starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
-  `SwiftOS`: today `Block`, a disk's requests and answers.
+  `SwiftOS`: today `Block`, a disk's requests and answers, and `Screen`, the screen's size, a
+  painter's surfaces and the links to each life of the display.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
   `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
@@ -1510,7 +1540,7 @@ Planned **(default)**:
 | Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
-| The display: the GPU, attached buffers, the screenshot | `Domains/Display`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `SwiftLogo.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `SplitQueue.swift`, `DisplayDemonstration.swift`, `ScreenHold.swift`, `check-display.py` |
+| The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |

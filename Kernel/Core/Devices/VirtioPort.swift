@@ -12,8 +12,8 @@ import SwiftOS
 /// so a device never writes a frame the pool gave out again (invariant 24).
 ///
 /// A buffer attached to the device stays the domain's, but the device may read it whenever a
-/// request names its memory entries. When its slot closes, the port keeps its frames until the
-/// device is reset (invariant 24).
+/// request names its memory entries, until the device is reset: a reset ends every attachment. When
+/// its slot closes before, the port keeps its frames until the reset (invariant 24).
 ///
 /// The line wakes the domain's tasks waiting for a buffer back: the kernel serves the device, the
 /// interrupt's causes and the used ring, in thread context, when a task collects.
@@ -65,6 +65,10 @@ final class VirtioPort {
     /// closed while the device could still read them.
     private(set) var attachmentsKeptUntilReset = 0
 
+    /// How many attachments a reset ended while their buffers' slots were open: the buffers stayed
+    /// their holders', no longer attached.
+    private(set) var attachmentsEndedByReset = 0
+
     /// The device's registers.
     private let transport: VirtioTransport
 
@@ -80,6 +84,9 @@ final class VirtioPort {
     /// The buffers the device holds, or returned and the domain has not collected, oldest first.
     private var requests: [Request] = []
 
+    /// The attached buffers whose slots are open, until their slots close or the device is reset.
+    private var attached: [BufferFrames] = []
+
     /// The attached buffers whose slots closed while the device could still read them, until its
     /// next reset.
     private var lettingGo: [BufferFrames] = []
@@ -90,10 +97,10 @@ final class VirtioPort {
     /// The number of the next request.
     private var nextNumber: UInt64 = 1
 
-    /// Whether the port holds nothing: no buffer, the device reset, and its line at rest. Every port
-    /// is when no domain holds it.
+    /// Whether the port holds nothing: no buffer, given or attached, the device reset, and its line at
+    /// rest. Every port is when no domain holds it.
     var isQuiet: Bool {
-        requests.isEmpty && lettingGo.isEmpty && transport.isReset && line.isAtRest
+        requests.isEmpty && attached.isEmpty && lettingGo.isEmpty && transport.isReset && line.isAtRest
     }
 
     /// Takes `device` for driver domains: a page for its rings, its line adopted, and the device set
@@ -158,6 +165,7 @@ final class VirtioPort {
         precondition(frames.attachment == nil && !frames.isInFlight, "a buffer attached or in flight was attached")
         frames.attachment = self
         frames.isInFlight = true
+        attached.append(frames)
     }
 
     /// Gives the device a request: `segments` of `buffers`, whose slots `holder` holds, and of
@@ -242,7 +250,7 @@ final class VirtioPort {
 
     /// Returns the port to quiet as its slot closes: disables the line and wakes its waiting tasks,
     /// resets the device, then gives every buffer it still holds back to the pool, and every attached
-    /// buffer whose slot closed.
+    /// buffer whose slot closed, and ends the attachment of every buffer whose slot is open.
     func close() {
         line.close()
         transport.reset()
@@ -255,18 +263,30 @@ final class VirtioPort {
             takeBack(request)
         }
 
-        let attached = lettingGo
+        let released = lettingGo
         lettingGo = []
 
-        for frames in attached {
+        for frames in released {
             detach(frames)
             attachmentsKeptUntilReset += 1
+        }
+
+        let stillHeld = attached
+        attached = []
+
+        // The device reads them no more: each stays its holder's, a buffer no request can name.
+        for frames in stillHeld {
+            frames.attachment = nil
+            frames.isInFlight = false
+            attachmentsEndedByReset += 1
         }
     }
 
     /// Takes the frames of an attached buffer whose slot closed: gives them back now when the device
     /// was reset since, else keeps them until its next reset, as it may still read them.
     func letGo(_ frames: BufferFrames) {
+        attached.removeAll { $0 === frames }
+
         if transport.isReset {
             detach(frames)
         } else {

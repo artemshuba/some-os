@@ -1,6 +1,7 @@
-/// What the display draws: the bird of the Swift logo, small and white in the middle of a black
-/// screen, as a computer shows its maker's mark while it starts. Its size is a share of the screen's height, so it fits any screen wider than tall.
-/// The host's check draws the same (`Tests/Boot/check-display.py`).
+/// What the painter draws first into every surface: the bird of the Swift logo, small and white in
+/// the middle of a black screen, as a computer shows its maker's mark while it starts. Its size is
+/// a share of the screen's height, so it fits any screen wider than tall. The host's check draws
+/// the same (`Tests/Boot/check-display.py`).
 enum SwiftLogo {
     /// The bird's width, as a share of the screen's height: a fifth.
     private static let birdShare: Float = 0.2

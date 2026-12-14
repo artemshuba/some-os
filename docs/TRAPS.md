@@ -221,10 +221,12 @@ kernel that the code does not make obvious. Read the group your change touches b
 
 - **A screenshot after the display ends shows QEMU's placeholder, not the frame.** The display's
   end resets its GPU, and QEMU's reset takes the scanout off the screen (observed with
-  `-no-shutdown`: a black screen with a line of text). So the kernel holds the display for a
-  second after its line (`DisplayDemonstration.screenHold`), and `make test-display` takes the
-  screenshot in that second; it took it 0.01 s after the line. In QEMU's window that second is a
-  flash, so `make run-display` boots a kernel built to hold for thirty.
+  `-no-shutdown`: a black screen with a line of text). So the kernel holds the compositor, and
+  with it the display's last life, for a second after the compositor's line
+  (`DisplayDemonstration.screenHold`), and `make test-display` takes the screenshot in that second;
+  it took it 0.01 s after the line. In QEMU's window that second is a flash, so `make run-display`
+  boots a kernel built to hold for thirty. The display's first life ends the same way, halfway
+  through the frames: the screen may show the placeholder until the next life sets the scanout.
 - **QEMU's window on a Retina display shows a quarter of the screen until it is resized.** The
   cocoa display opens a window of 320x240 points for the 640x480 screen and draws the screen's
   lower left quarter in it at twice its size (QEMU 11.1.4, observed 2026-12-14 with

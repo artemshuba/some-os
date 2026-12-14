@@ -1,23 +1,24 @@
+import Screen
 import SwiftOS
 
-/// A driver domain: it drives the machine's virtio GPU in 2D and shows the Swift logo.
+/// A driver domain: it drives the machine's virtio GPU in 2D, and shows whatever the compositor
+/// draws into its frame.
 ///
-/// It asks the GPU for its screen's size, makes a resource of that size on the host, draws the
-/// logo into a frame of its own pages (``SwiftLogo``), attaches the frame to the device, which may read it
-/// from then on, and has the screen show it (virtio 1.3, 5.7.6.1 and 5.7.6.2). The kernel writes
-/// the memory entries that name the frame's pages; the domain writes only the commands.
+/// It asks the GPU for its screen's size, makes a resource of that size on the host, takes a frame
+/// of its own pages, attaches it to the device as the resource's backing, which the device may read
+/// from then on, and has the first scanout show the resource (virtio 1.3, 5.7.6.1 and 5.7.6.2). The
+/// kernel writes the memory entries that name the frame's pages; the domain writes only the
+/// commands.
 ///
-/// Then it lets the frame go while the device still backs the resource with it, draws white into
-/// pages it takes again, and has the device show the resource once more: the screen still shows the
-/// logo, as the kernel keeps an attached frame's pages until the device is reset. It says its frame
-/// is shown and waits until the kernel lets it end, so that the screen can be checked meanwhile.
+/// Then it hands the frame over to the compositor, and each time the frame comes back drawn has the
+/// device copy it to the resource and the screen show it, and hands it over again. It ends when the
+/// compositor does. A life the kernel asks to fault does so on purpose after a given frame, once it
+/// handed the frame back: its device is reset, and the next life starts on a fresh grant.
 public enum Display: DomainProgram {
     public static let name: StaticString = "display"
 
-    /// The pages of its allowance: one for its commands, and two frames of the machine's 640x480
-    /// pixels of 4 bytes, 300 pages each: the one it shows, and the one it takes after letting the
-    /// first go, while the first's pages still count until the device is reset.
-    public static let allowancePages = 601
+    /// The pages of its allowance: one for its commands, and a frame of the screen, 300 pages.
+    public static let allowancePages = 301
 
     /// The pages of its commands and responses.
     private static let commandPages = 1
@@ -28,7 +29,7 @@ public enum Display: DomainProgram {
     /// The scanout it shows the resource on: the first.
     private static let scanoutID: UInt32 = 0
 
-    /// `VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM`, the layout of ``Pixels``.
+    /// `VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM`, the layout of ``Screen``.
     private static let pixelFormat: UInt32 = 2
 
     /// The words of the first scanout's entry in the display information: x, y, width, height,
@@ -44,6 +45,11 @@ public enum Display: DomainProgram {
     /// Where the flag that a scanout is enabled lies in its entry.
     private static let enabledWord = 4
 
+    /// The whole screen, as a command's `virtio_gpu_rect`: x, y, width and height.
+    private static var wholeScreen: [UInt32] {
+        [0, 0, UInt32(Screen.width), UInt32(Screen.height)]
+    }
+
     public static func run(_ grant: borrowing DisplayGrant) async {
         var control: GPUControl
 
@@ -54,68 +60,62 @@ public enum Display: DomainProgram {
             return
         }
 
-        guard let mode = await findMode(&control, grant) else {
+        guard await findScreen(&control, grant), let frame = await attachFrame(&control, grant) else {
             return
         }
 
-        await grant.console.write("found a \(mode.width)x\(mode.height) screen on its first scanout")
-
-        guard let frame = await showPattern(in: mode, &control, grant) else {
-            return
-        }
-
-        await grant.console.write("showed the Swift logo through a frame of \(mode.framePages) pages its device keeps")
-
-        guard await showAfterLettingGo(frame, in: mode, &control, grant) else {
-            return
-        }
-
-        await grant.console.write(
-            "let go of its frame, drew white into another, and had its device show the first again")
-        try? await grant.shown.send(true)
-        _ = try? await grant.hold.receive()
+        await grant.console.write("attached a frame of \(Screen.framePages) pages, and hands it to the compositor")
+        await showFrames(handingOver: frame, &control, grant)
     }
 
-    /// Asks the GPU for its first scanout's size; nil, after a line, when it has none enabled.
-    private static func findMode(_ control: inout GPUControl, _ grant: borrowing DisplayGrant) async -> DisplayMode? {
+    /// Asks the GPU for its first scanout's size; returns whether it is the screen's, after a line
+    /// either way.
+    private static func findScreen(_ control: inout GPUControl, _ grant: borrowing DisplayGrant) async -> Bool {
         guard
             let reply = await command(
                 .getDisplayInfo, [], replyWordCount: scanoutWordCount, &control, grant)
         else {
-            return nil
+            return false
         }
 
         guard reply.words[enabledWord] != 0 else {
             await grant.console.write("found its first scanout disabled")
-            return nil
+            return false
         }
 
-        return DisplayMode(width: Int(reply.words[widthWord]), height: Int(reply.words[heightWord]))
+        let width = Int(reply.words[widthWord])
+        let height = Int(reply.words[heightWord])
+        await grant.console.write("found a \(width)x\(height) screen on its first scanout")
+
+        guard width == Screen.width, height == Screen.height else {
+            await grant.console.write("shows only a \(Screen.width)x\(Screen.height) screen")
+            return false
+        }
+
+        return true
     }
 
-    /// Makes the resource, draws the logo into a frame, attaches it as the resource's backing, and
-    /// has the first scanout show it; returns the frame, or nil after a line.
-    private static func showPattern(
-        in mode: DisplayMode,
+    /// Makes the resource, takes a frame, attaches it as the resource's backing, and has the first
+    /// scanout show the resource; returns the frame, or nil after a line.
+    private static func attachFrame(
         _ control: inout GPUControl,
         _ grant: borrowing DisplayGrant
     ) async -> AttachedBuffer? {
-        let size = [resourceID, pixelFormat, UInt32(mode.width), UInt32(mode.height)]
+        let size = [resourceID, pixelFormat, UInt32(Screen.width), UInt32(Screen.height)]
 
         guard await command(.createResource, size, &control, grant) != nil else {
             return nil
         }
 
-        var pages: PageBuffer
+        let pages: PageBuffer
 
         do throws(PageError) {
-            pages = try grant.allowance.take(pages: mode.framePages)
+            pages = try grant.allowance.take(pages: Screen.framePages)
         } catch {
             await grant.console.write("could not take the pages of a frame")
             return nil
         }
 
-        pages.withMutableBytes { bytes in SwiftLogo.draw(into: &bytes, width: mode.width, height: mode.height) }
         let frame: AttachedBuffer
 
         do throws(VirtioError) {
@@ -126,8 +126,7 @@ public enum Display: DomainProgram {
         }
 
         guard await attach(frame, &control, grant),
-            await command(.setScanout, mode.wholeScreen + [scanoutID, resourceID], &control, grant) != nil,
-            await present(mode, &control, grant)
+            await command(.setScanout, wholeScreen + [scanoutID, resourceID], &control, grant) != nil
         else {
             return nil
         }
@@ -135,40 +134,57 @@ public enum Display: DomainProgram {
         return frame
     }
 
-    /// Lets `frame` go, draws white into pages taken anew, and has the device show the resource
-    /// again; returns whether it did. The resource is still backed by the frame's pages, which the
-    /// kernel keeps: the white pages are others.
-    private static func showAfterLettingGo(
-        _ frame: consuming AttachedBuffer,
-        in mode: DisplayMode,
+    /// Hands `frame` over, then shows it each time it comes back drawn and hands it over again,
+    /// until the compositor ends; faults on purpose after the frame the grant names.
+    private static func showFrames(
+        handingOver frame: consuming AttachedBuffer,
         _ control: inout GPUControl,
         _ grant: borrowing DisplayGrant
-    ) async -> Bool {
-        _ = consume frame
-        var other: PageBuffer
+    ) async {
+        var shownCount = 0
+        var handed = await handOver(frame, grant)
 
-        do throws(PageError) {
-            other = try grant.allowance.take(pages: mode.framePages)
-        } catch {
-            await grant.console.write("could not take pages again after letting its frame go")
-            return false
+        // The compositor closes its end when it ends: the frame is with it, or let go.
+        while handed {
+            let drawn: AttachedBuffer
+
+            do throws(ChannelError) {
+                drawn = try await grant.drawn.receive()
+            } catch {
+                break
+            }
+
+            guard await present(&control, grant) else {
+                return
+            }
+
+            shownCount += 1
+            handed = await handOver(drawn, grant)
+
+            if shownCount == grant.faultsAfterFrames {
+                await grant.console.write("showed \(shownCount) frames, and faults on purpose")
+                faultOnPurpose()
+            }
         }
 
-        other.withMutableBytes { bytes in Pixels.fill(&bytes, with: .white) }
-        let shown = await present(mode, &control, grant)
-        _ = consume other
-        return shown
+        await grant.console.write("showed \(shownCount) frames")
+    }
+
+    /// Hands `frame` over to the compositor; returns whether it did.
+    private static func handOver(_ frame: consuming AttachedBuffer, _ grant: borrowing DisplayGrant) async -> Bool {
+        do throws(ChannelError) {
+            try await grant.frames.send(frame)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Has the device copy the frame into the resource and show the resource on the screen.
-    private static func present(
-        _ mode: DisplayMode,
-        _ control: inout GPUControl,
-        _ grant: borrowing DisplayGrant
-    ) async -> Bool {
+    private static func present(_ control: inout GPUControl, _ grant: borrowing DisplayGrant) async -> Bool {
         // `TRANSFER_TO_HOST_2D` takes a 64-bit offset into the resource, zero, then the resource.
-        let transfer = mode.wholeScreen + [0, 0, resourceID, 0]
-        let flush = mode.wholeScreen + [resourceID, 0]
+        let transfer = wholeScreen + [0, 0, resourceID, 0]
+        let flush = wholeScreen + [resourceID, 0]
 
         guard await command(.transferToHost, transfer, &control, grant) != nil else {
             return false
@@ -219,5 +235,10 @@ public enum Display: DomainProgram {
         }
 
         return true
+    }
+
+    /// Faults, as the life the kernel asked to, with its frame handed over and its device live.
+    private static func faultOnPurpose() {
+        preconditionFailure("a life of the display faults on purpose")
     }
 }
