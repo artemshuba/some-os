@@ -481,8 +481,8 @@ them here when the owner or the code says otherwise.
     the thread's stack, through `SP_EL1`. An exception selects `SP_EL1`, and every kernel entry
     (`TypedDomain.asKernel`) switches to it before it raises the depth, so a domain that fills its
     stack faults alone, whatever it calls next. `SP_EL0` comes back at every return to own code,
-    from the interrupt frame or the kernel-stack call, and is not part of a context switch
-    **(default)**.
+    from the interrupt frame or the kernel-stack call, and is not part of a context switch (owner,
+    2026-12-14, M5).
 
 ## Milestones
 
