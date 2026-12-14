@@ -1,7 +1,7 @@
 #!/bin/sh
 # The domain rules: what a typed domain's sources may not contain beyond what the compiler refuses.
 #
-# Usage: check-domain.sh <swiftc> <source>... [-- <command>...]
+# Usage: check-domain.sh [--imports '<module>...'] <swiftc> <source>... [-- <command>...]
 #
 # Checks each source and prints every breach as `<source>:<line>: error: <reason>`. When there is
 # none and a command follows `--`, runs it in this process's place, so a build step can check and
@@ -19,9 +19,10 @@
 # - any attribute but the few in SAFE_ATTRIBUTES. The others are the escape hatches (`@unchecked`,
 #   `@preconcurrency`, `@safe`, `@c` and the underscored ones, which name symbols by hand), or global
 #   actors, whose state would outlive the domain that made it;
-# - an import other than a plain `import SwiftOS`: of another module, of a submodule or a single
-#   declaration, or re-exported. The rule reads the parse tree, so an import is found wherever the
-#   text puts it, after other code on its line included;
+# - an import other than a plain `import SwiftOS`, or of a module `--imports` names (the protocols,
+#   for a domain): of another module, of a submodule or a single declaration, or re-exported. The
+#   rule reads the parse tree, so an import is found wherever the text puts it, after other code on
+#   its line included;
 # - a global or static constant whose value is not a literal. Its value would be made once, in
 #   whichever domain touched it first, from that domain's heap, and then be every domain's: the
 #   compiler allows it, the domains' isolation does not. The rule reads the parse tree.
@@ -35,6 +36,13 @@ SAFE_ATTRIBUTES='discardableResult inlinable inline frozen Sendable escaping aut
 
 # The initializers a global or static constant may have, as the parse tree names them.
 LITERAL_KINDS='integer_literal_expr float_literal_expr boolean_literal_expr string_literal_expr'
+
+# The modules a source may import besides SwiftOS.
+imports=''
+if [ "${1:-}" = --imports ]; then
+    imports="$2"
+    shift 2
+fi
 
 swiftc="$1"
 shift
@@ -89,20 +97,26 @@ for source in $sources; do
         breaches=$((breaches + 1))
     fi
 
-    awk -v source="$source" -v literals="$LITERAL_KINDS" '
+    awk -v source="$source" -v literals="$LITERAL_KINDS" -v imports="SwiftOS $imports" '
         BEGIN {
             split(literals, kinds, " ")
             for (i in kinds) literal[kinds[i]] = 1
+            split(imports, modules, " ")
+            for (i in modules) importable[modules[i]] = 1
         }
-        # An import: after its range, a plain one names the module SwiftOS and nothing else.
+        # An import: after its range, a plain one names one module it may import and nothing else.
         /\(import_decl / {
             where = $0
             sub(/.*range=\[[^:]*:/, "", where)
             sub(/:.*/, "", where)
             rest = $0
             sub(/.*range=\[[^]]*\] /, "", rest)
-            if (rest !~ /^module="SwiftOS"\)+$/) {
-                printf "%s:%d: error: a typed domain imports SwiftOS and nothing else\n", source, where
+            module = rest
+            sub(/^module="/, "", module)
+            sub(/"\)+$/, "", module)
+            if (rest !~ /^module="[A-Za-z_][A-Za-z0-9_]*"\)+$/ || !(module in importable)) {
+                printf "%s:%d: error: a typed domain imports SwiftOS and the protocols, and nothing else\n", \
+                    source, where
             }
         }
         /\(pattern_binding_decl / { constant = 1 }

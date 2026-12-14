@@ -16,8 +16,21 @@ public struct VirtioTransport: ~Copyable {
     /// What the device is, as its `DeviceID` said when it was found.
     public let type: VirtioDeviceType
 
+    /// The most times ``readConfiguration(at:wordCount:)`` reads a field before it gives up on a
+    /// device whose configuration keeps changing.
+    private static let configurationAttempts = 16
+
+    /// The bytes of one configuration access: a field of 32 or 64 bits is read 32 bits at a time,
+    /// aligned (virtio 1.3, 4.2.2.2).
+    private static let configurationWordByteCount: UInt64 = 4
+
     /// The device's registers: its control registers, and its configuration space after them.
     private let registers: MMIORegion
+
+    /// How many bytes of the device's configuration its window holds, from offset 0.
+    public var configurationByteCount: UInt64 {
+        registers.byteCount - Self.controlRegistersByteCount
+    }
 
     /// Whether the device is reset: its status reads zero (virtio 1.3, 2.1).
     public var isReset: Bool {
@@ -42,6 +55,10 @@ public struct VirtioTransport: ~Copyable {
 
     private var driverFeaturesSelect: WriteOnlyRegister<Selector> {
         registers.writeOnlyRegister(at: Self.driverFeaturesSelectOffset)
+    }
+
+    private var configurationGeneration: ReadOnlyRegister<Generation> {
+        registers.readOnlyRegister(at: Self.configurationGenerationOffset)
     }
 
     private var queueSelect: WriteOnlyRegister<Selector> {
@@ -117,6 +134,41 @@ public struct VirtioTransport: ~Copyable {
 
         status.store([.acknowledge, .driver, .featuresOK, .driverOK])
         return (queue, features)
+    }
+
+    /// Reads the configuration field of `wordCount` 32-bit words, 1 or 2, at `offset` bytes into
+    /// the device's configuration, little-endian (virtio 1.3, 2.5); nil when the device changed it
+    /// at every one of ``configurationAttempts`` reads.
+    ///
+    /// Reads `ConfigGeneration` before and after the words, and again while the two differ, so a
+    /// 64-bit field is never half old and half new (virtio 1.3, 2.5.1).
+    ///
+    /// - Important: Traps when the field is not 4 bytes aligned or does not lie wholly inside the
+    ///   window: the caller checks a domain's offset first.
+    public func readConfiguration(at offset: UInt64, wordCount: Int) -> UInt64? {
+        let byteCount = UInt64(wordCount) * Self.configurationWordByteCount
+        precondition(wordCount == 1 || wordCount == 2, "a configuration field is 32 or 64 bits")
+        precondition(
+            offset % Self.configurationWordByteCount == 0 && offset <= configurationByteCount
+                && byteCount <= configurationByteCount - offset,
+            "a configuration field must lie inside the window, aligned to 4 bytes")
+
+        for _ in 0..<Self.configurationAttempts {
+            let before = configurationGeneration.load()
+            var value: UInt64 = 0
+
+            for word in 0..<UInt64(wordCount) {
+                let at = Self.controlRegistersByteCount + offset + word * Self.configurationWordByteCount
+                let bits = registers.readOnlyRegister(at: at, as: ConfigurationWord.self).load().rawValue
+                value |= UInt64(bits) << (word * UInt64(UInt32.bitWidth))
+            }
+
+            if configurationGeneration.load() == before {
+                return value
+            }
+        }
+
+        return nil
     }
 
     /// Tells the device that its queue has new buffers (virtio 1.3, 4.2.3.3). The caller has

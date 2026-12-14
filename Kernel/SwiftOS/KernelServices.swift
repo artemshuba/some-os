@@ -61,6 +61,13 @@ package protocol KernelServices: AnyObject, Sendable {
         slot: SlotName, base: UInt, byteCount: Int
     )
 
+    /// The features the virtio device of `device`, the caller's, and the kernel agreed on.
+    func features(of device: SlotName) throws(VirtioError) -> UInt64
+
+    /// The configuration field of `wordCount` 32-bit words, 1 or 2, at `offset` bytes into the
+    /// configuration of the virtio device of `device`, the caller's, read whole (virtio 1.3, 2.5.1).
+    func readConfiguration(of device: SlotName, at offset: Int, wordCount: Int) throws(VirtioError) -> UInt64
+
     /// Gives the request of `parts`, whose buffers the caller holds, to the virtio device of
     /// `device`, the caller's; returns the request's number. The buffers' slots are the kernel's
     /// from then on, until the device returns them.

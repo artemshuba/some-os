@@ -132,7 +132,7 @@ public func kernelMain() -> Never {
         SupervisionDemonstration.run(writingTo: &machine.console)
         ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
         BufferDemonstration.run(writingTo: &machine.console)
-        EntropyDemonstration.run(over: machine.entropy, writingTo: &machine.console)
+        DriverDemonstration.run(entropy: machine.entropy, block: machine.block, writingTo: &machine.console)
 
         #if SELFTEST_THREAD_OVERFLOW
             ThreadDemonstration.overflowAThreadStack()

@@ -219,6 +219,13 @@ kernel that the code does not make obvious. Read the group your change touches b
 
 ## Tests
 
+- **An expected line may not hold an apostrophe.** The Makefile passes each one to the boot test
+  in single quotes (`--expect-line-start '$(…_LINE)'`), so "disk's" ends the quote and the shell
+  fails on the rest. Say "the end of the disk".
+- **The disk image cannot show a flush.** QEMU writes the image's file through the host's cache and
+  flushes it when it exits, so the image holds the scribe's bytes whether or not the disk domain
+  flushed. The flush shows only in the queue trace, as a chain of one read and one written
+  descriptor (`Tests/Boot/check-virtio.sh`).
 - **The boot's lines are written twice: in the kernel's Swift and in what the tests expect.** The
   pass marker and the panic prefix (`Tests/Boot/boot-test.sh`), the deliberate panic's reason, the
   banner, memory, translation, timer and tick lines and the second owner's reason (the Makefile),

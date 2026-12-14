@@ -13,4 +13,10 @@ public enum VirtioError: Error, Equatable, Sendable {
     /// The kernel refused the request's layout: too many buffers or segments, or a segment the
     /// device writes that overlaps another. Its buffers go back.
     case invalidChain
+
+    /// A configuration field the device's window does not hold, or one not 4 bytes aligned.
+    case outsideConfiguration
+
+    /// The device changed its configuration at every read of the field.
+    case unstableConfiguration
 }

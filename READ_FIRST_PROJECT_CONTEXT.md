@@ -68,7 +68,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | Command | What it does |
 |---|---|
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |
-| `make run` | Boots the kernel in QEMU with the serial port on the terminal; it powers off at the end, so the command returns. |
+| `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk a fresh image in `build/disk.img`; it powers off at the end, so the command returns. |
 | `make test` | Every check in `docs/TESTING.md`, stopping at the first failure. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |
 | `make lint` | The formatter, then the source tree's rules (`Tests/Lint/source-checks.sh`) and the boot strings' agreement (`Tests/Lint/boot-strings.sh`). |
@@ -91,9 +91,10 @@ search path. `docs/ARCHITECTURE.md`, "Repository map", says what each folder hol
 | `Platform` | `Kernel/Platforms/QEMUVirt` | `Support` | What is assumed about the board before the device tree is read |
 | `Arch` | `Kernel/Arch/aarch64` | `Support`, `Platform` | Everything that knows the CPU |
 | `Drivers` | `Kernel/Drivers` | `Support`, `Platform` | The only code that knows MMIO addresses and register layouts |
-| `SwiftOS` | `Kernel/SwiftOS` | `_Concurrency` | The only module a typed domain imports |
-| one per domain | `Domains/<Name>` | `SwiftOS` | The typed domains, built under the domain rules |
-| `Core` | `Kernel/Core` | `Arch`, `Drivers`, `Support`, `SwiftOS`, the domains | The portable kernel |
+| `SwiftOS` | `Kernel/SwiftOS` | `_Concurrency` | What a typed domain imports: its capabilities and channels |
+| one per protocol | `Protocols/<Name>` | `SwiftOS` | The messages of one kind of service, such as `Block`, built in the kernel's package |
+| one per domain | `Domains/<Name>` | `SwiftOS`, the protocols | The typed domains, built under the domain rules |
+| `Core` | `Kernel/Core` | `Arch`, `Drivers`, `Support`, `SwiftOS`, the protocols, the domains | The portable kernel |
 
 Outside `Kernel/`: `Programs` (what boxes run), `Tests`, `Tools` (build steps and the domain rules)
 and `artifacts/` (specs, logs, downloads; git-ignored).
@@ -128,8 +129,8 @@ that touches it, and to change.
 14. **Unchecked code runs in a hardware domain:** a box at EL0, in a translation tree of its own.
 15. **One source above the bottom layer:** everything above `Arch` and the drivers builds for bare
     metal and for the hosted application.
-16. **What a typed domain is built from:** the domain rules and `SwiftOS` alone, so it cannot forge
-    a capability or reach the kernel.
+16. **What a typed domain is built from:** the domain rules, `SwiftOS` and the protocols, so it
+    cannot forge a capability or reach the kernel.
 17. **What lives in a typed domain's arena:** its own objects, tasks and actors, and nothing outside
     points into it.
 18. **Who holds a right:** every capability is a slot in one table that records its holder.
@@ -177,7 +178,9 @@ The order is **(default)**; it follows what each step needs from the one before.
   on a fresh grant, general virtio, a disk, a display and a compositor; the storage model gets its
   own design. Stage E1 built: `Supervisor.start(_:grantingEachLife:)`, the entropy domain
   supervised on fresh grants; invariant 25. Stage E2 built: every virtio device found in one pass,
-  features per device type, requests as chains of segments (`VirtioChain`, `ChainLayout`).
+  features per device type, requests as chains of segments (`VirtioChain`, `ChainLayout`). Stage E3
+  built: the disk domain over virtio-blk, its `Block` protocol in the new `Protocols/` layer, the
+  scribe as its client, and the host's check of the disk image.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

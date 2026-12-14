@@ -26,6 +26,31 @@ public struct VirtioDevice: ~Copyable, Transferable {
         TransferWitness { device, visit in visit(device.slot) }
     }
 
+    /// The features the device and the kernel agreed on when the kernel set it up: those the
+    /// device offered of the ones the kernel accepts for its type.
+    ///
+    /// - Throws: ``VirtioError/closed`` when the domain no longer holds the device.
+    public func features() throws(VirtioError) -> NegotiatedFeatures {
+        NegotiatedFeatures(rawValue: try KernelLink.services.features(of: slot))
+    }
+
+    /// Reads the 32-bit field `offset` bytes into the device's configuration, which its type lays
+    /// out (virtio 1.3, 5): the kernel reads it, around the device's configuration generation.
+    ///
+    /// - Throws: ``VirtioError/closed`` when the domain no longer holds the device,
+    ///   ``VirtioError/outsideConfiguration`` when the device has no such field, 4 bytes aligned,
+    ///   ``VirtioError/unstableConfiguration`` when the device kept changing it.
+    public func configuration(at offset: Int, as type: UInt32.Type) throws(VirtioError) -> UInt32 {
+        UInt32(truncatingIfNeeded: try KernelLink.services.readConfiguration(of: slot, at: offset, wordCount: 1))
+    }
+
+    /// Reads the 64-bit field `offset` bytes into the device's configuration, whole: never half
+    /// before a change and half after (virtio 1.3, 2.5.1). Throws as
+    /// ``configuration(at:as:)-(_,UInt32.Type)`` does.
+    public func configuration(at offset: Int, as type: UInt64.Type) throws(VirtioError) -> UInt64 {
+        try KernelLink.services.readConfiguration(of: slot, at: offset, wordCount: 2)
+    }
+
     /// Gives the device `chain`, a request it only reads, and tells the device; returns the request,
     /// whose completion returns the buffers.
     ///

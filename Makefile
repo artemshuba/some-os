@@ -101,6 +101,14 @@ MEMORY_MAP_SCRIPT := $(PLATFORM_DIR)/memory-map.ld
 #   slots; the kernel finds each device whatever its slot.
 QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none -global virtio-mmio.force-legacy=false -device virtio-rng-device,max-bytes=4096,period=10 -blockdev driver=null-co,node-name=disk,size=1048576,read-zeroes=on -device virtio-blk-device,drive=disk -device virtio-gpu-device,xres=640,yres=480
 
+# The block device's disk in QEMU_MACHINE_FLAGS, and a disk over an image file instead: `make run`
+# and test-boot give it a fresh image (Tools/disk-image.py), which the scribe domain reads and writes
+# and test-boot checks after the boot. A `-blockdev` of the `file` driver is a raw image.
+NULL_DISK := driver=null-co,node-name=disk,size=1048576,read-zeroes=on
+DISK_IMAGE_TOOL := Tools/disk-image.py
+RUN_DISK_IMAGE := $(BUILD_DIR)/disk.img
+with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
+
 # The number of cores of QEMU_MACHINE_FLAGS, its `-smp`, which check-exception-log.sh is told.
 QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHINE_FLAGS))))
 
@@ -224,11 +232,20 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 
 # The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
-# only Core sees: a domain's own search path holds SwiftOS and the concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy
+# only Core sees: a domain's own search path holds SwiftOS, the protocols and the concurrency
+# runtime, nothing else.
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
+
+# The protocols: Swift modules in Protocols/<Name>/, each the messages of one kind of service, which
+# the domains that serve it and those that use it import. A message that carries a capability needs
+# a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
+# follows the domain rules, importing SwiftOS alone.
+PROTOCOLS := Block
+PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
+PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
 
 # The package Core and SwiftOS share: what SwiftOS declares `package`, such as a capability's
 # initializer, Core may use and a domain, built without it, may not.
@@ -360,7 +377,8 @@ SWIFT_FLAGS := \
 #   Platform and of ArchAssembly: Embedded Swift compiles the code of Arch and Drivers inside Core's
 #   build, and that code uses both. Lint keeps Core from importing either itself. Core, SwiftOS and
 #   the domains see `_Concurrency`, which the build makes (see the concurrency runtime below).
-# - A domain sees SwiftOS and `_Concurrency` and nothing of the kernel's.
+# - A protocol sees SwiftOS and `_Concurrency`.
+# - A domain sees SwiftOS, the protocols and `_Concurrency`, and nothing of the kernel's.
 SUPPORT_SEARCH_PATHS :=
 PLATFORM_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
 ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
@@ -368,8 +386,9 @@ DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR)
 SWIFTOS_SEARCH_PATHS := -I $(CONCURRENCY_MODULE_DIR)
 CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
 	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR) -I $(SWIFTOS_MODULE_DIR) \
-	-I $(DOMAIN_MODULE_DIR)
-DOMAIN_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
+	-I $(PROTOCOL_MODULE_DIR) -I $(DOMAIN_MODULE_DIR)
+PROTOCOL_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
+DOMAIN_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(PROTOCOL_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
 
 # The assembler's flags: the same target, with debug line information for the debugger, the
 # directory of CPUState.h and BoxFrame.h, the constants the assembly files share, and the directory
@@ -681,9 +700,29 @@ DOMAIN_ENTROPY_FILLS_LINE := SwiftOS: domain entropy: the device filled 4 KiB wi
 	different
 DOMAIN_ENTROPY_INTERRUPTS_LINE := SwiftOS: domain entropy: its second life waited for the device, and woke at \
 	its interrupts, one for each wait
+
+# The disk's lines (Kernel/Core/Boot/DiskDemonstration.swift, Domains/Disk and Domains/Scribe): the
+# kernel's refusal of a configuration field outside the device's window, the disk's size from its device's configuration, the device's failed read past the end, the scribe's
+# reads and writes through the disk, the read past the end the disk refused, and how both ended.
+DOMAIN_DISK_WINDOW_LINE := SwiftOS: domain disk: the kernel refused a configuration field outside the window \
+	of its device
+DOMAIN_DISK_SIZE_LINE := SwiftOS: domain disk: found 2048 sectors of 512 bytes, writable, with a write cache it \
+	flushes
+DOMAIN_DISK_STATUS_LINE := SwiftOS: domain disk: its device failed a read past the end of the disk, and the \
+	status said so
+DOMAIN_SCRIBE_LINE := SwiftOS: domain scribe: read 64 KiB the host wrote, every byte as written, and wrote 64 KiB back
+DOMAIN_SCRIBE_REFUSED_LINE := SwiftOS: domain scribe: the disk refused a read past its end before its device saw \
+	it, and gave its buffer back
+DOMAIN_DISK_SERVED_LINE := SwiftOS: domain disk: served 4 requests, 3 of them on its device, and finished when its \
+	client let go
+DOMAIN_SCRIBE_END_LINE := SwiftOS: domain scribe: finished
+DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
+
+# What the kernel saw of the driver domains' holdings after the entropy and the disk demonstrations
+# (Kernel/Core/Boot/DriverDemonstration.swift).
 DOMAINS_UNDER_DRIVERS_LINE := SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back
 
-# The virtio line (Kernel/Core/Boot/KernelMain.swift, `virtioLineStart`): the slot of each device the
+# The virtio line (Kernel/Core/Boot/VirtioDiscovery.swift, `lineStart`): the slot of each device the
 # kernel drives, found in one pass over the 32 virtio slots, as QEMU_MACHINE_FLAGS places them.
 VIRTIO_LINE := SwiftOS: virtio: entropy at 0x000000000a003e00, block at 0x000000000a003c00, gpu at \
 	0x000000000a003a00
@@ -754,6 +793,11 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_ENTROPY_FIRST_LINE)' --expect-line-start '$(DOMAIN_ENTROPY_TAKEN_BACK_LINE)' \
 	--expect-line-start '$(DOMAIN_ENTROPY_FILLS_LINE)' --expect-line-start '$(DOMAIN_ENTROPY_INTERRUPTS_LINE)' \
 	--expect-line-start '$(DOMAIN_ENTROPY_REFUSED_LINE)' \
+	--expect-line-start '$(DOMAIN_DISK_WINDOW_LINE)' --expect-line-start '$(DOMAIN_DISK_SIZE_LINE)' \
+	--expect-line-start '$(DOMAIN_DISK_STATUS_LINE)' \
+	--expect-line-start '$(DOMAIN_SCRIBE_LINE)' --expect-line-start '$(DOMAIN_SCRIBE_REFUSED_LINE)' \
+	--expect-line-start '$(DOMAIN_DISK_SERVED_LINE)' --expect-line-start '$(DOMAIN_SCRIBE_END_LINE)' \
+	--expect-line-start '$(DOMAIN_DISK_END_LINE)' \
 	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' --expect-line-start '$(VIRTIO_LINE)'
 
 # The reasons the kernel heap's hooks panic with, `earlyAllocationReason` and `exceptionReason` in
@@ -839,9 +883,11 @@ export QEMU QEMU_MACHINE_FLAGS
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
 
-# run: boots the kernel in QEMU with its serial port on this terminal.
+# run: boots the kernel in QEMU with its serial port on this terminal, its disk a fresh image in
+# $(RUN_DISK_IMAGE).
 run: $(KERNEL)
-	$(QEMU) $(QEMU_MACHINE_FLAGS) -serial stdio -kernel $(KERNEL)
+	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)
+	$(QEMU) $(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(RUN_DISK_IMAGE)) -serial stdio -kernel $(KERNEL)
 
 # test: runs the harness self-test, the host tests, the rejected sources, the boot tests and the
 # check of the kernel's instructions, stopping at the first failure.
@@ -890,7 +936,7 @@ debug: $(KERNEL)
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Domains Tests Package.swift
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Protocols Domains Tests Package.swift
 	sh $(SOURCE_CHECKS)
 	sh $(BOOT_STRINGS_CHECK)
 
@@ -931,7 +977,7 @@ test-host: check-tools
 # Core fixtures inside Core, with the concurrency runtime's module, for the same reason. Domain
 # fixtures are built as a typed domain is: the domain rules first, then the compiler against
 # SwiftOS alone; and the accepted domain sources must build that way.
-test-fixture: $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) $(DOMAIN_CHECK) \
+test-fixture: $(LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) $(DOMAIN_CHECK) \
 	| check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
@@ -943,7 +989,7 @@ test-fixture: $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONC
 			echo "REJECTED SOURCE: $$source must start with \"$(EXPECTED_ERROR_PREFIX) <text>\""; exit 1; \
 		fi; \
 		case "$$source" in \
-			*/Domain/*) set -- sh $(DOMAIN_CHECK) $(SWIFTC) "$$source" -- \
+			*/Domain/*) set -- sh $(DOMAIN_CHECK) --imports '$(PROTOCOLS)' $(SWIFTC) "$$source" -- \
 				$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name "$$name" ;; \
 			*/Drivers/*) set -- $(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 				$(DRIVERS_SOURCES) ;; \
@@ -965,7 +1011,7 @@ test-fixture: $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONC
 	@for source in $(ACCEPTED_DOMAIN_SOURCES); do \
 		name=$$(basename "$$source" .swift); \
 		log="$(BUILD_DIR)/fixture/accepted-$$name.log"; \
-		if ! sh $(DOMAIN_CHECK) $(SWIFTC) "$$source" -- $(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) \
+		if ! sh $(DOMAIN_CHECK) --imports '$(PROTOCOLS)' $(SWIFTC) "$$source" -- $(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) \
 			-module-name "$$name" -emit-sil -o /dev/null "$$source" > "$$log" 2>&1; then \
 			cat "$$log"; \
 			echo "ACCEPTED SOURCE: $$source did not build as a typed domain"; exit 1; \
@@ -977,6 +1023,10 @@ test-fixture: $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONC
 # own.
 BOOT_PASS_NAME := pass
 
+# The disk image test-boot gives the block device, made afresh for each run in the run's own
+# directory, so that test-boot and test-boot-smp4 never share one.
+BOOT_PASS_DISK_IMAGE = $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/disk.img
+
 # QEMU_MACHINE_FLAGS with four cores, for test-boot-smp4.
 QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 
@@ -986,9 +1036,13 @@ QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 # domains'. Then checks the exception log for the timer's interrupts, the boxes' own exceptions at
 # EL0, the typed domains' contained faults and the returns of preempted domains. The MMIO trace
 # shows whether both virtio queue setups follow feature negotiation, and the queue trace that the
-# entropy device took its requests as chains of the descriptors the domain asked for.
+# entropy and block devices took their requests as chains of the descriptors the domains asked for.
+# The block device's disk is a fresh image: after the boot, the image must hold the scribe's bytes.
 test-boot: $(KERNEL)
-	sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
+	mkdir -p $(dir $(BOOT_PASS_DISK_IMAGE))
+	python3 -I $(DISK_IMAGE_TOOL) make $(BOOT_PASS_DISK_IMAGE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(BOOT_PASS_DISK_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--qemu-arg -trace --qemu-arg enable=virtio_mmio_write_offset \
 		--qemu-arg -trace --qemu-arg enable=virtio_mmio_read --qemu-arg -trace --qemu-arg enable=virtqueue_pop \
 		--expect-line-start '$(call translation-line,$(KERNEL))' \
@@ -1009,6 +1063,7 @@ test-boot: $(KERNEL)
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
 		$(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	sh Tests/Boot/check-virtio.sh $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
+	python3 -I $(DISK_IMAGE_TOOL) check $(BOOT_PASS_DISK_IMAGE)
 
 # test-boot-smp4: test-boot on four cores, the most the other boot tests' two leave untried: every
 # line the same, the cores' line saying four. Its logs are in build/boot-test/pass-smp4.
@@ -1234,12 +1289,12 @@ test-exception-paths: $(KERNEL) | check-tools
 	sh $(EXCEPTION_PATHS_CHECK) $(KERNEL) $(LLVM_OBJDUMP) $(SWIFT_DEMANGLE) $(BUILD_DIR)/exception-paths
 
 # test-hosted-seam: checks invariant 15, that everything above `Arch` builds for the hosted
-# application: builds Support, Platform, Drivers, SwiftOS, the domains and Core for macOS, as
+# application: builds Support, Platform, Drivers, SwiftOS, the protocols, the domains and Core for macOS, as
 # Embedded Swift with the kernel's flags, against the stub Arch in Kernel/Arch/host-stub, which
 # declares the machine's interface and runs nothing. Objects only: nothing is linked or run. The
 # SDK is the one `xcrun` names.
 test-hosted-seam: | check-tools
-	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam $(DOMAINS)
+	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam '$(PROTOCOLS)' $(DOMAINS)
 
 # test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
 # deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.
@@ -1296,19 +1351,31 @@ $(SWIFTOS_MODULE): $(SWIFTOS_SOURCES) $(CONCURRENCY_MODULE) Makefile FORCE | che
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(SWIFTOS_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name SwiftOS \
 		-emit-module -emit-module-path $@ $(SWIFTOS_SOURCES)
 
-# Each domain: its sources must pass the domain rules, then compile against SwiftOS alone, without
-# the kernel's package name. One step does both, so a refused source never leaves a module behind.
+# Each protocol: its sources must pass the domain rules, importing SwiftOS alone, then compile in the
+# kernel's package, so that its messages may carry capabilities.
+define protocol-rule
+$(PROTOCOL_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Protocols/$(1)/*.swift)) $(SWIFTOS_MODULE) \
+		$(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) $(SWIFTC) $(sort $(wildcard Protocols/$(1)/*.swift)) -- \
+		$(SWIFTC) $(SWIFT_FLAGS) $(PROTOCOL_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name $(1) \
+		-emit-module -emit-module-path $$@ $(sort $(wildcard Protocols/$(1)/*.swift))
+endef
+$(foreach protocol,$(PROTOCOLS),$(eval $(call protocol-rule,$(protocol))))
+
+# Each domain: its sources must pass the domain rules, importing SwiftOS and the protocols alone,
+# then compile without the kernel's package name. One step does both, so a refused source never
+# leaves a module behind.
 define domain-rule
-$(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Domains/$(1)/*.swift)) $(SWIFTOS_MODULE) $(DOMAIN_CHECK) \
-		$(CONCURRENCY_MODULE) Makefile FORCE | check-tools
-	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) $(SWIFTC) $(sort $(wildcard Domains/$(1)/*.swift)) -- \
+$(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Domains/$(1)/*.swift)) $(SWIFTOS_MODULE) $(PROTOCOL_MODULES) \
+		$(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(PROTOCOLS)' $(SWIFTC) $(sort $(wildcard Domains/$(1)/*.swift)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
 		$(sort $(wildcard Domains/$(1)/*.swift))
 endef
 $(foreach domain,$(DOMAINS),$(eval $(call domain-rule,$(domain))))
 
 # Embedded Swift generates the code of every imported module here, the domains' included.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \
 		Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name Core -c -o $@ \
 		$(CORE_SOURCES)

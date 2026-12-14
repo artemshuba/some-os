@@ -27,9 +27,13 @@ SUPPORT_IMPORTS='Synchronization'
 PLATFORM_IMPORTS='Support'
 ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
-# Core imports SwiftOS and the typed domains, which it starts: each folder of Domains/ is one.
-CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(echo $(ls Domains 2>/dev/null))"
+# Core imports SwiftOS, the typed domains, which it starts, and the protocols, whose messages it
+# carries between them: each folder of Domains/ and of Protocols/ is one module.
+CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(echo $(ls Domains 2>/dev/null)) \
+$(echo $(ls Protocols 2>/dev/null))"
 SWIFTOS_IMPORTS='_Concurrency _Volatile'
+# A protocol imports SwiftOS alone; the build's domain rules say the same of it and of a domain.
+PROTOCOL_IMPORTS='SwiftOS'
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
 # modifiers (`public`, `internal`, `package`) before the keyword.
@@ -45,6 +49,12 @@ IMPORT_KIND='(typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+'
 # such as `Platform.FirmwareConduit`.
 CORE_FORBIDDEN_WORDS="PL011 GICv2 MMIORegion Register PSCI ExceptionLevel Platform TranslationTables \
 TranslationDescriptor VirtualAddress PageFrameAllocator"
+
+# What a protocol may not name. A protocol is built in the kernel's package, so that its messages'
+# witnesses can name their capabilities; the package also opens the capabilities' initializers and
+# the kernel's link. A protocol declares message types and witnesses that call other types' own
+# witnesses, so it never names a slot, makes a capability or calls the kernel.
+PROTOCOL_FORBIDDEN_WORDS='SlotName KernelLink KernelServices ChainEntry ChainParts VirtioSegment slot'
 
 # The prefix every assembly routine and linker address carries, as the start of a word; none of
 # them may appear in Core.
@@ -381,6 +391,7 @@ import_violations=$(
     check_imports Kernel/Drivers "$DRIVERS_IMPORTS"
     check_imports Kernel/Core "$CORE_IMPORTS"
     check_imports Kernel/SwiftOS "$SWIFTOS_IMPORTS"
+    check_imports Protocols "$PROTOCOL_IMPORTS"
 )
 if [ -n "$import_violations" ]; then
     echo "$import_violations"
@@ -396,6 +407,14 @@ for file in $(swift_files_in Kernel/Core); do
 
     for line in $(grep -nE "$ASSEMBLY_SYMBOL_PATTERN" "$file" | cut -d: -f1); do
         report "$file:$line" "Kernel/Core names an assembly symbol (arch_...)"
+    done
+done
+
+for file in $(swift_files_in Protocols); do
+    for word in $PROTOCOL_FORBIDDEN_WORDS; do
+        for line in $(grep -nw "$word" "$file" | grep -v '^[0-9]*:[[:space:]]*//' | cut -d: -f1); do
+            report "$file:$line" "a protocol names $word, which only SwiftOS and the kernel may"
+        done
     done
 done
 

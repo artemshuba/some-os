@@ -1,4 +1,4 @@
-// expect-error: a typed domain imports SwiftOS and nothing else
+// expect-error: a typed domain imports SwiftOS and the protocols, and nothing else
 
 import Support
 import SwiftOS

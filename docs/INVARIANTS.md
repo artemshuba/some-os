@@ -82,10 +82,14 @@ them here when the owner or the code says otherwise.
     hosted.
 16. **What a typed domain is built from.** Its module passes the domain rules
     (`Tools/check-domain.sh`: no `unsafe` in any form, no attribute but a few safe ones, no import
-    but `SwiftOS`, no global or static constant but a literal), sees no kernel module but `SwiftOS`,
-    and is never built with the kernel's package name, so it cannot forge a capability or reach the
-    kernel's link. The compiler does the rest: strict memory safety, Swift 6's checks of shared
-    state, `~Copyable` capabilities (owner, 2026-12-13, M5).
+    but `SwiftOS` and the protocols, no global or static constant but a literal), sees no kernel
+    module but `SwiftOS`, and is never built with the kernel's package name, so it cannot forge a
+    capability or reach the kernel's link. The compiler does the rest: strict memory safety, Swift
+    6's checks of shared state, `~Copyable` capabilities (owner, 2026-12-13, M5). A protocol, the
+    messages of one kind of service in `Protocols/<Name>`, is built in the kernel's package so that
+    its messages may carry capabilities, and under the domain rules otherwise; it names no slot and
+    no link to the kernel, which lint checks, so it can describe a capability but not make one
+    (owner, 2026-12-14, M6).
 17. **What lives in a typed domain's arena.** A domain's own objects, tasks and actors live in its
     arena, a heap over one run of page frames: on its thread, its own code, at kernel depth 0 with
     the thread's heap word naming the arena, allocates there, and every kernel entry a domain

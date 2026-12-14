@@ -11,8 +11,7 @@ import SwiftOS
 /// The first life gives the device a page and faults before it takes it back. Before the second
 /// life's grant is made, the kernel must have reset the device and taken the page back, so the
 /// second life's one-page allowance is whole: it has the device fill its page three times, waiting
-/// for the device's interrupt. After them, every page frame, buffer and interrupt line of the
-/// driver domains has come back.
+/// for the device's interrupt.
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum EntropyDemonstration {
@@ -23,25 +22,15 @@ enum EntropyDemonstration {
     private static let lifeCount = 2
 
     /// Runs the supervised entropy domain over `device`, writes its lines and what the kernel saw
-    /// between its lives and after them.
-    static func run(over device: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) {
-        let openSlotsBefore = DomainRegistry.openSlotCount
-        let bufferPagesBefore = KernelHeap.bufferPagesInUse
+    /// between its lives; returns whether its page came back and the device is quiet.
+    static func run(over device: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) -> Bool {
         let port = VirtioPort(device)
-
         let gaveBack = runSupervised(over: port, to: &console)
         let quiet = port.isQuiet
 
-        // The port owns the rings until its last reference goes. Count their page too.
+        // The port owns the rings until its last reference goes: the caller counts their page too.
         _ = consume port
-        let returned =
-            gaveBack && quiet && DomainRegistry.everyLineIsAtRest
-            && KernelHeap.bufferPagesInUse == bufferPagesBefore && DomainRegistry.openSlotCount == openSlotsBefore
-
-        console.write(
-            returned
-                ? "SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back\n"
-                : "SwiftOS: domains under drivers: a page frame, buffer or interrupt line was not given back\n")
+        return gaveBack && quiet
     }
 
     /// Runs the entropy domain's two lives over `port`, writes whether the second started on a reset

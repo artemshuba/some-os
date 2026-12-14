@@ -1,3 +1,4 @@
+import Drivers
 import Support
 import SwiftOS
 
@@ -9,6 +10,30 @@ extension DomainServices {
     }
 
     // MARK: - KernelServices
+
+    func features(of device: SlotName) throws(VirtioError) -> UInt64 {
+        let actor = TypedDomain.actingHolder
+
+        return try TypedDomain.asKernel { () throws(VirtioError) in
+            guard case .virtio(let port)? = DomainRegistry.content(of: SlotID(device), heldBy: actor) else {
+                throw .closed
+            }
+
+            return port.agreedFeatures().rawValue
+        }
+    }
+
+    func readConfiguration(of device: SlotName, at offset: Int, wordCount: Int) throws(VirtioError) -> UInt64 {
+        let actor = TypedDomain.actingHolder
+
+        return try TypedDomain.asKernel { () throws(VirtioError) in
+            guard case .virtio(let port)? = DomainRegistry.content(of: SlotID(device), heldBy: actor) else {
+                throw .closed
+            }
+
+            return try port.readConfiguration(at: offset, wordCount: wordCount)
+        }
+    }
 
     func submit(_ parts: ChainParts, to device: SlotName) throws(VirtioError) -> UInt64 {
         let actor = TypedDomain.actingHolder

@@ -47,6 +47,10 @@ final class VirtioPort {
     /// The pages the queue's rings take.
     private static let ringPageCount = SplitQueue.ringsByteCount >> PageGeometry.pageShift
 
+    /// The bytes of one configuration word: a field is 32 or 64 bits, read 4 bytes at a time
+    /// (virtio 1.3, 4.2.2.2).
+    private static let configurationWordByteCount = 4
+
     /// The device's line.
     let line: DeviceLine
 
@@ -105,14 +109,42 @@ final class VirtioPort {
 
     // MARK: - The driver's operations
 
+    /// The features the device and the kernel agreed on, setting the device up first when a close
+    /// reset it.
+    func agreedFeatures() -> VirtioFeatures {
+        setUpWhenReset()
+        return features
+    }
+
+    /// The configuration field of `wordCount` 32-bit words, 1 or 2, at `offset` bytes into the
+    /// device's configuration. Sets the device up first when a close reset it.
+    ///
+    /// - Throws: ``VirtioError/outsideConfiguration`` when the field does not lie inside the
+    ///   device's window, 4 bytes aligned; ``VirtioError/unstableConfiguration`` when the device kept
+    ///   changing it.
+    func readConfiguration(at offset: Int, wordCount: Int) throws(VirtioError) -> UInt64 {
+        let byteCount = wordCount * Self.configurationWordByteCount
+
+        guard wordCount == 1 || wordCount == 2, offset >= 0, offset % Self.configurationWordByteCount == 0,
+            byteCount <= Int(transport.configurationByteCount) - offset
+        else {
+            throw .outsideConfiguration
+        }
+
+        setUpWhenReset()
+
+        guard let value = transport.readConfiguration(at: UInt64(offset), wordCount: wordCount) else {
+            throw .unstableConfiguration
+        }
+
+        return value
+    }
+
     /// Gives the device a request: `segments` of `buffers`, whose slots `holder` holds, which
     /// ``ChainLayout`` accepted; tells the device, and returns the request's number, or nil when the
     /// queue has no room. The buffers' slots are the kernel's from then on.
     func submit(_ buffers: [GivenBuffer], segments: [ChainSegment], heldBy holder: SlotHolder) -> UInt64? {
-        if !isLive {
-            (queue, features) = Self.bringUp(transport, ringsAt: queue.base)
-            isLive = true
-        }
+        setUpWhenReset()
 
         let contents = segments.map { segment in
             DescriptorContent(
@@ -199,6 +231,14 @@ final class VirtioPort {
             return try transport.bringUp(ringsAt: base)
         } catch {
             panic(error.reason)
+        }
+    }
+
+    /// Sets the device up again when a close reset it, as the next use needs it live.
+    private func setUpWhenReset() {
+        if !isLive {
+            (queue, features) = Self.bringUp(transport, ringsAt: queue.base)
+            isLive = true
         }
     }
 

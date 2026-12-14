@@ -563,6 +563,13 @@ from `arch_preempted` on the preempted thread, which returns when the thread is 
   built after it, with `SwiftOS` and the runtime's module alone on its search path and without the
   package name, and only after `Tools/check-domain.sh` passed its sources (see "Typed domains").
   `Core` imports each domain, to start it.
+- **Protocols sit between them.** A protocol in `Protocols/` is the messages of one kind of
+  service, such as `Block`'s `BlockRequest` and `BlockReply`, which the domain serving it and its
+  clients both import. A message that carries a capability needs a witness only the kernel's
+  package can make, so a protocol is built with the package name, after `SwiftOS`, importing it
+  alone and passing the domain rules; lint keeps it from naming a slot or the kernel's link
+  (`PROTOCOL_FORBIDDEN_WORDS`), so it describes capabilities and makes none. A domain may import
+  the protocols besides `SwiftOS` (`check-domain.sh --imports`).
 - **Embedded Swift generates all code in the last step.** `Support`, `Arch` and `Drivers` are
   emitted as module files only. `Core` is compiled last into the one Swift object, which then
   holds the code of all five modules and of the standard library parts they use.
@@ -984,8 +991,9 @@ the domains.
   dropping a capability calls the services, the kernel's own capabilities' included.
 - **Channels.** `makeChannel(of:capacity:)` gives a `Pair` of a `Sender` and a `Receiver` of one
   message type. Only a `Transferable` message travels: plain data (`BitwiseCopyable`), the
-  capabilities, and `Pair`s of them. Its witness, which only `SwiftOS` can make, names the slots a
-  message carries, so a message type that holds a reference into the sender's heap does not conform.
+  capabilities, `Pair`s and optionals of them, and a protocol's messages. Its witness, which only
+  the kernel's package can make, names the slots a message carries, so a message type that holds a
+  reference into the sender's heap does not conform.
   `send` consumes the message: `SwiftOS` names its slots and keeps the message in the task's frame,
   as a value, while the channel is full; the kernel calls back to box it, on the kernel heap, only
   once the channel has room and a receiver (`ChannelState.sendReadiness`), and its `Channel` queues
@@ -1141,6 +1149,12 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    (takes the line's interrupt, acknowledges its causes, reads the used ring), and when the
    request is not done, arms the line and the task waits on it, as for `DeviceInterrupt.next()`.
    A chain dropped unsent, and a buffer of a `UsedChain` not taken, close their slots.
+   The domain reads its device's configuration through the kernel:
+   `configuration(at:as:)` of `UInt32` or `UInt64` asks for a field at an offset into it, which
+   the kernel checks against the slot's window and reads 32 bits at a time, aligned (virtio 1.3,
+   4.2.2.2), between two reads of `ConfigGeneration`, again until the two agree (2.5.1), so a
+   64-bit field is never half old. `features()` gives the features agreed at setup
+   (`NegotiatedFeatures`), whose bits the domain names for its device's type.
 4. **Ends.** Closing the `VirtioDevice` slot (the domain dropped it or ended) resets the device,
    writing zero to `Status` and reading it back, and only then closes the slots of the buffers it
    still holds, returned or not; `BufferFrames.release` traps for frames still in flight
@@ -1157,9 +1171,42 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    hash different from the fill before), waiting for the device's interrupt: the machine flags
    slow the device to a page every 10 ms, so the domain asks before the device is done. Each life
    writes to a console channel of its own, since a channel closes with its writer. After both,
-   the kernel checks the port is quiet, drops it, and
-   compares the buffer page count with the count before the port took its ring page. Every
-   adopted line must be at rest and every slot back.
+   the kernel checks the port is quiet and drops it. The disk follows (see "The disk"). After
+   both, `DriverDemonstration` compares the buffer page count with the count before the ports
+   took their ring pages. Every adopted line must be at rest and every slot back.
+
+## The disk
+
+The disk domain (`Domains/Disk`) drives the virtio block device and serves its clients over a
+channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is its client.
+
+1. **What the disk is.** At its start the disk domain reads `capacity`, the configuration's first
+   field, 64 bits, in 512-byte sectors, and the agreed features: `VIRTIO_BLK_F_RO`, which makes it
+   refuse writes, and `VIRTIO_BLK_F_FLUSH`, without which a flush has nothing to do (virtio 1.3,
+   5.2.3 to 5.2.6.2) (`DiskGeometry`).
+2. **A request is a chain.** `VirtioBlockRequest.perform` writes the 16-byte header, `le32 type`,
+   `le32 reserved`, `le64 sector`, at the start of a page of its own, and `0xff` at byte 16, where
+   the device writes the status; then it builds the chain: the header, which the device reads; the
+   data, which it reads for a write and writes for a read; and byte 16 of the header's page, which
+   it writes last (5.2.6). The domain writes the command and the sector, the kernel only where the
+   pages are. The status maps to a `BlockResult`: `OK` to done, `UNSUPP` to unsupported, `IOERR`
+   and a status the device never wrote to a device error.
+3. **The protocol.** A `BlockRequest` is an operation, read, write or flush, a sector, an optional
+   `PageBuffer` and the `Sender<BlockReply>` to answer on; a `BlockReply` is a `BlockResult` and the
+   buffer back. The client's buffer goes into the chain and back to the client in the answer, never
+   copied. The disk refuses a request before its device sees it when the buffer is missing or not
+   a whole number of sectors, when the sectors reach past the end, or when it writes a read-only
+   disk. It serves until its receiver finds the channel closed: the last client let go.
+4. **The proof.** `DiskDemonstration` starts both over the block device's port, with a two-page
+   allowance for the disk and sixteen for the scribe. The disk asks the kernel for a configuration
+   field outside its window, which the kernel refuses; prints the size; and asks the device for the
+   sector past the end, which the device must fail, so a disk that ignored the status would show.
+   The scribe reads 64 KiB the host wrote at the start of the disk, checks every byte, writes its
+   own 64 KiB at 512 KiB, has them flushed, and asks for a read past the end, which the disk
+   refuses. `make run` and `test-boot` give the block device a fresh image from
+   `Tools/disk-image.py`; after the boot, test-boot checks that the image holds the host's bytes
+   and the scribe's, and zeros elsewhere. The other boots keep the null disk of
+   `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so.
 
 ## What is assumed before the device tree is read
 
@@ -1262,7 +1309,8 @@ apart.
 | GICv2 only, one priority; a shared line goes to the boot core alone, so its interrupt waits for that core, and is delivered at the next switch on any core. | Interrupt latency that matters, a GICv3 board. |
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
-| Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, no device configuration space for the domain yet (E3). Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
+| Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
+| The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
@@ -1324,7 +1372,7 @@ Built:
   `Virtio/` finds the devices behind the MMIO slots in one pass and manages the transport and split rings.
   `Serial/` is the PL011, the early console and the console handed over to the discovered port.
 - `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports, and
-  `_Volatile`, for `DeviceRegisters`. The only module a typed domain imports: its capabilities
+  `_Volatile`, for `DeviceRegisters`. What a typed domain imports, with the protocols: its capabilities
   (`Console`, `Sender`, `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`,
   `PageBuffer` and `VirtioDevice`, each a
   slot name the domain cannot forge, since their initializers are `package` and domains are built
@@ -1333,10 +1381,14 @@ Built:
   message carries, `DomainProgram`, which a domain's entry type conforms to, and the package-only
   link to the kernel's services (`KernelServices`, `KernelLink`).
 - `Domains` — the typed domains, one folder and one module each, built under the domain rules
-  (`Tools/check-domain.sh`) against `SwiftOS` alone, and imported by `Core`, which starts them.
+  (`Tools/check-domain.sh`) against `SwiftOS` and the protocols, and imported by `Core`, which
+  starts them.
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
-  real-time clock, `Filler` and `Checker`, which pass a page buffer, and `Entropy`, which drives virtio-rng.
+  real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
+  virtio-rng, `Disk`, which drives virtio-blk, and `Scribe`, its client.
+- `Protocols` — the protocols, one folder and one module each, which domains import besides
+  `SwiftOS`: today `Block`, a disk's requests and answers.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
   `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
@@ -1410,6 +1462,7 @@ Planned **(default)**:
 | Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `GICv2+SharedLines.swift`, `InterruptLine.swift` |
 | Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
+| The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |

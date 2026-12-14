@@ -45,6 +45,17 @@ extension VirtioTransport {
         let rawValue: UInt32
     }
 
+    /// `ConfigGeneration`: a version of the device's configuration, which changes when a field
+    /// does (virtio 1.3, 2.5 and 4.2.2).
+    struct Generation: Equatable, RegisterValue {
+        let rawValue: UInt32
+    }
+
+    /// 32 bits of the device's configuration, at an offset 4 bytes aligned.
+    struct ConfigurationWord: RegisterValue {
+        let rawValue: UInt32
+    }
+
     /// The device status field (virtio 1.3, 2.1).
     struct Status: OptionSet, RegisterValue {
         /// `ACKNOWLEDGE`: the driver has found the device and recognized it.
@@ -123,6 +134,9 @@ extension VirtioTransport {
 
     /// `Status`, RW: writing zero resets the device.
     static let statusOffset: UInt64 = 0x070
+
+    /// `ConfigGeneration`, R.
+    static let configurationGenerationOffset: UInt64 = 0x0fc
 
     /// `QueueDescLow`, W; `QueueDescHigh`, W, at 4 bytes more.
     static let queueDescriptorAreaOffset: UInt64 = 0x080
