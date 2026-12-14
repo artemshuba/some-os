@@ -145,3 +145,8 @@ them here when the owner or the code says otherwise.
     its submission until its domain takes it back from the device, and its frames go back to the
     pool before that only after the device was reset; `BufferFrames.release` traps otherwise
     (owner, 2026-12-14, M5.6).
+25. **A driver's next life starts from a reset device.** A domain that drives a device is
+    supervised on a fresh grant (`Supervisor.start(_:grantingEachLife:)`): each life is a domain of
+    its own, whose end closes every slot it held, so the device is reset and its buffers come back
+    before the grant of the next life is made. No buffer, request or slot of an earlier life
+    reaches the next, and its allowance is whole **(default)**.

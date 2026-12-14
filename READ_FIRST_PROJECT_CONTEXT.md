@@ -144,6 +144,8 @@ that touches it, and to change.
 24. **A device writes only what it was given:** the kernel writes every DMA address, from a page
     buffer the domain gave up, and frees a buffer's frames only once the device returned it or
     was reset.
+25. **A driver's next life starts from a reset device:** it is a new domain on a fresh grant, made
+    after the last life's slots closed **(default)**.
 
 ## Milestones
 
@@ -171,7 +173,10 @@ The order is **(default)**; it follows what each step needs from the one before.
   Stage D2 built: `PageBuffer` and `PageAllowance`, pages that move between domains uncopied.
   Stage D3 built: the virtio MMIO transport and split rings in the kernel, `VirtioDevice`, an
   entropy domain over virtio-rng; invariant 24, a device writes only what it was given.
-- **M6 Devices:** virtio block and storage, a framebuffer and a compositor.
+- **M6 Devices** (owner, 2026-12-14; `artifacts/design/m6-devices/spec.md`): drivers that restart
+  on a fresh grant, general virtio, a disk, a display and a compositor; the storage model gets its
+  own design. Stage E1 built: `Supervisor.start(_:grantingEachLife:)`, the entropy domain
+  supervised on fresh grants; invariant 25.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

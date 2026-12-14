@@ -952,7 +952,12 @@ the domains.
   sparing:)`), and `restart()` starts a new life, on a new thread and arena, lent the same grant.
   `dismiss()` closes the lent slots and lets the grant go. A `Supervisor` watches one domain from a
   kernel thread: it restarts it after a fault while its `RestartBudget` (`Support/Supervision`, 3
-  restarts within 100 ticks) allows, and otherwise, or after a finish or a stop, dismisses it. It
+  restarts within 100 ticks) allows, and otherwise, or after a finish or a stop, dismisses it. A
+  driver is supervised on a fresh grant instead (`start(_:grantingEachLife:)`, invariant 25): each
+  life is a new `TypedDomain` of the same name, started plainly, so its end closes every slot it
+  held, a device's included, and the supervisor calls the composition root's closure for the next
+  life's grant only after that; there is nothing lent to dismiss. A stop that comes between two
+  lives reaches the next before its first job. It
   counts the lives and keeps the endings of the last four only, so a domain that faults now and then
   for ever does not grow the kernel's heap. Messages queued in a lent channel are held by the
   kernel, so the next life receives them; a reply sender the dead life had received closes with it,
@@ -1123,17 +1128,20 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
 4. **Ends.** Closing the `VirtioDevice` slot (the domain dropped it or ended) resets the device,
    writing zero to `Status` and reading it back, and only then closes the slots of the buffers it
    still holds, returned or not; `BufferFrames.release` traps for frames still in flight
-   (invariant 24). A restarted domain keeps its device and its requests; they come back when the
-   slot closes. The new life has no `VirtioRequest` values for the previous life's submissions.
-   Their pages still count against the original allowance, which can leave the driver unable to
-   allocate a buffer. To recover the entire allowance after an interrupted submission, dismiss
-   the old domain and grant the reset port to a fresh domain, as in the demonstration.
-5. **The proof.** `EntropyDemonstration` runs two entropy domains over the device. The first
-   submits a page and faults before it collects it: the kernel must reset the device before the
-   page goes back. The second has the device fill its page three times, checking each fill (the
-   whole page written, not all zeros, a hash different from the fill before), waiting for the
-   device's interrupt: the machine flags slow the device to a page every 10 ms, so the domain asks
-   before the device is done. After both, the kernel checks the port is quiet, drops it, and
+   (invariant 24). A driver is therefore never restarted on its old grant: it would keep the
+   device and its requests, with no `VirtioRequest` left to collect them, and their pages would
+   still count against its allowance. Its supervisor starts each life on a fresh grant
+   (invariant 25), minted over the same port once the last life's slots have closed, so the next
+   life finds the device reset and its allowance whole.
+5. **The proof.** `EntropyDemonstration` runs one entropy domain under a supervisor, on a fresh
+   grant for each life, with a one-page allowance. The first life submits its page and faults
+   before it collects it. The closure that makes the second life's grant checks that the kernel
+   took the page back from a reset device and the allowance is whole. The second life has the
+   device fill its page three times, checking each fill (the whole page written, not all zeros, a
+   hash different from the fill before), waiting for the device's interrupt: the machine flags
+   slow the device to a page every 10 ms, so the domain asks before the device is done. Each life
+   writes to a console channel of its own, since a channel closes with its writer. After both,
+   the kernel checks the port is quiet, drops it, and
    compares the buffer page count with the count before the port took its ring page. Every
    adopted line must be at rest and every slot back.
 
@@ -1209,7 +1217,7 @@ apart.
 | Slots a message carries count against their maker's quota, wherever they are, but against no quota of the domain they arrive at. | A domain that floods another with capabilities: a quota of what a domain holds as well. |
 | Only a domain's own code inside a job is preempted; kernel code, a domain's included, runs until it gives the CPU away. | A kernel whose own work must share the CPU on time. |
 | A domain's own-code stack is a thread stack, 16 KiB, taken for each life; the kernel stack has no check of its own depth beyond its guard. | A domain that needs a deeper stack, or many domains at once in the thread-stack region. |
-| A supervisor watches one domain, with a fixed budget of 3 restarts in 100 ticks; a stop is for good; the slots lent to every life are those its grant held at the first start. | Supervision trees, restart strategies over several children, a grant that changes between lives. |
+| A supervisor watches one domain, with a fixed budget of 3 restarts in 100 ticks; a stop is for good; the slots lent to every life are those its grant held at the first start, or, for a driver, every life is a new domain on a grant the composition root's closure makes. | Supervision trees, restart strategies over several children, a peer that reconnects to a driver's next life by itself. |
 | Only failed run-time checks, overflows of the domain's stack and a full arena are contained; a domain cannot cause another fault in its own code without `unsafe`. A fault in the middle of a runtime operation on shared state, such as a `swift_once`, is not undone. | A domain that faults while it receives, or a runtime with shared state a domain's code drives. |
 | The kernel lock also protects the kernel heap. Its hooks refuse exception context. | Measurements show the heap needs its own lock. |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A kernel thread that must run on time. |
@@ -1239,7 +1247,7 @@ apart.
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, one descriptor per buffer, no feature but `VIRTIO_F_VERSION_1`, no device configuration space for the domain. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues or a configuration space (the block device), indirect or chained descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
-| A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset; a restarted domain keeps its device's requests. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
+| A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
 | `panic` waits up to one tick for the other cores to halt, then warns if any failed to respond. | A machine that needs a different stop deadline or a way to halt an unresponsive core. |

@@ -8,9 +8,9 @@ import SwiftOS
 /// times, and checks each fill: the device wrote the whole page, not only zeros, and not what it
 /// wrote the time before.
 ///
-/// The kernel starts it twice, as two domains over the same device. The first is told to fault: it
-/// gives the device a page and faults on purpose before it takes it back, so that the kernel must
-/// reset the device before the page goes back to the pool.
+/// The kernel runs it under a supervisor that starts each life on a fresh grant. The first life is
+/// told to fault: it gives the device a page and faults on purpose before it takes it back, so that
+/// the kernel must reset the device and take the page back before the next life's grant is made.
 public enum Entropy: DomainProgram {
     public static let name: StaticString = "entropy"
 
@@ -35,7 +35,7 @@ public enum Entropy: DomainProgram {
         }
     }
 
-    /// The first domain: gives the device a page to fill, and faults before it takes it back.
+    /// The first life: gives the device a page to fill, and faults before it takes it back.
     private static func faultWithAPageOut(_ grant: borrowing EntropyGrant) async {
         do throws(PageError) {
             let page = try grant.allowance.take(pages: allowancePages)
@@ -53,7 +53,7 @@ public enum Entropy: DomainProgram {
         }
     }
 
-    /// The second domain: has the device fill its page three times, and checks each fill.
+    /// The second life: has the device fill its page three times, and checks each fill.
     private static func fillThreeTimes(_ grant: borrowing EntropyGrant) async {
         var page: PageBuffer
 
@@ -112,8 +112,8 @@ public enum Entropy: DomainProgram {
     }
 
     /// Fails a run-time check while `request`'s page is with the device: the fault that ends the
-    /// first domain.
+    /// first life.
     private static func faultOnPurpose(holding request: borrowing VirtioRequest) {
-        preconditionFailure("the first entropy domain faults on purpose")
+        preconditionFailure("the first life of the entropy domain faults on purpose")
     }
 }

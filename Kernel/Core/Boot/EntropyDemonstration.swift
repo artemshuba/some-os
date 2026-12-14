@@ -7,32 +7,35 @@ import SwiftOS
 /// that never names a physical address: the entropy domain gives the virtio entropy device page
 /// buffers, and the kernel writes where they are.
 ///
-/// The kernel runs two entropy domains over the same device, one after the other. The first gives
-/// the device a page and faults before it takes it back: the kernel must reset the device before
-/// the page goes back to the pool. The second has the device fill its page three times, waiting for
-/// the device's interrupt. After them, every page frame, buffer and interrupt line of the driver
-/// domains has come back.
+/// The kernel runs one entropy domain under a supervisor that starts each life on a fresh grant.
+/// The first life gives the device a page and faults before it takes it back. Before the second
+/// life's grant is made, the kernel must have reset the device and taken the page back, so the
+/// second life's one-page allowance is whole: it has the device fill its page three times, waiting
+/// for the device's interrupt. After them, every page frame, buffer and interrupt line of the
+/// driver domains has come back.
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum EntropyDemonstration {
     /// The start of every line about one typed domain, as ``TypedDomainDemonstration``'s.
     private static let lineStart = TypedDomainDemonstration.lineStart
 
-    /// Runs the two entropy domains over `device`, writes their lines and what the kernel saw
-    /// between and after them.
+    /// How many lives the domain has: one that faults, and one that fills its page.
+    private static let lifeCount = 2
+
+    /// Runs the supervised entropy domain over `device`, writes its lines and what the kernel saw
+    /// between its lives and after them.
     static func run(over device: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) {
         let openSlotsBefore = DomainRegistry.openSlotCount
         let bufferPagesBefore = KernelHeap.bufferPagesInUse
         let port = VirtioPort(device)
 
-        runFirstDomain(over: port, bufferPagesBefore: KernelHeap.bufferPagesInUse, to: &console)
-        let secondGaveBack = runSecondDomain(over: port, to: &console)
+        let gaveBack = runSupervised(over: port, to: &console)
         let quiet = port.isQuiet
 
         // The port owns the rings until its last reference goes. Count their page too.
         _ = consume port
         let returned =
-            secondGaveBack && quiet && DomainRegistry.everyLineIsAtRest
+            gaveBack && quiet && DomainRegistry.everyLineIsAtRest
             && KernelHeap.bufferPagesInUse == bufferPagesBefore && DomainRegistry.openSlotCount == openSlotsBefore
 
         console.write(
@@ -41,72 +44,71 @@ enum EntropyDemonstration {
                 : "SwiftOS: domains under drivers: a page frame, buffer or interrupt line was not given back\n")
     }
 
-    /// Runs the domain that faults with a page out, and writes whether the kernel took the page back
-    /// after the device's reset: one buffer taken back, the device reset and its line at rest, and
-    /// the buffer pages as they were, `bufferPagesBefore`.
-    private static func runFirstDomain(
-        over port: VirtioPort,
-        bufferPagesBefore: Int,
-        to console: inout Drivers.Console
-    ) {
+    /// Runs the entropy domain's two lives over `port`, writes whether the second started on a reset
+    /// device and a whole allowance, and whether it woke at the device's interrupts; returns whether
+    /// it finished and its page came back to its allowance.
+    private static func runSupervised(over port: VirtioPort, to console: inout Drivers.Console) -> Bool {
         let account = PageAccount(pageLimit: Entropy.allowancePages)
-        let faulted = isFault(runDomain(over: port, paidFrom: account, faultsOnPurpose: true, to: &console))
-        let tookPageBack =
-            port.buffersTakenBack == 1 && port.isQuiet && account.pagesInUse == 0
-            && KernelHeap.bufferPagesInUse == bufferPagesBefore
+        let bufferPagesBefore = KernelHeap.bufferPagesInUse
+        let lineInterruptsBefore = InterruptPath.servedLineInterrupts
+        let armingsBefore = port.line.armings
+        let supervisor = Supervisor(TypedDomain(name: Entropy.name))
+        var livesStarted = 0
+        var handedOverWhole = false
+
+        // A console channel closes with its writer, at its life's end: each life writes to one of
+        // its own.
+        var channels: [ConsoleChannel] = []
+
+        supervisor.start(Entropy.self) { domain in
+            livesStarted += 1
+
+            // What the next life gets: its last life's page taken back from a reset device.
+            if livesStarted == lifeCount {
+                handedOverWhole =
+                    port.buffersTakenBack == 1 && port.isQuiet && account.pagesInUse == 0
+                    && KernelHeap.bufferPagesInUse == bufferPagesBefore
+            }
+
+            let channel = ConsoleChannel(name: Entropy.name)
+            channels.append(channel)
+
+            return EntropyGrant(
+                console: DomainServices.mintConsole(writingTo: channel, heldBy: domain.holder),
+                device: DomainServices.mintVirtio(over: port, heldBy: domain.holder),
+                allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
+                faultsOnPurpose: livesStarted == 1)
+        }
+
+        supervisor.join()
+
+        for channel in channels {
+            channel.drain(into: &console, lineStart: lineStart)
+        }
+
+        let endings = supervisor.recentEndings
+        let faultedThenFinished =
+            livesStarted == lifeCount && endings.count == lifeCount && isFault(endings[0]) && isFinish(endings[1])
 
         writeLineStart(to: &console)
         console.write(
-            faulted && tookPageBack
-                ? "its first domain faulted with a page out, and the kernel reset the device before it took the page back\n"
-                : "its first domain did not fault, or the kernel did not take its page back\n")
-    }
-
-    /// Runs the domain that has the device fill its page, and writes whether it woke at the
-    /// device's interrupts; returns whether it finished and its page came back to its allowance.
-    private static func runSecondDomain(over port: VirtioPort, to console: inout Drivers.Console) -> Bool {
-        let lineInterruptsBefore = InterruptPath.servedLineInterrupts
-        let armingsBefore = port.line.armings
-        let account = PageAccount(pageLimit: Entropy.allowancePages)
-        let finished = isFinish(runDomain(over: port, paidFrom: account, faultsOnPurpose: false, to: &console))
+            faultedThenFinished && handedOverWhole
+                ? "its first life faulted with a page out, and its next life started on a fresh grant, the device reset and its allowance whole\n"
+                : "its first life did not fault, or its next life started on what the first left\n")
 
         // The device's is the one adopted line that is ever enabled meanwhile, and the handler
         // disables it at each interrupt: at most one for each arming. The machine flags slow the
-        // device to a page at a time, so the domain's later fills must wait for it.
+        // device to a page at a time, so the second life's later fills must wait for it.
         let lineInterrupts = InterruptPath.servedLineInterrupts - lineInterruptsBefore
         let wokeAtInterrupts = lineInterrupts >= 1 && lineInterrupts <= port.line.armings - armingsBefore
 
         writeLineStart(to: &console)
         console.write(
             wokeAtInterrupts
-                ? "its second domain waited for the device, and woke at its interrupts, one for each wait\n"
-                : "its second domain never waited for the device, or its line interrupted unarmed\n")
+                ? "its second life waited for the device, and woke at its interrupts, one for each wait\n"
+                : "its second life never waited for the device, or its line interrupted unarmed\n")
 
-        return finished && account.pagesInUse == 0
-    }
-
-    /// Runs one entropy domain over `port`, its pages paid from `account`, until it ends; writes its
-    /// lines and returns how it ended.
-    private static func runDomain(
-        over port: VirtioPort,
-        paidFrom account: PageAccount,
-        faultsOnPurpose: Bool,
-        to console: inout Drivers.Console
-    ) -> DomainEnd {
-        let channel = ConsoleChannel(name: Entropy.name)
-        let domain = TypedDomain(name: Entropy.name)
-
-        domain.start(
-            Entropy.self,
-            granting: EntropyGrant(
-                console: DomainServices.mintConsole(writingTo: channel, heldBy: domain.holder),
-                device: DomainServices.mintVirtio(over: port, heldBy: domain.holder),
-                allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
-                faultsOnPurpose: faultsOnPurpose))
-
-        let ending = domain.join()
-        channel.drain(into: &console, lineStart: lineStart)
-        return ending
+        return faultedThenFinished && account.pagesInUse == 0
     }
 
     /// Whether `ending` is a fault in the domain's own code.

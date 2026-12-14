@@ -2,12 +2,19 @@ import Arch
 import Support
 import SwiftOS
 
-/// Keeps one typed domain running: starts it, starts it again with the same grant when a fault ends
-/// it, within a budget of restarts, and gives up past the budget; stops it for good when asked.
+/// Keeps one typed domain running: starts it, starts it again when a fault ends it, within a budget
+/// of restarts, and gives up past the budget; stops it for good when asked.
+///
+/// A life after a fault starts in one of two ways, chosen when the domain is first started:
+///
+/// - **On the same grant** (``start(_:granting:)``): the same domain, holder and lent slots. When
+///   the supervisor lets the domain go, a finished, stopped or given-up life, it dismisses it: the
+///   slots lent to its lives close, and the domain's peers see them closed.
+/// - **On a fresh grant** (``start(_:grantingEachLife:)``), for a driver: each life is a domain of
+///   its own, whose end closes every slot it held, so its device is reset and its buffers come back
+///   before the next life's grant is made (invariant 25).
 ///
 /// It watches from a kernel thread of its own, which joins the domain's lives one after another.
-/// When it lets the domain go, a finished, stopped or given-up life, it dismisses it: the slots lent
-/// to its lives close, and the domain's peers see them closed.
 ///
 /// A class: the supervising thread and whoever asks for its report share one.
 ///
@@ -27,8 +34,8 @@ final class Supervisor {
     /// The name of every supervising thread.
     private static let threadName: StaticString = "supervisor"
 
-    /// The domain it supervises.
-    let domain: TypedDomain
+    /// The domain it supervises: the current life's, when each life is a domain of its own.
+    private(set) var domain: TypedDomain
 
     /// How many of the domain's lives have ended.
     private(set) var endedLifeCount = 0
@@ -46,8 +53,12 @@ final class Supervisor {
     /// Whether it was asked to stop the domain, which it then never restarts.
     private var isStopping = false
 
-    /// The supervising thread, from ``start(_:granting:)`` on.
+    /// The supervising thread, from the start on.
     private var thread: KernelThread?
+
+    /// Starts a life on a fresh grant made for the domain it is given; nil when every life is lent
+    /// the first grant.
+    private var startOnFreshGrant: ((TypedDomain) -> Void)?
 
     /// A supervisor of `domain`, which is not started yet: capabilities can be minted for it first.
     init(_ domain: TypedDomain) {
@@ -69,6 +80,31 @@ final class Supervisor {
         }
 
         domain.startRestartable(program, granting: grant)
+    }
+
+    /// Starts the thread that watches the domain, and then the domain, on a grant `makeGrant` makes
+    /// for it. After a fault, the next life is a new domain of the same name, on a new grant
+    /// `makeGrant` makes once every slot of the last life has closed. With no stack free for the
+    /// thread, the domain never starts and no grant is made.
+    func start<Program: DomainProgram>(
+        _ program: Program.Type,
+        grantingEachLife makeGrant: @escaping (TypedDomain) -> Program.Grant
+    ) {
+        let startOnFreshGrant: (TypedDomain) -> Void = { domain in
+            domain.start(program, granting: makeGrant(domain))
+        }
+
+        self.startOnFreshGrant = startOnFreshGrant
+
+        do {
+            thread = try Scheduler.spawnIfStackFree(Self.threadName) { self.watch() }
+        } catch {
+            domain.endUnstarted(for: error.reason)
+            record(domain.join())
+            return
+        }
+
+        startOnFreshGrant(domain)
     }
 
     /// Stops the domain for good: its life ends ``DomainEnd/stopped``, and no other starts.
@@ -98,10 +134,32 @@ final class Supervisor {
                 break
             }
 
-            domain.restart()
+            startNextLife()
         }
 
-        domain.dismiss()
+        // A life on a fresh grant closed its slots at its end; there is nothing lent to dismiss.
+        if startOnFreshGrant == nil {
+            domain.dismiss()
+        }
+    }
+
+    /// Starts the life after a fault: on the same grant, or as a new domain on a fresh one.
+    private func startNextLife() {
+        guard let startOnFreshGrant else {
+            domain.restart()
+            return
+        }
+
+        let next = TypedDomain(name: domain.name)
+        domain = next
+
+        // A stop asked since the check in `watch` reached the last life; this one stops before its
+        // first job.
+        if isStopping {
+            next.stop()
+        }
+
+        startOnFreshGrant(next)
     }
 
     /// Counts a life that ended as `ending`, and keeps its ending in place of the oldest kept.

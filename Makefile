@@ -662,15 +662,16 @@ DOMAIN_BUFFER_RETURNED_LINE := SwiftOS: domains filler and checker: every page f
 	queued buffer and a fault
 
 # The virtio device's lines (Kernel/Core/Boot/EntropyDemonstration.swift and Domains/Entropy): the
-# first entropy domain faulting with a page out, the second's fills and its waits for the device's
-# interrupt, and what the kernel saw of the driver domains' holdings after.
+# supervised entropy domain's first life faulting with a page out, its next life on a fresh grant,
+# that life's fills and its waits for the device's interrupt, and what the kernel saw of the driver
+# domains' holdings after.
 DOMAIN_ENTROPY_FIRST_LINE := SwiftOS: domain entropy: gave the device a page to fill, and faults on purpose \
 	before it takes it back
-DOMAIN_ENTROPY_TAKEN_BACK_LINE := SwiftOS: domain entropy: its first domain faulted with a page out, and the \
-	kernel reset the device before it took the page back
+DOMAIN_ENTROPY_TAKEN_BACK_LINE := SwiftOS: domain entropy: its first life faulted with a page out, and its next \
+	life started on a fresh grant, the device reset and its allowance whole
 DOMAIN_ENTROPY_FILLS_LINE := SwiftOS: domain entropy: the device filled 4 KiB with random bytes, 3 times, each \
 	different
-DOMAIN_ENTROPY_INTERRUPTS_LINE := SwiftOS: domain entropy: its second domain waited for the device, and woke at \
+DOMAIN_ENTROPY_INTERRUPTS_LINE := SwiftOS: domain entropy: its second life waited for the device, and woke at \
 	its interrupts, one for each wait
 DOMAINS_UNDER_DRIVERS_LINE := SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back
 
@@ -679,7 +680,7 @@ DOMAINS_UNDER_DRIVERS_LINE := SwiftOS: domains under drivers: every page frame, 
 # heap), shown once and warmed up once, then 40 times each in its turnover of 200: 168. Then
 # SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts,
 # ClockDemonstration.swift's clock once, in its first life, BufferDemonstration.swift's checker
-# once, holding a page, and EntropyDemonstration.swift's first entropy domain once, with a page out.
+# once, holding a page, and EntropyDemonstration.swift's entropy domain once, in its first life.
 # The exception-log check sets exactly these aside.
 DOMAIN_CPU_FAULTS := 176
 
