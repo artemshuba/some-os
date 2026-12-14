@@ -3,8 +3,11 @@
 ///
 /// Many senders, one receiver. A send into a full channel and a receive from an empty one are
 /// refused, and the caller decides to wait: it registers its task with ``waitToSend(_:)`` or
-/// ``waitToReceive(_:)``, and whoever changes the channel so that the task can go on gets it back
-/// to wake. A woken task tries again.
+/// ``waitToReceive(_:)``, and whoever changes the channel so that the task can go on gets back every
+/// task waiting on that side, to wake. A woken task tries again, and waits again if another took
+/// what it was woken for. Waking all, not one, is what keeps a change from being lost: a woken task
+/// may never try again, cancelled or ended with its domain, and the next waiter would then wait for
+/// a change that has already come.
 ///
 /// The refusal and the registration are two calls, and the waiting domain's code between them may
 /// be preempted while another changes the channel. So a registration finds out for itself whether
@@ -34,6 +37,15 @@ public struct ChannelState<Message, Waiter> {
     /// How many tasks wait, on both sides.
     public var waiterCount: Int { sendWaiters.count + receiveWaiters.count }
 
+    /// What a send would find now, without a message: whether there is room and a receiver.
+    public var sendReadiness: ChannelSendReadiness {
+        guard isReceiverOpen else {
+            return .closed
+        }
+
+        return ring.isFull ? .full : .ready
+    }
+
     /// A channel with one sender and one receiver that queues `capacity` messages.
     ///
     /// - Precondition: `capacity` is at least 1.
@@ -43,8 +55,8 @@ public struct ChannelState<Message, Waiter> {
 
     // MARK: - Messages
 
-    /// Queues `message` when there is room and the receiver is open, and hands back the receiver
-    /// waiting longest, if one waits.
+    /// Queues `message` when there is room and the receiver is open, and hands back every receiver
+    /// waiting, first to wait first.
     public mutating func send(_ message: Message) -> ChannelSendOutcome<Waiter> {
         guard isReceiverOpen else {
             return .closed
@@ -54,16 +66,16 @@ public struct ChannelState<Message, Waiter> {
             return .full
         }
 
-        return .sent(waking: receiveWaiters.isEmpty ? nil : receiveWaiters.removeFirst().waiter)
+        return .sent(waking: Self.takeAll(&receiveWaiters))
     }
 
-    /// Takes the oldest message, and hands back the sender waiting longest for room, if one waits.
+    /// Takes the oldest message, and hands back every sender waiting for room, first to wait first.
     public mutating func receive() -> ChannelReceiveOutcome<Message, Waiter> {
         guard let message = ring.pop() else {
             return senderCount == 0 ? .closed : .empty
         }
 
-        return .received(message, waking: sendWaiters.isEmpty ? nil : sendWaiters.removeFirst().waiter)
+        return .received(message, waking: Self.takeAll(&sendWaiters))
     }
 
     // MARK: - Ends

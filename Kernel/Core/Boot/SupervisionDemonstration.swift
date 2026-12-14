@@ -156,12 +156,12 @@ enum SupervisionDemonstration {
 
     // MARK: - Lines
 
-    /// Writes a line for each life of `supervisor`'s domain, numbered from 1, and one more when the
-    /// supervisor gave up.
+    /// Writes a line for each life of `supervisor`'s domain it kept, numbered from 1 by all its lives,
+    /// and one more when the supervisor gave up.
     private static func writeLives(of supervisor: Supervisor, to console: inout Drivers.Console) {
-        var life = 0
+        var life = supervisor.endedLifeCount - supervisor.recentEndings.count
 
-        for ending in supervisor.restartedAfter + (supervisor.finalEnding.map { [$0] } ?? []) {
+        for ending in supervisor.recentEndings {
             life += 1
             writeLineStart(of: supervisor, to: &console)
             console.write("life ")
@@ -177,7 +177,7 @@ enum SupervisionDemonstration {
 
         writeLineStart(of: supervisor, to: &console)
         console.write("its supervisor gave up after ")
-        console.write(decimal: supervisor.restartedAfter.count)
+        console.write(decimal: Supervisor.restartLimit)
         console.write(" restarts in ")
         console.write(decimal: Supervisor.restartWindowTicks)
         console.write(" ticks\n")

@@ -1,3 +1,4 @@
+import Arch
 import Support
 import SwiftOS
 
@@ -18,17 +19,23 @@ final class Supervisor {
     /// The ticks a restart counts against the budget for: a second.
     static let restartWindowTicks: UInt64 = 100
 
+    /// How many lives' endings it keeps, the last ones: every life of a domain that used up its
+    /// budget at once, and no more, so that a domain that faults now and then for ever, always within
+    /// its budget, does not grow the kernel's heap.
+    static let keptEndingCount = restartLimit + 1
+
     /// The name of every supervising thread.
     private static let threadName: StaticString = "supervisor"
 
     /// The domain it supervises.
     let domain: TypedDomain
 
-    /// How the lives that were followed by a restart ended, oldest first.
-    private(set) var restartedAfter: [DomainEnd] = []
+    /// How many of the domain's lives have ended.
+    private(set) var endedLifeCount = 0
 
-    /// How the last life ended, once the supervisor has let the domain go.
-    private(set) var finalEnding: DomainEnd?
+    /// How the last ``keptEndingCount`` lives ended, oldest first; the last is the final one once the
+    /// supervisor has let the domain go.
+    private(set) var recentEndings: [DomainEnd] = []
 
     /// Whether it gave up: a fault ended a life past the budget.
     private(set) var gaveUp = false
@@ -47,10 +54,21 @@ final class Supervisor {
         self.domain = domain
     }
 
-    /// Starts the domain, lent `grant` for every life, and the thread that watches it.
+    /// Starts the thread that watches the domain, and then the domain, lent `grant` for every life.
+    /// With no stack free for the thread, the domain never starts: its slots close, the grant goes,
+    /// and its one ending says why.
+    ///
+    /// The thread first: it runs only once this caller gives way, by when the domain has started.
     func start<Program: DomainProgram>(_ program: Program.Type, granting grant: consuming Program.Grant) {
+        do {
+            thread = try Scheduler.spawnIfStackFree(Self.threadName) { self.watch() }
+        } catch {
+            domain.endUnstarted(for: error.reason)
+            record(domain.join())
+            return
+        }
+
         domain.startRestartable(program, granting: grant)
-        thread = Scheduler.spawn(Self.threadName) { self.watch() }
     }
 
     /// Stops the domain for good: its life ends ``DomainEnd/stopped``, and no other starts.
@@ -69,22 +87,31 @@ final class Supervisor {
     private func watch() {
         while true {
             let ending = domain.join()
+            record(ending)
 
             guard case .faultedInCode = ending, !isStopping else {
-                finalEnding = ending
                 break
             }
 
             guard budget.allowsRestart(atTick: InterruptPath.tickCount) else {
-                finalEnding = ending
                 gaveUp = true
                 break
             }
 
-            restartedAfter.append(ending)
             domain.restart()
         }
 
         domain.dismiss()
+    }
+
+    /// Counts a life that ended as `ending`, and keeps its ending in place of the oldest kept.
+    private func record(_ ending: DomainEnd) {
+        endedLifeCount += 1
+
+        if recentEndings.count == Self.keptEndingCount {
+            recentEndings.removeFirst()
+        }
+
+        recentEndings.append(ending)
     }
 }

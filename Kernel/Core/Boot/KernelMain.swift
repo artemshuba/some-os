@@ -111,6 +111,10 @@ public func kernelMain() -> Never {
             with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
         Scheduler.start()
         KernelExecutor.start()
+
+        // Before any capability exists: dropping or sending one calls the services, the kernel's own
+        // capabilities included, whether or not a domain has started.
+        DomainServices.install()
         BootTicks.wait(writingTo: &console)
         HeapDemonstration.run(writingTo: &console)
         ThreadDemonstration.run(writingTo: &console)
@@ -125,6 +129,9 @@ public func kernelMain() -> Never {
             ThreadDemonstration.overflowAThreadStack()
         #elseif SELFTEST_TASK_SWITCH
             TaskDemonstration.switchThreadsFromATask()
+        #elseif SELFTEST_STACK_STARVATION
+            StarvationDemonstration.run(writingTo: &console)
+            endBoot(writingTo: console)
         #else
             endBoot(writingTo: console)
         #endif

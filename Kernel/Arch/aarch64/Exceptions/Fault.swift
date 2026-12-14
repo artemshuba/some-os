@@ -147,6 +147,11 @@ public struct Fault {
 
     // MARK: - State
 
+    /// Whether the exception came from code running on `SP_EL0`, a typed domain's own code, through
+    /// the vector for that: the only faults the kernel may end a domain for, as anything on `SP_EL1`
+    /// is the kernel's code, whoever called it.
+    public let isFromOwnCode: Bool
+
     /// What kind of exception it was.
     private let kind: Kind
 
@@ -224,6 +229,7 @@ public struct Fault {
         let syndrome = arch_fault_syndrome()
         self.syndrome = syndrome
         programCounter = arch_fault_return_address()
+        isFromOwnCode = vector == Self.synchronousFromOwnCodeVector
 
         guard vector == Self.synchronousFromKernelVector || vector == Self.synchronousFromOwnCodeVector else {
             kind = .unexpectedVector(index: vector)

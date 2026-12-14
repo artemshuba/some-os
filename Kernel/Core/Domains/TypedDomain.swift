@@ -44,6 +44,7 @@ final class TypedDomain {
     private static let noOutcomeReason: StaticString = "kernel code a typed domain called returned nothing"
     private static let notRestartableReason: StaticString = "a typed domain was restarted that cannot be"
     private static let stillLivingReason: StaticString = "a typed domain was restarted or dismissed while it lives"
+    private static let startedReason: StaticString = "a typed domain was ended unstarted after it started"
 
     /// The domain's name, for its thread and its lines.
     let name: StaticString
@@ -156,6 +157,17 @@ final class TypedDomain {
         live()
     }
 
+    /// Ends a domain that was never started, for `reason`: closes the slots minted for it, and its
+    /// ending, which ``join()`` returns at once, says it did not start.
+    func endUnstarted(for reason: StaticString) {
+        guard thread == nil, ending == nil, startRoot == nil else {
+            panic(Self.startedReason)
+        }
+
+        DomainRegistry.end(holder)
+        ending = .notStarted(reason: reason)
+    }
+
     /// Ends a restartable domain for good, once its last life has ended and been joined: closes the
     /// slots lent to its lives, and lets the grant go.
     func dismiss() {
@@ -247,8 +259,6 @@ final class TypedDomain {
 
     /// Keeps `grant` for the domain's lives, and what starts `Program` lent it.
     private func keep<Program: DomainProgram>(_ grant: consuming Program.Grant, for program: Program.Type) {
-        DomainServices.install()
-
         let kept = LentGrant(grant)
         let lease = kept.lease
         lent = kept
@@ -263,14 +273,25 @@ final class TypedDomain {
         }
     }
 
-    /// Starts a life on a new thread.
+    /// Starts a life on a new thread; ends it not started when no stack is free for the thread.
     private func live() {
-        thread = Scheduler.spawn(name) {
-            self.ending = self.liveOnThread()
-
-            if self.lentSlots == nil {
-                self.letGrantGo()
+        do {
+            thread = try Scheduler.spawnIfStackFree(name) {
+                self.end(as: self.liveOnThread())
             }
+        } catch {
+            thread = nil
+            DomainRegistry.end(holder, sparing: lentSlots ?? [])
+            end(as: .notStarted(reason: error.reason))
+        }
+    }
+
+    /// Ends this life as `ending`, and lets the grant go unless a restart may borrow it.
+    private func end(as ending: DomainEnd) {
+        self.ending = ending
+
+        if lentSlots == nil {
+            letGrantGo()
         }
     }
 
@@ -285,13 +306,24 @@ final class TypedDomain {
     /// fault or a stop ends one, or a stop comes between them, and gives back everything but the lent
     /// slots.
     private func liveOnThread() -> DomainEnd {
+        // The domain's own code runs on a stack of its own, for this life.
+        let ownStack: ThreadStack
+
+        do {
+            ownStack = try KernelHeap.makeThreadStack()
+        } catch {
+            DomainRegistry.end(holder, sparing: lentSlots ?? [])
+            return .notStarted(reason: error.reason)
+        }
+
         let made: DomainArena
 
         do {
             made = try KernelHeap.makeArena(pageCount: Self.arenaPageCount)
         } catch {
+            KernelHeap.returnThreadStack(ownStack)
             DomainRegistry.end(holder, sparing: lentSlots ?? [])
-            return .notStarted(error)
+            return .notStarted(reason: error.reason)
         }
 
         arena = made
@@ -302,16 +334,14 @@ final class TypedDomain {
             OwnCode.runUnabandonable(arena: made, holder: holder, startRoot)
         }
 
-        // The domain's own code runs on a stack of its own, for this life.
-        let ownStack = KernelHeap.makeThreadStack()
-        let end = serve(in: made, on: ownStack)
+        let lifeEnd = serve(in: made, on: ownStack)
         KernelHeap.returnThreadStack(ownStack)
 
         DomainRegistry.end(holder, sparing: lentSlots ?? [])
         Scheduler.current.domain = nil
         DomainRegistry.remove(self)
         endArena()
-        return end
+        return lifeEnd
     }
 
     /// Runs the domain's jobs, oldest first, waiting when there is none, until its first task has

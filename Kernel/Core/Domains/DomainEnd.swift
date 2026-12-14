@@ -14,8 +14,9 @@ enum DomainEnd {
     /// The kernel stopped the typed domain's own code for a fault it contained.
     case faultedInCode(DomainFault)
 
-    /// The box never ran: its address space or its program could not be made.
-    case notStarted(BoxError)
+    /// The domain never ran, for this reason: a box's address space or program, or a typed domain's
+    /// thread, stack or arena, could not be made.
+    case notStarted(reason: StaticString)
 
     /// Its parent stopped it (``HardwareDomain/stop()``).
     case stopped
@@ -40,9 +41,9 @@ enum DomainEnd {
             sink.write("stopped by a fault: ")
             fault.write(to: &sink)
 
-        case .notStarted(let error):
+        case .notStarted(let reason):
             sink.write("not started: ")
-            sink.write(error.reason)
+            sink.write(reason)
 
         case .stopped:
             sink.write("stopped by its parent")

@@ -15,7 +15,12 @@ final class DomainServices: KernelServices, Sendable {
     /// The services every domain's capabilities use.
     static let shared = DomainServices()
 
-    /// Installs the services in SwiftOS, before the first domain starts; later calls change nothing.
+    private static let refusedReason: StaticString = "a channel refused a message it had room for"
+
+    /// Installs the services in SwiftOS, once, at boot: before the first capability is made, by the
+    /// kernel or for a domain. Later calls change nothing.
+    ///
+    /// - Context: Thread, after the kernel heap has started: the shared instance is allocated.
     static func install() {
         KernelLink.install(shared)
     }
@@ -46,10 +51,6 @@ final class DomainServices: KernelServices, Sendable {
     }
 
     // MARK: - KernelServices
-
-    func asKernel(_ body: () -> Void) {
-        TypedDomain.asKernel(body)
-    }
 
     func write(_ line: String, toConsole slot: SlotName) {
         let actor = TypedDomain.actingHolder
@@ -110,9 +111,12 @@ final class DomainServices: KernelServices, Sendable {
         }
     }
 
-    func send(_ box: AnyObject, carrying slots: [SlotName], on sender: SlotName, messageType: ObjectIdentifier)
-        -> SendResult
-    {
+    func send(
+        carrying slots: [SlotName],
+        on sender: SlotName,
+        messageType: ObjectIdentifier,
+        boxing makeBox: () -> AnyObject
+    ) -> SendResult {
         let actor = TypedDomain.actingHolder
 
         return TypedDomain.asKernel {
@@ -121,20 +125,32 @@ final class DomainServices: KernelServices, Sendable {
             }
 
             channel.requireMessageType(messageType)
-            let carried = slots.map(SlotID.init)
-            let result = channel.send(Envelope(box: box, slots: carried))
 
-            if case .sent = result {
-                for slot in carried {
-                    DomainRegistry.move(slot, from: actor, to: .kernel)
-                }
+            switch channel.sendReadiness {
+            case .closed: return .closed
+            case .full: return .full
+            case .ready: break
             }
 
-            return result
+            // The channel has room, and nothing changes it before the send below: kernel code is not
+            // preempted, and making the box only allocates.
+            let carried = slots.map(SlotID.init)
+
+            guard case .sent = channel.send(Envelope(box: makeBox(), slots: carried)) else {
+                panic(Self.refusedReason)
+            }
+
+            for slot in carried {
+                DomainRegistry.move(slot, from: actor, to: .kernel)
+            }
+
+            return .sent
         }
     }
 
-    func receive(on receiver: SlotName, messageType: ObjectIdentifier) -> ReceiveResult {
+    func receive(on receiver: SlotName, messageType: ObjectIdentifier, unboxing unbox: (AnyObject) -> Void)
+        -> ReceiveResult
+    {
         let actor = TypedDomain.actingHolder
 
         return TypedDomain.asKernel {
@@ -150,7 +166,10 @@ final class DomainServices: KernelServices, Sendable {
                     DomainRegistry.move(slot, from: .kernel, to: actor)
                 }
 
-                return .received(envelope.box)
+                // The message moves into the receiving task's frame; the box goes with the envelope,
+                // here, in kernel code.
+                unbox(envelope.box)
+                return .received
 
             case .empty:
                 return .empty

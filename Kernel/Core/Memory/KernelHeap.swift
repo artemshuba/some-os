@@ -84,10 +84,13 @@ enum KernelHeap {
     ///   and the readers of the statistics, all in thread context;
     /// - the hooks and the thread stacks' calls run only in thread context, which their first step
     ///   makes a checked fact;
-    /// - there is one CPU and no preemption, so thread context never overlaps itself.
+    /// - there is one CPU, and the kernel's code is not preempted, so thread context never overlaps
+    ///   itself inside the heap.
     ///
-    /// Threads keep the last clause true: the kernel is not preemptible, so a thread leaves the CPU
-    /// only where it asks to, never inside the heap. Each use says which part makes it valid.
+    /// Threads keep the last clause true: a kernel thread leaves the CPU only where it asks to, never
+    /// inside the heap. A tick preempts only a typed domain's own code, which allocates from its
+    /// arena, and enters the kernel's heap only at the kernel's depth, where no tick preempts. Each
+    /// use says which part makes it valid.
     nonisolated(unsafe) private static var state: State? = nil
 
     /// How much memory the heap has and uses; all zero before ``start(with:)``.
@@ -150,22 +153,18 @@ enum KernelHeap {
     }
 
     /// A stack for a new thread, from the thread-stack region of the memory the heap owns. Panics
-    /// before ``start(with:)``, in an exception's handling, and when no stack can be made.
+    /// before ``start(with:)`` and in an exception's handling.
     ///
+    /// - Throws: ``MemoryError/noFreeThreadStackSlot`` when every slot is in use, or an error of
+    ///   mapping a slot's stack for the first time. Nothing is taken then.
     /// - Context: Thread; panics in any other.
-    static func makeThreadStack() -> ThreadStack {
+    static func makeThreadStack() throws(MemoryError) -> ThreadStack {
         guard !ExceptionContext.isActive else {
             panic(exceptionThreadStackReason)
         }
 
-        let stack: ThreadStack?
-
-        do {
-            // Valid by the discipline on `state`: the check above makes this thread context.
-            stack = try unsafe state?.memory.makeThreadStack()
-        } catch {
-            panic(error.reason)
-        }
+        // Valid by the discipline on `state`: the check above makes this thread context.
+        let stack = try unsafe state?.memory.makeThreadStack()
 
         guard let stack else {
             panic(earlyThreadStackReason)

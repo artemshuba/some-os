@@ -2,6 +2,9 @@ import SwiftOS
 
 /// A typed domain that fails at once, in the way its grant names: the kernel must end it alone and
 /// go on.
+///
+/// Before it fails it leaves a task waiting to send on a full channel of its own, so that its end
+/// finds a send in the middle of its wait: the kernel must give back everything that send involved.
 public enum Faulter: DomainProgram {
     public static let name: StaticString = "faulter"
 
@@ -9,6 +12,8 @@ public enum Faulter: DomainProgram {
     private static let frameElementCount = 32
 
     public static func run(_ grant: borrowing FaulterGrant) async {
+        await leaveASendWaiting()
+
         switch grant.fault {
         case .overflow:
             _ = sum(grant.number, grant.number)
@@ -26,6 +31,25 @@ public enum Faulter: DomainProgram {
         case .diving:
             _ = dive(from: grant.number)
         }
+    }
+
+    /// Starts a task that fills a channel of one and then waits to send a second message, and lets it
+    /// begin waiting.
+    private static func leaveASendWaiting() async {
+        Task {
+            do throws(ChannelError) {
+                let channel = try makeChannel(of: Int.self, capacity: 1)
+                let sender = channel.first
+                let receiver = channel.second
+                try await sender.send(1)
+                try await sender.send(2)
+                _ = consume receiver
+            } catch {
+                return
+            }
+        }
+
+        await Task.yield()
     }
 
     /// `first` plus `second`, checked.

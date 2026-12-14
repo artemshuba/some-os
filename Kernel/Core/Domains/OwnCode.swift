@@ -204,10 +204,14 @@ enum OwnCode {
     /// can contain it: the domain's thread goes on at its resume point. Returns otherwise, and the
     /// caller stops the kernel.
     ///
+    /// Both the thread's words and the CPU must say own code ran: the words that it was running, the
+    /// vector that the exception came from `SP_EL0`. A fault in kernel code on `SP_EL1` stops the
+    /// kernel even if the words were left wrong.
+    ///
     /// - Context: Fault, with interrupts masked, and only when no other exception was being handled:
     ///   an interrupt's handler is never the domain's code, whatever thread it interrupted.
     static func contain(_ fault: Fault) {
-        guard isRunning, Machine.canAbandon, let domainFault = DomainFault(fault) else {
+        guard fault.isFromOwnCode, isRunning, Machine.canAbandon, let domainFault = DomainFault(fault) else {
             return
         }
 

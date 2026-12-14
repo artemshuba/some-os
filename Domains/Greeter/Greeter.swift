@@ -1,9 +1,11 @@
 import SwiftOS
 
-/// The first typed domain: sums numbers in child tasks and writes one line to its console.
+/// The first typed domain: sums numbers in child tasks, which add their parts to an actor, and writes
+/// one line to its console.
 ///
-/// Everything it makes, the numbers' array, its tasks and the line, lives in its own heap, and its
-/// tasks run on its own thread; the kernel checks both and says so.
+/// Everything it makes, the numbers' array, its tasks, the actor and the line, lives in its own
+/// heap, and its jobs, the actor's included, run on its own thread; the kernel checks both and says
+/// so.
 public enum Greeter: DomainProgram {
     public static let name: StaticString = "greeter"
 
@@ -17,19 +19,17 @@ public enum Greeter: DomainProgram {
         let numbers = Array(1...numberCount)
         let partLength = numberCount / partCount
 
-        let sum = await withTaskGroup(of: Int.self) { group in
+        let tally = Tally()
+
+        await withTaskGroup(of: Void.self) { group in
             for part in 0..<partCount {
-                group.addTask { numbers[part * partLength..<(part + 1) * partLength].reduce(0, +) }
+                group.addTask {
+                    await tally.add(numbers[part * partLength..<(part + 1) * partLength].reduce(0, +))
+                }
             }
-
-            var total = 0
-
-            for await partial in group {
-                total += partial
-            }
-
-            return total
         }
+
+        let sum = await tally.total
 
         await console.write("hello from a typed domain: \(numberCount) numbers summed to \(sum) in \(partCount) tasks")
     }

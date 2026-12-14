@@ -1,7 +1,8 @@
 /// What the kernel found for a receive.
 package enum ReceiveResult {
-    /// The oldest message's box; its capabilities are now the receiver's.
-    case received(AnyObject)
+    /// The oldest message was handed to the receive's unboxing; its capabilities are now the
+    /// receiver's.
+    case received
 
     /// Nothing queued yet.
     case empty

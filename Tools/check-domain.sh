@@ -19,11 +19,14 @@
 # - any attribute but the few in SAFE_ATTRIBUTES. The others are the escape hatches (`@unchecked`,
 #   `@preconcurrency`, `@safe`, `@c` and the underscored ones, which name symbols by hand), or global
 #   actors, whose state would outlive the domain that made it;
-# - an import other than `import SwiftOS`, alone on its line;
+# - an import other than a plain `import SwiftOS`: of another module, of a submodule or a single
+#   declaration, or re-exported. The rule reads the parse tree, so an import is found wherever the
+#   text puts it, after other code on its line included;
 # - a global or static constant whose value is not a literal. Its value would be made once, in
 #   whichever domain touched it first, from that domain's heap, and then be every domain's: the
-#   compiler allows it, the domains' isolation does not. The rule reads the parse tree
-#   (`swiftc -frontend -dump-parse`).
+#   compiler allows it, the domains' isolation does not. The rule reads the parse tree.
+#
+# The rules on the parse tree read `swiftc -frontend -dump-parse`.
 
 set -u
 
@@ -55,7 +58,7 @@ tree="$scratch/tree"
 found="$scratch/breaches"
 
 for source in $sources; do
-    # Rules on the text: the word, the attributes, the imports.
+    # Rules on the text: the word and the attributes.
     awk -v source="$source" -v safe="$SAFE_ATTRIBUTES" '
         BEGIN {
             split(safe, names, " ")
@@ -76,14 +79,10 @@ for source in $sources; do
                 }
                 rest = substr(rest, RSTART + RLENGTH)
             }
-            if (line ~ /^[[:space:]]*(@[^[:space:]]+[[:space:]]+|[a-z]+[[:space:]]+)*import[[:space:]]/ \
-                && line !~ /^import SwiftOS[[:space:]]*$/) {
-                printf "%s:%d: error: a typed domain imports SwiftOS and nothing else\n", source, NR
-            }
         }
     ' "$source" > "$found" 2>&1
 
-    # The rule on the parse tree: global and static constants.
+    # The rules on the parse tree: imports, and global and static constants.
     if ! "$swiftc" -frontend -dump-parse "$source" > "$tree" 2>&1; then
         cat "$tree"
         echo "$source:1: error: the domain rules could not parse this source"
@@ -94,6 +93,17 @@ for source in $sources; do
         BEGIN {
             split(literals, kinds, " ")
             for (i in kinds) literal[kinds[i]] = 1
+        }
+        # An import: after its range, a plain one names the module SwiftOS and nothing else.
+        /\(import_decl / {
+            where = $0
+            sub(/.*range=\[[^:]*:/, "", where)
+            sub(/:.*/, "", where)
+            rest = $0
+            sub(/.*range=\[[^]]*\] /, "", rest)
+            if (rest !~ /^module="SwiftOS"\)+$/) {
+                printf "%s:%d: error: a typed domain imports SwiftOS and nothing else\n", source, where
+            }
         }
         /\(pattern_binding_decl / { constant = 1 }
         /original_init=/ {

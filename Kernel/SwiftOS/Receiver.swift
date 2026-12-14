@@ -23,17 +23,26 @@ public struct Receiver<Message: Transferable & ~Copyable>: ~Copyable, Transferab
     /// The oldest message, waiting while there is none. Its capabilities are now the calling
     /// domain's.
     ///
+    /// The kernel moves the message out of its box into this task's frame, so the box never reaches
+    /// the domain.
+    ///
     /// - Throws: ``ChannelError/closed`` when no sender is left and nothing is queued,
     ///   ``ChannelError/cancelled`` when the task was cancelled while it waited.
     public func receive() async throws(ChannelError) -> Message {
         while true {
-            switch KernelLink.services.receive(on: slot, messageType: MessageBox<Message>.messageType) {
-            case .received(let object):
+            var received: Message?
+
+            let result = KernelLink.services.receive(on: slot, messageType: MessageBox<Message>.messageType) {
+                object in
                 // Valid because the kernel checked that the channel's boxes are `MessageBox<Message>`:
                 // it recorded this type's token when the channel was made, and each send's.
                 let box = unsafe unsafeDowncast(object, to: MessageBox<Message>.self)
+                received = box.message.take()
+            }
 
-                guard let message = box.message.take() else {
+            switch result {
+            case .received:
+                guard let message = received.take() else {
                     preconditionFailure("a received message box was empty")
                 }
 

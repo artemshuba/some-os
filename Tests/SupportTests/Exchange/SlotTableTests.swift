@@ -118,6 +118,30 @@ import Testing
         #expect(table.content(of: b1, heldBy: bob) == "b1")
     }
 
+    @Test func aMovedSlotStaysChargedToWhoMintedItUntilItCloses() {
+        var table = SlotTable<String>()
+        let slot = table.mint("receiver", heldBy: alice)
+        table.move(slot, from: alice, to: .kernel)
+
+        #expect(table.count(heldBy: alice) == 0)
+        #expect(table.count(chargedTo: alice) == 1, "a slot on its way in a message still costs its maker")
+
+        _ = table.close(slot, heldBy: .kernel)
+        #expect(table.count(chargedTo: alice) == 0)
+    }
+
+    @Test func aReusedIndexIsChargedToItsNewMaker() {
+        var table = SlotTable<String>()
+        let old = table.mint("grant", heldBy: alice, chargedTo: .kernel)
+        _ = table.close(old, heldBy: alice)
+        let new = table.mint("own", heldBy: bob)
+
+        #expect(new.index == old.index)
+        #expect(table.count(chargedTo: .kernel) == 0)
+        #expect(table.count(chargedTo: bob) == 1)
+        #expect(table.count(chargedTo: alice) == 0)
+    }
+
     @Test func aNameFromNowhereFindsNothing() {
         let table = SlotTable<String>()
 

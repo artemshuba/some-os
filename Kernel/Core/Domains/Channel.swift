@@ -33,13 +33,18 @@ final class Channel {
         }
     }
 
+    /// What a send would find now: room, a full channel, or no receiver.
+    var sendReadiness: ChannelSendReadiness {
+        state.sendReadiness
+    }
+
     // MARK: - Messages
 
-    /// Queues `envelope`, waking a waiting receiver.
+    /// Queues `envelope`, waking every waiting receiver.
     func send(_ envelope: Envelope) -> SendResult {
         switch state.send(envelope) {
         case .sent(let waking):
-            waking?.wake()
+            Self.wake(waking)
             return .sent
 
         case .full:
@@ -50,12 +55,12 @@ final class Channel {
         }
     }
 
-    /// Takes the oldest envelope, waking a sender that waits for room.
+    /// Takes the oldest envelope, waking every sender that waits for room.
     func receive() -> ChannelReceiveOutcome<Envelope, TaskWaker> {
         let outcome = state.receive()
 
         if case .received(_, let waking) = outcome {
-            waking?.wake()
+            Self.wake(waking)
         }
 
         return outcome
@@ -70,20 +75,14 @@ final class Channel {
 
     /// Counts a closed sender; the last one wakes the waiting receivers.
     func removeSender() {
-        for waker in state.removeSender() {
-            waker.wake()
-        }
+        Self.wake(state.removeSender())
     }
 
     /// Closes the receiver: wakes the waiting senders, and returns the envelopes nobody will
     /// receive, whose slots the caller closes.
     func closeReceiver() -> [Envelope] {
         let closing = state.closeReceiver()
-
-        for waker in closing.waking {
-            waker.wake()
-        }
-
+        Self.wake(closing.waking)
         return closing.undelivered
     }
 
@@ -112,5 +111,12 @@ final class Channel {
     /// Forgets the waiting tasks of `holder`, which has ended, without waking them.
     func dropWaiters(heldBy holder: SlotHolder) {
         state.dropWaiters(heldBy: holder)
+    }
+
+    /// Wakes `wakers`, first to wait first.
+    private static func wake(_ wakers: [TaskWaker]) {
+        for waker in wakers {
+            waker.wake()
+        }
     }
 }

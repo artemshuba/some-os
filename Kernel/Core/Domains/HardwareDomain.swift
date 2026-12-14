@@ -123,7 +123,7 @@ final class HardwareDomain {
         do {
             space = try KernelHeap.makeBoxAddressSpace(pageCount: Self.budgetPageCount)
         } catch {
-            return .notStarted(error)
+            return .notStarted(reason: error.reason)
         }
 
         let ending: DomainEnd
@@ -132,7 +132,7 @@ final class HardwareDomain {
             let image = try load(into: &space)
             ending = serve(&space, startingAt: image)
         } catch {
-            ending = .notStarted(error)
+            ending = .notStarted(reason: error.reason)
         }
 
         KernelHeap.endBoxAddressSpace(space)

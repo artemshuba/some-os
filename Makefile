@@ -546,8 +546,10 @@ BOX_RIGHT_EXIT_LINE := SwiftOS: box right: exited with 0
 BOX_TWINS_LINE := SwiftOS: boxes left and right: ran interleaved, each keeping its own word at the same address
 BOX_TURNOVER_LINE := SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
 
-# The typed domains' lines (Kernel/Core/Boot/TypedDomainDemonstration.swift, Domains/): greeter's own
-# line, its ending, and the kernel's check that its heap and its jobs were its own.
+# The typed domains' lines (Kernel/Core/Boot/TypedDomainDemonstration.swift, ChannelDemonstration.swift,
+# Domains/): greeter's own line, its ending, and the kernel's check that its heap and its jobs were its
+# own; ping's and pong's lines, among them ping's checks of a cancelled wake and of the slots it sent
+# away, and pong's ready line, longer than a console's buffer.
 DOMAIN_GREETER_LINE := SwiftOS: domain greeter: hello from a typed domain: 512 numbers summed to 131328 in 4 tasks
 DOMAIN_GREETER_END_LINE := SwiftOS: domain greeter: finished
 DOMAIN_GREETER_OWN_LINE := SwiftOS: domain greeter: its objects lived in its own heap, all freed by its end, and its \
@@ -555,6 +557,10 @@ DOMAIN_GREETER_OWN_LINE := SwiftOS: domain greeter: its objects lived in its own
 DOMAIN_PING_LINE := SwiftOS: domain ping: 1000 round trips with pong over a channel of 4, each answered on the \
 	sender it carried
 DOMAIN_PING_CANCEL_LINE := SwiftOS: domain ping: a wait cancelled with its task threw cancelled
+DOMAIN_PING_WAKE_LINE := SwiftOS: domain ping: a woken sender cancelled before it sent let the next one through
+DOMAIN_PING_CHARGE_LINE := SwiftOS: domain ping: channels sent away inside messages still counted against it: \
+	refused after
+DOMAIN_PONG_READY_LINE := SwiftOS: domain pong: ready for requests: pong pong
 DOMAIN_PONG_LINE := SwiftOS: domain pong: answered 1000 requests on the console ping handed it
 DOMAIN_PING_END_LINE := SwiftOS: domain ping: finished
 DOMAIN_PONG_END_LINE := SwiftOS: domain pong: finished
@@ -629,6 +635,8 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_GREETER_LINE)' --expect-line-start '$(DOMAIN_GREETER_END_LINE)' \
 	--expect-line-start '$(DOMAIN_GREETER_OWN_LINE)' \
 	--expect-line-start '$(DOMAIN_PING_LINE)' --expect-line-start '$(DOMAIN_PING_CANCEL_LINE)' \
+	--expect-line-start '$(DOMAIN_PING_WAKE_LINE)' --expect-line-start '$(DOMAIN_PING_CHARGE_LINE)' \
+	--expect-line-start '$(DOMAIN_PONG_READY_LINE)' \
 	--expect-line-start '$(DOMAIN_PONG_LINE)' --expect-line-start '$(DOMAIN_PING_END_LINE)' \
 	--expect-line-start '$(DOMAIN_PONG_END_LINE)' --expect-line-start '$(DOMAIN_CHANNELS_LINE)' \
 	--expect-line-start '$(DOMAIN_WATCHER_LINE)' --expect-line-start '$(DOMAIN_OVERFLOW_END_LINE)' \
@@ -714,7 +722,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-harness test-host test-fixture test-boot test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-domain-kernel-trap
-.PHONY: test-task-switch
+.PHONY: test-task-switch test-stack-starvation
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-paths
@@ -746,6 +754,7 @@ test:
 	@$(MAKE) --no-print-directory test-thread-overflow
 	@$(MAKE) --no-print-directory test-domain-kernel-trap
 	@$(MAKE) --no-print-directory test-task-switch
+	@$(MAKE) --no-print-directory test-stack-starvation
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
@@ -961,6 +970,32 @@ test-domain-kernel-trap:
 		$(BUILD_DIR)/boot-test/domain-kernel-trap/qemu.log
 	sh Tests/Boot/check-fault.sh domain-kernel-trap $(BUILD_DIR)/boot-test/domain-kernel-trap \
 		$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
+
+# The stack-starvation self-test's lines (Kernel/Core/Boot/StarvationDemonstration.swift): each typed
+# domain ends not started, for the reason the memory gives, which the machine's size decides: with
+# QEMU's memory the page frames run out before the slots do. Then the kernel's check that every thread
+# stack and capability came back.
+STARVATION_THREADLESS_LINE := SwiftOS: domain threadless: not started:
+STARVATION_STACKLESS_LINE := SwiftOS: domain stackless: not started:
+STARVATION_UNWATCHED_LINE := SwiftOS: domain unwatched: not started:
+STARVATION_SUMMARY_LINE := SwiftOS: domains without stacks: ended not started, and every thread stack and \
+	capability came back
+
+# test-stack-starvation: boots a kernel built to hold every thread stack it can make after the
+# demonstrations, and to start typed domains then: one without a stack for its thread, one without a
+# stack for its own code, one whose supervisor has none. Expects each to end not started, everything
+# they were given back, and the power-off. A test of its own: the stacks it makes stay mapped, so it
+# leaves the kernel no free page frames.
+test-stack-starvation:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-stack-starvation \
+		SELFTEST_DEFINES=-DSELFTEST_STACK_STARVATION
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(STARVATION_THREADLESS_LINE)' --expect-line-start '$(STARVATION_STACKLESS_LINE)' \
+		--expect-line-start '$(STARVATION_UNWATCHED_LINE)' --expect-line-start '$(STARVATION_SUMMARY_LINE)' \
+		$(BUILD_DIR)/selftest-stack-starvation/kernel.elf $(BUILD_DIR)/boot-test/stack-starvation
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-stack-starvation/kernel.elf) \
+		$(BUILD_DIR)/boot-test/stack-starvation/qemu.log
 
 # test-task-switch: boots a kernel built to call `Scheduler.yield()` from a task after the
 # demonstrations, and expects the scheduler's panic for a task that switches its thread, raised in

@@ -6,10 +6,6 @@
 /// (or for the kernel, from kernel code), and runs as kernel code. The methods are not generic: a
 /// message crosses as its box (``MessageBox``) and its type's token.
 package protocol KernelServices: AnyObject, Sendable {
-    /// Runs `body` as kernel code: on the kernel's stack, and so that what it allocates comes from
-    /// the kernel's heap.
-    func asKernel(_ body: () -> Void)
-
     /// Writes `line` and a line ending to the console channel of `slot`; does nothing when the
     /// caller does not hold that slot.
     func write(_ line: String, toConsole slot: SlotName)
@@ -23,14 +19,23 @@ package protocol KernelServices: AnyObject, Sendable {
     /// A new sender slot on the channel of the sender `slot`, the caller's.
     func duplicate(_ slot: SlotName, messageType: ObjectIdentifier) throws(ChannelError) -> SlotName
 
-    /// Queues `box`, whose message carries the capabilities of `slots`, on the channel of the sender
-    /// `sender`; when queued, those slots are the kernel's until the message is received.
-    func send(_ box: AnyObject, carrying slots: [SlotName], on sender: SlotName, messageType: ObjectIdentifier)
-        -> SendResult
+    /// Queues a message that carries the capabilities of `slots` on the channel of the sender
+    /// `sender`, when the channel has room and a receiver: only then does it call `makeBox`, as
+    /// kernel code, which moves the message into its box. A refused message stays with the caller,
+    /// so no box of the kernel's is ever left in a domain's frame while it waits. When queued, those
+    /// slots are the kernel's until the message is received.
+    func send(
+        carrying slots: [SlotName],
+        on sender: SlotName,
+        messageType: ObjectIdentifier,
+        boxing makeBox: () -> AnyObject
+    ) -> SendResult
 
-    /// The oldest box queued on the channel of the receiver `receiver`; its message's slots are then
-    /// the caller's.
-    func receive(on receiver: SlotName, messageType: ObjectIdentifier) -> ReceiveResult
+    /// Takes the oldest message queued on the channel of the receiver `receiver`: calls `unbox` with
+    /// its box, as kernel code, to move the message out, and then lets the box go, so the box never
+    /// reaches the domain. Its message's slots are then the caller's.
+    func receive(on receiver: SlotName, messageType: ObjectIdentifier, unboxing unbox: (AnyObject) -> Void)
+        -> ReceiveResult
 
     /// A new id for a wait, which its cancellation names.
     func newWaitID() -> UInt64

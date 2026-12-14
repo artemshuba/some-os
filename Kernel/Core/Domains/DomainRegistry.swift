@@ -26,7 +26,12 @@ enum DomainRegistry {
         var jobsRun = 0
     }
 
-    /// The most slots a domain may hold: what its capabilities cost the kernel is bounded.
+    /// The most open slots a domain may be charged for, those it minted wherever they are now: what
+    /// its capabilities cost the kernel is bounded, even when it hands them on in messages.
+    ///
+    /// Every channel hangs from an open slot of one of its ends, and a message's type is finite, so
+    /// no channel keeps itself alive: a domain keeps at most this many channels in the kernel, each
+    /// with at most `SwiftOS.maximumChannelCapacity` messages.
     static let maximumSlotsPerHolder = 64
 
     /// The registry's state.
@@ -99,24 +104,23 @@ enum DomainRegistry {
         unsafe state.slots.slots(heldBy: holder)
     }
 
-    /// Opens a slot reaching `content`, held by `holder`, for a domain's own operation; returns nil
-    /// when the domain already holds ``maximumSlotsPerHolder``.
+    /// Opens a slot reaching `content`, held by `holder` and charged to it, for a domain's own
+    /// operation; returns nil when the domain is already charged for ``maximumSlotsPerHolder``.
     static func mint(_ content: SlotContent, heldBy holder: SlotHolder) -> SlotID? {
         // Valid by the discipline on `state`: a read in thread context.
-        let held = unsafe state.slots.count(heldBy: holder)
+        let charged = unsafe state.slots.count(chargedTo: holder)
 
-        guard holder == .kernel || held < maximumSlotsPerHolder else {
+        guard holder == .kernel || charged < maximumSlotsPerHolder else {
             return nil
         }
 
-        return mintForGrant(content, heldBy: holder)
+        return open(content, heldBy: holder, chargedTo: holder)
     }
 
-    /// Opens a slot reaching `content`, held by `holder`, whatever it holds: the kernel gives a domain
-    /// what it starts with.
+    /// Opens a slot reaching `content`, held by `holder` and charged to the kernel, whatever it
+    /// holds: the kernel gives a domain what it starts with.
     static func mintForGrant(_ content: SlotContent, heldBy holder: SlotHolder) -> SlotID {
-        // Valid by the discipline on `state`: thread context, in kernel code.
-        unsafe state.slots.mint(content, heldBy: holder)
+        open(content, heldBy: holder, chargedTo: .kernel)
     }
 
     /// What `slot` reaches, when `holder` holds it.
@@ -173,6 +177,16 @@ enum DomainRegistry {
         // Valid by the discipline on `state`: thread context, in kernel code.
         defer { unsafe state.nextWaitID += 1 }
         return unsafe state.nextWaitID
+    }
+
+    /// Opens a slot and tells what it reaches that it has one more end.
+    private static func open(_ content: SlotContent, heldBy holder: SlotHolder, chargedTo charge: SlotHolder) -> SlotID
+    {
+        // Valid by the discipline on `state`: thread context, in kernel code. The access ends before
+        // what the slot reaches is told.
+        let slot = unsafe state.slots.mint(content, heldBy: holder, chargedTo: charge)
+        content.endpointOpened()
+        return slot
     }
 
     /// Tells what a closed slot reached, and closes the slots of the messages that will now never be

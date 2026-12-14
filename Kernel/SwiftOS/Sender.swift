@@ -24,16 +24,21 @@ public struct Sender<Message: Transferable & ~Copyable>: ~Copyable, Transferable
     /// Moves `message` into the channel, waiting while it is full. The capabilities in it are the
     /// receiver's once received.
     ///
+    /// While it waits, the message stays in the task's own frame, as a value: the kernel boxes it
+    /// only when the channel takes it.
+    ///
     /// - Throws: ``ChannelError/closed`` when nobody will receive, ``ChannelError/cancelled`` when the
     ///   task was cancelled while it waited; the message is dropped then, and its capabilities close.
     public func send(_ message: consuming Message) async throws(ChannelError) {
         let carried = Self.slots(of: message)
-        let box = Self.box(message)
+        var pending: Message? = consume message
 
         while true {
-            switch KernelLink.services.send(
-                box, carrying: carried, on: slot, messageType: MessageBox<Message>.messageType)
-            {
+            let result = KernelLink.services.send(
+                carrying: carried, on: slot, messageType: MessageBox<Message>.messageType
+            ) { () -> AnyObject in MessageBox(pending.take()) }
+
+            switch result {
             case .sent:
                 return
 
@@ -58,30 +63,16 @@ public struct Sender<Message: Transferable & ~Copyable>: ~Copyable, Transferable
     /// drops the message, when the channel is full or closed.
     package func sendWithoutWaiting(_ message: consuming Message) -> Bool {
         let carried = Self.slots(of: message)
-        let box = Self.box(message)
+        var pending: Message? = consume message
 
-        switch KernelLink.services.send(box, carrying: carried, on: slot, messageType: MessageBox<Message>.messageType)
-        {
+        let result = KernelLink.services.send(
+            carrying: carried, on: slot, messageType: MessageBox<Message>.messageType
+        ) { () -> AnyObject in MessageBox(pending.take()) }
+
+        switch result {
         case .sent: return true
         case .full, .closed: return false
         }
-    }
-
-    /// `message`, moved into a box in the kernel's heap, by kernel code.
-    private static func box(_ message: consuming Message) -> MessageBox<Message> {
-        var pending: Message? = consume message
-        var box: MessageBox<Message>?
-        KernelLink.services.asKernel {
-            if let taken = pending.take() {
-                box = MessageBox(taken)
-            }
-        }
-
-        guard let box else {
-            preconditionFailure("a message was not boxed")
-        }
-
-        return box
     }
 
     /// The slots of the capabilities in `message`.

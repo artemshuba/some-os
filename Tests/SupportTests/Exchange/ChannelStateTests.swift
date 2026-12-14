@@ -8,7 +8,7 @@ import Testing
     private let pinger = SlotHolder.domain(1)
     private let ponger = SlotHolder.domain(2)
 
-    @Test func aSendWakesTheReceiverWaitingLongest() {
+    @Test func aSendWakesEveryWaitingReceiverFirstToWaitFirst() {
         var channel = ChannelState<Int, String>(capacity: 2)
         #expect(channel.waitToReceive(ChannelWaiter(id: 1, holder: ponger, waiter: "first")) == nil)
         channel.waitToReceive(ChannelWaiter(id: 2, holder: ponger, waiter: "second"))
@@ -18,8 +18,40 @@ import Testing
             return
         }
 
-        #expect(woken == "first")
-        #expect(channel.waiterCount == 1)
+        #expect(woken == ["first", "second"], "every waiter tries again; one that never does loses nothing")
+        #expect(channel.waiterCount == 0)
+    }
+
+    @Test func aWokenSenderThatNeverTriesAgainDoesNotStrandTheNext() {
+        // Two senders wait on a full channel; a receive wakes both, so the second still sends when
+        // the first, cancelled, never tries again.
+        var channel = ChannelState<Int, String>(capacity: 1)
+        _ = channel.send(1)
+        channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "cancelled"))
+        channel.waitToSend(ChannelWaiter(id: 2, holder: pinger, waiter: "next"))
+
+        guard case .received(_, let woken) = channel.receive() else {
+            Issue.record("a queued message is received")
+            return
+        }
+
+        #expect(woken == ["cancelled", "next"])
+
+        guard case .sent = channel.send(2) else {
+            Issue.record("the next sender's retry finds the room the receive made")
+            return
+        }
+    }
+
+    @Test func aSendAskedBeforeItsMessageFindsRoomFullnessOrNoReceiver() {
+        var channel = ChannelState<Int, String>(capacity: 1)
+        #expect(channel.sendReadiness == .ready)
+
+        _ = channel.send(1)
+        #expect(channel.sendReadiness == .full)
+
+        _ = channel.closeReceiver()
+        #expect(channel.sendReadiness == .closed)
     }
 
     @Test func aFullChannelRefusesAndAReceiveWakesAWaitingSender() {
@@ -39,7 +71,7 @@ import Testing
         }
 
         #expect(message == 1)
-        #expect(woken == "sender")
+        #expect(woken == ["sender"])
     }
 
     @Test func theLastSenderLeavingWakesTheWaitingReceiver() {
@@ -113,7 +145,7 @@ import Testing
             return
         }
 
-        #expect(woken == "ponger")
+        #expect(woken == ["ponger"])
     }
 
     @Test func aWaitForRoomThatHasComeIsHandedBack() {

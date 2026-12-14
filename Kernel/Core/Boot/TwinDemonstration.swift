@@ -24,13 +24,12 @@ enum TwinDemonstration {
     /// Runs both twins, writes their lines, how each ended, and whether they ran interleaved.
     static func run(writingTo console: inout Console) {
         let leftChannel = ConsoleChannel(name: "left")
-        let rightChannel = ConsoleChannel(name: "right")
+        let rightChannel = ConsoleChannel(name: "right", sharingReadinessWith: leftChannel)
         let left = HardwareDomain.start("left", running: .twin, argument: leftWord, handing: [.console(leftChannel)])
         let right = HardwareDomain.start(
             "right", running: .twin, argument: rightWord, handing: [.console(rightChannel)])
 
-        leftChannel.drain(into: &console, lineStart: DomainDemonstration.lineStart)
-        rightChannel.drain(into: &console, lineStart: DomainDemonstration.lineStart)
+        ConsoleChannel.drain([leftChannel, rightChannel], into: &console, lineStart: DomainDemonstration.lineStart)
         DomainDemonstration.writeEnding(of: left, to: &console)
         DomainDemonstration.writeEnding(of: right, to: &console)
 

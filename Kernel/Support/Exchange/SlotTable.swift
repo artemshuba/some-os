@@ -5,6 +5,10 @@
 /// generation on and frees its index for the next slot, so an old name finds nothing, never the new
 /// slot. Every look-up names the holder asking, and a slot answers only its own holder.
 ///
+/// Each slot is also charged to someone: the holder that minted it, until it closes, wherever it
+/// moves. What a slot reaches costs memory while it is open, so a quota on what a holder is charged
+/// for bounds what it can make the table keep, even when it hands its slots on.
+///
 /// - Context: Thread, one caller at a time. The table allocates, as arrays do.
 public struct SlotTable<Content> {
     /// One slot, open or free.
@@ -14,6 +18,10 @@ public struct SlotTable<Content> {
 
         /// Who holds the slot; meaningless while it is free.
         var holder: SlotHolder
+
+        /// Who the open slot is charged to: who minted it. Kept when the slot moves; meaningless
+        /// while it is free.
+        var charge: SlotHolder
 
         /// What the slot reaches; nil while it is free.
         var content: Content?
@@ -31,17 +39,24 @@ public struct SlotTable<Content> {
     /// A table with no slots.
     public init() {}
 
-    /// Opens a slot that reaches `content`, held by `holder`, and returns its name.
+    /// Opens a slot that reaches `content`, held by `holder` and charged to it, and returns its name.
     public mutating func mint(_ content: Content, heldBy holder: SlotHolder) -> SlotID {
+        mint(content, heldBy: holder, chargedTo: holder)
+    }
+
+    /// Opens a slot that reaches `content`, held by `holder` and charged to `charge`, and returns its
+    /// name.
+    public mutating func mint(_ content: Content, heldBy holder: SlotHolder, chargedTo charge: SlotHolder) -> SlotID {
         openCount += 1
 
         if let index = freeIndices.popLast() {
             entries[Int(index)].holder = holder
+            entries[Int(index)].charge = charge
             entries[Int(index)].content = content
             return SlotID(index: index, generation: entries[Int(index)].generation)
         }
 
-        entries.append(Entry(generation: 0, holder: holder, content: content))
+        entries.append(Entry(generation: 0, holder: holder, charge: charge, content: content))
         return SlotID(index: UInt32(entries.count - 1), generation: 0)
     }
 
@@ -63,6 +78,11 @@ public struct SlotTable<Content> {
     /// How many open slots `holder` holds.
     public func count(heldBy holder: SlotHolder) -> Int {
         entries.count { $0.content != nil && $0.holder == holder }
+    }
+
+    /// How many open slots are charged to `charge`, whoever holds them now.
+    public func count(chargedTo charge: SlotHolder) -> Int {
+        entries.count { $0.content != nil && $0.charge == charge }
     }
 
     /// The names of the open slots `holder` holds, by index.

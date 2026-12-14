@@ -4,8 +4,8 @@ package enum KernelLink {
     ///
     /// The variable the compiler cannot see is safe, exempted by hand. Its discipline:
     ///
-    /// - the kernel writes it once, through ``install(_:)``, in thread context, before it starts any
-    ///   domain;
+    /// - the kernel writes it once, through ``install(_:)``, in thread context, at boot, before it
+    ///   makes any capability;
     /// - after that it is only read, in thread context, by capabilities' operations;
     /// - there is one CPU and the kernel's code is not preempted, so the write and the reads never
     ///   overlap.
@@ -23,7 +23,7 @@ package enum KernelLink {
 
     /// Installs `services`, the first time; later calls change nothing.
     package static func install(_ services: any KernelServices) {
-        // Valid by the discipline on `installed`: thread context, before any domain runs.
+        // Valid by the discipline on `installed`: thread context, at boot, before any capability.
         guard unsafe installed == nil else {
             return
         }

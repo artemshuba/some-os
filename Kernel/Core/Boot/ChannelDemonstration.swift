@@ -27,7 +27,7 @@ enum ChannelDemonstration {
         let ping = TypedDomain(name: Ping.name)
         let pong = TypedDomain(name: Pong.name)
         let pingChannel = ConsoleChannel(name: Ping.name)
-        let pongChannel = ConsoleChannel(name: Pong.name)
+        let pongChannel = ConsoleChannel(name: Pong.name, sharingReadinessWith: pingChannel)
 
         // The channels between them, each end held by the domain it is granted to.
         let requests = DomainServices.makeChannel(
@@ -44,8 +44,8 @@ enum ChannelDemonstration {
                 handoff: handoff.first))
         pong.start(Pong.self, granting: PongGrant(requests: requests.second, consoles: handoff.second))
 
-        pingChannel.drain(into: &console, lineStart: lineStart)
-        pongChannel.drain(into: &console, lineStart: lineStart)
+        // One reader for both: ping waits for pong, so pong's lines must not wait for ping's end.
+        ConsoleChannel.drain([pingChannel, pongChannel], into: &console, lineStart: lineStart)
         TypedDomainDemonstration.writeEnding(of: ping, to: &console)
         TypedDomainDemonstration.writeEnding(of: pong, to: &console)
 

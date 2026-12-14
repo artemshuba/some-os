@@ -21,13 +21,15 @@ enum Scheduler {
     private static let exceptionContextReason: StaticString = "the scheduler is used in exception context"
     private static let finishedThreadResumedReason: StaticString = "a finished thread was resumed"
     private static let taskSwitchesReason: StaticString = "a task cannot block or switch its thread"
+    private static let ownCodeSwitchesReason: StaticString = "a domain's own code cannot block or switch its thread"
 
     /// The run queue; nil until ``start()``.
     ///
     /// The third variable the compiler cannot see is safe, exempted by hand. Its discipline:
     ///
     /// - only thread context touches it, which each entry point's first step makes a checked fact;
-    /// - there is one CPU and no preemption, so thread context never overlaps itself;
+    /// - there is one CPU, and the kernel's code is not preempted: only a typed domain's own code is,
+    ///   which never touches the queue, so thread context never overlaps itself;
     /// - no access spans a switch: each takes the queue's decision and ends, and only then does the
     ///   CPU move to another thread, which starts its own accesses afresh.
     ///
@@ -69,8 +71,16 @@ enum Scheduler {
         let boot = KernelThread(name: "boot", context: Machine.adoptBootContext(), stack: nil, body: nil)
         unsafe queue = RunQueue(running: boot)
 
+        let idleStack: ThreadStack
+
+        do {
+            idleStack = try KernelHeap.makeThreadStack()
+        } catch {
+            panic(error.reason)
+        }
+
         // Valid by the discipline on `queue`: thread context, and no switch until the call ends.
-        unsafe queue?.adoptIdle(makeThread("idle", runIdle))
+        unsafe queue?.adoptIdle(makeThread("idle", runIdle, on: idleStack))
     }
 
     /// A new thread that runs `body`, then finishes. It waits for its turn behind every thread that
@@ -79,9 +89,24 @@ enum Scheduler {
     /// Panics when no stack can be made for it.
     @discardableResult
     static func spawn(_ name: StaticString, _ body: @escaping () -> Void) -> KernelThread {
+        do {
+            return try spawnIfStackFree(name, body)
+        } catch {
+            panic(error.reason)
+        }
+    }
+
+    /// A new thread that runs `body`, as ``spawn(_:_:)`` makes one, for a caller that can do
+    /// without: a domain's start, which then ends not started.
+    ///
+    /// - Throws: what ``KernelHeap/makeThreadStack()`` throws, when no stack can be made for
+    ///   it. Nothing is made then.
+    static func spawnIfStackFree(_ name: StaticString, _ body: @escaping () -> Void) throws(MemoryError)
+        -> KernelThread
+    {
         requireStarted()
 
-        let thread = makeThread(name, body)
+        let thread = makeThread(name, body, on: try KernelHeap.makeThreadStack())
         makeReady(thread)
         return thread
     }
@@ -139,14 +164,21 @@ enum Scheduler {
         }
     }
 
-    /// Panics in a task's code. A job runs on the executor's thread and must return on it: blocking
-    /// that thread would stop every task, the one that would wake it included, and switching away
-    /// mid-job would leave the job's flag up while other threads run. Tasks wait and give way with
-    /// `await`. Every entry point that switches checks it before it changes anything; ``Event`` and
+    /// Panics in a task's code, and in a typed domain's own code. A job runs on the executor's thread
+    /// and must return on it: blocking that thread would stop every task, the one that would wake it
+    /// included, and switching away mid-job would leave the job's flag up while other threads run.
+    /// Tasks wait and give way with `await`. Own code switches only when a tick preempts it, through
+    /// ``OwnCode/yieldPreempted()``, at the kernel's depth; a switch at own code's depth would carry
+    /// the domain's thread words, and its stack, into kernel code that expects neither. Every entry
+    /// point that switches checks it before it changes anything; ``Event`` and
     /// ``KernelThread/join()`` check it first, even when they would not block.
     static func requireMaySwitch() {
         guard !KernelExecutor.isRunningJob else {
             panic(taskSwitchesReason)
+        }
+
+        guard !OwnCode.isRunning else {
+            panic(ownCodeSwitchesReason)
         }
     }
 
@@ -209,8 +241,9 @@ enum Scheduler {
     }
 
     /// A new thread that runs `body` on a stack of its own, not yet handed to the run queue.
-    private static func makeThread(_ name: StaticString, _ body: @escaping () -> Void) -> KernelThread {
-        let stack = KernelHeap.makeThreadStack()
+    private static func makeThread(
+        _ name: StaticString, _ body: @escaping () -> Void, on stack: consuming ThreadStack
+    ) -> KernelThread {
         let context = Machine.makeContext(on: stack) { Scheduler.runCurrentThread() }
         return KernelThread(name: name, context: context, stack: stack, body: body)
     }
