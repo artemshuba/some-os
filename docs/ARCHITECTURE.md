@@ -890,7 +890,8 @@ the domains.
   channels that share one readiness event): it shows whole lines as they come from any of them, so a
   domain that waits for another never waits for its own console to be read. A line longer than a
   channel's buffer is shown in parts as they come; another channel's line may come between them,
-  after the reader ends the part's line.
+  after the reader ends the part's line. One reader rather than writes that never wait: owner,
+  2026-12-14, M5.
 
 ## Device registers
 

@@ -463,7 +463,7 @@ them here when the owner or the code says otherwise.
     the slots it carries to the kernel, receiving it moves them to the receiver, and a domain's end
     closes all it holds (owner, 2026-12-13, M5). A slot is charged to whoever minted it until it
     closes, wherever it travels, and a domain may be charged at most 64, so what the kernel holds
-    for a domain is bounded **(default)**.
+    for a domain is bounded (owner, 2026-12-14, M5).
 19. **What a typed domain's fault ends.** A failed run-time check or an overflow of its stack in a
     domain's own code, or its arena running out, ends that domain alone: its job is abandoned to the
     resume point its thread saved, and the domain ends as any end does. A fault in kernel code, one
