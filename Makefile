@@ -253,7 +253,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # only Core sees: a domain's own search path holds SwiftOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
-	Painter Compositor Display Storage Author
+	Painter Compositor Display Storage Author Reader Hoarder
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -745,15 +745,17 @@ DOMAIN_DISK_SERVED_LINE := SwiftOS: domain disk: served 4 requests, 3 of them on
 DOMAIN_SCRIBE_END_LINE := SwiftOS: domain scribe: finished
 DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
 
-# The store's lines (Kernel/Core/Boot/StorageDemonstration.swift, Domains/Storage and Domains/Author):
-# what the storage domain found in its blocks, what the author found, its commit, its dropped
-# transaction and its cancelled commit, and how both ended. The first three differ between the first
-# boot on an image and the next (test-store).
+# The store's lines (Kernel/Core/Boot/StorageDemonstration.swift, Domains/Storage, Domains/Author and
+# Domains/Reader): what the storage domain found in its blocks, what the author found, its commit, its
+# dropped transaction, its diary refused through its other collection, and its cancelled commit; what
+# the reader read, what it was refused, and what its snapshots show in the end; and how they ended.
+# What the domains found, the commit and the edition read differ between the first boot on an image and
+# the next (test-store).
 STORE_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 3 MiB
 STORE_NO_DOCUMENT_LINE := SwiftOS: domain author: found no document of its own, and writes the first
 STORE_FIRST_COMMIT_LINE := SwiftOS: domain author: committed edition 1 as revision 1 and read it back, and the \
 	snapshot opened before shows none of it
-STORE_KEPT_LINE := SwiftOS: domain storage: opened a store of 3 MiB: 9 objects after 2 commits
+STORE_KEPT_LINE := SwiftOS: domain storage: opened a store of 3 MiB: 12 objects after 3 commits
 STORE_DOCUMENT_LINE := SwiftOS: domain author: found edition 1 of its document, kept since the last boot
 STORE_NEXT_COMMIT_LINE := SwiftOS: domain author: committed edition 2 as revision 3 and read it back, and the \
 	snapshot opened before shows none of it
@@ -761,6 +763,18 @@ STORE_DROPPED_LINE := SwiftOS: domain author: was refused a second transaction b
 	dropped that, and the next began where it had
 STORE_CANCELLED_LINE := SwiftOS: domain author: cancelled a commit on its way, and the base of the next \
 	transaction told that it was done
+STORE_DIARY_LINE := SwiftOS: domain author: was refused its diary from another collection, by a link and by an \
+	entry, and a type with a name of the store
+STORE_READ_END := by its own right, and the same through a snapshot the author sent
+STORE_FIRST_READ_LINE := SwiftOS: domain reader: read edition 1 $(STORE_READ_END)
+STORE_NEXT_READ_LINE := SwiftOS: domain reader: read edition 2 $(STORE_READ_END)
+STORE_READ_ONLY_LINE := SwiftOS: domain reader: was refused a transaction, and every change it asked for by hand
+STORE_GUESS_LINE := SwiftOS: domain reader: was refused a page of the diary the author keeps, though it worked \
+	out its digest
+STORE_UNCHANGED_END := through both snapshots after the author committed the next and ended
+STORE_FIRST_UNCHANGED_LINE := SwiftOS: domain reader: still read revision 1 $(STORE_UNCHANGED_END)
+STORE_NEXT_UNCHANGED_LINE := SwiftOS: domain reader: still read revision 3 $(STORE_UNCHANGED_END)
+STORE_READER_END_LINE := SwiftOS: domain reader: finished
 STORE_SERVED_LINE := SwiftOS: domain storage: served its clients until they let go
 STORE_AUTHOR_END_LINE := SwiftOS: domain author: finished
 STORE_STORAGE_END_LINE := SwiftOS: domain storage: finished
@@ -782,9 +796,26 @@ STORE_LIVES_QUEUED_LINE := SwiftOS: storage: its first life faulted in a commit,
 STORE_LIVES_ANSWER_LINE := SwiftOS: storage: its first life faulted after a commit, before its answer$(STORE_LIVES_END)
 
 # The lines of a disk that forgets what it is given, the null disk (test-store): the storage domain
-# refuses it, and the author finds no store.
+# refuses it, the author finds no store, and the reader gets nothing to read.
 STORE_NOT_KEPT_LINE := SwiftOS: domain storage: opened no store: the disk does not keep what it is given
 STORE_LOST_LINE := SwiftOS: domain author: lost its store: the storage domain is gone
+STORE_UNSENT_LINE := SwiftOS: domain reader: was sent no snapshot: the author is gone
+
+# The lines of a client that reaches every limit of the store (test-storage-limits, Domains/Hoarder):
+# of an object, of a session and a collection, of the sessions at once, of the store's room, and all of
+# them together.
+LIMITS_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 4 MiB
+LIMITS_OBJECT_LINE := SwiftOS: domain hoarder: stored an object of 65536 bytes and one of 512 links, and was \
+	refused one more of each
+LIMITS_COLLECTION_LINE := SwiftOS: domain hoarder: committed 512 entries for the 256 objects one session is shown, \
+	and was refused one more of each
+LIMITS_SESSIONS_LINE := SwiftOS: domain hoarder: opened 4 sessions and was refused one more, and 64 times dropped \
+	one and opened the next at once
+LIMITS_ROOM_LINE := SwiftOS: domain hoarder: filled the store, was refused a note and a commit more, and its last \
+	commit stands
+LIMITS_TOGETHER_LINE := SwiftOS: domain hoarder: held 4 sessions, each shown 256 objects of the full store, and was \
+	refused a commit
+LIMITS_END_LINE := SwiftOS: domain hoarder: finished
 
 # The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
 # and Domains/Display): the screen the GPU reports and the frame each life of the display attaches,
@@ -884,9 +915,12 @@ store-line-arguments = --expect-line-start '$(STORE_DROPPED_LINE)' --expect-line
 	--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(STORE_AUTHOR_END_LINE)' \
 	--expect-line-start '$(STORE_STORAGE_END_LINE)' --expect-line-start '$(STORE_LOST_IN_COMMIT_LINE)' \
 	--expect-line-start '$(STORE_REPEATED_LINE)' --expect-line-start '$(STORE_FAULTED_LINE)' \
-	--expect-line-start '$(STORE_LIVES_LINE)'
+	--expect-line-start '$(STORE_LIVES_LINE)' --expect-line-start '$(STORE_DIARY_LINE)' \
+	--expect-line-start '$(STORE_READ_ONLY_LINE)' --expect-line-start '$(STORE_GUESS_LINE)' \
+	--expect-line-start '$(STORE_READER_END_LINE)'
 store-first-line-arguments = --expect-line-start '$(STORE_EMPTY_LINE)' \
 	--expect-line-start '$(STORE_NO_DOCUMENT_LINE)' --expect-line-start '$(STORE_FIRST_COMMIT_LINE)' \
+	--expect-line-start '$(STORE_FIRST_READ_LINE)' --expect-line-start '$(STORE_FIRST_UNCHANGED_LINE)' \
 	$(store-line-arguments)
 
 # The boot test's arguments for every line above, in $(1), the kernel image.
@@ -1020,7 +1054,8 @@ export QEMU QEMU_MACHINE_FLAGS
 .DEFAULT_GOAL := build
 .PHONY: build run run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
-.PHONY: test-display-refused test-disk-departures test-short-replies test-store test-storage-faults
+.PHONY: test-display-refused test-disk-departures test-short-replies test-store test-storage-faults \
+	test-storage-limits
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1056,7 +1091,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1076,6 +1111,7 @@ SELFTEST_KERNEL_DEFINES_interrupt-allocation := -DSELFTEST_INTERRUPT_ALLOCATION
 SELFTEST_KERNEL_DEFINES_disk-departures := -DSELFTEST_DISK_DEPARTURES
 SELFTEST_KERNEL_DEFINES_short-replies := -DSELFTEST_SHORT_REPLIES
 SELFTEST_KERNEL_DEFINES_storage-faults := -DSELFTEST_STORAGE_FAULTS
+SELFTEST_KERNEL_DEFINES_storage-limits := -DSELFTEST_STORAGE_LIMITS
 
 # How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
 # Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
@@ -1111,6 +1147,7 @@ test:
 	@$(MAKE) --no-print-directory test-boot-smp4
 	@$(MAKE) --no-print-directory test-store
 	@$(MAKE) --no-print-directory test-storage-faults
+	@$(MAKE) --no-print-directory test-storage-limits
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1305,10 +1342,11 @@ test-store: $(KERNEL)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_KEPT_LINE)' \
 		--expect-line-start '$(STORE_DOCUMENT_LINE)' --expect-line-start '$(STORE_NEXT_COMMIT_LINE)' \
+		--expect-line-start '$(STORE_NEXT_READ_LINE)' --expect-line-start '$(STORE_NEXT_UNCHANGED_LINE)' \
 		$(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/second
 	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 2
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_NOT_KEPT_LINE)' \
-		--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(STORE_UNSENT_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
 		$(KERNEL) $(STORE_TEST_DIR)/refused
 
 # test-storage-faults: boots a kernel whose storage domain, after the boot's own round, faults in the
@@ -1335,6 +1373,31 @@ test-storage-faults:
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-faults/kernel.elf,$(STORAGE_FAULTS_DOMAIN_CPU_FAULTS)) \
 		$(STORAGE_FAULTS_DIR)/qemu.log
 	python3 -I $(STORE_READER) check $(STORAGE_FAULTS_IMAGE) $(STORAGE_FAULTS_ROUNDS)
+
+# test-storage-limits: boots a kernel that gives the hoarder a store of its own over the whole blank
+# disk, 4 MiB, the largest a store may be. The hoarder must reach every limit of the storage domain, and
+# then all at once, each an error it gets; one more line of the kernel says how much heap that took. No
+# typed domain may fault that does not in every boot, and the host must find the store full, with the
+# hoarder's one commit.
+STORAGE_LIMITS_DIR = $(BUILD_DIR)/boot-test/storage-limits
+STORAGE_LIMITS_IMAGE = $(STORAGE_LIMITS_DIR)/disk.img
+STORAGE_LIMITS_TIMEOUT_SECONDS := 30
+test-storage-limits:
+	@$(MAKE) --no-print-directory selftest-kernel-storage-limits
+	mkdir -p $(STORAGE_LIMITS_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) blank $(STORAGE_LIMITS_IMAGE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_LIMITS_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(STORAGE_LIMITS_TIMEOUT_SECONDS) \
+		--expect-line-start '$(LIMITS_EMPTY_LINE)' --expect-line-start '$(LIMITS_OBJECT_LINE)' \
+		--expect-line-start '$(LIMITS_COLLECTION_LINE)' --expect-line-start '$(LIMITS_SESSIONS_LINE)' \
+		--expect-line-start '$(LIMITS_ROOM_LINE)' --expect-line-start '$(LIMITS_TOGETHER_LINE)' \
+		--expect-line-start '$(LIMITS_END_LINE)' --expect-line-start '$(STORE_SERVED_LINE)' \
+		--expect-line-start '$(STORE_STORAGE_END_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(BUILD_DIR)/selftest-storage-limits/kernel.elf $(STORAGE_LIMITS_DIR)
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-limits/kernel.elf) \
+		$(STORAGE_LIMITS_DIR)/qemu.log
+	python3 -I $(STORE_READER) full $(STORAGE_LIMITS_IMAGE)
 
 # The display test's files: its logs, the monitor's socket and the screenshot, and the script that
 # takes the screenshot and checks it.

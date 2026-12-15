@@ -1,34 +1,42 @@
 import Author
-import Block
-import Disk
 import Drivers
+import Reader
 import Storage
 import Store
+import StoreFormat
 import Support
 import SwiftOS
 
-/// The boot's proof that a typed value outlives the boot, and the domain that keeps it: three typed
-/// domains, each with only the right it needs. The author has the right to one collection, and knows no
-/// disk; the storage domain keeps the store in its part of the disk, and has no device; the disk domain
-/// drives the device, and knows no store.
+/// The boot's proof that a typed value outlives the boot, and the domain that keeps it, and that a
+/// client reaches what its right says and nothing else: four typed domains, each with only the right it
+/// needs. The author may write two collections, its document's and its diary, and knows no disk; the
+/// reader may read the first; the storage domain keeps the store in its part of the disk, and has no
+/// device; the disk domain drives the device, and knows no store.
 ///
 /// The author commits the next edition of its document. The storage domain's first life faults on
 /// purpose in that commit, and the kernel starts the next on a fresh grant, over the same disk domain.
-/// The author learns from it whether its commit was done, and repeats it only if not; then it drops a
-/// transaction and cancels a commit. The host checks the store's image after the boot, and boots again
-/// on it (`make test-store`). A disk that keeps nothing is refused: the storage domain says so and ends,
-/// and the author finds no store.
+/// The author learns from it whether its commit was done, and repeats it only if not. It drops a
+/// transaction, is refused its diary through the other collection, and sends the reader a snapshot. The
+/// reader reads the document by its own right and through that snapshot, and is refused a change and the
+/// diary. Then the author commits once more, and ends; the reader's snapshots show what they did.
+///
+/// The host checks the store's image after the boot, and boots again on it (`make test-store`). A disk
+/// that keeps nothing is refused: the storage domain says so and ends, and the author finds no store.
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum StorageDemonstration {
-    /// The start of every line about one typed domain, as ``TypedDomainDemonstration``'s.
-    private static let lineStart = TypedDomainDemonstration.lineStart
+    /// The disk's 4 KiB blocks that are the store's: the scribe has the first mebibyte, and the store the
+    /// other three. `Tools/read-store.py` knows them too.
+    private static var blocks: Range<Int> { 256..<1024 }
 
-    /// How many requests the disk's channel holds.
-    private static let diskRequestCapacity = 4
+    /// The collection of the author's document, which the reader may read.
+    private static var documents: StoreName { "author" }
 
-    /// The bytes of a kibibyte, in which the arena's line counts.
-    private static let kibibyte = 1024
+    /// The author's own collection, which no other domain has a right to.
+    private static var diary: StoreName { "diary" }
+
+    /// How many snapshots, and how many answers, wait between the author and the reader.
+    private static let handOverCapacity = 1
 
     #if SELFTEST_STORAGE_FAULTS
         /// Where a kernel built to test the storage domain's end has it fault after the boot's own round,
@@ -52,98 +60,54 @@ enum StorageDemonstration {
         return everyGaveBack
     }
 
-    /// Runs the disk domain over `port`, the supervised storage domain as its client, whose first life
-    /// faults at `fault`, and the author as the storage domain's; writes their lines, their endings and
-    /// what the kernel saw of the lives. Returns whether the device is quiet and every page of theirs
-    /// came back.
+    /// Runs a ``StorageRound`` over `port`, whose storage domain faults at `fault`, with the author and
+    /// the reader as its clients; writes their lines and their endings. Returns whether the device is
+    /// quiet and every page of theirs came back.
     private static func runRound(
         over port: VirtioPort, faultingAt fault: StorageFault, writingTo console: inout Drivers.Console
     ) -> Bool {
-        let disk = TypedDomain(name: Disk.name)
         let author = TypedDomain(name: Author.name)
-        let diskConsole = ConsoleChannel(name: Disk.name)
-        let authorConsole = ConsoleChannel(name: Author.name, sharingReadinessWith: diskConsole)
-        let diskAccount = PageAccount(pageLimit: Disk.allowancePages)
+        let reader = TypedDomain(name: Reader.name)
+        let writeDocuments = StoreRight(to: documents, canWrite: true, heldBy: author.holder)
+        let writeDiary = StoreRight(to: diary, canWrite: true, heldBy: author.holder)
+        let readDocuments = StoreRight(to: documents, canWrite: false, heldBy: reader.holder)
+
+        let round = StorageRound(
+            over: port, in: blocks, serving: [writeDocuments, writeDiary, readDocuments], faultingAt: fault)
+        let authorConsole = round.makeConsole(name: Author.name)
+        let readerConsole = round.makeConsole(name: Reader.name)
         let authorAccount = PageAccount(pageLimit: Author.allowancePages)
+        let readerAccount = PageAccount(pageLimit: Reader.allowancePages)
 
-        // The kernel keeps a sender of each, for the next life, until the supervisor lets the storage
-        // domain go.
-        let blockRequests = DomainServices.makeChannel(
-            of: BlockRequest.self, capacity: diskRequestCapacity, senderHeldBy: .kernel, receiverHeldBy: disk.holder)
-        let stores = DomainServices.makeChannel(
-            of: Sender<StoreRequest>.self, capacity: StorageLives.expectedCount, senderHeldBy: .kernel,
-            receiverHeldBy: author.holder)
-        let lives = StorageLives(
-            on: blockRequests.first, givingRightsOn: stores.first, faultingAt: fault, drainedWith: diskConsole)
-        let supervisor = Supervisor(TypedDomain(name: Storage.name))
-        supervisor.whenLetGo = { lives.end() }
+        // The author sends a snapshot, and the reader says when it has read it.
+        let snapshots = DomainServices.makeChannel(
+            of: Snapshot.self, capacity: handOverCapacity, senderHeldBy: author.holder, receiverHeldBy: reader.holder)
+        let readings = DomainServices.makeChannel(
+            of: UInt64.self, capacity: handOverCapacity, senderHeldBy: reader.holder, receiverHeldBy: author.holder)
 
-        disk.start(
-            Disk.self,
-            granting: DiskGrant(
-                console: DomainServices.mintConsole(writingTo: diskConsole, heldBy: disk.holder),
-                device: DomainServices.mintVirtio(over: port, heldBy: disk.holder),
-                allowance: DomainServices.mintAllowance(over: diskAccount, heldBy: disk.holder),
-                requests: blockRequests.second))
-        supervisor.start(Storage.self, grantingEachLife: lives.grant)
         author.start(
             Author.self,
             granting: AuthorGrant(
                 console: DomainServices.mintConsole(writingTo: authorConsole, heldBy: author.holder),
-                stores: stores.second,
+                stores: writeDocuments.takeGranted(),
+                diaries: writeDiary.takeGranted(),
+                snapshots: snapshots.first,
+                readings: readings.second,
                 allowance: DomainServices.mintAllowance(over: authorAccount, heldBy: author.holder)))
+        reader.start(
+            Reader.self,
+            granting: ReaderGrant(
+                console: DomainServices.mintConsole(writingTo: readerConsole, heldBy: reader.holder),
+                stores: readDocuments.takeGranted(),
+                snapshots: snapshots.second,
+                readings: readings.first,
+                allowance: DomainServices.mintAllowance(over: readerAccount, heldBy: reader.holder)))
 
-        // One reader for all: each waits for the next.
-        ConsoleChannel.drain([diskConsole, authorConsole] + lives.consoles, into: &console, lineStart: lineStart)
+        round.drain(with: [authorConsole, readerConsole], into: &console)
         TypedDomainDemonstration.writeEnding(of: author, to: &console)
-        supervisor.join()
+        TypedDomainDemonstration.writeEnding(of: reader, to: &console)
+        round.writeEndings(to: &console)
 
-        for channel in lives.extraConsoles {
-            channel.drain(into: &console, lineStart: lineStart)
-        }
-
-        TypedDomainDemonstration.writeEnding(of: disk, to: &console)
-        writeLives(of: supervisor, lives, faultingAt: fault, to: &console)
-
-        return port.isQuiet && diskAccount.pagesInUse == 0 && authorAccount.pagesInUse == 0
-            && lives.accounts.allSatisfy { $0.pagesInUse == 0 }
-    }
-
-    /// Writes how each life of the storage domain ended, whether the first faulted at `fault` and the
-    /// next served to its end, and the most memory the last held at once. A storage domain that refused
-    /// its disk had one life, and no commit to fault in.
-    private static func writeLives(
-        of supervisor: Supervisor, _ lives: StorageLives, faultingAt fault: StorageFault,
-        to console: inout Drivers.Console
-    ) {
-        let endings = supervisor.recentEndings
-
-        for ending in endings {
-            console.write(lineStart)
-            console.write(Storage.name)
-            console.write(": ")
-            ending.write(to: &console)
-            console.write("\n")
-        }
-
-        if endings.count == StorageLives.expectedCount, endings[0].isFaultInCode, endings[1].isFinish {
-            console.write("SwiftOS: storage: its first life faulted ")
-            writeMoment(of: fault, to: &console)
-            console.write(", and the next opened the store through the same disk domain\n")
-        }
-
-        console.write("SwiftOS: storage: its heap held ")
-        console.write(decimal: (supervisor.domain.peakArenaBytes + kibibyte - 1) / kibibyte)
-        console.write(" KiB at most\n")
-    }
-
-    /// Writes where in a commit `fault` is.
-    private static func writeMoment(of fault: StorageFault, to console: inout Drivers.Console) {
-        switch fault {
-        case .beforeFlush: console.write("in a commit, before its first flush")
-        case .beforeSuperblock: console.write("in a commit, before its superblock")
-        case .superblockQueued: console.write("in a commit, with its superblock on its way")
-        case .beforeAnswer: console.write("after a commit, before its answer")
-        }
+        return round.gaveBack && authorAccount.pagesInUse == 0 && readerAccount.pagesInUse == 0
     }
 }

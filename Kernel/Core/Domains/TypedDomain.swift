@@ -37,9 +37,6 @@ import _Concurrency
 ///
 /// - Context: Thread.
 final class TypedDomain {
-    /// How many page frames a domain's arena gets: 256 KiB, as a box's budget.
-    private static let arenaPageCount = 64
-
     private static let unendedReason: StaticString = "a joined typed domain has no ending"
     private static let noOutcomeReason: StaticString = "kernel code a typed domain called returned nothing"
     private static let notRestartableReason: StaticString = "a typed domain was restarted that cannot be"
@@ -57,6 +54,9 @@ final class TypedDomain {
 
     /// Signalled when a job is enqueued for the domain.
     private let jobsArrived = Event()
+
+    /// How many page frames each life's arena gets: what its program asks for, once it is started.
+    private var arenaPageCount = 0
 
     /// The domain's heap; nil before the domain's thread makes it and after it ends.
     private(set) var arena: DomainArena?
@@ -280,9 +280,9 @@ final class TypedDomain {
         let kept = LentGrant(grant)
         let lease = kept.lease
         lent = kept
+        arenaPageCount = Program.heapPageCount
 
-        // The task, in the arena, holds the grant's lease and no reference: the kernel keeps the
-        // grant, `lent`, while a life may borrow it.
+        // The task, in the arena, holds the lease and no reference: `lent` keeps the grant for every life.
         startRoot = {
             Task {
                 await lease.borrow { grant in await Program.run(grant) }
@@ -337,7 +337,7 @@ final class TypedDomain {
         let made: DomainArena
 
         do {
-            made = try KernelHeap.makeArena(pageCount: Self.arenaPageCount)
+            made = try KernelHeap.makeArena(pageCount: arenaPageCount)
         } catch {
             KernelHeap.returnThreadStack(ownStack)
             DomainRegistry.end(holder, sparing: lentSlots ?? [])

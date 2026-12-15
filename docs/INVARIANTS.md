@@ -177,5 +177,5 @@ them here when the owner or the code says otherwise.
     short, is formatted; any other without a whole superblock is refused and left as it is (owner,
     2026-12-15).
 28. **A digest is a name, not a right.** A session of the storage domain reads, names and links to
-    only what its client reached through it from its collection, or stored through it (owner,
-    2026-12-15; `SessionState`, `StorageService.put`).
+    only what its client reached through it from its collection, or stored through it; another right
+    of the same client does not count (owner, 2026-12-15; `SessionState`, `StorageService.put`).

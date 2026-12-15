@@ -3,6 +3,7 @@
 Usage:
     python3 -I Tools/read-store.py show <image>
     python3 -I Tools/read-store.py check <image> <boots>
+    python3 -I Tools/read-store.py full <image>
 
 `show` reads the whole store, as the storage domain does when it opens it, and prints its collections
 and their history. It requires what the format promises: a whole current superblock; every object up
@@ -10,8 +11,12 @@ to the tail whole, in blocks whose spare bytes are zero, and there only once; ev
 before it; and every older revision still there.
 
 `check` requires in addition what the author domain leaves after <boots> boots on the image that began
-blank (`Domains/Author/Author.swift`): a revision for each commit, the document's editions, and not one
-object more than that takes, so equal values lie there once.
+blank (`Domains/Author/Author.swift`): a revision for each commit, the document's editions, its diary's
+one page, and not one object more than that takes, so equal values lie there once.
+
+`full` reads the store that takes the whole disk, and requires what the hoarder leaves
+(`Domains/Hoarder/Hoarder.swift`): the one commit of the most entries, and whole objects that no commit
+followed in every block after it.
 
 Prints "STORE: ..." and exits 0, or 1 with what is wrong. The format is `Libraries/StoreFormat`'s,
 described in docs/ARCHITECTURE.md; its numbers are written here again on purpose, not read from there.
@@ -21,9 +26,10 @@ import hashlib
 import struct
 import sys
 
-# Where the store lies on the disk, in blocks (`StorageDemonstration.firstBlock` and `blockCount`).
-FIRST_BLOCK = 256
-BLOCK_COUNT = 768
+# Where the store lies on the disk, in blocks: the first, and how many (`StorageDemonstration.blocks`,
+# and `StorageLimitsDemonstration.blocks` for `full`).
+PLACE = (256, 768)
+WHOLE_DISK = (0, 1024)
 
 # The bytes of a block, the blocks of the two superblocks, and the most blocks an object takes.
 BLOCK_BYTE_COUNT = 4096
@@ -55,13 +61,25 @@ PASSAGE_SCHEMA = ("author.passage", 1)
 TITLE = "Welcome to SwiftOS"
 TEXT = "What is kept is named by its own bytes, and nothing kept is ever changed.\n" * 120
 
-# How many commits the author makes in a boot: the next edition, and the draft's removal.
+# What the author keeps from the reader, in a collection of its own.
+DIARY_COLLECTION = "diary"
+DIARY_TEXT = "Nobody but me can read this."
+
+# What the hoarder commits (`Domains/Hoarder`): the most entries a collection has, for as many notes as
+# one session is shown.
+HOARDERS_COLLECTION = "hoard"
+HOARDED_ENTRY_COUNT = 512
+HOARDED_NOTE_COUNT = 256
+
+# How many commits the author makes in a boot: the next edition, and the draft's removal; and once, in
+# the first, the diary's.
 COMMITS_PER_BOOT = 2
+COMMITS_ONCE = 1
 
 # The objects the author's boots leave: once, the root of the format, the text, and the text and the
-# document of the transaction it dropped; and in each boot a document and, for each commit, a
-# collection and a root.
-OBJECTS_ONCE = 4
+# document of the transaction it dropped, and the diary's page, its collection and a root; and in each
+# boot a document and, for each commit, a collection and a root.
+OBJECTS_ONCE = 7
 OBJECTS_PER_BOOT = 1 + 2 * COMMITS_PER_BOOT
 
 
@@ -127,10 +145,11 @@ class Revision:
 class Store:
     """The store on an image, read whole."""
 
-    def __init__(self, image):
-        start = FIRST_BLOCK * BLOCK_BYTE_COUNT
-        self.blocks = image[start:start + BLOCK_COUNT * BLOCK_BYTE_COUNT]
-        require(len(self.blocks) == BLOCK_COUNT * BLOCK_BYTE_COUNT, "the image is too short for a store")
+    def __init__(self, image, place):
+        first_block, self.block_count = place
+        start = first_block * BLOCK_BYTE_COUNT
+        self.blocks = image[start:start + self.block_count * BLOCK_BYTE_COUNT]
+        require(len(self.blocks) == self.block_count * BLOCK_BYTE_COUNT, "the image is too short for a store")
         self.generation, self.tail, root = self.current_superblock()
         self.objects = self.read_log()
         self.collections = self.read_collections(root)
@@ -149,20 +168,21 @@ class Store:
 
             require(version == FORMAT_VERSION and reserved == 0, "a superblock has an unknown format")
             require(generation % SUPERBLOCK_COUNT == block, "a superblock lies in the other one's block")
-            require(block_count == BLOCK_COUNT and SUPERBLOCK_COUNT < tail <= block_count,
+            require(block_count == self.block_count and SUPERBLOCK_COUNT < tail <= block_count,
                     "a superblock's numbers are impossible")
             whole.append((generation, tail, root))
 
         require(whole, "there is no whole superblock")
         return max(whole)
 
-    def read_log(self):
-        """Every object up to the tail, by its digest."""
+    def read_log(self, end=None):
+        """Every object up to block `end`, or to the tail, by its digest."""
+        end = end or self.tail
         objects = {}
         block = SUPERBLOCK_COUNT
 
-        while block < self.tail:
-            stored = StoredObject(self.blocks[block * BLOCK_BYTE_COUNT:self.tail * BLOCK_BYTE_COUNT])
+        while block < end:
+            stored = StoredObject(self.blocks[block * BLOCK_BYTE_COUNT:end * BLOCK_BYTE_COUNT])
             require(stored.digest not in objects, f"the object at block {block} is there twice")
             require(all(link in objects for link in stored.links),
                     f"the object at block {block} links to one that is not before it")
@@ -194,25 +214,31 @@ class Store:
         return revisions
 
 
+def passage(store, digest):
+    """The text of the author's passage `digest`."""
+    stored = store.objects[digest]
+    require(stored.schema == PASSAGE_SCHEMA, "a text is something else")
+    (text_byte_count,) = struct.unpack_from("<I", stored.payload)
+    (text,) = struct.unpack(f"<4x{text_byte_count}s", stored.payload)
+    return text.decode("utf-8")
+
+
 def document(store, digest):
     """The title, the edition and the text of the author's document `digest`."""
     stored = store.objects[digest]
     require(stored.schema == DOCUMENT_SCHEMA and len(stored.links) == 1, "the document is something else")
     (title_byte_count,) = struct.unpack_from("<I", stored.payload)
     title, edition = struct.unpack(f"<4x{title_byte_count}sQ", stored.payload)
-
-    passage = store.objects[stored.links[0]]
-    require(passage.schema == PASSAGE_SCHEMA, "the document's text is something else")
-    (text_byte_count,) = struct.unpack_from("<I", passage.payload)
-    (text,) = struct.unpack(f"<4x{text_byte_count}s", passage.payload)
-    return title.decode("utf-8"), edition, text.decode("utf-8")
+    return title.decode("utf-8"), edition, passage(store, stored.links[0])
 
 
 def check(store, boots):
     """Requires what the author leaves after `boots` boots."""
     commits = boots * COMMITS_PER_BOOT
-    require(store.generation == 1 + commits, f"the store had {store.generation - 1} commits, not {commits}")
-    require(list(store.collections) == [AUTHORS_COLLECTION], "the collections are not the author's one")
+    require(store.generation == 1 + COMMITS_ONCE + commits,
+            f"the store had {store.generation - 1} commits, not {COMMITS_ONCE + commits}")
+    require(list(store.collections) == [AUTHORS_COLLECTION, DIARY_COLLECTION],
+            "the collections are not the author's two")
 
     expected = OBJECTS_ONCE + boots * OBJECTS_PER_BOOT
     require(len(store.objects) == expected, f"the store holds {len(store.objects)} objects, not {expected}")
@@ -230,6 +256,23 @@ def check(store, boots):
                 f"revision {revision.number} does not hold edition {edition} as written")
 
 
+    diary = store.collections[DIARY_COLLECTION]
+    require(len(diary) == 1 and list(diary[0].entries) == ["page"], "the diary is not one page")
+    require(passage(store, diary[0].entries["page"]) == DIARY_TEXT, "the diary says something else")
+
+
+def check_full(store):
+    """Requires what the hoarder leaves."""
+    # What no commit followed lies past the tail, and must fill every block to the store's end.
+    require(len(store.read_log(store.block_count)) > len(store.objects), "nothing lies past the last commit")
+    require(store.generation == 2, f"the store had {store.generation - 1} commits, not 1")
+    require(list(store.collections) == [HOARDERS_COLLECTION], "the collections are not the hoarder's one")
+
+    (revision,) = store.collections[HOARDERS_COLLECTION]
+    require(len(revision.entries) == HOARDED_ENTRY_COUNT, f"the collection has {len(revision.entries)} entries")
+    require(len(set(revision.entries.values())) == HOARDED_NOTE_COUNT, "the entries are for other notes")
+
+
 def show(store):
     """Prints the store's collections and their history."""
     for name, revisions in store.collections.items():
@@ -239,24 +282,26 @@ def show(store):
 
 
 def main(arguments):
-    if not (len(arguments) == 2 and arguments[0] == "show"
+    if not (len(arguments) == 2 and arguments[0] in ("show", "full")
             or len(arguments) == 3 and arguments[0] == "check" and arguments[2].isdecimal()):
-        print("usage: read-store.py show <image> | check <image> <boots>", file=sys.stderr)
+        print("usage: read-store.py show <image> | check <image> <boots> | full <image>", file=sys.stderr)
         return 2
 
     with open(arguments[1], "rb") as file:
         image = file.read()
 
     try:
-        store = Store(image)
+        store = Store(image, WHOLE_DISK if arguments[0] == "full" else PLACE)
 
         if arguments[0] == "check":
             check(store, int(arguments[2]))
+        elif arguments[0] == "full":
+            check_full(store)
     except (StoreError, struct.error, KeyError, UnicodeDecodeError) as error:
         print(f"STORE: {arguments[1]}: {error}")
         return 1
 
-    print(f"STORE: {len(store.objects)} objects in {store.tail} of {BLOCK_COUNT} blocks after "
+    print(f"STORE: {len(store.objects)} objects in {store.tail} of {store.block_count} blocks after "
           f"{store.generation - 1} commits, every one whole")
 
     if arguments[0] == "show":

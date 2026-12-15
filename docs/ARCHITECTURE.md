@@ -895,7 +895,8 @@ the domains.
   source for each rule and for the compiler's own refusals; `Tests/Build/Accepted/Domain/` must
   build.
 - **Its thread and its arena.** `TypedDomain.start` spawns a kernel thread that makes the domain's
-  arena, a `Heap` over one run of 64 page frames (`KernelHeap.makeArena`), registers the domain in
+  arena, a `Heap` over one run of as many page frames as its program asks for
+  (`DomainProgram.heapPageCount`, 64 unless it says; `KernelHeap.makeArena`), registers the domain in
   `DomainRegistry`, and starts the first task. Its own code (`OwnCode`) runs while the thread's
   heap word names the arena and its depth word is zero: thread-local words, so the allocation
   hook, the acting holder and the fault path read them without touching an object. There the
@@ -1260,11 +1261,13 @@ write and flush.
 
 ## The storage domain
 
-Three typed domains keep a typed value across boots, each with only the right it needs. The author
-(`Domains/Author`) has the right to one collection and knows no disk; the storage domain
-(`Domains/Storage`) keeps the store in its part of the disk and has no device; the disk domain
-drives the device and knows no store. `Protocols/Store` is what a client imports, and
-`StorageDemonstration` starts the three, after the scribe's round, over the same port.
+Four typed domains keep a typed value across boots, each with only the right it needs. The author
+(`Domains/Author`) may write two collections, its document's and its diary, and knows no disk; the
+reader (`Domains/Reader`) may read the first; the storage domain (`Domains/Storage`) keeps the store
+in its part of the disk and has no device; the disk domain drives the device and knows no store.
+`Protocols/Store` is what a client imports. `StorageDemonstration` starts the two clients, after the
+scribe's round, over the same port, on a `StorageRound`: the disk domain and the supervised storage
+domain, which `StorageLimitsDemonstration` uses too.
 
 1. **What a client holds.** A `Store` is the right to one collection, to read it or also to write
    it: the kernel chose which when it made the channel, so the client never names a collection.
@@ -1279,8 +1282,12 @@ drives the device and knows no store. `Protocols/Store` is what a client imports
    how many blocks the object has, then a buffer of that size.
 3. **Who may see what.** A digest opens nothing. `SessionState` keeps the objects a session was
    shown: under a name of its entries, as a link of one it read, or stored by it. It reads, names
-   and links to those alone. A type whose name starts with `store.` is the store's own, and no
-   client stores one.
+   and links to those alone. Without the check of links a client could store an object that links to
+   a digest it worked out, read it, and so be shown what it never reached. The right is the
+   session's, not the client's: the author holds its diary by one right and is refused it through
+   the other. All this is checked in the storage domain, which answers messages and trusts no
+   client's library. A type whose name starts with `store.` is the store's own, and no client stores
+   one.
 4. **One at a time.** Each client and each session has a task on one actor, `StorageService`. An
    actor lets another task in wherever one waits, and an append or a commit waits for the disk, so
    `SharedLog` hands the log itself to one task at a time. Tasks wait at a `Turnstile`: for a
@@ -1296,10 +1303,11 @@ drives the device and knows no store. `Protocols/Store` is what a client imports
    for each life, and keeps nothing a next life needs. The kernel's `StorageLives` holds what
    outlives it: a sender to the disk domain, of which each life gets a second
    (`DomainServices.duplicate(_:heldBy:)`), so the disk domain never finds its last client gone
-   between two lives; and the channel on which the author gets its right at each life. What a life
-   had queued at the disk domain stays queued, and is served before anything the next life asks, so
-   an open never misses a superblock that was on its way. When the supervisor lets the domain go, the
-   kernel drops both, the disk domain ends, and an author that waits finds no store.
+   between two lives; and a `StoreRight` for each client's right, the channel on which its holder
+   gets it at each life. What a life had queued at the disk domain stays queued, and is served before
+   anything the next life asks, so an open never misses a superblock that was on its way. When the
+   supervisor lets the domain go, the kernel drops both, the disk domain ends, and a client that waits
+   finds no store.
 8. **What the author does about it.** Its commit throws `.outcomeUnknown(base:)`. It waits for its
    right at the next life, begins a transaction, and compares its base: past the old one, the commit
    was done and is not repeated; otherwise it commits again. `StorageFault` names the four points at
@@ -1313,8 +1321,21 @@ drives the device and knows no store. `Protocols/Store` is what a client imports
    every revision of every boot with its edition, so a commit that was lost or done twice shows.
    `make test-store` does it over two boots on one image, and has the null disk, which forgets what it
    is given, refused. `make test-storage-faults` runs three more rounds on one store, one for each
-   other point of a commit. The kernel prints the storage domain's peak: 65 KiB of its 256 KiB arena,
-   most of it the index.
+   other point of a commit.
+10. **The reader.** It opens a snapshot by its own right, and is sent another by the author; both read
+    the same document. A transaction is refused it, and so is every change it asks for message by
+    message on a session that only reads (`HandmadeSession`), as a program without the protocol's
+    library could. It knows what the author's diary says, works out the page's digest
+    (`ObjectID(of:)`), and is refused the page. Then the author commits its next revision and ends:
+    both snapshots still show the old one, and a new snapshot the new. The reader shares no code with
+    the author; they agree on the schema, which each object carries.
+11. **The limits.** An object has at most 64 KiB and 512 links; a collection 512 entries; a store 1024
+    blocks; the storage domain keeps 4 sessions at once and shows each at most 256 objects. Each is an
+    error its client gets, and never the storage domain's end. `make test-storage-limits` gives the
+    hoarder (`Domains/Hoarder`) a store over the whole disk: it reaches each limit, then all at once,
+    and asks for a commit. That takes 370 KiB of the storage domain's heap: by the sizes of what they
+    hold, the index of a full store about 82, the sets of the shown objects about 66, the sessions'
+    entries 128, and a commit's copies of the entries most of the rest. So the domain asks for 512 KiB; the boot's own round takes 79.
 
 ## The display
 
@@ -1445,7 +1466,7 @@ apart.
 | The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
 | The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
 | The heap never shrinks; a domain's arena is torn down whole, by its regions' frames. | A heap that must give frames back while it lives. |
-| A typed domain has one thread and a fixed arena of 64 frames; a full arena ends the domain. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
+| A typed domain has one thread and an arena of a fixed size, 64 frames unless its program says otherwise; a full arena ends the domain. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
 | A domain's console write blocks its thread on the console channel. | A domain that must not stall when the console is slow. |
 | One kernel reader shows all the console channels that share its readiness event, whole lines first; a line longer than a channel's buffer is shown in parts. | A console that many domains write to at once, or a log with its own buffer. |
 | A box with no thread stack free stops the kernel, where a typed domain ends not started. | Boxes started by something other than the boot's demonstrations. |
@@ -1486,7 +1507,7 @@ apart.
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | The store's log frees nothing, and an open reads and hashes all of it: 3 MiB take about 50 ms of hashing in QEMU. | A store that fills up: the links are apart from the payload so that a collector can walk them. |
 | The author settles only a commit the storage domain ended in. Ended under any other call, it gives up with a line. | A client that must go on through every end of a service it uses. |
-| The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
+| The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once, whoever opens them, so one client can leave the others none, and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
 | A newest superblock that went bad after it was written looks like one a loss of power tore, so the store opens at the commit before it and says nothing. | A disk whose bytes go bad: a notice when one of the two superblocks is broken. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
@@ -1565,7 +1586,8 @@ Built:
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
   real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
   virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Storage`, which keeps a store
-  on the disk, `Author`, its client, `Painter`, which draws a
+  on the disk, its clients `Author`, `Reader` and `Hoarder`, the last for a self-test kernel alone,
+  `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
 - `Libraries` — the libraries, one folder and one module each, which protocols and domains may
@@ -1650,7 +1672,7 @@ Planned **(default)**:
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, superblocks, the log, recovery | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `StoreLog.swift`, `Superblock.swift`, `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift`, `StoreRecoveryTests.swift` |
-| The storage domain: sessions, rights, commits, its protocol, its client, the host's reader | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Kernel/Core/Boot`, `Tools` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedLog.swift`, `DiskMedium.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `StorageDemonstration.swift`, `StorageLives.swift`, `read-store.py` |
+| The storage domain: sessions, rights, commits, its protocol, its clients, the host's reader | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Kernel/Core/Boot`, `Tools` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedLog.swift`, `DiskMedium.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `read-store.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |

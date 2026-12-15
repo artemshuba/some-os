@@ -34,8 +34,20 @@ enum DiskDemonstration {
     /// their endings; then runs ``StorageDemonstration`` over the same device. Returns whether the
     /// device is quiet and every page of theirs came back. A kernel built with
     /// `SELFTEST_DISK_DEPARTURES` runs a round for each of ``departures`` between the two.
+    ///
+    /// One built with `SELFTEST_STORAGE_LIMITS` runs ``StorageLimitsDemonstration`` in place of all these.
     static func run(over device: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) -> Bool {
         let port = VirtioPort(device)
+
+        #if SELFTEST_STORAGE_LIMITS
+            return StorageLimitsDemonstration.run(over: port, writingTo: &console)
+        #else
+            return runRounds(over: port, writingTo: &console)
+        #endif
+    }
+
+    /// Runs the scribe's rounds over `port`, then ``StorageDemonstration``.
+    private static func runRounds(over port: VirtioPort, writingTo console: inout Drivers.Console) -> Bool {
         let servedGaveBack = runRound(over: port, departure: nil, writingTo: &console)
 
         #if SELFTEST_DISK_DEPARTURES
@@ -45,7 +57,6 @@ enum DiskDemonstration {
         #endif
 
         let storageGaveBack = StorageDemonstration.run(over: port, writingTo: &console)
-        _ = consume port
         return servedGaveBack && departuresGaveBack && storageGaveBack
     }
 

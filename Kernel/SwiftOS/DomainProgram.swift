@@ -15,6 +15,14 @@ public protocol DomainProgram: SendableMetatype {
     /// The domain's name, which starts each of its lines.
     static var name: StaticString { get }
 
+    /// The pages of the heap each life of it gets, all at once; it cannot take more, and one that runs
+    /// out of them ends the domain. 64, 256 KiB, for a program that does not say.
+    static var heapPageCount: Int { get }
+
     /// The domain's work, given its grant for as long as it runs.
     static func run(_ grant: borrowing Grant) async
+}
+
+extension DomainProgram {
+    public static var heapPageCount: Int { 64 }
 }

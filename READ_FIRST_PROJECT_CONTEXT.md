@@ -79,6 +79,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
 | `make test-store` | Boots the kernel twice on one disk image, has the second boot find the document the first committed, and reads the store from the host after each. Part of `make test`. |
 | `make test-storage-faults` | Boots a kernel whose storage domain faults at every point of a commit, and checks that no commit is lost or done twice. Part of `make test`. |
+| `make test-storage-limits` | Boots a kernel whose one client of the store reaches every limit of it, and all at once, and checks that each is an error it gets. Part of `make test`. |
 | `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the painter's last frame is on the screen, shown through the display's second life, and checks every pixel. Part of `make test`. |
 | `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
@@ -204,6 +205,8 @@ The order is **(default)**; it follows what each step needs from the one before.
   protocol, the author as its client, and the host's own reader of the store; a document outlives
   the boot (`make test-store`). Stage S3 built: the storage domain is supervised, faults in a commit
   in every boot, and its next life and the author settle what became of it (`test-storage-faults`).
+  Stage S4 built: a second client, the reader, gets what its right says and nothing else, and every
+  limit of the store is an error its client gets (`test-storage-limits`).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

@@ -6,9 +6,13 @@ import SwiftOS
 ///
 /// Each boot it finds the last edition, commits the next one, and reads it back, while a snapshot it
 /// opened before still shows what was there. When the storage domain ends in that commit, the author
-/// learns from the next one whether it was done, and repeats it only if it was not. Then it ends a transaction in each of the other ways: one
-/// it drops, after it was refused a second beside it, and one whose commit is cancelled while it waits
-/// for its answer.
+/// learns from the next one whether it was done, and repeats it only if it was not. Then it ends a
+/// transaction in each of the other ways: one it drops, after it was refused a second beside it, and one
+/// whose commit is cancelled while it waits for its answer.
+///
+/// It keeps a diary in a second collection, which its transaction on the first cannot reach, though the
+/// author knows the page's digest. Before its last commit it sends its snapshot to the reader, another
+/// domain.
 ///
 /// `Tools/read-store.py` checks the disk's image after the boot.
 public enum Author: DomainProgram {
@@ -26,19 +30,26 @@ public enum Author: DomainProgram {
     /// How often the text repeats it: enough for an object of several blocks.
     private static let textLineCount = 120
 
+    /// What its diary says. The reader knows it to the letter (`Domains/Reader/Reader.swift`).
+    private static let diaryText = "Nobody but me can read this."
+
     public static func run(_ grant: borrowing AuthorGrant) async {
         do throws(StoreError) {
-            // Its snapshot stays open on purpose: the commit ended its transaction, so others may begin.
+            // The snapshot stays open on purpose: the commit ended its transaction, so others may begin.
             let settled = try await commitNextEdition(grant)
-            try await dropTransaction(on: settled.store, at: settled.snapshot.revision, grant)
-            try await cancelCommit(on: settled.store, at: settled.snapshot.revision, grant)
+            let revision = settled.snapshot.revision
+            let page = try await keepDiary(in: settled.diary, grant)
+            try await dropTransaction(on: settled.store, at: revision, grant)
+            try await reachForDiary(page, through: settled.store, grant)
+            await show(settled.snapshot, grant)
+            try await cancelCommit(on: settled.store, at: revision, grant)
         } catch {
             await grant.console.write(
                 error == .closed ? "lost its store: the storage domain is gone" : "its store refused it")
         }
     }
 
-    /// The right to the author's collection, from `stores`.
+    /// The right to one of the author's collections, from `stores`, at the next life of the storage domain.
     private static func right(
         from stores: borrowing Receiver<Sender<StoreRequest>>
     ) async throws(StoreError) -> Sender<StoreRequest> {
@@ -63,6 +74,7 @@ public enum Author: DomainProgram {
 
         while true {
             let store = Store(try await right(from: grant.stores))
+            let diary = Store(try await right(from: grant.diaries))
             let transaction = try await store.begin()
             let before = try await store.snapshot()
 
@@ -74,7 +86,7 @@ public enum Author: DomainProgram {
                         : "found its commit not done by the next storage domain, and repeats it")
 
                 if isDone {
-                    return SettledCommit(store: store, snapshot: before)
+                    return SettledCommit(store: store, diary: diary, snapshot: before)
                 }
             } else {
                 try await report(before, grant)
@@ -82,7 +94,7 @@ public enum Author: DomainProgram {
 
             do throws(StoreError) {
                 let committed = try await commitNextEdition(after: before, in: transaction, grant)
-                return SettledCommit(store: store, snapshot: committed)
+                return SettledCommit(store: store, diary: diary, snapshot: committed)
             } catch {
                 guard case .outcomeUnknown(let base) = error else {
                     throw error
@@ -143,6 +155,79 @@ public enum Author: DomainProgram {
     /// What the document says.
     private static func text() -> Passage {
         Passage(String(repeating: textLine, count: textLineCount))
+    }
+
+    // MARK: - The diary
+
+    /// Commits the diary's page to `diary`, unless a boot before did, and returns the page's name.
+    private static func keepDiary(
+        in diary: borrowing Store, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) -> ObjectID<Passage> {
+        var transaction = try await diary.begin()
+        let page = try await transaction.put(Passage(diaryText), using: grant.allowance)
+
+        if try await transaction.read(Keys.page, using: grant.allowance) == nil {
+            try await transaction.set(Keys.page, to: page)
+            _ = try await transaction.commit()
+        }
+
+        return page
+    }
+
+    /// Tries to reach `page`, the diary's, from a transaction on `store`, the other collection: by a link
+    /// to it, and as an entry. Tries to store an object that passes for the store's own, too.
+    ///
+    /// The author has the right to both collections, but each session only to its own.
+    private static func reachForDiary(
+        _ page: ObjectID<Passage>, through store: borrowing Store, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) {
+        var transaction = try await store.begin()
+        let link = await refusal(ofLinkTo: page, in: &transaction, grant)
+        var impostor: StoreError?
+        var entry: StoreError?
+
+        do throws(StoreError) {
+            _ = try await transaction.put(Impostor(), using: grant.allowance)
+        } catch {
+            impostor = error
+        }
+
+        do throws(StoreError) {
+            try await transaction.set(Key<Passage>("stolen"), to: page)
+        } catch {
+            entry = error
+        }
+
+        await grant.console.write(
+            link == .notReached && entry == .notReached && impostor == .refused
+                ? "was refused its diary from another collection, by a link and by an entry, and a type with a name of the store"
+                : link == nil
+                    ? "read its diary from another collection, through a link to it"
+                    : "was not refused an entry for its diary, or a type with a name of the store")
+    }
+
+    /// Why `page` was not read in `transaction` through an object that links to it: reading an object
+    /// gives the right to what it links to, so storing one must not. Nil when the page was read.
+    private static func refusal(
+        ofLinkTo page: ObjectID<Passage>, in transaction: inout Transaction, _ grant: borrowing AuthorGrant
+    ) async -> StoreError? {
+        do throws(StoreError) {
+            let link = Document(title: title, edition: 0, text: page)
+            let linkID = try await transaction.put(link, using: grant.allowance)
+            let stored = try await transaction.read(linkID, using: grant.allowance)
+            _ = try await transaction.read(stored.text, using: grant.allowance)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    // MARK: - The reader
+
+    /// Gives `snapshot` to the reader, and waits until it has read it or is gone.
+    private static func show(_ snapshot: consuming Snapshot, _ grant: borrowing AuthorGrant) async {
+        try? await grant.snapshots.send(snapshot)
+        _ = try? await grant.readings.receive()
     }
 
     // MARK: - The other endings

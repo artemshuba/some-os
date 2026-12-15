@@ -18,6 +18,10 @@ public enum Storage: DomainProgram {
     /// collection and the root of a commit. Its clients' buffers are theirs.
     public static let allowancePages = 32
 
+    /// 512 KiB: at every limit of the store at once, its index, its sessions and a commit take more than a
+    /// domain's usual heap (`make test-storage-limits` prints how much).
+    public static let heapPageCount = 128
+
     /// How many endings wait for the main task: the service sends one for each client, and one more.
     private static let endingCapacity = 8
 

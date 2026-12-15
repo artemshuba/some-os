@@ -2,9 +2,11 @@
 
 Usage:
     python3 -I Tools/disk-image.py make <image>
+    python3 -I Tools/disk-image.py blank <image>
     python3 -I Tools/disk-image.py check <image>
 
-`make` writes a 4 MiB image afresh: the host's bytes in its first 64 KiB, zeros after. `check`
+`make` writes a 4 MiB image afresh: the host's bytes in its first 64 KiB, zeros after. `blank` writes
+zeros alone, for a store that takes the whole disk. `check`
 reads it after QEMU has exited and requires the scribe domain's bytes 512 KiB in, the host's
 bytes still at the start, and zeros in the rest of the first mebibyte. The other three are the
 storage domain's, whose store `Tools/read-store.py` checks. It prints "DISK: ..." and exits 0, or 1 with
@@ -68,6 +70,12 @@ def make(path):
         file.write(image)
 
 
+def blank(path):
+    """Writes an image of zeros."""
+    with open(path, "wb") as file:
+        file.write(bytes(IMAGE_BYTE_COUNT))
+
+
 def check(path):
     """Checks the image after the boot; returns the process's exit status."""
     with open(path, "rb") as file:
@@ -90,14 +98,18 @@ def check(path):
 
 
 def main(arguments):
-    if len(arguments) != 2 or arguments[0] not in ("make", "check"):
-        print(__doc__.strip().splitlines()[2:5], file=sys.stderr)
+    if len(arguments) != 2 or arguments[0] not in ("make", "blank", "check"):
+        print(__doc__.strip().splitlines()[2:6], file=sys.stderr)
         return 2
 
     command, path = arguments
 
     if command == "make":
         make(path)
+        return 0
+
+    if command == "blank":
+        blank(path)
         return 0
 
     return check(path)

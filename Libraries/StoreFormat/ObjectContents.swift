@@ -9,6 +9,14 @@ public struct ObjectContents: Equatable, Sendable {
     /// The payload's bytes.
     private let payload: [UInt8]
 
+    /// The object's digest.
+    var digest: Digest {
+        var bytes = [UInt8](repeating: 0, count: header.objectByteCount)
+        var span = bytes.mutableSpan
+        store(into: &span)
+        return SHA256.digest(of: bytes.span)
+    }
+
     /// The object that holds `value`.
     ///
     /// - Throws: ``ObjectError/tooLarge`` or ``ObjectError/tooManyLinks``.

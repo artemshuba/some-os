@@ -62,6 +62,13 @@ struct ObjectTests {
         #expect(try ObjectContents(in: bytes.span).decoded(as: SampleDocument.self) == Self.document)
     }
 
+    /// Whoever knows a value works out the name a store gives it.
+    @Test func aValuesNameIsTheDigestOfItsObject() throws {
+        let bytes = try Self.bytes(of: Self.document)
+
+        #expect(try ObjectID(of: Self.document).digest == SHA256.digest(of: bytes.span))
+    }
+
     /// The format's offsets, which are never to change.
     @Test func anObjectsBytesLieWhereTheFormatSays() throws {
         let bytes = try Self.bytes(of: Self.document)
