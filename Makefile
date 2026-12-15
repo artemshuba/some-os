@@ -93,19 +93,20 @@ MEMORY_MAP_SCRIPT := $(PLATFORM_DIR)/memory-map.ld
 #   `max-bytes=4096,period=10` lets it fill one 4 KiB page every 10 ms: unslowed, it fills a page
 #   before the domain asks for it back (measured: no wait in three fills), so the domain's wait
 #   for its interrupt would go untested.
-# - `-device virtio-blk-device` over `-blockdev driver=null-co`: a 1 MiB disk with no file behind it,
+# - `-device virtio-blk-device` over `-blockdev driver=null-co`: a 4 MiB disk with no file behind it,
 #   which reads zeros and forgets writes, so a boot needs no image and two boots never share one.
 #   It lands in the next slot down, `virtio_mmio@a003c00`.
 # - `-device virtio-gpu-device,xres=640,yres=480`: the GPU, its one display 640x480, in the slot
 #   below, `virtio_mmio@a003a00` (QEMU 11.1.4, `info qtree`). The order of the three flags sets the
 #   slots; the kernel finds each device whatever its slot.
-QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none -global virtio-mmio.force-legacy=false -device virtio-rng-device,max-bytes=4096,period=10 -blockdev driver=null-co,node-name=disk,size=1048576,read-zeroes=on -device virtio-blk-device,drive=disk -device virtio-gpu-device,xres=640,yres=480
+QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu cortex-a72 -smp 2 -m 128M -display none -monitor none -global virtio-mmio.force-legacy=false -device virtio-rng-device,max-bytes=4096,period=10 -blockdev driver=null-co,node-name=disk,size=4194304,read-zeroes=on -device virtio-blk-device,drive=disk -device virtio-gpu-device,xres=640,yres=480
 
 # The block device's disk in QEMU_MACHINE_FLAGS, and a disk over an image file instead: `make run`
 # and test-boot give it a fresh image (Tools/disk-image.py), which the scribe domain reads and writes
 # and test-boot checks after the boot. A `-blockdev` of the `file` driver is a raw image.
-NULL_DISK := driver=null-co,node-name=disk,size=1048576,read-zeroes=on
+NULL_DISK := driver=null-co,node-name=disk,size=4194304,read-zeroes=on
 DISK_IMAGE_TOOL := Tools/disk-image.py
+STORE_READER := Tools/read-store.py
 RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
 
@@ -252,7 +253,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # only Core sees: a domain's own search path holds SwiftOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
-	Painter Compositor Display
+	Painter Compositor Display Storage Author
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -261,7 +262,7 @@ DOMAIN_CHECK := Tools/check-domain.sh
 # the domains that serve it and those that use it import. A message that carries a capability needs
 # a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
 # follows the domain rules, importing SwiftOS and the libraries alone.
-PROTOCOLS := Block Screen
+PROTOCOLS := Block Screen Store
 PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
 PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
 
@@ -732,7 +733,7 @@ DOMAIN_ENTROPY_INTERRUPTS_LINE := SwiftOS: domain entropy: its second life waite
 # through the disk, the read past the end the disk refused, and how both ended.
 DOMAIN_DISK_WINDOW_LINE := SwiftOS: domain disk: the kernel refused a configuration field outside the window \
 	of its device
-DOMAIN_DISK_SIZE_LINE := SwiftOS: domain disk: found 2048 sectors of 512 bytes, writable, with a write cache it \
+DOMAIN_DISK_SIZE_LINE := SwiftOS: domain disk: found 8192 sectors of 512 bytes, writable, with a write cache it \
 	flushes
 DOMAIN_DISK_STATUS_LINE := SwiftOS: domain disk: its device failed a read past the end of the disk, and the \
 	status said so
@@ -743,6 +744,31 @@ DOMAIN_DISK_SERVED_LINE := SwiftOS: domain disk: served 4 requests, 3 of them on
 	client let go
 DOMAIN_SCRIBE_END_LINE := SwiftOS: domain scribe: finished
 DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
+
+# The store's lines (Kernel/Core/Boot/StorageDemonstration.swift, Domains/Storage and Domains/Author):
+# what the storage domain found in its blocks, what the author found, its commit, its dropped
+# transaction and its cancelled commit, and how both ended. The first three differ between the first
+# boot on an image and the next (test-store).
+STORE_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 3 MiB
+STORE_NO_DOCUMENT_LINE := SwiftOS: domain author: found no document of its own, and writes the first
+STORE_FIRST_COMMIT_LINE := SwiftOS: domain author: committed edition 1 as revision 1 and read it back, and the \
+	snapshot opened before shows none of it
+STORE_KEPT_LINE := SwiftOS: domain storage: opened a store of 3 MiB: 9 objects after 2 commits
+STORE_DOCUMENT_LINE := SwiftOS: domain author: found edition 1 of its document, kept since the last boot
+STORE_NEXT_COMMIT_LINE := SwiftOS: domain author: committed edition 2 as revision 3 and read it back, and the \
+	snapshot opened before shows none of it
+STORE_DROPPED_LINE := SwiftOS: domain author: was refused a second transaction beside its first, \
+	dropped that, and the next began where it had
+STORE_CANCELLED_LINE := SwiftOS: domain author: cancelled a commit on its way, and the base of the next \
+	transaction told that it was done
+STORE_SERVED_LINE := SwiftOS: domain storage: served its clients until they let go
+STORE_AUTHOR_END_LINE := SwiftOS: domain author: finished
+STORE_STORAGE_END_LINE := SwiftOS: domain storage: finished
+
+# The lines of a disk that forgets what it is given, the null disk (test-store): the storage domain
+# refuses it, and the author finds no store.
+STORE_NOT_KEPT_LINE := SwiftOS: domain storage: opened no store: the disk does not keep what it is given
+STORE_LOST_LINE := SwiftOS: domain author: lost its store: the storage domain is gone
 
 # The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
 # and Domains/Display): the screen the GPU reports and the frame each life of the display attaches,
@@ -828,6 +854,15 @@ preemption-point = --preemption-point "$$($(LLVM_NM) $(1) | awk '$$3 == "arch_pr
 # their preemptions.
 demonstrations-log-flags = --interrupts $(TICK_INTERRUPTS) --boxes --domain-faults $(DOMAIN_CPU_FAULTS) \
 	$(call preemption-point,$(1))
+
+# The boot test's arguments for the store's lines that every boot on an image writes, and those of
+# the first boot on it.
+store-line-arguments = --expect-line-start '$(STORE_DROPPED_LINE)' --expect-line-start '$(STORE_CANCELLED_LINE)' \
+	--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(STORE_AUTHOR_END_LINE)' \
+	--expect-line-start '$(STORE_STORAGE_END_LINE)'
+store-first-line-arguments = --expect-line-start '$(STORE_EMPTY_LINE)' \
+	--expect-line-start '$(STORE_NO_DOCUMENT_LINE)' --expect-line-start '$(STORE_FIRST_COMMIT_LINE)' \
+	$(store-line-arguments)
 
 # The boot test's arguments for every line above, in $(1), the kernel image.
 box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start '$(BOX_EXIT_LINE)' \
@@ -960,7 +995,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .DEFAULT_GOAL := build
 .PHONY: build run run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
-.PHONY: test-display-refused test-disk-departures test-short-replies
+.PHONY: test-display-refused test-disk-departures test-short-replies test-store
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1048,6 +1083,7 @@ test:
 	@$(MAKE) --no-print-directory test-kernels
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-boot-smp4
+	@$(MAKE) --no-print-directory test-store
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1192,7 +1228,8 @@ QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 # EL0, the typed domains' contained faults and the returns of preempted domains. The MMIO trace
 # shows whether both virtio queue setups follow feature negotiation, and the queue trace that the
 # entropy and block devices took their requests as chains of the descriptors the domains asked for.
-# The block device's disk is a fresh image: after the boot, the image must hold the scribe's bytes.
+# The block device's disk is a fresh image: after the boot, the image must hold the scribe's bytes and
+# the author's store.
 test-boot: $(KERNEL)
 	mkdir -p $(dir $(BOOT_PASS_DISK_IMAGE))
 	python3 -I $(DISK_IMAGE_TOOL) make $(BOOT_PASS_DISK_IMAGE)
@@ -1212,13 +1249,39 @@ test-boot: $(KERNEL)
 		--expect-line-start '$(TASK_ACTOR_LINE)' --expect-line-start '$(TASK_GROUP_LINE)' \
 		--expect-line-start '$(TASK_SLEEP_LINE)' --expect-line-start '$(TASK_QUEUE_LINE)' \
 		--expect-line-start '$(TASK_DURATION_LINE)' --expect-line-start '$(TASK_CANCEL_LINE)' \
-		$(call box-line-arguments,$(KERNEL)) \
+		$(call box-line-arguments,$(KERNEL)) $(store-first-line-arguments) \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
 		$(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	sh Tests/Boot/check-virtio.sh $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	python3 -I $(DISK_IMAGE_TOOL) check $(BOOT_PASS_DISK_IMAGE)
+	python3 -I $(STORE_READER) check $(BOOT_PASS_DISK_IMAGE) 1
+
+# The store test's logs and its image.
+STORE_TEST_DIR = $(BUILD_DIR)/boot-test/store
+STORE_DISK_IMAGE = $(STORE_TEST_DIR)/disk.img
+
+# test-store: boots the normal kernel twice on one image. The first boot formats the store and
+# commits the author's document; the second finds it and commits the next edition. After each, the
+# host reads the store with a program of its own, which requires exactly those revisions, and every
+# equal value there once. Then boots on the null disk, which forgets what it is given: the storage
+# domain must refuse it, and the boot pass without a store.
+test-store: $(KERNEL)
+	mkdir -p $(STORE_TEST_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORE_DISK_IMAGE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
+		$(KERNEL) $(STORE_TEST_DIR)/first
+	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 1
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_KEPT_LINE)' \
+		--expect-line-start '$(STORE_DOCUMENT_LINE)' --expect-line-start '$(STORE_NEXT_COMMIT_LINE)' \
+		$(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/second
+	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 2
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_NOT_KEPT_LINE)' \
+		--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(KERNEL) $(STORE_TEST_DIR)/refused
 
 # The display test's files: its logs, the monitor's socket and the screenshot, and the script that
 # takes the screenshot and checks it.

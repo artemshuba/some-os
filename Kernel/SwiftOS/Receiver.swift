@@ -20,6 +20,11 @@ public struct Receiver<Message: Transferable & ~Copyable>: ~Copyable, Transferab
         TransferWitness { receiver, visit in visit(receiver.slot) }
     }
 
+    /// Whether every sender is gone: what is queued is all that will ever come.
+    public var isAbandoned: Bool {
+        KernelLink.services.isAbandoned(slot)
+    }
+
     /// The oldest message, waiting while there is none. Its capabilities are now the calling
     /// domain's.
     ///

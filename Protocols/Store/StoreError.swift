@@ -1,0 +1,93 @@
+import StoreFormat
+import SwiftOS
+
+/// Why a store did not do what a client asked. Nothing was changed, except as ``outcomeUnknown(base:)``
+/// says.
+public enum StoreError: Error, Equatable, Sendable {
+    /// The storage domain is gone, or went before it answered.
+    case closed
+
+    /// The client's task was cancelled while it waited.
+    case cancelled
+
+    /// Only from a commit: the answer did not come, because the storage domain went or the task was
+    /// cancelled, and the commit may have been done or not. `base` is the revision the transaction
+    /// started from.
+    ///
+    /// A new transaction tells: ``Store/begin()`` waits until the old one is over. While the client is
+    /// the collection's only writer, the commit was done exactly when the new transaction's base is past
+    /// `base`.
+    case outcomeUnknown(base: UInt64)
+
+    /// Another transaction on the collection is open.
+    case busy
+
+    /// The client may only read the collection.
+    case readOnly
+
+    /// The client never reached this object through this session: knowing its digest is no right to it.
+    case notReached
+
+    /// The store has no room left.
+    case full
+
+    /// A limit was reached: of sessions, of a collection's entries, or of what one session was shown.
+    case tooMany
+
+    /// The value's object would be larger than an object may be, or have more links.
+    case tooLarge
+
+    /// The object holds a value of another type.
+    case wrongSchema
+
+    /// The object's type is the one asked for, in a version the program does not read.
+    case unsupportedVersion
+
+    /// The bytes are not the ones stored, or no value of the type asked for.
+    case damaged
+
+    /// The storage domain does not serve such a request: the value's schema has a name of the store's
+    /// own.
+    case refused
+
+    /// The store's disk did not read or write, or the storage domain had no memory left for it.
+    case unavailable
+
+    /// The client's own domain has no pages left in the allowance it gave, or no capability left to
+    /// make.
+    case outOfResources
+
+    /// What the storage domain's refusal `result` means to the client; nil when it did what was asked.
+    init?(_ result: StoreResult) {
+        switch result {
+        case .done: return nil
+        case .busy: self = .busy
+        case .readOnly: self = .readOnly
+        case .notReached: self = .notReached
+        case .full: self = .full
+        case .tooMany: self = .tooMany
+        case .refused: self = .refused
+        case .damaged: self = .damaged
+        case .unavailable: self = .unavailable
+        }
+    }
+
+    /// What `error` means, from a channel to the storage domain.
+    init(_ error: ChannelError) {
+        switch error {
+        case .closed: self = .closed
+        case .cancelled: self = .cancelled
+        case .outOfSlots, .invalidCapacity: self = .outOfResources
+        }
+    }
+
+    /// What `error` means, from an object or a value.
+    init(_ error: ObjectError) {
+        switch error {
+        case .damaged: self = .damaged
+        case .wrongSchema: self = .wrongSchema
+        case .unsupportedVersion: self = .unsupportedVersion
+        case .tooLarge, .tooManyLinks: self = .tooLarge
+        }
+    }
+}

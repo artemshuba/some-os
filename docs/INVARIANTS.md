@@ -175,3 +175,6 @@ them here when the owner or the code says otherwise.
 27. **A store is never formatted over data.** Only a blank medium, or one whose first format was cut
     short, is formatted; any other without a whole superblock is refused and left as it is (owner,
     2026-12-15).
+28. **A digest is a name, not a right.** A session of the storage domain reads, names and links to
+    only what its client reached through it from its collection, or stored through it (owner,
+    2026-12-15; `SessionState`, `StorageService.put`).

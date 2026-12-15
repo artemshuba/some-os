@@ -31,8 +31,9 @@ enum DiskDemonstration {
     #endif
 
     /// Runs the disk domain over `device` and the scribe as its client, writes their lines and
-    /// their endings; returns whether the device is quiet and every page of theirs came back. A
-    /// kernel built with `SELFTEST_DISK_DEPARTURES` then runs a round for each of ``departures``.
+    /// their endings; then runs ``StorageDemonstration`` over the same device. Returns whether the
+    /// device is quiet and every page of theirs came back. A kernel built with
+    /// `SELFTEST_DISK_DEPARTURES` runs a round for each of ``departures`` between the two.
     static func run(over device: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) -> Bool {
         let port = VirtioPort(device)
         let servedGaveBack = runRound(over: port, departure: nil, writingTo: &console)
@@ -43,8 +44,9 @@ enum DiskDemonstration {
             let departuresGaveBack = true
         #endif
 
+        let storageGaveBack = StorageDemonstration.run(over: port, writingTo: &console)
         _ = consume port
-        return servedGaveBack && departuresGaveBack
+        return servedGaveBack && departuresGaveBack && storageGaveBack
     }
 
     /// Runs one round over `port`: the disk, leaving as `departure` says, and the scribe; returns

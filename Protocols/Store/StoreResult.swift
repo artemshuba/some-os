@@ -1,0 +1,33 @@
+import SwiftOS
+
+/// How the storage domain answered a request. Every result but ``done`` says that nothing was changed.
+public enum StoreResult: UInt8, Transferable, BitwiseCopyable {
+    /// Done.
+    case done
+
+    /// Another transaction on the collection is open.
+    case busy
+
+    /// The client, or the session, may only read.
+    case readOnly
+
+    /// The session was not shown the object: not under a name, not as a link of one it read, not as
+    /// one it stored.
+    case notReached
+
+    /// The store has no room left.
+    case full
+
+    /// A limit was reached: of sessions, of a collection's entries, or of what one session was shown.
+    case tooMany
+
+    /// The request is none the storage domain serves: something it needs is missing, its buffer is not
+    /// one object's, or the object has a schema of the store's own.
+    case refused
+
+    /// The object's bytes are not the ones that were stored.
+    case damaged
+
+    /// The disk did not read or write, or the storage domain had no memory or capability left for it.
+    case unavailable
+}

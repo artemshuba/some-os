@@ -41,4 +41,20 @@ extension DomainServices {
             return (SlotName(slot), frames.start, frames.byteCount)
         }
     }
+
+    func duplicateAllowance(_ allowance: SlotName) throws(PageError) -> SlotName {
+        let actor = TypedDomain.actingHolder
+
+        return try TypedDomain.asKernel { () throws(PageError) in
+            guard case .allowance(let account)? = DomainRegistry.content(of: SlotID(allowance), heldBy: actor) else {
+                throw .closed
+            }
+
+            guard let duplicate = DomainRegistry.mint(.allowance(account), heldBy: actor) else {
+                throw .outOfSlots
+            }
+
+            return SlotName(duplicate)
+        }
+    }
 }

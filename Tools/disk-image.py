@@ -4,9 +4,10 @@ Usage:
     python3 -I Tools/disk-image.py make <image>
     python3 -I Tools/disk-image.py check <image>
 
-`make` writes a 1 MiB image afresh: the host's bytes in its first 64 KiB, zeros after. `check`
+`make` writes a 4 MiB image afresh: the host's bytes in its first 64 KiB, zeros after. `check`
 reads it after QEMU has exited and requires the scribe domain's bytes 512 KiB in, the host's
-bytes still at the start, and zeros everywhere else. It prints "DISK: ..." and exits 0, or 1 with
+bytes still at the start, and zeros in the rest of the first mebibyte. The other three are the
+storage domain's, whose store `Tools/read-store.py` checks. It prints "DISK: ..." and exits 0, or 1 with
 what differs.
 
 The bytes are those of `Domains/Scribe/Scribe.swift`, `hostByte(at:)` and `scribeByte(at:)`: the
@@ -15,8 +16,11 @@ same formulas, the same constants.
 
 import sys
 
-# The image's size: 2048 sectors of 512 bytes, as QEMU_MACHINE_FLAGS' null disk.
-IMAGE_BYTE_COUNT = 1024 * 1024
+# The image's size: 8192 sectors of 512 bytes, as QEMU_MACHINE_FLAGS' null disk.
+IMAGE_BYTE_COUNT = 4 * 1024 * 1024
+
+# The part checked here: the rest is the store's (`StorageDemonstration.firstBlock`).
+CHECKED_BYTE_COUNT = 1024 * 1024
 
 # The bytes of one sector (virtio 1.3, 5.2.6).
 SECTOR_BYTE_COUNT = 512
@@ -47,8 +51,8 @@ def scribe_byte(offset):
 
 
 def expected_image():
-    """The image as it must be after the boot."""
-    image = bytearray(IMAGE_BYTE_COUNT)
+    """The checked part of the image as it must be after the boot."""
+    image = bytearray(CHECKED_BYTE_COUNT)
     image[0:BUFFER_BYTE_COUNT] = bytes(host_byte(offset) for offset in range(BUFFER_BYTE_COUNT))
     image[WRITTEN_OFFSET:WRITTEN_OFFSET + BUFFER_BYTE_COUNT] = bytes(
         scribe_byte(offset) for offset in range(BUFFER_BYTE_COUNT))
@@ -75,7 +79,7 @@ def check(path):
 
     expected = expected_image()
 
-    for offset in range(IMAGE_BYTE_COUNT):
+    for offset in range(CHECKED_BYTE_COUNT):
         if image[offset] != expected[offset]:
             print(f"DISK: byte {offset} of {path} is {image[offset]:#04x}, not {expected[offset]:#04x}")
             return 1

@@ -29,14 +29,17 @@ public struct StoreLog<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     /// How many blocks are free.
     public var freeBlockCount: Int { current.blockCount - tail }
 
+    /// How many commits were published since the store was formatted.
+    public var commitCount: UInt64 { current.generation - Superblock.firstGeneration }
+
+    /// How many objects the store holds, the ones no root reaches included.
+    public var objectCount: Int { index.count }
+
     /// The digest of the current root.
     var root: Digest { current.root }
 
     /// How many roots were published, the empty one of the format included.
     var generation: UInt64 { current.generation }
-
-    /// How many objects the store holds, the ones no root reaches included.
-    var objectCount: Int { index.count }
 
     /// The store on `medium` whose superblock is `current` and whose objects lie where `index` says.
     private init(medium: consuming Medium, current: Superblock, index: [Digest: StoreExtent]) {

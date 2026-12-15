@@ -45,4 +45,11 @@ struct StoreNameTests {
 
         #expect(names.shuffled().sorted() == names)
     }
+
+    @Test(arguments: [
+        ("store.root", true), ("store.", true), ("store", false), ("storeroot", false), ("a.store.b", false),
+    ])
+    func onlyNamesThatStartWithStoreAndADotAreTheStores(text: String, isTheStores: Bool) throws {
+        #expect(try #require(StoreName(text)).belongsToTheStore == isTheStores)
+    }
 }

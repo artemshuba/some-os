@@ -1230,9 +1230,9 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    sector past the end, which the device must fail, so a disk that ignored the status would show.
    The scribe reads 64 KiB the host wrote at the start of the disk, checks every byte, writes its
    own 64 KiB at 512 KiB, has them flushed, and asks for a read past the end, which the disk
-   refuses. `make run` and `test-boot` give the block device a fresh image from
-   `Tools/disk-image.py`; after the boot, test-boot checks that the image holds the host's bytes
-   and the scribe's, and zeros elsewhere. The other boots keep the null disk of
+   refuses. `make run` and `test-boot` give the block device a fresh image of 4 MiB from
+   `Tools/disk-image.py`; after the boot, test-boot checks that its first mebibyte holds the host's
+   bytes and the scribe's, and zeros elsewhere. The other three are the storage domain's. The other boots keep the null disk of
    `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so. A kernel built with
    `SELFTEST_DISK_DEPARTURES` then runs three more rounds whose disk leaves on purpose around the
    scribe's write (`DiskDeparture`): before receiving it, with it received, and with it served on
@@ -1241,7 +1241,8 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
 ## The store's format
 
 `Libraries/StoreFormat` says how a store lies on blocks of 4 KiB, and does everything with it that
-needs no disk of its own. No domain uses it yet. Its medium is a protocol, `StoreMedium`: read,
+needs no disk of its own; the storage domain, below, gives it one. Its medium is a protocol,
+`StoreMedium`: read,
 write and flush.
 
 1. **An object** is a header, its links to other objects and a payload, in whole blocks, at most 16.
@@ -1256,6 +1257,48 @@ write and flush.
    or the new one, each with everything it reaches.
 4. **Opening** takes the newer whole superblock, flushes, then reads the log up to the tail, checks
    every digest and every link, and keeps where each object lies in memory.
+
+## The storage domain
+
+Three typed domains keep a typed value across boots, each with only the right it needs. The author
+(`Domains/Author`) has the right to one collection and knows no disk; the storage domain
+(`Domains/Storage`) keeps the store in its part of the disk and has no device; the disk domain
+drives the device and knows no store. `Protocols/Store` is what a client imports, and
+`StorageDemonstration` starts the three, after the scribe's round, over the same port.
+
+1. **What a client holds.** A `Store` is the right to one collection, to read it or also to write
+   it: the kernel chose which when it made the channel, so the client never names a collection.
+   `snapshot()` and `begin()` open sessions. A `Snapshot` reads one revision, which never changes,
+   and may be sent to another domain. A `Transaction` collects changes nobody else sees;
+   `commit()` consumes it and returns the snapshot of what it made, and one that is dropped is
+   aborted. Each is a sender on a channel of its own, so dropping it is all an ending needs. A
+   `Key<Value>` names an entry and its type; an `ObjectID<Value>` names one version of a value.
+2. **What travels.** Every request carries the only sender of its own answer's channel. A value is
+   encoded in the client, in pages of its own allowance, and those pages go to the storage domain,
+   to the disk domain and to the device, and come back, never copied. A read takes two requests:
+   how many blocks the object has, then a buffer of that size.
+3. **Who may see what.** A digest opens nothing. `SessionState` keeps the objects a session was
+   shown: under a name of its entries, as a link of one it read, or stored by it. It reads, names
+   and links to those alone. A type whose name starts with `store.` is the store's own, and no
+   client stores one.
+4. **One at a time.** Each client and each session has a task on one actor, `StorageService`. An
+   actor lets another task in wherever one waits, and an append or a commit waits for the disk, so
+   `SharedLog` hands the log itself to one task at a time. Tasks wait at a `Turnstile`: for a
+   channel nobody sends on, whose closing wakes them.
+5. **A collection has one transaction.** `begin()` beside an open one is refused, `.busy`. One whose
+   client dropped it, or was cancelled in its commit, is not in the way: `begin()` waits until it
+   is over. The storage domain knows it by `Receiver.isAbandoned`: no sender is left. So a client
+   that never heard how its commit ended, `.outcomeUnknown(base:)`, learns it from the base of its
+   next transaction.
+6. **When a commit fails halfway,** nobody knows which root the disk holds (invariant 26). The
+   storage domain leaves the request unanswered and ends; the next to open the store finds out.
+7. **The proof.** The author finds its document's last edition, commits the next, reads it back, and
+   sees none of it through the snapshot it opened before. It is refused a second transaction beside
+   its first, drops that, and cancels a commit on its way. `Tools/read-store.py`, a second
+   implementation of the format, then reads the image: every object whole and there once, and every
+   revision of every boot with its edition. `make test-store` does it over two boots on one image,
+   and has the null disk, which forgets what it is given, refused. The kernel prints the storage
+   domain's peak: 64 KiB of its 256 KiB arena, most of it the index.
 
 ## The display
 
@@ -1426,6 +1469,8 @@ apart.
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | The store's log frees nothing, and an open reads and hashes all of it: 3 MiB take about 50 ms of hashing in QEMU. | A store that fills up: the links are apart from the payload so that a collector can walk them. |
+| The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
+| The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
 | A newest superblock that went bad after it was written looks like one a loss of power tore, so the store opens at the commit before it and says nothing. | A disk whose bytes go bad: a notice when one of the two superblocks is broken. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
@@ -1502,13 +1547,15 @@ Built:
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
   real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
-  virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Painter`, which draws a
+  virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Storage`, which keeps a store
+  on the disk, `Author`, its client, `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
 - `Libraries` — the libraries, one folder and one module each, which protocols and domains may
   import: today `StoreFormat`, the store's format, its hash and its log.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
-  `SwiftOS`: today `Block`, a disk's requests and answers, and `Screen`, the screen's size, a
+  `SwiftOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
+  collections, snapshots and transactions, and `Screen`, the screen's size, a
   painter's surfaces and the links to each life of the display.
 - `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
@@ -1586,6 +1633,7 @@ Planned **(default)**:
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, superblocks, the log, recovery | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `StoreLog.swift`, `Superblock.swift`, `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift`, `StoreRecoveryTests.swift` |
+| The storage domain: sessions, rights, commits, its protocol, its client, the host's reader | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Kernel/Core/Boot`, `Tools` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedLog.swift`, `DiskMedium.swift`, `Author.swift`, `StorageDemonstration.swift`, `read-store.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |

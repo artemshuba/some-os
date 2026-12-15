@@ -41,6 +41,9 @@ public struct StoreName: BitwiseCopyable, Comparable, ExpressibleByStringLiteral
         return String(decoding: bytes, as: UTF8.self)
     }
 
+    /// Whether the name starts with `store.`: the store's own, which no client gives a type.
+    public var belongsToTheStore: Bool { text.utf8.starts(with: "store.".utf8) }
+
     /// The name that says `text`; nil when it is empty, too long or holds a zero.
     public init?(_ text: String) {
         var bytes = InlineArray<32, UInt8>(repeating: 0)

@@ -247,6 +247,16 @@ kernel that the code does not make obvious. Read the group your change touches b
   flushes it when it exits, so the image holds the scribe's bytes whether or not the disk domain
   flushed. The flush shows only in the queue trace, as a chain of one read and one written
   descriptor (`Tests/Boot/check-virtio.sh`).
+- **Comparing two strings does not link.** `==` on `String` compares Unicode, and the linker then
+  misses `_swift_stdlib_getNormData`, its neighbours and `memcmp`. A type
+  with a string in it gets that `==` by being `Equatable`. Compare `utf8` with `elementsEqual`, as
+  `Domains/Author/Passage.swift` does. A string as a dictionary's key needs the tables too.
+- **A dropped sender is seen at once, but not acted on at once.** A domain that drops one capability
+  and then sends on another finds that the far side may serve the second first: the two wake two
+  tasks, and their turns on an actor can fall either way. Ask the channel, `Receiver.isAbandoned`,
+  rather than trust the order (`StorageService.claimSession(for:isWriting:)`).
+- **`CheckedContinuation` is not in the embedded concurrency module,** and a domain may not write the
+  unsafe one. A domain's task waits for another by a channel (`Domains/Storage/Turnstile.swift`).
 - **The boot's lines are written twice: in the kernel's Swift and in what the tests expect.** The
   pass marker and the panic prefix (`Tests/Boot/boot-test.sh`), the deliberate panic's reason, the
   banner, memory, translation, timer and tick lines and the second owner's reason (the Makefile),

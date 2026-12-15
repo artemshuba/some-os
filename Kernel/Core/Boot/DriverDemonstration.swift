@@ -3,8 +3,9 @@ import Support
 
 /// The boot's proof that devices that write memory on their own can be driven by typed domains that
 /// never name a physical address: the entropy domain (``EntropyDemonstration``), the disk domain
-/// with its client (``DiskDemonstration``) and the display domain (``DisplayDemonstration``), one
-/// after the other. After them, every page frame, buffer, slot and interrupt line of the driver
+/// with its client and then under the storage domain (``DiskDemonstration``,
+/// ``StorageDemonstration``) and the display domain (``DisplayDemonstration``), one after the other.
+/// After them, every page frame, buffer, slot and interrupt line of the driver
 /// domains has come back.
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.

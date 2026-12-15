@@ -37,6 +37,10 @@ package protocol KernelServices: AnyObject, Sendable {
     func receive(on receiver: SlotName, messageType: ObjectIdentifier, unboxing unbox: (AnyObject) -> Void)
         -> ReceiveResult
 
+    /// Whether the channel of the receiver `receiver` has no sender left; true when the caller does not
+    /// hold that slot.
+    func isAbandoned(_ receiver: SlotName) -> Bool
+
     /// A new id for a wait, which its cancellation names.
     func newWaitID() -> UInt64
 
@@ -60,6 +64,9 @@ package protocol KernelServices: AnyObject, Sendable {
     func takePages(_ pageCount: Int, from allowance: SlotName) throws(PageError) -> (
         slot: SlotName, base: UInt, byteCount: Int
     )
+
+    /// A new slot over the allowance of `allowance`, the caller's.
+    func duplicateAllowance(_ allowance: SlotName) throws(PageError) -> SlotName
 
     /// The features the virtio device of `device`, the caller's, and the kernel agreed on.
     func features(of device: SlotName) throws(VirtioError) -> UInt64

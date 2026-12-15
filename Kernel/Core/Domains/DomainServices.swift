@@ -180,6 +180,18 @@ final class DomainServices: KernelServices, Sendable {
         }
     }
 
+    func isAbandoned(_ receiver: SlotName) -> Bool {
+        let actor = TypedDomain.actingHolder
+
+        return TypedDomain.asKernel {
+            guard case .receiver(let channel)? = DomainRegistry.content(of: SlotID(receiver), heldBy: actor) else {
+                return true
+            }
+
+            return channel.isAbandoned
+        }
+    }
+
     func newWaitID() -> UInt64 {
         TypedDomain.asKernel { DomainRegistry.newWaitID() }
     }

@@ -1,0 +1,163 @@
+import Store
+import StoreFormat
+import SwiftOS
+
+/// A client of the storage domain: it keeps a document that outlives the boot.
+///
+/// Each boot it finds the last edition, commits the next one, and reads it back, while a snapshot it
+/// opened before still shows what was there. Then it ends a transaction in each of the other ways: one
+/// it drops, after it was refused a second beside it, and one whose commit is cancelled while it waits
+/// for its answer.
+///
+/// `Tools/read-store.py` checks the disk's image after the boot.
+public enum Author: DomainProgram {
+    public static let name: StaticString = "author"
+
+    /// The pages of its allowance: its largest object takes three, and it holds one at a time.
+    public static let allowancePages = 4
+
+    /// The document's title.
+    private static let title = "Welcome to SwiftOS"
+
+    /// The line its text repeats.
+    private static let textLine = "What is kept is named by its own bytes, and nothing kept is ever changed.\n"
+
+    /// How often the text repeats it: enough for an object of several blocks.
+    private static let textLineCount = 120
+
+    public static func run(_ grant: borrowing AuthorGrant) async {
+        do throws(StoreError) {
+            let store = Store(try await right(from: grant.stores))
+            // Kept open on purpose: the commit that made it ended its transaction, so others may begin.
+            let committed = try await commitNextEdition(to: store, grant)
+            try await dropTransaction(on: store, at: committed.revision, grant)
+            try await cancelCommit(on: store, at: committed.revision, grant)
+        } catch {
+            await grant.console.write(
+                error == .closed ? "lost its store: the storage domain is gone" : "its store refused it")
+        }
+    }
+
+    /// The right to the author's collection, from `stores`.
+    private static func right(
+        from stores: borrowing Receiver<Sender<StoreRequest>>
+    ) async throws(StoreError) -> Sender<StoreRequest> {
+        do throws(ChannelError) {
+            return try await stores.receive()
+        } catch {
+            throw .closed
+        }
+    }
+
+    // MARK: - The commit
+
+    /// Commits the next edition of the document `store` keeps, checks what its snapshots show, and
+    /// returns the one the commit gave.
+    private static func commitNextEdition(
+        to store: borrowing Store, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) -> Snapshot {
+        let before = try await store.snapshot()
+        let found = try await before.read(Keys.welcome, using: grant.allowance)
+
+        if let found {
+            let isWhole = try await before.read(found.text, using: grant.allowance) == text()
+            await grant.console.write(
+                isWhole
+                    ? "found edition \(found.edition) of its document, kept since the last boot"
+                    : "found its document, but not its text")
+        } else {
+            await grant.console.write("found no document of its own, and writes the first")
+        }
+
+        var transaction = try await store.begin()
+        let textID = try await transaction.put(text(), using: grant.allowance)
+        let next = Document(title: title, edition: (found?.edition ?? 0) + 1, text: textID)
+        let nextID = try await transaction.put(next, using: grant.allowance)
+        let isSameObject = try await transaction.put(next, using: grant.allowance) == nextID
+        try await transaction.set(Keys.welcome, to: nextID)
+        try await transaction.set(Keys.draft, to: nextID)
+
+        let committed = try await transaction.commit()
+        let after = try await committed.read(Keys.welcome, using: grant.allowance)
+        let textAfter = try await committed.read(textID, using: grant.allowance)
+        let stillBefore = try await before.read(Keys.welcome, using: grant.allowance)
+        let isRight =
+            isSameObject && after == next && textAfter == text() && stillBefore == found
+            && committed.revision == before.revision + 1
+
+        await grant.console.write(
+            isRight
+                ? "committed edition \(next.edition) as revision \(committed.revision) and read it back, and the snapshot opened before shows none of it"
+                : "committed, but read something else")
+        return committed
+    }
+
+    /// What the document says.
+    private static func text() -> Passage {
+        Passage(String(repeating: textLine, count: textLineCount))
+    }
+
+    // MARK: - The other endings
+
+    /// Drops a transaction with a change in it, and checks that the next starts from `revision` and has
+    /// none of it.
+    private static func dropTransaction(
+        on store: borrowing Store, at revision: UInt64, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) {
+        let kept = try await changeAndDrop(on: store, grant)
+        let next = try await store.begin()
+        let isUnchanged = try await next.read(Keys.welcome, using: grant.allowance) == kept
+
+        await grant.console.write(
+            isUnchanged && next.base == revision
+                ? "was refused a second transaction beside its first, dropped that, and the next began where it had"
+                : "dropped a transaction, and the next began elsewhere")
+    }
+
+    /// Changes the document in a transaction that ends here, uncommitted, and beside which none may
+    /// begin; returns the document as it was.
+    private static func changeAndDrop(
+        on store: borrowing Store, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) -> Document? {
+        var transaction = try await store.begin()
+        let kept = try await transaction.read(Keys.welcome, using: grant.allowance)
+        let scrap = try await transaction.put(Passage("Never committed."), using: grant.allowance)
+        try await transaction.set(
+            Keys.welcome, to: Document(title: title, edition: 0, text: scrap), using: grant.allowance)
+
+        do throws(StoreError) {
+            _ = try await store.begin()
+        } catch {
+            return error == .busy ? kept : nil
+        }
+
+        return nil
+    }
+
+    /// Commits the draft's removal with a task cancelled before its answer comes, and learns from the
+    /// next transaction's base whether `revision` is still the newest.
+    private static func cancelCommit(
+        on store: borrowing Store, at revision: UInt64, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) {
+        var transaction = try await store.begin()
+        try await transaction.remove(Keys.draft)
+
+        guard let outcome = await PendingCommit(transaction).runCancelled() else {
+            await grant.console.write("a commit it cancelled was answered")
+            return
+        }
+
+        let next = try await store.begin()
+        let isDone = next.base > revision
+        let isAsItsBaseSays = try await (next.read(Keys.draft, using: grant.allowance) == nil) == isDone
+
+        guard outcome == .outcomeUnknown(base: revision), isAsItsBaseSays else {
+            await grant.console.write("a commit it cancelled left something else")
+            return
+        }
+
+        await grant.console.write(
+            "cancelled a commit on its way, and the base of the next transaction told that it "
+                + (isDone ? "was done" : "was not done"))
+    }
+}

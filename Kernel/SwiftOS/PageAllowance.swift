@@ -36,4 +36,13 @@ public struct PageAllowance: ~Copyable, Transferable {
         let taken = try KernelLink.services.takePages(pages, from: slot)
         return PageBuffer(slot: taken.slot, base: taken.base, byteCount: taken.byteCount)
     }
+
+    /// A second capability over the same allowance, the calling domain's: both count against the one
+    /// number of pages. For a part of the domain that outlives the borrow of its grant.
+    ///
+    /// - Throws: ``PageError/outOfSlots`` when the domain cannot hold another capability,
+    ///   ``PageError/closed`` when it no longer holds the allowance.
+    public func duplicate() throws(PageError) -> PageAllowance {
+        PageAllowance(slot: try KernelLink.services.duplicateAllowance(slot))
+    }
 }

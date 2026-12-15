@@ -9,7 +9,7 @@ import SwiftOS
 /// the request, without answering closes that channel, and the scribe ends with a line instead of
 /// waiting forever.
 ///
-/// The host made the disk's image before the boot (`Tools/make-disk.py`) and checks it after: the
+/// The host made the disk's image before the boot (`Tools/disk-image.py`) and checks it after: the
 /// two sides compute the same bytes (``hostByte(at:)``, ``scribeByte(at:)``).
 public enum Scribe: DomainProgram {
     public static let name: StaticString = "scribe"
@@ -20,9 +20,9 @@ public enum Scribe: DomainProgram {
     /// The sector it writes from: 512 KiB into the disk, where the host wrote nothing.
     public static let writtenSector: UInt64 = 1024
 
-    /// A sector its read past the end starts from: the disk has 2048 sectors, 1 MiB, so a buffer of
+    /// A sector its read past the end starts from: the disk has 8192 sectors, 4 MiB, so a buffer of
     /// 128 sectors from here reaches 120 sectors past its end.
-    private static let pastTheEndSector: UInt64 = 2040
+    private static let pastTheEndSector: UInt64 = 8184
 
     /// How many answers each request's answer channel holds: its one.
     private static let answerCapacity = 1
@@ -30,8 +30,8 @@ public enum Scribe: DomainProgram {
     /// The bytes of a kibibyte, in which its line counts.
     private static let kibibyte = 1024
 
-    /// How far the host's bytes step from one offset to the next. `Tools/make-disk.py` and
-    /// `Tests/Boot/check-disk.py` use the same.
+    /// How far the host's bytes step from one offset to the next. `Tools/disk-image.py` uses
+    /// the same.
     private static let hostStride = 7
 
     /// How far the scribe's bytes step from one offset to the next, a stride other than the host's.

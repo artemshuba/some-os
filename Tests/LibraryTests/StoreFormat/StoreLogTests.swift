@@ -21,6 +21,7 @@ struct StoreLogTests {
         let formatted = try await disk.openStore()
         #expect(formatted.generation == 1)
         #expect(formatted.objectCount == 1, "the empty root")
+        #expect(formatted.commitCount == 0)
 
         let requests = disk.events.count
         let opened = try await disk.openStore()
@@ -41,6 +42,7 @@ struct StoreLogTests {
         let collection = try #require(try await opened.collection(Self.notes))
         let found = try #require(collection.entries["first"])
         #expect(collection == committed)
+        #expect(opened.commitCount == 1)
         #expect(try await opened.value(of: found, as: SampleDocument.self) == document)
     }
 

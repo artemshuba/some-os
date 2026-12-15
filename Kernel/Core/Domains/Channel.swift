@@ -38,6 +38,11 @@ final class Channel {
         state.sendReadiness
     }
 
+    /// Whether no sender is left.
+    var isAbandoned: Bool {
+        state.senderCount == 0
+    }
+
     // MARK: - Messages
 
     /// Queues `envelope`, waking every waiting receiver.
