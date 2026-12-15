@@ -1278,8 +1278,26 @@ header names the payload's type and version (`Schema`), and a type writes and re
    starts and how large it is; zeros are not enough. The mark is cleared once the first publication is
    read back.
 
-Nothing that the current publication or the one before it reaches is ever written over, and no block
-is ever freed: that takes a walk over everything reached, which is not built.
+Nothing that the current publication or the one before it reaches is ever written over. A block becomes
+free only by a cycle that walks over everything reached (`StoreEngine.startReclaiming`, then `reclaim`
+once for each step, so that commits may come between any two). The library has it and its tests run it;
+the storage domain starts none yet, so a running store still only fills up. A cycle has four parts:
+
+1. **Choosing** (`HistorySelection`). Of a collection's older revisions the last 15 stay, and then fewer
+   the older they are (`AgeRule`): 35 of 100, 142 of a million. Of those, the newest of all collections
+   first, as many stay as fit a fifth of the pool, or half of what would be free without them. A
+   revision costs the blocks nothing else that stays needs; one that does not fit is passed over, and
+   older ones are still tried, with a bound on the work in vain.
+2. **Pruning** (`HistoryPruning`). The others leave the histories, up to 512 in one publication.
+3. **Walking** (`RootWalk`, `StoreWalk`). First the same state is published again if the publication
+   before leads to anything else. From there, and from what the open sessions pin (`Pins`), every link is
+   followed. Two bits for each block say what was found (`BlockMarks`): in
+   memory when they fit, or in the two bitmaps after the superblocks. At most 64 objects wait on the way
+   down; one that has to leave is found again by its mark, so a chain of any length takes a few reads an
+   object. A block taken meanwhile is marked as it is taken, before anything is written there.
+4. **Sweeping** (`BlockMap.free`). What has no mark becomes free, up to 16 zones in one publication. It
+   takes no block of the pool, so a full store can do it. An error before this frees nothing.
+
 `Tools/read-store.py` reads a store from the host, and shares no code with the library.
 
 ## The storage domain
@@ -1550,8 +1568,8 @@ apart.
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
-| The store's log frees nothing, and an open reads and hashes all of it: 3 MiB take about 50 ms of hashing in QEMU. The disk `make run` keeps is full after about a hundred runs; the author then says so, and `make run-fresh` starts over. | A store that fills up: the links are apart from the payload so that a collector can walk them. |
-| An older revision is found by walking back from the newest, one object read for each on the way. | A collection with thousands of revisions: links that skip. |
+| The storage domain frees nothing: the library can, but the domain starts no cycle, and its sessions pin nothing. When the disk `make run` keeps is full, the author says so, and `make run-fresh` starts over. | A store that fills up: cycles beside the clients, in the domain. |
+| The walk that finds free blocks reads every object that has links, each time. Marks of more than four zones go to the disk. One object of a client's that is damaged and has links ends the cycle, and nothing is freed while it is reached. | A disk so large that a cycle takes too long beside its clients, or one that loses blocks. |
 | The author settles only a commit the storage domain ended in. Ended under any other call, it gives up with a line. | A client that must go on through every end of a service it uses. |
 | The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once, whoever opens them, so one client can leave the others none, and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
@@ -1637,8 +1655,8 @@ Built:
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
 - `Libraries` — the libraries, one folder and one module each, which protocols and domains may
-  import: today `StoreFormat`, the store's format and its hash, and in `Space`, `Trees` and `Engine`
-  what keeps a store on a disk of any size.
+  import: today `StoreFormat`, the store's format and its hash, and in `Space`, `Trees`, `Engine`
+  and `Reclaim` what keeps a store on a disk of any size and makes room in it.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
   `SwiftOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
   collections, snapshots and transactions, and `Screen`, the screen's size, a
@@ -1720,6 +1738,7 @@ Planned **(default)**:
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `BlockGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, schemas, values | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift` |
 | The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
+| Making room in the store: which revisions stay, the walk, pins, freeing | `Libraries/StoreFormat/Reclaim`, `Tests/LibraryTests/StoreFormat/Reclaim` | `StoreEngine+Reclaiming.swift`, `AgeRule.swift`, `HistorySelection.swift`, `HistoryPruning.swift`, `RootWalk.swift`, `StoreWalk.swift`, `BlockMarks.swift`, `Pins.swift`, `ReclaimInterleavingTests.swift`, `ReclaimRecoveryTests.swift` |
 | The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |

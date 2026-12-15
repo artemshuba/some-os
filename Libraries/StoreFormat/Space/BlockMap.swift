@@ -3,8 +3,8 @@ import _Concurrency
 /// Which blocks of a store are free: its allocation maps, read as they are needed, and what was taken
 /// since the last publication.
 ///
-/// A block is only ever taken here. One that was taken for something that did not come to be stays
-/// taken, until a walk over everything the store reaches finds that nothing does.
+/// A block is freed by nothing but a walk over everything the store reaches, which did not come to it. One
+/// that was taken for something that did not come to be stays taken until then.
 struct BlockMap: Sendable {
     /// Which end of a pair of copies a block is for: each has its own place to look first, so that the
     /// copies lie apart.
@@ -110,7 +110,7 @@ struct BlockMap: Sendable {
         found.isChanged = true
         loaded[layout.mapNumber(place)] = found
         freeBlockCount -= range.count
-        try await count(range.count, takenUnder: place, on: medium)
+        try await add(-range.count, toFreeUnder: place, on: medium)
     }
 
     /// Takes the first `count` free blocks one after another of `zone`; nil when it has no such run.
@@ -130,18 +130,18 @@ struct BlockMap: Sendable {
         return first
     }
 
-    /// Counts `count` blocks less under every map above `place`.
-    private mutating func count<Medium: StoreMedium & ~Copyable>(
-        _ count: Int,
-        takenUnder place: MapPlace,
+    /// Counts `change` more free blocks under every map above `place`.
+    private mutating func add<Medium: StoreMedium & ~Copyable>(
+        _ change: Int,
+        toFreeUnder place: MapPlace,
         on medium: borrowing Medium
     ) async throws(StoreFailure) {
         var place = place
 
         while place != layout.topMap {
             var above = try await map(place.parent, on: medium)
-            above.childFreeBlockCounts[place.positionInParent] -= count
-            above.freeBlockCount -= count
+            above.childFreeBlockCounts[place.positionInParent] += change
+            above.freeBlockCount += change
             above.isChanged = true
             place = place.parent
             loaded[layout.mapNumber(place)] = above
@@ -190,6 +190,41 @@ struct BlockMap: Sendable {
     ) async throws(StoreFailure) -> Bool {
         let zone = MapPlace(level: 0, index: block / StoreLayout.zoneBlockCount)
         return try await map(zone, on: medium).map.isOccupied(block % StoreLayout.zoneBlockCount)
+    }
+
+    // MARK: - Freeing blocks
+
+    /// Frees every block of the zone of `marks` in which nothing was found, and returns how many that are.
+    /// They may be taken once the next publication is durable.
+    ///
+    /// - Throws: ``StoreFailure/damaged(block:)`` when something was found in a block that is free, and what
+    ///   reading a map throws. Nothing was freed then.
+    mutating func free<Medium: StoreMedium & ~Copyable>(
+        allBut marks: MarkPage,
+        on medium: borrowing Medium
+    ) async throws(StoreFailure) -> Int {
+        forgetUnchangedMaps()
+        let place = MapPlace(level: 0, index: marks.zone)
+        var found = try await map(place, on: medium)
+
+        do {
+            try found.map.release(allBut: marks.occupied, in: layout)
+        } catch {
+            throw .damaged(block: layout.mapBlocks(place, slot: found.current.slot ?? 0).primary)
+        }
+
+        let count = found.map.zoneFreeBlockCount - found.freeBlockCount
+
+        guard count > 0 else {
+            return 0
+        }
+
+        found.freeBlockCount += count
+        found.isChanged = true
+        loaded[layout.mapNumber(place)] = found
+        freeBlockCount += count
+        try await add(count, toFreeUnder: place, on: medium)
+        return count
     }
 
     // MARK: - Maps in memory

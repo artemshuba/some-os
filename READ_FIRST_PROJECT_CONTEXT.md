@@ -159,6 +159,9 @@ that touches it, and to change.
     after the last life's slots closed.
 26. **A store's root reaches only durable objects:** objects, flush, superblock, flush, answer.
 27. **A store is never formatted over data:** only where the disk is marked as new and the grant lets it.
+28. **A digest is a name, not a right:** a session reaches only what its client was shown or stored.
+29. **A collection's history only grows:** a commit changes no revision before it.
+30. **What is reached is never freed:** only a whole walk over it frees the rest **(default)**.
 
 ## Milestones
 
@@ -215,7 +218,9 @@ The order is **(default)**; it follows what each step needs from the one before.
   Stage S6 makes the store fit any disk and free what nothing reaches
   (`artifacts/design/storage-space/spec.md`). S6.1 built: the new format and its engine
   (`make test-store-images`). S6.2 built: the storage domain runs it on the whole disk, whatever its
-  size, and leaves one that is not its own as it is (`test-large-disk`, `test-unfit-disks`).
+  size, and leaves one that is not its own as it is (`test-large-disk`, `test-unfit-disks`). S6.3
+  built: which older revisions stay, and the walk that frees what nothing reaches, in the library
+  alone (`make test-host`); the storage domain does not run it yet.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

@@ -9,6 +9,9 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
 
         /// Its current publication.
         let current: Publication
+
+        /// The one before it; nil when the store was just made.
+        let previous: Publication?
     }
 
     /// Opens the store on `medium`, or makes one when `provision` allows it and the extent bears its
@@ -45,7 +48,7 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
             keepsCopiesTogether: keepsCopiesTogether)
         let space = ObjectSpace(medium: medium, layout: layout, blocks: blocks)
         try await checkRoots(of: pair, in: space)
-        return Opened(space: space, current: pair.current)
+        return Opened(space: space, current: pair.current, previous: pair.predecessor)
     }
 
     // MARK: - Opening a store that is there
@@ -155,7 +158,7 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
 
         try await check(publication, at: copies, in: space)
         try await clearFreshMark(on: space.medium)
-        return Opened(space: space, current: publication)
+        return Opened(space: space, current: publication, previous: nil)
     }
 
     /// Reads back what a format wrote, its root in `copies`: a medium that forgets what it is given

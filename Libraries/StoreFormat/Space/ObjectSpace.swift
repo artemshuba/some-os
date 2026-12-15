@@ -13,6 +13,13 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     /// Which blocks are free.
     var blocks: BlockMap
 
+    /// What the walk under way knows of each block; nil when there is none, or when its marks were lost and
+    /// it can free nothing any more.
+    ///
+    /// Every block taken while there are marks is marked before anything is written to it. So a walk spares
+    /// what was stored after it began, and has no need to find it.
+    var marks: BlockMarks?
+
     /// The objects on `medium`, laid out as `layout` says, with the free blocks `blocks`.
     init(medium: consuming Medium, layout: StoreLayout, blocks: BlockMap) {
         self.medium = medium
@@ -64,8 +71,8 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     /// - Throws: ``StoreFailure/full`` and what reading a map or writing throws. The blocks taken stay
     ///   taken.
     mutating func place(_ object: StoreObject) async throws(StoreFailure) -> StoredLink {
-        let primary = try await blocks.take(1, for: .primary, on: medium)
-        let mirror = try await blocks.take(1, for: .mirror, on: medium)
+        let primary = try await take(1, for: .primary)
+        let mirror = try await take(1, for: .mirror)
         return try await write(object, at: BlockPair(primary: primary, mirror: mirror))
     }
 
@@ -145,7 +152,7 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
         digest: Digest,
         links: [LocationPair]
     ) async throws(StoreFailure) -> StoredObject<Medium.Buffer> {
-        let block = try await blocks.take(buffer.blockCount, for: .primary, on: medium)
+        let block = try await take(buffer.blockCount, for: .primary)
         let places = LocationPair(
             primary: Locator(block: block, blockCount: buffer.blockCount, hasLinks: !links.isEmpty))
         var buffer = buffer
@@ -154,5 +161,24 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
         var written = try await medium.write(buffer, at: block)
         written.withMutableBytes { $0.clear(header.objectByteCount..<$0.count) }
         return StoredObject(link: StoredLink(digest: digest, places: places), buffer: written)
+    }
+
+    // MARK: - Free blocks
+
+    /// Takes `count` free blocks one after another for `side`, which the walk under way then spares, and
+    /// returns the first.
+    ///
+    /// - Throws: What ``BlockMap/take(_:for:on:)`` throws.
+    private mutating func take(_ count: Int, for side: BlockMap.Side) async throws(StoreFailure) -> Int {
+        let block = try await blocks.take(count, for: side, on: medium)
+
+        do throws(StoreFailure) {
+            try await marks?.set(.protected, for: block..<block + count, on: medium)
+        } catch {
+            // What is stored now has its blocks. It is the walk that cannot go on.
+            marks = nil
+        }
+
+        return block
     }
 }

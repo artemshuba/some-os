@@ -90,6 +90,11 @@ struct StoreLayout: Equatable, Sendable {
         return BlockPair(primary: block, mirror: blockCount - 1 - block)
     }
 
+    /// The block of the collector's bitmap `plane` that has the bits of the zone `zone`.
+    func scratchBlock(plane: Int, zone: Int) -> Int {
+        scratch.lowerBound + plane * zoneCount + zone
+    }
+
     /// Which of all maps `place` is, counted from the first zone's up through the levels.
     func mapNumber(_ place: MapPlace) -> Int {
         levelCounts[..<place.level].reduce(place.index, +)

@@ -7,8 +7,9 @@ import _Concurrency
 /// there: first everything new is durable, then the two blocks that say so. A loss of power, or the end
 /// of this engine, leaves the last one.
 ///
-/// Nothing is ever written over that the current publication or the one before it reaches, and no block
-/// becomes free here: that takes a walk over everything reached.
+/// Nothing is ever written over that the current publication or the one before it reaches. A block becomes
+/// free only by a cycle that walks over everything reached, some at a time beside the commits:
+/// ``startReclaiming(_:)``.
 ///
 /// Its calls that write are `mutating`, so the owner makes them one at a time.
 public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
@@ -26,8 +27,20 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
     /// The current publication.
     private(set) var current: Publication
 
+    /// The publication before it; nil when the store was just made.
+    private(set) var previous: Publication?
+
     /// The store's objects and free blocks.
-    private(set) var space: ObjectSpace<Medium>
+    var space: ObjectSpace<Medium>
+
+    /// What the open sessions still lead to.
+    var pins = Pins()
+
+    /// The cycle under way that makes room; nil when there is none.
+    var cycle: ReclaimCycle?
+
+    /// How many walks began since the store was opened.
+    var walkCount: UInt64 = 0
 
     /// How many blocks the store has.
     public var blockCount: Int { current.blockCount }
@@ -47,6 +60,7 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
     /// The store that was `opened`.
     private init(_ opened: consuming StoreOpening<Medium>.Opened) {
         current = opened.current
+        previous = opened.previous
         space = opened.space
     }
 
@@ -281,11 +295,16 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
     }
 
     /// Makes `heads` the root of a new state, or keeps the current one when it is nil, with `histories`,
-    /// durably, with every object written so far.
+    /// durably, with every object written so far. `sweptFreeBlockCount` are free after a cycle that just
+    /// made room; nil otherwise.
     ///
     /// - Throws: ``StoreFailure/medium``, after which the medium may hold the new publication or the old
     ///   one.
-    private mutating func publish(heads: StoredLink?, histories: StoredLink?) async throws(StoreFailure) {
+    mutating func publish(
+        heads: StoredLink?,
+        histories: StoredLink?,
+        sweptFreeBlockCount: Int? = nil
+    ) async throws(StoreFailure) {
         // Until the last flush is answered nobody knows which publication the medium holds: an error on
         // the way, or a cancelled task, leaves the engine ended.
         hasEnded = true
@@ -294,7 +313,8 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
 
         let next = Publication(
             generation: generation, blockCount: current.blockCount, freeBlockCount: space.blocks.freeBlockCount,
-            sweptFreeBlockCount: current.sweptFreeBlockCount, map: map, predecessor: current.checksum,
+            sweptFreeBlockCount: sweptFreeBlockCount ?? current.sweptFreeBlockCount, map: map,
+            predecessor: current.checksum,
             state: heads.map { UserState(generation: generation, heads: $0) } ?? current.state,
             previousState: heads == nil ? current.previousState : current.state, histories: histories)
 
@@ -304,6 +324,7 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
         try await space.medium.flush()
 
         space.blocks.settle(map)
+        previous = current
         current = next
         hasEnded = false
     }

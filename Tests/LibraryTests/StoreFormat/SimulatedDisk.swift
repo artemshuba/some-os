@@ -43,6 +43,9 @@ final class SimulatedDisk: Sendable {
 
         /// It refuses the request of this number, from 0, and does the others.
         case refuses(request: Int)
+
+        /// It refuses to write these blocks, and does all else.
+        case refusesToWrite(Range<Int>)
     }
 
     /// What changes as the disk works.
@@ -85,6 +88,11 @@ final class SimulatedDisk: Sendable {
         self.init(SimulatedBlocks(count: blockCount), manner: manner)
     }
 
+    /// Has the disk behave as `manner` says from now on.
+    func setManner(_ manner: Manner) {
+        state.withLock { $0.manner = manner }
+    }
+
     /// Notes that the test was told its commit is done.
     func noteAnsweredCommit() {
         state.withLock { $0.events.append(.commitAnswered) }
@@ -106,6 +114,10 @@ final class SimulatedDisk: Sendable {
 
     /// Writes `bytes`, whole blocks, from `block` on.
     func write(_ bytes: [UInt8], at block: Int) throws(StoreFailure) {
+        if case .refusesToWrite(let blocks) = state.withLock({ $0.manner }), blocks.contains(block) {
+            throw .medium
+        }
+
         try request { state in
             for index in 0..<bytes.count / StoreGeometry.blockByteCount {
                 let start = index * StoreGeometry.blockByteCount

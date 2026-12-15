@@ -130,6 +130,29 @@ struct AllocationMap: Sendable {
         }
     }
 
+    /// Marks every block free that objects may lie in, but for those `kept` has a bit for, the first block's
+    /// the lowest of the first word.
+    ///
+    /// - Throws: ``ObjectError/damaged`` when one of them is free: the map then says so of a block that is
+    ///   in use. It is left as it was.
+    mutating func release(allBut kept: [UInt64], in layout: StoreLayout) throws(ObjectError) {
+        var released = AllocationMap(initial: place, in: layout)
+
+        for index in Self.bodyOffset..<bytes.count {
+            let position = index - Self.bodyOffset
+            let word = kept[position / UInt64.encodedByteCount]
+            let bits = UInt8(truncatingIfNeeded: word >> (position % UInt64.encodedByteCount * UInt8.bitWidth))
+
+            guard bytes[index] & bits == bits else {
+                throw .damaged
+            }
+
+            released.bytes[index] |= bits
+        }
+
+        self = released
+    }
+
     /// The first `count` free bits one after another; nil when the zone has none.
     func freeRun(of count: Int) -> Range<Int>? {
         var length = 0

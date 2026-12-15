@@ -185,3 +185,9 @@ them here when the owner or the code says otherwise.
     none before it; going back is a new revision with an old one's entries (owner, 2026-12-15;
     `Transaction.restore(revision:)`). A collection made to keep no history keeps its newest alone, and
     no client's right changes which kind it is.
+30. **What is reached is never freed.** A block becomes free only after a walk that went to its end over
+    both publications that may be opened and everything an open session pins, and did not come to it.
+    A block taken after that walk began is marked before anything is written to it, and one freed is
+    taken again only once the publication that says so is durable. A session pins what it is given
+    before anybody else uses the engine. Any error on the way frees nothing that was not walked
+    **(default)** (`StoreEngine.reclaim`, `ObjectSpace.marks`, `Pins`).

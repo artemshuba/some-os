@@ -101,6 +101,11 @@ struct PowerLoss: Sendable {
         return choices
     }
 
+    /// Counts `count` commits that were answered before the events began.
+    mutating func answer(_ count: Int) {
+        answeredCommitCount += count
+    }
+
     /// The disk's blocks when the power comes back and each unflushed write met its fate.
     func disk(after fates: [SimulatedDisk.Fate]) -> SimulatedBlocks {
         var blocks = durable
