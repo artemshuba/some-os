@@ -151,7 +151,7 @@ with fixes for what does not, and not yet confirmed by the owner.
 Code in `Domains/` is a typed domain's, and follows the rest of this guide; what the kernel may do
 by hand, it may not:
 
-- it imports `SwiftOS` and nothing else;
+- it imports `SwiftOS` and the protocols of `Protocols/`, and nothing else;
 - it never says `unsafe`, in any form, and uses no attribute but `@discardableResult`,
   `@inlinable`, `@inline`, `@frozen`, `@Sendable`, `@escaping`, `@autoclosure` and `@available`;
 - a global or static constant has a literal value; shared state is an actor's, never a global

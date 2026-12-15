@@ -109,6 +109,10 @@ DISK_IMAGE_TOOL := Tools/disk-image.py
 RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
 
+# with-screen-800x600: the machine flags $(1) with a GPU whose screen is 800x600, which the display
+# refuses.
+with-screen-800x600 = $(subst xres=640$(comma)yres=480,xres=800$(comma)yres=600,$(1))
+
 # with-window: the machine flags $(1) with the GPU's screen in a window of QEMU's macOS display,
 # `cocoa`, instead of nowhere. On a Retina display QEMU opens the window at half the screen's size
 # and draws a quarter of the screen in it at twice its size; `zoom-to-fit=on` scales the whole
@@ -757,6 +761,37 @@ DISPLAY_KEPT_LINE := SwiftOS: display: the frame the compositor let go of went b
 # demonstrations (Kernel/Core/Boot/DriverDemonstration.swift).
 DOMAINS_UNDER_DRIVERS_LINE := SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back
 
+# The lines of a display that refuses its screen and ends without a fault (test-display-refused,
+# test-short-replies): the compositor finds no display, the painter loses the compositor, and the boot
+# goes on.
+DISPLAY_REFUSED_MODE_LINE := SwiftOS: domain display: shows only a 640x480 screen
+COMPOSITOR_NO_DISPLAY_LINE := SwiftOS: domain compositor: found no display
+PAINTER_NO_COMPOSITOR_LINE := SwiftOS: domain painter: lost its compositor
+
+# The lines of the disk's departures on purpose (test-disk-departures, Kernel/Core/Boot/DiskDemonstration.swift):
+# the disk leaves around the scribe's write, request 2, before receiving it, with it received and
+# with it served; the scribe finds its answer's channel closed, and the kernel says after each round
+# that the scribe ended and the device and every page came back.
+DISK_DEPARTURE_BEFORE_LINE := SwiftOS: domain disk: leaves on purpose before it receives request 2
+DISK_DEPARTURE_RECEIVED_LINE := SwiftOS: domain disk: leaves on purpose with request 2 received, before serving it
+DISK_DEPARTURE_SERVED_LINE := SwiftOS: domain disk: leaves on purpose with request 2 served, before answering it
+SCRIBE_LOST_DISK_LINE := SwiftOS: domain scribe: lost its disk: a channel to it closed before its answer came
+DISK_LEFT_BEFORE_LINE := SwiftOS: disk: left before receiving request 2; its client ended, and its device and \
+	every page came back
+DISK_LEFT_RECEIVED_LINE := SwiftOS: disk: left with request 2 received; its client ended, and its device and \
+	every page came back
+DISK_LEFT_SERVED_LINE := SwiftOS: disk: left with request 2 served; its client ended, and its device and every \
+	page came back
+
+# The lines of the drivers whose devices say they wrote a byte less than they did (test-short-replies):
+# the entropy domain finds its page filled short, the disk cannot trust the status of its own read
+# past the end nor of the scribe's read, and the display, whose screen's information is long enough,
+# finds the response to its next command short of a header.
+SHORT_ENTROPY_LINE := SwiftOS: domain entropy: the device filled its page short
+SHORT_DISK_STATUS_LINE := SwiftOS: domain disk: its device did not say it failed a read past the end of the disk
+SHORT_SCRIBE_LINE := SwiftOS: domain scribe: the disk did not read the host
+SHORT_DISPLAY_LINE := SwiftOS: domain display: its device answered RESOURCE_CREATE_2D short of a response
+
 # The virtio line (Kernel/Core/Boot/VirtioDiscovery.swift, `lineStart`): the slot of each device the
 # kernel drives, found in one pass over the 32 virtio slots, as QEMU_MACHINE_FLAGS places them.
 VIRTIO_LINE := SwiftOS: virtio: entropy at 0x000000000a003e00, block at 0x000000000a003c00, gpu at \
@@ -914,6 +949,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .DEFAULT_GOAL := build
 .PHONY: build run run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
+.PHONY: test-display-refused test-disk-departures test-short-replies
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -949,7 +985,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -966,6 +1002,8 @@ SELFTEST_KERNEL_DEFINES_task-switch := -DSELFTEST_TASK_SWITCH
 SELFTEST_KERNEL_DEFINES_second-owner := -DSELFTEST_SECOND_OWNER
 SELFTEST_KERNEL_DEFINES_early-allocation := -DSELFTEST_EARLY_ALLOCATION
 SELFTEST_KERNEL_DEFINES_interrupt-allocation := -DSELFTEST_INTERRUPT_ALLOCATION
+SELFTEST_KERNEL_DEFINES_disk-departures := -DSELFTEST_DISK_DEPARTURES
+SELFTEST_KERNEL_DEFINES_short-replies := -DSELFTEST_SHORT_REPLIES
 
 # How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
 # Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
@@ -1000,6 +1038,9 @@ test:
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-boot-smp4
 	@$(MAKE) --no-print-directory test-display
+	@$(MAKE) --no-print-directory test-display-refused
+	@$(MAKE) --no-print-directory test-disk-departures
+	@$(MAKE) --no-print-directory test-short-replies
 	@$(MAKE) --no-print-directory test-boot-max
 	@$(MAKE) --no-print-directory test-panic
 	@$(MAKE) --no-print-directory test-hang
@@ -1197,6 +1238,46 @@ test-display: $(KERNEL)
 		$(KERNEL) $(DISPLAY_TEST_DIR); \
 	booted=$$?; wait $$!; captured=$$?; [ $$booted -eq 0 ] && [ $$captured -eq 0 ]
 	python3 -I $(DISPLAY_CHECK) check $(DISPLAY_SCREENSHOT) $(DISPLAY_BIRD)
+
+# test-display-refused: boots the normal kernel with a GPU whose screen is 800x600. The display
+# refuses it and ends with no fault, so its supervisor starts no second life; the boot must still
+# pass, the compositor finding no display, the painter losing the compositor, and every page,
+# buffer and line of the driver domains coming back.
+test-display-refused: $(KERNEL)
+	QEMU_MACHINE_FLAGS='$(call with-screen-800x600,$(QEMU_MACHINE_FLAGS))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(DISPLAY_REFUSED_MODE_LINE)' --expect-line-start '$(COMPOSITOR_NO_DISPLAY_LINE)' \
+		--expect-line-start '$(PAINTER_NO_COMPOSITOR_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(KERNEL) $(BUILD_DIR)/boot-test/display-refused
+
+# test-disk-departures: boots a kernel whose disk, after the boot's own round, leaves on purpose in
+# three more rounds, around the scribe's write: before receiving it, with it received and with it
+# served. The scribe must find its answer's channel closed each time and end, and the boot pass,
+# with the device reset and every page back after each round.
+test-disk-departures:
+	@$(MAKE) --no-print-directory selftest-kernel-disk-departures
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(DISK_DEPARTURE_BEFORE_LINE)' --expect-line-start '$(DISK_LEFT_BEFORE_LINE)' \
+		--expect-line-start '$(DISK_DEPARTURE_RECEIVED_LINE)' --expect-line-start '$(DISK_LEFT_RECEIVED_LINE)' \
+		--expect-line-start '$(DISK_DEPARTURE_SERVED_LINE)' --expect-line-start '$(DISK_LEFT_SERVED_LINE)' \
+		--expect-line-start '$(SCRIBE_LOST_DISK_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(BUILD_DIR)/selftest-disk-departures/kernel.elf $(BUILD_DIR)/boot-test/disk-departures
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-disk-departures/kernel.elf) \
+		$(BUILD_DIR)/boot-test/disk-departures/qemu.log
+
+# test-short-replies: boots a kernel whose virtio devices say they wrote a byte less than they did.
+# Each driver must read only what its device says it wrote: the entropy domain finds its page short,
+# the disk trusts no status, and the display, its screen's information long enough, finds its next
+# response short of a header and ends. The boot must pass, with every page, buffer and line back.
+test-short-replies:
+	@$(MAKE) --no-print-directory selftest-kernel-short-replies
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(SHORT_ENTROPY_LINE)' --expect-line-start '$(SHORT_DISK_STATUS_LINE)' \
+		--expect-line-start '$(SHORT_SCRIBE_LINE)' --expect-line-start '$(DOMAIN_DISPLAY_MODE_LINE)' \
+		--expect-line-start '$(SHORT_DISPLAY_LINE)' --expect-line-start '$(COMPOSITOR_NO_DISPLAY_LINE)' \
+		--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(BUILD_DIR)/selftest-short-replies/kernel.elf $(BUILD_DIR)/boot-test/short-replies
 
 # test-boot-smp4: test-boot on four cores, the most the other boot tests' two leave untried: every
 # line the same, the cores' line saying four. Its logs are in build/boot-test/pass-smp4.

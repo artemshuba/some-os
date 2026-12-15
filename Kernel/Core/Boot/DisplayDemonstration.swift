@@ -71,7 +71,7 @@ enum DisplayDemonstration {
             of: DisplayLink.self, capacity: linkCapacity, senderHeldBy: .kernel, receiverHeldBy: compositor.holder)
         let lives = DisplayLives(over: port, linkingOn: links.first, drainedWith: painterConsole)
         let supervisor = Supervisor(TypedDomain(name: Display.name))
-        supervisor.whenLetGo = { lives.closeLinks() }
+        supervisor.whenLetGo = { lives.end() }
 
         // The surfaces go to the compositor drawn, and come back shown.
         let surfaces = DomainServices.makeChannel(

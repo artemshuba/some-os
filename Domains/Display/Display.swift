@@ -222,15 +222,30 @@ public enum Display: DomainProgram {
             return nil
         }
 
-        return await check(reply, of: command, grant) ? reply : nil
+        return await check(reply, of: command, wordCount: replyWordCount, grant) ? reply : nil
     }
 
-    /// Whether `reply` says the device did `command`; writes a line when it does not.
-    private static func check(_ reply: GPUReply, of command: GPUCommand, _ grant: borrowing DisplayGrant) async -> Bool
-    {
+    /// Whether `reply` says the device did `command`, with `wordCount` words of its data; writes a
+    /// line when it does not.
+    private static func check(
+        _ reply: GPUReply,
+        of command: GPUCommand,
+        wordCount: Int = 0,
+        _ grant: borrowing DisplayGrant
+    ) async -> Bool {
+        guard reply.type != GPUReply.noType else {
+            await grant.console.write("its device answered \(command.name) short of a response")
+            return false
+        }
+
         guard reply.type == command.doneType else {
             let response = String(reply.type, radix: 16)
             await grant.console.write("its device refused \(command.name) with response 0x\(response)")
+            return false
+        }
+
+        guard reply.words.count == wordCount else {
+            await grant.console.write("its device answered \(command.name) short of its data")
             return false
         }
 

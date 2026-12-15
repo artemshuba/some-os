@@ -1204,13 +1204,20 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    data, which it reads for a write and writes for a read; and byte 16 of the header's page, which
    it writes last (5.2.6). The domain writes the command and the sector, the kernel only where the
    pages are. The status maps to a `BlockResult`: `OK` to done, `UNSUPP` to unsupported, `IOERR`
-   and a status the device never wrote to a device error.
+   and a status the device never wrote to a device error. The status is read only when the device
+   says it wrote the data of a read and the status (`UsedChain.writtenByteCount`): a device may
+   say less than it wrote, and the driver may trust only what it says (virtio 1.3, 2.7.8.2), so a
+   shorter answer makes the request unavailable.
 3. **The protocol.** A `BlockRequest` is an operation, read, write or flush, a sector, an optional
    `PageBuffer` and the `Sender<BlockReply>` to answer on; a `BlockReply` is a `BlockResult` and the
    buffer back. The client's buffer goes into the chain and back to the client in the answer, never
    copied. The disk refuses a request before its device sees it when the buffer is missing or not
    a whole number of sectors, when the sectors reach past the end, or when it writes a read-only
-   disk. It serves until its receiver finds the channel closed: the last client let go.
+   disk. It serves until its receiver finds the channel closed: the last client let go. A client
+   makes an answer channel for each request and sends its only sender in the request: a disk that
+   ends, or drops the request, without answering closes that channel, so the client's wait ends
+   with `.closed` instead of never. Whether a write it never had an answer for was done is not
+   known; the client does not try it again.
 4. **The proof.** `DiskDemonstration` starts both over the block device's port, with a two-page
    allowance for the disk and sixteen for the scribe. The disk asks the kernel for a configuration
    field outside its window, which the kernel refuses; prints the size; and asks the device for the
@@ -1220,7 +1227,10 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    refuses. `make run` and `test-boot` give the block device a fresh image from
    `Tools/disk-image.py`; after the boot, test-boot checks that the image holds the host's bytes
    and the scribe's, and zeros elsewhere. The other boots keep the null disk of
-   `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so.
+   `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so. A kernel built with
+   `SELFTEST_DISK_DEPARTURES` then runs three more rounds whose disk leaves on purpose around the
+   scribe's write (`DiskDeparture`): before receiving it, with it received, and with it served on
+   the device; each time the scribe ends with a line, the device is reset and every page is back.
 
 ## The display
 
@@ -1235,7 +1245,10 @@ frame drawn into them; and `DisplayLink`, the two channel ends of one life of th
    24-byte `virtio_gpu_ctrl_hdr` and its 32-bit words, at the page's start, which the device reads;
    the response at 2 KiB, 512 bytes the device writes. Every command asks for a fence
    (`VIRTIO_GPU_FLAG_FENCE`), so the device answers once it is done (virtio 1.3, 5.7.6.5). A
-   response other than `OK_NODATA` or `OK_DISPLAY_INFO` stops the domain with a line.
+   response other than `OK_NODATA` or `OK_DISPLAY_INFO` stops the domain with a line. Only what
+   the device says it wrote is read: short of the 24-byte header the response has no type, and
+   short of the words a command asks for, `GET_DISPLAY_INFO`'s six of the first scanout, it has
+   none; either stops the domain with a line.
 2. **Setup, in each life of the display.** `GET_DISPLAY_INFO` gives the first scanout's size,
    which must be the screen's, 640x480 from the machine flags; `RESOURCE_CREATE_2D` makes resource
    1 of that size; the domain takes a frame of 300 pages, attaches it to the device and sends
@@ -1267,7 +1280,9 @@ frame drawn into them; and `DisplayLink`, the two channel ends of one life of th
    through it; the painter only waits a little longer. Each life has a page account of its own, so
    the first life's frame never counts against the second. When the supervisor lets the display go,
    it closes `displays` (`Supervisor.whenLetGo`), so the compositor never waits for a life that
-   will not come.
+   will not come, and closes the console channels made ahead for lives that never started, so the
+   boot never waits for their lines: a display that ends without a fault, refusing the screen it
+   found, has only one life.
 6. **The hold.** After the last frame the compositor drops the display's frame, while the device
    could still read it: the port keeps its pages until the device's reset, as in E4. It says the
    last frame is shown on a channel to the kernel and waits on a channel the kernel closes: a

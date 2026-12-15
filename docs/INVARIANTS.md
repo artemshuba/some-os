@@ -10,9 +10,10 @@ them here when the owner or the code says otherwise.
 1. **Dependencies point down.** `Core` never reads a system register or an MMIO address; it calls
    `Arch` and `Drivers`. `Support` imports nothing from the kernel. `Platform` imports only
    `Support`, and `Core` never imports `Platform`. `SwiftOS` imports only `_Concurrency` and
-   `_Volatile`; a typed domain imports only `SwiftOS`, and only `Core` imports the domains. Each layer is a Swift module
-   compiled with only the modules it may import on its search path, and `make lint` checks the
-   imports and the bottom-layer names `Core` must not use.
+   `_Volatile`; a typed domain imports only `SwiftOS` and the protocols of `Protocols/` (item
+   16), and only `Core` imports the domains. Each layer is a Swift module compiled with only the
+   modules it may import on its search path, and `make lint` checks the imports and the
+   bottom-layer names `Core` must not use.
 2. **Embedded Swift only.** Nothing that needs the Swift runtime, Foundation or reflection. The C
    symbols the compiler expects (`memcpy`, `memset`, the allocation hooks) are provided in one
    place, each with a comment saying who calls it.
@@ -155,8 +156,10 @@ them here when the owner or the code says otherwise.
     buffer's slot that closes earlier leaves its frames with the device's port until the reset;
     `BufferFrames.release` traps otherwise (owner, 2026-12-14, M5.6; widened to attached buffers by
     the M6 spec).
-25. **A driver's next life starts from a reset device.** A domain that drives a device is
-    supervised on a fresh grant (`Supervisor.start(_:grantingEachLife:)`): each life is a domain of
-    its own, whose end closes every slot it held, so the device is reset and its buffers come back
-    before the grant of the next life is made. No buffer, request or slot of an earlier life
-    reaches the next, and its allowance is whole **(default)**.
+25. **A driver's next life starts from a reset device.** A domain that drives a device and is
+    started again after a fault is supervised on a fresh grant
+    (`Supervisor.start(_:grantingEachLife:)`): each life is a domain of its own, whose end closes
+    every slot it held, so the device is reset and its buffers come back before the grant of the
+    next life is made. No buffer, request or slot of an earlier life reaches the next, and its
+    allowance is whole (owner, 2026-12-15, M6). A driver with one life, as the disk is, ends with
+    its device reset and its clients' channels closed.

@@ -88,10 +88,15 @@ final class DisplayLives {
             faultsAfterFrames: life == 1 ? Self.firstLifeFrameCount : nil)
     }
 
-    /// Closes the channel of links once the supervisor let the domain go: the compositor, waiting
-    /// for another life, finds it closed.
-    func closeLinks() {
+    /// Ends the lives once the supervisor let the domain go: closes the channel of links, so that
+    /// the compositor, waiting for another life, finds it closed, and the console channels of the
+    /// expected lives that never started, so that the boot stops waiting for their lines.
+    func end() {
         links = nil
+
+        for channel in consoles {
+            channel.closeUnused()
+        }
     }
 
     /// The console channel of life `life`: an expected life's, or a new one.

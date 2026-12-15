@@ -105,7 +105,10 @@ struct GPUControl: ~Copyable {
         do throws(VirtioError) {
             var used = try await device.submit(writable).completion()
             let returned = used.take(part)
-            let reply = returned.withBytes { bytes in Self.reply(in: bytes, wordCount: replyWordCount) }
+            let written = used.writtenByteCount
+            let reply = returned.withBytes { bytes in
+                Self.reply(in: bytes, writtenByteCount: written, wordCount: replyWordCount)
+            }
             page = consume returned
             return reply
         } catch {
@@ -132,20 +135,33 @@ struct GPUControl: ~Copyable {
                 Self.store(UInt64(word), byteCount: Self.wordByteCount, at: offset, in: &bytes)
             }
 
-            Self.store(0, byteCount: Self.wordByteCount, at: Self.responseOffset, in: &bytes)
+            Self.store(UInt64(GPUReply.noType), byteCount: Self.wordByteCount, at: Self.responseOffset, in: &bytes)
             return Self.headerByteCount + words.count * Self.wordByteCount
         }
     }
 
-    /// The response in `bytes`: its type and the first `wordCount` words of its data.
-    private static func reply(in bytes: Span<UInt8>, wordCount: Int) -> GPUReply {
+    /// The response in `bytes`, of which the device says it wrote `writtenByteCount`: its type and
+    /// the first `wordCount` words of its data. Only what the device says it wrote is read (virtio
+    /// 1.3, 2.7.8.2): short of a header, the response has no type (``GPUReply/noType``); short of the
+    /// words, it has none.
+    private static func reply(in bytes: Span<UInt8>, writtenByteCount: Int, wordCount: Int) -> GPUReply {
+        guard writtenByteCount >= headerByteCount else {
+            return GPUReply(type: GPUReply.noType, words: [])
+        }
+
+        let type: UInt32 = load(at: responseOffset, in: bytes)
+
+        guard writtenByteCount >= headerByteCount + wordCount * wordByteCount else {
+            return GPUReply(type: type, words: [])
+        }
+
         var words: [UInt32] = []
 
         for index in 0..<wordCount {
             words.append(load(at: responseOffset + headerByteCount + index * wordByteCount, in: bytes))
         }
 
-        return GPUReply(type: load(at: responseOffset, in: bytes), words: words)
+        return GPUReply(type: type, words: words)
     }
 
     /// Stores the low `byteCount` bytes of `value` at `offset` in `bytes`, least significant first:

@@ -13,7 +13,8 @@
 # - the disk domain asks for a sector past the end and the scribe's read, header, data and status,
 #   2+1 twice; the scribe's write, 1+2; and its flush, a header and a status alone, 1+1
 #   (Domains/Disk/VirtioBlockRequest.swift). The scribe's read past the end never reaches the
-#   device;
+#   device. The scribe waits for each answer before it asks again, so the device takes them in
+#   that order, which is checked too: a flush before the write would make nothing durable;
 # - each life of the display sends three commands of a command and a response, 1+1, to find the
 #   screen, make the resource and show it, and attaches its frame with a command, the memory entry
 #   the kernel writes and a response, 1+2 (Domains/Display/GPUControl.swift); then it shows each
@@ -56,6 +57,7 @@ awk '
     $1 == "virtqueue_pop" {
         if (!($3 in device)) device[$3] = ++devices
         chains[device[$3] ":" $7 "+" $9]++
+        if (device[$3] == 2) blockOrder = blockOrder (blockOrder == "" ? "" : ",") $7 "+" $9
     }
     $1 == "virtio_mmio_write_offset" && $4 == "0x44" && $6 == "0x1" {
         if (phase != "sized") fail("unexpected QueueReady")
@@ -71,9 +73,12 @@ awk '
         if (chains["2:2+1"] != 2 || chains["2:1+2"] != 1 || chains["2:1+1"] != 1) {
             fail("expected the block device to take two reads, a write and a flush")
         }
+        if (blockOrder != "2+1,2+1,1+2,1+1") {
+            fail("expected the block device to take its two reads, then the write, then the flush, not " blockOrder)
+        }
         if (chains["3:1+1"] != 246 || chains["3:1+2"] != 2) {
             fail("expected the GPU to take 246 commands and two attachments with their memory entries")
         }
-        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device two reads, a write and a flush, and the GPU 246 commands and two attachments"
+        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device two reads, a write and a flush in that order, and the GPU 246 commands and two attachments"
     }
 ' "$1"

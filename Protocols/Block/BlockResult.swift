@@ -21,6 +21,7 @@ public enum BlockResult: UInt8, Transferable, BitwiseCopyable {
     /// The device does not do what the request asked.
     case unsupported
 
-    /// The disk could not reach its device: it lost it, or had no page for the request's header.
+    /// The disk could not reach its device: it lost it, had no page for the request's header, or its
+    /// device said it wrote less than the request's answer.
     case unavailable
 }

@@ -48,6 +48,13 @@ final class VirtioPort {
         var writtenByteCount: Int?
     }
 
+    #if SELFTEST_SHORT_REPLIES
+        /// How many bytes fewer than it wrote a device says it wrote, in a kernel built to show that
+        /// its drivers read only what their devices say they wrote: one, the last byte of every
+        /// answer, a block request's status or a GPU response's header.
+        private static let shortReplyByteCount = 1
+    #endif
+
     /// The pages the queue's rings take.
     private static let ringPageCount = SplitQueue.ringsByteCount >> PageGeometry.pageShift
 
@@ -330,7 +337,13 @@ final class VirtioPort {
                 panic("a virtio device returned a buffer it was not given")
             }
 
-            requests[index].writtenByteCount = min(Int(used.writtenByteCount), requests[index].writableByteCount)
+            let written = min(Int(used.writtenByteCount), requests[index].writableByteCount)
+
+            #if SELFTEST_SHORT_REPLIES
+                requests[index].writtenByteCount = max(written - Self.shortReplyByteCount, 0)
+            #else
+                requests[index].writtenByteCount = written
+            #endif
         }
     }
 

@@ -8,7 +8,8 @@ import SwiftOS
 /// that it reads the device's answers: it asks for a sector past the disk's end, which the device
 /// must fail. Then it serves its clients until the last lets go. A client's buffer goes to the
 /// device and back in the answer, never copied; a request that does not fit the disk is refused
-/// before the device sees it.
+/// before the device sees it. A disk the kernel asks to leave early does so around the request its
+/// grant names, so that a kernel built to test its clients can show they end.
 public enum Disk: DomainProgram {
     public static let name: StaticString = "disk"
 
@@ -57,11 +58,12 @@ public enum Disk: DomainProgram {
         await grant.console.write(
             await deviceFailsPastTheEnd(of: geometry, header: &header, grant)
                 ? "its device failed a read past the end of the disk, and the status said so"
-                : "its device did not fail a read past the end of the disk")
+                : "its device did not say it failed a read past the end of the disk")
         await serveClients(of: geometry, header: &header, grant)
     }
 
-    /// Serves requests until the last client lets its sender go, then says how many it served.
+    /// Serves requests until the last client lets its sender go, then says how many it served;
+    /// leaves earlier where the grant says, after a line.
     private static func serveClients(
         of geometry: DiskGeometry, header: inout PageBuffer?, _ grant: borrowing DiskGrant
     ) async {
@@ -69,6 +71,13 @@ public enum Disk: DomainProgram {
         var onDevice = 0
 
         while true {
+            let number = served + 1
+
+            if grant.departure == .beforeReceiving(request: number) {
+                await grant.console.write("leaves on purpose before it receives request \(number)")
+                return
+            }
+
             var request: BlockRequest
 
             do throws(ChannelError) {
@@ -77,7 +86,17 @@ public enum Disk: DomainProgram {
                 break
             }
 
+            if grant.departure == .afterReceiving(request: number) {
+                await grant.console.write("leaves on purpose with request \(number) received, before serving it")
+                return
+            }
+
             let reply = await serve(&request, on: geometry, header: &header, grant.device, onDevice: &onDevice)
+
+            if grant.departure == .afterServing(request: number) {
+                await grant.console.write("leaves on purpose with request \(number) served, before answering it")
+                return
+            }
 
             // A client that let its answer's sender go wants no answer.
             try? await request.reply.send(reply)

@@ -175,6 +175,17 @@ final class ConsoleChannel {
         filled.signal()
     }
 
+    /// Closes the channel when no writer ever reached it, so that its reader stops waiting for one:
+    /// for a channel made for a domain that will never start. One with a writer is left as it is.
+    func closeUnused() {
+        guard writerCount == 0, !isClosed else {
+            return
+        }
+
+        isClosed = true
+        filled.signal()
+    }
+
     // MARK: - Private
 
     /// Shows the bytes ready on `console`, ending first the line `unfinished` left open if it is

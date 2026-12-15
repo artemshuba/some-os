@@ -188,7 +188,10 @@ The order is **(default)**; it follows what each step needs from the one before.
   built: the painter and the compositor over the `Screen` protocol, the display supervised on a
   fresh grant for each life, whose first life faults halfway through 120 frames while the screen
   goes on; a device's reset ends every attachment, and a domain's devices are reset before its
-  other slots close.
+  other slots close. The audit of M6 (2026-12-14) is fixed: a display that refuses its screen no
+  longer hangs the boot, the scribe's answers come on a channel per request, the drivers read only
+  what their devices say they wrote, and `check-virtio.sh` checks the block device's order; three
+  boot tests show it (`test-display-refused`, `test-disk-departures`, `test-short-replies`).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

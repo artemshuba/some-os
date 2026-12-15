@@ -30,6 +30,9 @@ enum VirtioBlockRequest {
     /// Where the status lies in the header's page: right after the header.
     private static let statusOffset = 16
 
+    /// The bytes of the status.
+    private static let statusByteCount = 1
+
     /// What the status holds until the device writes it: no status the device gives, so a request
     /// the device never answered is not taken for done.
     private static let unwrittenStatus: UInt8 = 0xff
@@ -45,7 +48,9 @@ enum VirtioBlockRequest {
     ///
     /// The header's page goes to the device and comes back into `header`. When the request never
     /// reaches the device, or the device is lost, the pages go back to their allowances: `header`
-    /// is left empty and the answer gives no buffer.
+    /// is left empty and the answer gives no buffer. A device that says it wrote less than the data
+    /// a read asked for and the status leaves the request ``BlockResult/unavailable``: neither its
+    /// status nor the data is to be trusted.
     static func perform(
         _ command: VirtioBlockCommand,
         from sector: UInt64,
@@ -74,26 +79,32 @@ enum VirtioBlockRequest {
 
         var writable = chain.thenDeviceWrites()
 
+        // The device writes the data of a read, then the status: its answer is whole only when it
+        // says it wrote both (virtio 1.3, 2.7.8.2).
+        var answerByteCount = statusByteCount
+
         if command == .read, let buffer = data.take() {
             let byteCount = buffer.byteCount
             let part = writable.add(buffer)
             writable.deviceWrites(part, bytes: 0..<byteCount)
             dataPart = part
+            answerByteCount += byteCount
         }
 
-        writable.deviceWrites(headerPart, bytes: statusOffset..<statusOffset + 1)
+        writable.deviceWrites(headerPart, bytes: statusOffset..<statusOffset + statusByteCount)
 
         do throws(VirtioError) {
             var used = try await device.submit(writable).completion()
             let returnedHeader = used.take(headerPart)
             let status = returnedHeader.withBytes { bytes in bytes[statusOffset] }
+            let outcome = used.writtenByteCount >= answerByteCount ? result(of: status) : .unavailable
             header = consume returnedHeader
 
             guard let dataPart else {
-                return BlockReply(result(of: status), giving: nil)
+                return BlockReply(outcome, giving: nil)
             }
 
-            return BlockReply(result(of: status), giving: used.take(dataPart))
+            return BlockReply(outcome, giving: used.take(dataPart))
         } catch {
             return BlockReply(.unavailable, giving: nil)
         }
