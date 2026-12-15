@@ -1203,8 +1203,8 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
 
 1. **What the disk is.** At its start the disk domain reads `capacity`, the configuration's first
    field, 64 bits, in 512-byte sectors, and the agreed features: `VIRTIO_BLK_F_RO`, which makes it
-   refuse writes, and `VIRTIO_BLK_F_FLUSH`, without which a flush has nothing to do (virtio 1.3,
-   5.2.3 to 5.2.6.2) (`DiskGeometry`).
+   refuse writes, and `VIRTIO_BLK_F_FLUSH`, without which nothing makes an answered write durable
+   (virtio 1.3, 5.2.3 to 5.2.6.2). It tells a client that asks (`BlockGeometry`).
 2. **A request is a chain.** `VirtioBlockRequest.perform` writes the 16-byte header, `le32 type`,
    `le32 reserved`, `le64 sector`, at the start of a page of its own, and `0xff` at byte 16, where
    the device writes the status; then it builds the chain: the header, which the device reads; the
@@ -1215,12 +1215,12 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    says it wrote the data of a read and the status (`UsedChain.writtenByteCount`): a device may
    say less than it wrote, and the driver may trust only what it says (virtio 1.3, 2.7.8.2), so a
    shorter answer makes the request unavailable.
-3. **The protocol.** A `BlockRequest` is an operation, read, write or flush, a sector, an optional
-   `PageBuffer` and the `Sender<BlockReply>` to answer on; a `BlockReply` is a `BlockResult` and the
-   buffer back. The client's buffer goes into the chain and back to the client in the answer, never
+3. **The protocol.** A `BlockRequest` is an operation, measure, read, write or flush, a sector, an
+   optional `PageBuffer` and the `Sender<BlockReply>` to answer on; a `BlockReply` is a `BlockResult`,
+   the buffer back, and for a measure the disk's `BlockGeometry`, which takes no request of the device. The client's buffer goes into the chain and back to the client in the answer, never
    copied. The disk refuses a request before its device sees it when the buffer is missing or not
-   a whole number of sectors, when the sectors reach past the end, or when it writes a read-only
-   disk. It serves until its receiver finds the channel closed: the last client let go. A client
+   a whole number of sectors, when the sectors reach past the end, when it writes a read-only disk, or
+   when it asks for a flush the device does not have. It serves until its receiver finds the channel closed: the last client let go. A client
    makes an answer channel for each request and sends its only sender in the request: a disk that
    ends, or drops the request, without answering closes that channel, so the client's wait ends
    with `.closed` instead of never. Whether a write it never had an answer for was done is not
@@ -1230,10 +1230,12 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    field outside its window, which the kernel refuses; prints the size; and asks the device for the
    sector past the end, which the device must fail, so a disk that ignored the status would show.
    The scribe reads 64 KiB the host wrote at the start of the disk, checks every byte, writes its
-   own 64 KiB at 512 KiB, has them flushed, and asks for a read past the end, which the disk
-   refuses. `test-boot` gives the block device a fresh image of 4 MiB from
-   `Tools/disk-image.py`, and `make run` the one its last run left, made when there is none; after the boot, test-boot checks that its first mebibyte holds the host's
-   bytes and the scribe's, and zeros elsewhere. The other three are the storage domain's. The other boots keep the null disk of
+   own 64 KiB at 512 KiB, has them flushed, asks how large the disk is, and then for a read past its
+   end, which the disk refuses. `test-boot` gives the block device a fresh image of 4 MiB from
+   `Tools/disk-image.py`, and `make run` the one its last run left, made when there is none: 1 GiB, or
+   `DISK_SIZE`, in a sparse file. After the boot, test-boot checks that its first mebibyte holds the
+   host's bytes and the scribe's, and zeros elsewhere. The rest of a disk, whatever its size, is the
+   storage domain's. The other boots keep the null disk of
    `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so. A kernel built with
    `SELFTEST_DISK_DEPARTURES` then runs three more rounds whose disk leaves on purpose around the
    scribe's write (`DiskDeparture`): before receiving it, with it received, and with it served on
@@ -1243,27 +1245,13 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
 
 `Libraries/StoreFormat` says how a store lies on blocks of 4 KiB, and does everything with it that
 needs no disk of its own; the storage domain, below, gives it one. Its medium is a protocol,
-`StoreMedium`: read,
-write and flush.
+`StoreMedium`: read, write and flush. Its engine, `StoreEngine`, keeps a store of 1 MiB to 2^48 blocks, and
+opens one by reading at most eleven blocks, whatever its size.
 
-1. **An object** is a header, its links to other objects and a payload, in whole blocks, at most 16.
-   Its name is the SHA-256 of those bytes (`Digest`), so an object never changes: a new version is a
-   new object. The header names the payload's type and version (`Schema`), and a type writes and
-   reads its own payload (`StoredValue`).
-2. **The store** is two superblocks, then the log: objects one after another, up to the tail. The
-   superblock names the tail and the root; the root (`StoreRoot`) names the collections, and each
-   `StoreCollection` its entries and the digest of its revision before.
-3. **A commit** appends its objects past the tail, where nothing refers to them, flushes, writes the
-   next superblock over the older of the two, and flushes again. A loss of power leaves the old root
-   or the new one, each with everything it reaches.
-4. **Opening** takes the newer whole superblock, flushes, then reads the log up to the tail, checks
-   every digest and every link, and keeps where each object lies in memory.
-
-### The engine for a store of any size
-
-The library also holds the format's version 2 and its engine, `StoreEngine`, which no kernel runs yet:
-the host's tests do, on simulated disks of up to 2^48 blocks. Version 1 reads all of its log to
-open; version 2 reads at most eleven blocks, whatever the store's size.
+**An object** is a header, its links to other objects and a payload, in at most 16 whole blocks. Its name
+is the SHA-256 of those bytes (`Digest`), so an object never changes: a new version is a new object. The
+header names the payload's type and version (`Schema`), and a type writes and reads its own payload
+(`StoredValue`). What a client gives is checked and hashed once, as a `ClientObject`.
 
 1. **The layout** (`StoreLayout`) follows from the number of blocks alone. The superblocks and the
    allocation maps have places of their own at both ends of the store, each in three slots and two
@@ -1279,17 +1267,20 @@ open; version 2 reads at most eleven blocks, whatever the store's size.
 4. **Entries, collections and histories** are B+ trees of one-block nodes (`StoredTree`). A change
    writes a path of new nodes and shares the rest with the tree before. Replacing one entry writes
    15 blocks in a store of 3 MiB and 35 in one of 1 TiB with trees of four levels.
-5. **A publication** (`Publication`) is written as version 1's superblock is: objects and maps, flush,
-   both copies, flush. It names the current state and the one before the last commit, and the
+5. **A publication** (`Publication`) is what a commit ends in: its objects and maps are written where
+   nothing refers to them, then a flush, both copies of the superblock, and a flush. A loss of power
+   leaves the store before or the one after, each with everything it reaches. A superblock names the current state and the one before the last commit, and the
    histories apart from both, so that letting old revisions go changes neither state.
    `StoreEngine.commit` publishes a new state; `checkpoint` and `removeRevisions` publish the same one.
 6. **Opening** (`StoreOpening`) takes the newest whole publication, requires the one before it to fit,
    writes again a copy that a loss of power cut short, and checks every root. A store is made only
-   in an extent whose first block bears the mark of a new one (`FreshMark`); zeros are not enough.
+   in an extent whose first block bears the mark of a new one (`FreshMark`), which says where the extent
+   starts and how large it is; zeros are not enough. The mark is cleared once the first publication is
+   read back.
 
 Nothing that the current publication or the one before it reaches is ever written over, and no block
 is ever freed: that takes a walk over everything reached, which is not built.
-`Tools/read-store-2.py` reads such a store from the host, and shares no code with the library.
+`Tools/read-store.py` reads a store from the host, and shares no code with the library.
 
 ## The storage domain
 
@@ -1300,6 +1291,14 @@ in its part of the disk and has no device; the disk domain drives the device and
 `Protocols/Store` is what a client imports. `StorageDemonstration` starts the two clients, after the
 scribe's round, over the same port, on a `StorageRound`: the disk domain and the supervised storage
 domain, which `StorageLimitsDemonstration` uses too.
+
+The storage domain is told where on the disk its store starts, and takes everything from there to the
+disk's end: the disk domain says how much that is, whether it can be written, and whether a write can be
+made durable (`DiskExtent`). It opens the store it finds; it makes one only where the disk bears the mark
+of a new one and its grant lets it (`StorageGrant.mayMakeStore`), as on the images that
+`Tools/disk-image.py` makes. Whatever else it finds, it says why it opens nothing (`StorageRefusal`), writes
+nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make test-large-disk` on one of
+1 TiB.
 
 1. **What a client holds.** A `Store` is the right to one collection, to read it or also to write
    it: the kernel chose which when it made the channel, so the client never names a collection.
@@ -1313,7 +1312,7 @@ domain, which `StorageLimitsDemonstration` uses too.
    to the disk domain and to the device, and come back, never copied. A read takes two requests:
    how many blocks the object has, then a buffer of that size.
 3. **Who may see what.** A digest opens nothing. `SessionState` keeps the objects a session was
-   shown: under a name of its entries, as a link of one it read, or stored by it. It reads, names
+   shown (`KnownObjects`): under a name of its entries, as a link of one it read, or stored by it. It reads, names
    and links to those alone. Without the check of links a client could store an object that links to
    a digest it worked out, read it, and so be shown what it never reached. The right is the
    session's, not the client's: the author holds its diary by one right and is refused it through
@@ -1321,8 +1320,8 @@ domain, which `StorageLimitsDemonstration` uses too.
    client's library. A type whose name starts with `store.` is the store's own, and no client stores
    one.
 4. **One at a time.** Each client and each session has a task on one actor, `StorageService`. An
-   actor lets another task in wherever one waits, and an append or a commit waits for the disk, so
-   `SharedLog` hands the log itself to one task at a time. Tasks wait at a `Turnstile`: for a
+   actor lets another task in wherever one waits, and a write or a commit waits for the disk, so
+   `SharedStore` hands the engine itself to one task at a time. Tasks wait at a `Turnstile`: for a
    channel nobody sends on, whose closing wakes them.
 5. **A collection has one transaction.** `begin()` beside an open one is refused, `.busy`. One whose
    client dropped it, or was cancelled in its commit, is not in the way: `begin()` waits until it
@@ -1344,35 +1343,38 @@ domain, which `StorageLimitsDemonstration` uses too.
    right at the next life, begins a transaction, and compares its base: past the old one, the commit
    was done and is not repeated; otherwise it commits again. `StorageFault` names the four points at
    which a life can fault on purpose in its first commit: before the first flush and before the
-   superblock the old root stands; with the superblock on its way and before the answer, the new one.
+   superblock the old root stands; with the first copy of the superblock on its way and before the
+   answer, the new one. In the third the next life finds one copy, and writes the other.
 9. **The proof.** The author finds its document's last edition and commits the next; the first life
    faults before its superblock, and the author commits again through the second. It reads the edition
    back, and sees none of it through the snapshot it opened before. It is refused a second
    transaction beside its first, drops that, cancels a commit on its way, and goes back to its first
-   edition. `Tools/read-store.py`, a
-   second implementation of the format, then reads the image: every object whole and there once, and
+   edition. `Tests/Boot/check-store.py`, over the host's own reader, then requires every object whole, and
    every revision of every boot with its edition, so a commit that was lost or done twice shows.
-   `make test-store` does it over three boots on one image, and has the null disk, which forgets what it
-   is given, refused. `make test-storage-faults` runs three more rounds on one store, one for each
+   `make test-store` does it over three boots on one image. `make test-storage-faults` runs three more rounds on one store, one for each
    other point of a commit.
 10. **The reader.** It opens a snapshot by its own right, and is sent another by the author; both read
     the same document. A transaction is refused it, and so is every change it asks for message by
     message on a session that only reads (`HandmadeSession`), as a program without the protocol's
-    library could. It knows what the author's diary says, works out the page's digest
+    library could; no refusal gives a buffer back. It knows what the author's diary says, works out the page's digest
     (`ObjectID(of:)`), and is refused the page. Then the author commits two revisions more and ends:
     both snapshots still show the old one, and the reader finds the next by its number. The reader shares no code with
     the author; they agree on the schema, which each object carries.
-11. **The limits.** An object has at most 64 KiB and 512 links; a collection 512 entries; a store 1024
-    blocks; the storage domain keeps 4 sessions at once and shows each at most 256 objects. Each is an
-    error its client gets, and never the storage domain's end. `make test-storage-limits` gives the
-    hoarder (`Domains/Hoarder`) a store over the whole disk: it reaches each limit, then all at once,
-    and asks for a commit. That takes 370 KiB of the storage domain's heap: by the sizes of what they
-    hold, the index of a full store about 82, the sets of the shown objects about 66, the sessions'
-    entries 128, and a commit's copies of the entries most of the rest. So the domain asks for 512 KiB; the boot's own round takes 84.
-12. **History.** Each revision links to the one before it, so nothing new is stored to keep the old:
-    the right to a collection is the right to all its revisions. `snapshot(revision:)` walks the
-    links back from the newest and reads each revision on the way; revision 0 is the empty collection, and
-    one that was never made is an error, `.noSuchRevision`. `restore(revision:)` in a transaction has
+11. **The limits.** An object has at most 65,488 bytes and 512 links. The storage domain keeps 4
+    sessions at once, shows each at most 256 objects, and lets a transaction change at most 512 names;
+    a collection has as many entries as were added, and a store 512 collections. Each limit is an error
+    its client gets, and never the storage domain's end. `make test-storage-limits` gives the hoarder
+    (`Domains/Hoarder`) a store over the whole disk: it reaches each limit, fills four transactions on
+    four collections at once, commits them, and last fills the store. That takes about 473 KiB of the
+    storage domain's heap. A large disk adds the maps it keeps in memory, some 30 of 4 KiB at most, so
+    the domain asks for 768 KiB; the boot's own round takes 111, and 128 on a disk of 1 TiB.
+12. **History.** A collection keeps its older revisions or does not, as its client's right says
+    (`StoreClient.keepsHistory`), and its first commit settles it: a right that says otherwise later may
+    read it, and begins no transaction. The right to a collection is the right to all the revisions it
+    keeps. `snapshot(revision:)` finds one in the tree of its history, and `revision(before:)` says which
+    is the newest before another: a client does not count on every number being there. Revision 0 is the
+    empty collection, and one that is not kept is an error, `.noSuchRevision`. The author's diary keeps no
+    history. `restore(revision:)` in a transaction has
     its entries be an older revision's, and its commit makes them the next revision: nothing is
     undone, history only grows, and no object is written again. A transaction always starts from the
     newest revision, so one asked for on an older is refused. At the end of each boot the author
@@ -1635,8 +1637,8 @@ Built:
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
 - `Libraries` — the libraries, one folder and one module each, which protocols and domains may
-  import: today `StoreFormat`, the store's format, its hash and its log, and in `Space`, `Trees` and
-  `Engine` the format's version 2, which no domain uses yet.
+  import: today `StoreFormat`, the store's format and its hash, and in `Space`, `Trees` and `Engine`
+  what keeps a store on a disk of any size.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
   `SwiftOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
   collections, snapshots and transactions, and `Screen`, the screen's size, a
@@ -1715,10 +1717,10 @@ Planned **(default)**:
 | Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `GICv2+SharedLines.swift`, `InterruptLine.swift` |
 | Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
-| The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
-| The store's format: the hash, objects, superblocks, the log, recovery | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `StoreLog.swift`, `Superblock.swift`, `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift`, `StoreRecoveryTests.swift` |
-| The store of any size: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store-2.py` |
-| The storage domain: sessions, rights, commits, its protocol, its clients, the host's reader | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Kernel/Core/Boot`, `Tools` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedLog.swift`, `DiskMedium.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `read-store.py` |
+| The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `BlockGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
+| The store's format: the hash, objects, schemas, values | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift` |
+| The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
+| The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |

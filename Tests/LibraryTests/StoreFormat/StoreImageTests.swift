@@ -177,7 +177,7 @@ struct StoreImageTests {
         for start in stride(from: 0, to: bytes.count, by: LargeValue.chunkByteCount) {
             let payload = Array(bytes[start..<min(bytes.count, start + LargeValue.chunkByteCount)])
             let contents = try ObjectContents(schema: LargeValue.chunkSchema, links: [], payload: payload)
-            let blockCount = ObjectSeal.blockCount(for: contents.header)
+            let blockCount = contents.header.blockCount
             var block = [UInt8](repeating: 0, count: blockCount * StoreGeometry.blockByteCount)
             var span = block.mutableSpan
             contents.store(into: &span)

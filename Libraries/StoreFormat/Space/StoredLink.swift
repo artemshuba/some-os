@@ -1,13 +1,16 @@
 /// A link of the store's own: the object's name, and where it lies.
 ///
 /// The digest says whether what was read is the object; the places save the store an index of all
-/// objects.
-struct StoredLink: BitwiseCopyable, Equatable, Sendable {
+/// objects. Whoever holds one was given it by the store: nobody else can make one.
+public struct StoredLink: BitwiseCopyable, Equatable, Sendable {
     /// The object's digest.
-    let digest: Digest
+    public let digest: Digest
 
     /// Where it lies.
     let places: LocationPair
+
+    /// How many blocks the object takes: what a buffer to read it into must hold.
+    public var blockCount: Int { places.primary.blockCount }
 
     /// The object of `digest` at `places`.
     init(digest: Digest, places: LocationPair) {

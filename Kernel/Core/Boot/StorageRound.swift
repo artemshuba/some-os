@@ -46,9 +46,16 @@ final class StorageRound {
         port.isQuiet && diskAccount.pagesInUse == 0 && lives.accounts.allSatisfy { $0.pagesInUse == 0 }
     }
 
-    /// Starts the disk domain over `port` and the storage domain, which keeps its store in `blocks` and
-    /// serves `rights`, and whose first life faults at `fault`, when that is given.
-    init(over port: VirtioPort, in blocks: Range<Int>, serving rights: [StoreRight], faultingAt fault: StorageFault?) {
+    /// Starts the disk domain over `port` and the storage domain, which keeps its store from the disk's
+    /// block `firstBlock` on, or makes it there when `mayMakeStore` is true, and serves `rights`, and whose
+    /// first life faults at `fault`, when that is given.
+    init(
+        over port: VirtioPort,
+        from firstBlock: Int,
+        mayMakeStore: Bool,
+        serving rights: [StoreRight],
+        faultingAt fault: StorageFault?
+    ) {
         self.port = port
         self.fault = fault
 
@@ -57,7 +64,8 @@ final class StorageRound {
             of: BlockRequest.self, capacity: Self.diskRequestCapacity, senderHeldBy: .kernel,
             receiverHeldBy: disk.holder)
         let lives = StorageLives(
-            on: blockRequests.first, in: blocks, serving: rights, faultingAt: fault, drainedWith: diskConsole)
+            on: blockRequests.first, from: firstBlock, mayMakeStore: mayMakeStore, serving: rights,
+            faultingAt: fault, drainedWith: diskConsole)
         self.lives = lives
         supervisor.whenLetGo = { lives.end() }
 

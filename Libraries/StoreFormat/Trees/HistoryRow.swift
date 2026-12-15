@@ -1,5 +1,5 @@
 /// One older revision of a collection.
-struct HistoryRow: TreeRow {
+public struct HistoryRow: TreeRow {
     static var schema: Schema { Schema(name: "store.history", version: 1) }
 
     /// The revision, the generation and the flags, 64 bits each.
@@ -13,7 +13,7 @@ struct HistoryRow: TreeRow {
     let generation: UInt64
 
     /// The revision's entries; nil when it has none.
-    let entries: StoredLink?
+    public let entries: StoredLink?
 
     /// The revision, from 1 up.
     let key: UInt64

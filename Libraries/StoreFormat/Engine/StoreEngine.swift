@@ -11,7 +11,7 @@ import _Concurrency
 /// becomes free here: that takes a walk over everything reached.
 ///
 /// Its calls that write are `mutating`, so the owner makes them one at a time.
-struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
+public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     /// How many zones may have blocks taken in them before their maps are published, which lets them go
     /// from memory.
     private static var maximumChangedZoneCount: Int { 8 }
@@ -21,7 +21,7 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
 
     /// Whether a publication failed half way, so that the medium may hold it or the one before: this
     /// engine takes nothing more, and opening the store again tells which.
-    private(set) var hasEnded = false
+    public private(set) var hasEnded = false
 
     /// The current publication.
     private(set) var current: Publication
@@ -29,8 +29,15 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     /// The store's objects and free blocks.
     private(set) var space: ObjectSpace<Medium>
 
+    /// How many blocks the store has.
+    public var blockCount: Int { current.blockCount }
+
+    /// How many times the store was published: once when it was made, then at each commit, and whenever
+    /// its maps had to be.
+    public var publicationCount: UInt64 { current.generation }
+
     /// How many more blocks clients' values and commits may take.
-    var ordinaryFreeBlockCount: Int {
+    public var ordinaryFreeBlockCount: Int {
         max(0, space.blocks.freeBlockCount - space.layout.workingReserve - StoreLayout.emergencyReserve)
     }
 
@@ -50,7 +57,7 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     ///   ``StoreFailure/otherExtent(blockCount:)`` and ``StoreFailure/damaged(block:)`` for a medium that
     ///   may hold data, which is left as it is; ``StoreFailure/notKept`` for one that forgets;
     ///   ``StoreFailure/tooSmall`` and ``StoreFailure/medium``.
-    static func open(
+    public static func open(
         _ medium: consuming Medium,
         provision: StoreProvision = .existing,
         keepsCopiesTogether: Bool = false
@@ -61,12 +68,16 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
 
     // MARK: - Reading
 
-    /// The collection `name` as the current state has it, or as `state` does; nil when nothing was ever
-    /// committed to it.
+    /// The newest revision of the collection `name`; nil when nothing was ever committed to it.
     ///
     /// - Throws: ``StoreFailure/damaged(block:)`` and ``StoreFailure/medium``, as all that read do.
-    func head(of name: StoreName, in state: UserState? = nil) async throws(StoreFailure) -> CollectionRow? {
-        try await space.headsRoot((state ?? current.state).heads).collections.row(name, in: space)
+    public func head(of name: StoreName) async throws(StoreFailure) -> CollectionRow? {
+        try await head(of: name, in: current.state)
+    }
+
+    /// The collection `name` as `state` has it; nil when nothing was ever committed to it by then.
+    func head(of name: StoreName, in state: UserState) async throws(StoreFailure) -> CollectionRow? {
+        try await space.headsRoot(state.heads).collections.row(name, in: space)
     }
 
     /// Revision `revision` of the collection `name`; nil for revision 0, the empty one before its first
@@ -74,7 +85,7 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     ///
     /// - Throws: ``StoreFailure/noSuchRevision`` when the collection did not come to it, or does not keep
     ///   it any more.
-    func revision(_ revision: UInt64, of name: StoreName) async throws(StoreFailure) -> HistoryRow? {
+    public func revision(_ revision: UInt64, of name: StoreName) async throws(StoreFailure) -> HistoryRow? {
         guard revision > 0 else {
             return nil
         }
@@ -91,7 +102,7 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     }
 
     /// The newest revision of the collection `name` before `revision`; nil when none is kept.
-    func revision(before revision: UInt64, of name: StoreName) async throws(StoreFailure) -> UInt64? {
+    public func revision(before revision: UInt64, of name: StoreName) async throws(StoreFailure) -> UInt64? {
         guard let head = try await head(of: name) else {
             return nil
         }
@@ -105,51 +116,59 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
         StoredTree(root: try await histories.row(name, in: space)?.revisions)
     }
 
-    /// Reads the value that `link` names into `buffer`, checks it, and gives the buffer back.
+    /// The value the entry `name` stands for in `entries`, a revision's; nil when there is no such entry.
+    public func value(of name: StoreName, in entries: StoredLink?) async throws(StoreFailure) -> StoredLink? {
+        try await StoredTree<EntryRow>(root: entries).row(name, in: space)?.value
+    }
+
+    /// Reads the value that `link` names into `buffer`, checks it, and gives the buffer back, with nothing
+    /// in it after the value's object, and the object's links.
     ///
     /// - Precondition: `buffer` holds as many blocks as `link` says.
-    func read(_ link: StoredLink, into buffer: consuming Medium.Buffer) async throws(StoreFailure) -> Medium.Buffer {
+    public func read(
+        _ link: StoredLink,
+        into buffer: consuming Medium.Buffer
+    ) async throws(StoreFailure) -> ReadObject<Medium.Buffer> {
         try await space.read(link, into: buffer)
     }
 
     // MARK: - Writing
 
-    /// Writes the client's object at the start of `buffer`, unless it is among `known`, and gives its
-    /// link and the buffer back.
+    /// Writes `object`, unless it is among `known`, and gives its link and its buffer back.
     ///
-    /// `known` is what its writer was shown, with the places: a link to anything else is refused, and an
-    /// equal object elsewhere in the store is not looked for. The bytes after the object are cleared,
-    /// so that none of the writer's memory reaches the medium, and no address reaches the writer.
+    /// `known` is what its writer was shown: a link to anything else is refused, and an equal object
+    /// elsewhere in the store is not looked for. The bytes after the object are cleared, so that none of
+    /// the writer's memory reaches the medium, and no address reaches the writer.
     ///
-    /// - Throws: ``StoreFailure/refused(_:)`` when `buffer` is not the blocks of one object with its seal,
-    ///   or holds one of the store's own types; ``StoreFailure/absent`` when the object links to one that
-    ///   is not known; ``StoreFailure/full``, ``StoreFailure/medium`` and ``StoreFailure/ended``.
-    mutating func put(
-        _ buffer: consuming Medium.Buffer,
-        knowing known: [Digest: LocationPair]
+    /// - Throws: ``StoreFailure/absent`` when the object links to one that is not known;
+    ///   ``StoreFailure/full``, ``StoreFailure/medium`` and ``StoreFailure/ended``.
+    public mutating func put(
+        _ object: consuming ClientObject<Medium.Buffer>,
+        knowing known: KnownObjects
     ) async throws(StoreFailure) -> StoredObject<Medium.Buffer> {
         guard !hasEnded else {
             throw .ended
         }
 
-        let (header, digest) = try Self.object(in: buffer)
+        let header = object.header
 
-        if let places = known[digest] {
+        if let link = known[object.digest] {
+            var buffer = object.takeBuffer()
             buffer.withMutableBytes { $0.clear(header.objectByteCount..<$0.count) }
-            return StoredObject(link: StoredLink(digest: digest, places: places), buffer: buffer)
+            return StoredObject(link: link, buffer: buffer)
         }
 
         var links: [LocationPair] = []
 
-        for index in 0..<header.linkCount {
-            guard let places = known[buffer.withBytes({ header.link(index, in: $0) })] else {
+        for digest in object.links {
+            guard let link = known[digest] else {
                 throw .absent
             }
 
-            links.append(places)
+            links.append(link.places)
         }
 
-        guard buffer.blockCount <= ordinaryFreeBlockCount else {
+        guard header.blockCount <= ordinaryFreeBlockCount else {
             throw .full
         }
 
@@ -157,20 +176,20 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
             try await checkpoint()
         }
 
-        return try await space.write(buffer, header: header, digest: digest, links: links)
+        let digest = object.digest
+        return try await space.write(object.takeBuffer(), header: header, digest: digest, links: links)
     }
 
     /// Makes `entries` with `edits` the next revision of the collection `name`, durably, and returns it.
     ///
-    /// `entries` are the newest revision's, or an older one's to go back to; `edits` are in the order of
-    /// their names, one for each. The revision that was the newest goes into the history, when the
+    /// `entries` are the newest revision's, or an older one's to go back to. The revision that was the newest goes into the history, when the
     /// collection keeps one: `keepsHistory` says so at its first commit, and must say the same ever after.
     ///
     /// - Throws: ``StoreFailure/full``, ``StoreFailure/otherPolicy`` and ``StoreFailure/ended``, and what
     ///   reading throws, all of which leave the collection as it was. When ``hasEnded`` is true after a
     ///   failure, the commit may have been done or not.
-    mutating func commit(
-        _ edits: [TreeEdit<EntryRow>],
+    public mutating func commit(
+        _ edits: EntryEdits,
         onto entries: StoredLink?,
         of name: StoreName,
         keepsHistory: Bool = true
@@ -190,6 +209,7 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
             throw .refused(.tooManyLinks)
         }
 
+        let edits = edits.rows
         let tree = StoredTree<EntryRow>(root: entries)
         let older = keepsHistory ? try await history(of: name) : StoredTree(root: nil)
         let aging: [TreeEdit<HistoryRow>] = keepsHistory ? before.map { [.put($0.asHistory)] } ?? [] : []
@@ -309,28 +329,5 @@ struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
         _ older: StoredTree<HistoryRow>
     ) -> [TreeEdit<CollectionHistoryRow>] {
         keepsHistory ? [.put(CollectionHistoryRow(name: name, revisions: older.root))] : []
-    }
-
-    /// The header and the digest of the client's object in `buffer`.
-    private static func object(
-        in buffer: borrowing Medium.Buffer
-    ) throws(StoreFailure) -> (header: ObjectHeader, digest: Digest) {
-        let header: ObjectHeader
-
-        do {
-            header = try buffer.withBytes { bytes throws(ObjectError) in try ObjectHeader(in: bytes) }
-        } catch {
-            throw .refused(error)
-        }
-
-        guard ObjectSeal.blockCount(for: header) == buffer.blockCount else {
-            throw .refused(.damaged)
-        }
-
-        guard !header.schema.name.belongsToTheStore else {
-            throw .refused(.wrongSchema)
-        }
-
-        return (header, buffer.withBytes { SHA256.digest(of: $0.extracting(0..<header.objectByteCount)) })
     }
 }

@@ -7,7 +7,7 @@ public enum StoreFailure: Error, Equatable, Sendable {
     /// no place for a store.
     case notKept
 
-    /// The medium has fewer blocks than ``StoreGeometry/minimumBlockCount``.
+    /// The medium has fewer blocks than any store.
     case tooSmall
 
     /// The store is of a format this program does not know. It may hold data, so it is left alone.
@@ -41,7 +41,7 @@ public enum StoreFailure: Error, Equatable, Sendable {
     /// for. Nothing was changed.
     case refused(ObjectError)
 
-    /// An earlier commit failed while it was being published, so the medium may hold its root or the one
-    /// before. Only opening the store again tells which, and the log that failed takes nothing more.
+    /// An earlier commit failed while it was being published, so the medium may hold it or the one
+    /// before. Only opening the store again tells which, and the engine that failed takes nothing more.
     case ended
 }

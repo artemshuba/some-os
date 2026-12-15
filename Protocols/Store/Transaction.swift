@@ -38,8 +38,8 @@ public struct Transaction: ~Copyable, Sendable {
     }
 
     /// Stores `value` and returns its name, for another value of this transaction to link to. It is
-    /// encoded into pages of `allowance`, which go back before this returns. An equal value the store
-    /// holds already takes no room.
+    /// encoded into pages of `allowance`, which go back before this returns. An equal value that this
+    /// transaction read or stored before takes no more room; nobody looks for one elsewhere in the store.
     ///
     /// Nothing refers to it until this transaction is committed with something that does.
     public mutating func put<Value: StoredValue>(

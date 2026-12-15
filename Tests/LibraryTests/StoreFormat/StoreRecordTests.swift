@@ -68,12 +68,10 @@ struct StoreRecordTests {
 
     /// The stores of the first version, and of any after this, are known for what they are.
     @Test func anotherVersionsSuperblockIsUnsupported() {
-        let first = Superblock(generation: 3, blockCount: 768, tail: 9, root: SHA256.digest(of: [1].span))
-        let old = SimulatedDisk.block { first.store(into: &$0) }
-        #expect(Publication.reading(old.span, ofSlot: 0) == .unsupported)
-
-        let bytes = SimulatedDisk.block { Self.publication.store(into: &$0) }
-        #expect(Superblock.reading(bytes.span, ofBlock: 1) == .unsupported)
+        for version: UInt32 in [1, 3] {
+            let other = SimulatedDisk.superblock(ofVersion: version)
+            #expect(Publication.reading(other.span, ofSlot: 0) == .unsupported)
+        }
     }
 
     // MARK: - Places
@@ -154,10 +152,16 @@ struct StoreRecordTests {
         let schema = Schema(name: "test.object", version: 1)
 
         for (linkCount, payload, blockCount) in [
-            (0, 3984, 1), (0, 3985, 2), (1, 3936, 1), (1, 3937, 2), (0, 65_424, 16), (0, 65_425, 17),
+            (0, 3984, 1), (0, 3985, 2), (1, 3936, 1), (1, 3937, 2), (0, 65_424, 16), (512, 40_848, 16),
         ] {
             let header = try ObjectHeader(schema: schema, linkCount: linkCount, payloadByteCount: payload)
-            #expect(ObjectSeal.blockCount(for: header) == blockCount, "\(linkCount) links, \(payload) bytes")
+            #expect(header.blockCount == blockCount, "\(linkCount) links, \(payload) bytes")
+        }
+
+        for (linkCount, payload) in [(0, 65_425), (512, 40_849)] {
+            #expect(throws: ObjectError.tooLarge) {
+                try ObjectHeader(schema: schema, linkCount: linkCount, payloadByteCount: payload)
+            }
         }
 
         #expect(LargeValue.chunkByteCount == 65_424)

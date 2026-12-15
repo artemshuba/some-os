@@ -2,8 +2,8 @@ import Block
 import Store
 import SwiftOS
 
-/// What the storage domain is started with: its console, the disk and which of its blocks hold the
-/// store, its allowance of pages, its clients, and where it faults on purpose, if it does.
+/// What the storage domain is started with: its console, the disk, where on it the store starts and whether
+/// it may be made, its allowance of pages, its clients, and where it faults on purpose, if it does.
 public struct StorageGrant: ~Copyable, Sendable {
     /// The domain's console.
     public let console: Console
@@ -11,11 +11,13 @@ public struct StorageGrant: ~Copyable, Sendable {
     /// Where it asks the disk.
     public let disk: Sender<BlockRequest>
 
-    /// The first of the disk's blocks that are the store's, counted in the store's blocks of 4 KiB.
+    /// The first of the disk's blocks that are the store's, counted in the store's blocks of 4 KiB. All that
+    /// follow are: the disk says how many there are.
     public let firstBlock: Int
 
-    /// How many blocks are the store's.
-    public let blockCount: Int
+    /// Whether a store may be made where the disk bears the mark of a new one. The kernel says so of the
+    /// images its own build makes; on any other disk a mark gives nobody leave to write.
+    public let mayMakeStore: Bool
 
     /// The pages it may take.
     public let allowance: PageAllowance
@@ -31,7 +33,7 @@ public struct StorageGrant: ~Copyable, Sendable {
         console: consuming Console,
         disk: consuming Sender<BlockRequest>,
         firstBlock: Int,
-        blockCount: Int,
+        mayMakeStore: Bool,
         allowance: consuming PageAllowance,
         clients: consuming Receiver<StoreClient>,
         fault: StorageFault?
@@ -39,7 +41,7 @@ public struct StorageGrant: ~Copyable, Sendable {
         self.console = console
         self.disk = disk
         self.firstBlock = firstBlock
-        self.blockCount = blockCount
+        self.mayMakeStore = mayMakeStore
         self.allowance = allowance
         self.clients = clients
         self.fault = fault

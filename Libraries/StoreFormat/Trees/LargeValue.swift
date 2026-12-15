@@ -10,9 +10,7 @@ struct LargeValue: Equatable, Sendable {
 
     /// The bytes of every piece but the last, which has from 1 to as many: what fits an object of the
     /// most blocks with its header and its seal.
-    static var chunkByteCount: Int {
-        StoreGeometry.maximumObjectByteCount - ObjectHeader.byteCount - ObjectSeal.byteCount
-    }
+    static var chunkByteCount: Int { StoreGeometry.maximumObjectByteCount - ObjectHeader.byteCount }
 
     /// How many bytes the value has.
     let byteCount: UInt64

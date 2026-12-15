@@ -14,7 +14,7 @@ struct StoreLayout: Equatable, Sendable {
 
     /// The versions of a publication or a map that have a place: the current one, the one before it and
     /// the next.
-    static let slotCount = 3
+    static var slotCount: Int { StoreGeometry.publicationSlotCount }
 
     /// The collector's bitmaps: it keeps two bits for each block.
     static let scratchPlaneCount = 2
@@ -23,7 +23,7 @@ struct StoreLayout: Equatable, Sendable {
     static let minimumBlockCount = 256
 
     /// The most blocks a store has, 2^48: what a ``Locator`` can name.
-    static let maximumBlockCount = 0x1_0000_0000_0000
+    static var maximumBlockCount: Int { StoreGeometry.maximumBlockCount }
 
     /// The blocks kept for removing one name from a full store: both copies of every node on two paths of
     /// the greatest length, of a neighbor for each node of one, and of the root.

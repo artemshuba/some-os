@@ -28,13 +28,14 @@ public enum StoreError: Error, Equatable, Sendable {
     /// The client never reached this object through this session: knowing its digest is no right to it.
     case notReached
 
-    /// The collection has no such revision: it did not come to it yet.
+    /// The collection has no such revision: it did not come to it yet, or keeps no history.
     case noSuchRevision
 
     /// The store has no room left.
     case full
 
-    /// A limit was reached: of sessions, of a collection's entries, or of what one session was shown.
+    /// A limit was reached: of sessions, of the names one transaction changes, of what one session was shown,
+    /// or of the store's collections.
     case tooMany
 
     /// The value's object would be larger than an object may be, or have more links.
@@ -50,7 +51,7 @@ public enum StoreError: Error, Equatable, Sendable {
     case damaged
 
     /// The storage domain does not serve such a request: the value's schema has a name of the store's
-    /// own.
+    /// own, or the right to the collection says of its history what its first commit did not.
     case refused
 
     /// The store's disk did not read or write, or the storage domain had no memory left for it.

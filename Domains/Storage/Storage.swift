@@ -1,3 +1,4 @@
+import Block
 import Store
 import StoreFormat
 import SwiftOS
@@ -5,7 +6,8 @@ import SwiftOS
 /// The storage domain: it keeps a store on a run of the disk's blocks, and serves each client the one
 /// collection the kernel gave it the right to.
 ///
-/// It opens the store the disk holds, or formats blank blocks, and then serves every client until the
+/// It asks the disk how large it is and what it does with writes, opens the store it holds, or makes one
+/// where the disk's maker marked a new one and the kernel lets it, and then serves every client until the
 /// last lets go. The format and the order of writes that makes a commit durable are the `StoreFormat`
 /// library's; who may see what is decided here (``StorageService``, ``SessionState``).
 ///
@@ -14,40 +16,44 @@ import SwiftOS
 public enum Storage: DomainProgram {
     public static let name: StaticString = "storage"
 
-    /// The pages of its allowance: the largest object it reads at once, 16, and as much again for the
-    /// collection and the root of a commit. Its clients' buffers are theirs.
+    /// The pages of its allowance: the store's own objects take one block each, and few are held at once.
+    /// Its clients' buffers are theirs.
     public static let allowancePages = 32
 
-    /// 512 KiB: at every limit of the store at once, its index, its sessions and a commit take more than a
-    /// domain's usual heap (`make test-storage-limits` prints how much).
-    public static let heapPageCount = 128
+    /// 768 KiB: at every limit of its sessions at once, with a commit, it takes about 480 on a small disk
+    /// (`make test-storage-limits` prints how much), and on a large one it holds some 30 more maps of 4 KiB.
+    public static let heapPageCount = 192
 
     /// How many endings wait for the main task: the service sends one for each client, and one more.
     private static let endingCapacity = 8
 
-    /// The blocks of a mebibyte, in which its line counts.
+    /// The blocks of a mebibyte, in which its line counts the store.
     private static let blocksPerMebibyte = 256
+
+    /// The kibibytes of a block, in which its line counts the room left.
+    private static let kibibytesPerBlock = 4
 
     public static func run(_ grant: borrowing StorageGrant) async {
         let watch = CommitWatch(for: grant.fault)
-        let log: StoreLog<DiskMedium>
+        let engine: StoreEngine<DiskMedium>
 
-        do throws(StoreFailure) {
-            log = try await StoreLog.open(try medium(of: grant, watchedBy: watch))
+        do throws(StorageRefusal) {
+            engine = try await open(grant, watchedBy: watch)
         } catch {
-            await grant.console.write("opened no store: \(reason(of: error))")
+            await grant.console.write("opened no store: \(error.reason)")
             return
         }
 
-        let mebibytes = grant.blockCount / blocksPerMebibyte
+        let mebibytes = engine.blockCount / blocksPerMebibyte
         await grant.console.write(
-            log.commitCount == 0
+            engine.publicationCount == 1
                 ? "opened an empty store of \(mebibytes) MiB"
-                : "opened a store of \(mebibytes) MiB: \(log.objectCount) objects after \(log.commitCount) commits")
+                : "opened a store of \(mebibytes) MiB, published \(engine.publicationCount) times, with room for "
+                    + "\(engine.ordinaryFreeBlockCount * kibibytesPerBlock) KiB")
 
         do throws(ChannelError) {
             let endings = try makeChannel(of: StorageEnding.self, capacity: endingCapacity)
-            let service = StorageService(of: SharedLog(log, watchedBy: watch), endings: endings.first)
+            let service = StorageService(of: SharedStore(engine, watchedBy: watch), endings: endings.first)
             let finished = await serve(grant.clients, with: service, endings: endings.second)
             await grant.console.write(
                 finished
@@ -58,17 +64,40 @@ public enum Storage: DomainProgram {
         }
     }
 
-    /// The blocks `grant` gives the store, with commits that `watch` follows.
-    private static func medium(
-        of grant: borrowing StorageGrant, watchedBy watch: CommitWatch
-    ) throws(StoreFailure) -> DiskMedium {
+    /// Opens the store on the blocks `grant` gives it, or makes it there, with commits that `watch` follows.
+    private static func open(
+        _ grant: borrowing StorageGrant, watchedBy watch: CommitWatch
+    ) async throws(StorageRefusal) -> StoreEngine<DiskMedium> {
+        let extent = try DiskExtent(from: grant.firstBlock, of: try await geometry(of: grant.disk))
+
         guard let disk = try? grant.disk.duplicate(), let allowance = try? grant.allowance.duplicate() else {
-            throw .medium
+            throw .noDisk
         }
 
-        return DiskMedium(
-            disk: disk, firstBlock: grant.firstBlock, blockCount: grant.blockCount, allowance: allowance,
-            watchedBy: watch)
+        do throws(StoreFailure) {
+            return try await StoreEngine.open(
+                DiskMedium(extent, of: disk, allowance: allowance, watchedBy: watch),
+                provision: grant.mayMakeStore ? .fresh(firstBlock: grant.firstBlock) : .existing)
+        } catch {
+            throw .store(error)
+        }
+    }
+
+    /// What `disk` is, as its domain says. What an earlier life asked of it is done by then.
+    private static func geometry(of disk: borrowing Sender<BlockRequest>) async throws(StorageRefusal) -> BlockGeometry
+    {
+        do throws(ChannelError) {
+            let answers = try makeChannel(of: BlockReply.self, capacity: 1)
+            try await disk.send(.measure(replyingOn: answers.first))
+
+            if let geometry = try await answers.second.receive().geometry {
+                return geometry
+            }
+        } catch {
+            throw .noDisk
+        }
+
+        throw .noDisk
     }
 
     /// Serves every client of `clients` with `service` until the last has left; returns false when the
@@ -97,20 +126,6 @@ public enum Storage: DomainProgram {
             }
 
             return true
-        }
-    }
-
-    /// Why no store was opened, for the domain's line.
-    private static func reason(of failure: StoreFailure) -> String {
-        switch failure {
-        case .notKept: "the disk does not keep what it is given"
-        case .damaged(let block): "block \(block) is damaged, and is left as it is"
-        case .unsupportedFormat: "its format is not one this domain knows, and is left as it is"
-        case .notProvisioned: "it holds no store and is not marked as new, and is left as it is"
-        case .otherExtent(let count): "its store was made for \(count) blocks, and is left as it is"
-        case .tooSmall: "it was given too few blocks"
-        case .medium, .full, .absent, .noSuchRevision, .otherPolicy, .refused, .ended:
-            "the disk did not read or write its blocks"
         }
     }
 }

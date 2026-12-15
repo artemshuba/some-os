@@ -169,17 +169,19 @@ them here when the owner or the code says otherwise.
     supervised the same way. A driver with one life, as the disk is, ends with
     its device reset and its clients' channels closed.
 26. **A store's root reaches only durable objects.** A superblock is written only after a flush that
-    followed every object its root reaches, over the older of the two, and a commit is answered only
-    after the flush that followed its superblock. What an open finds is flushed before anything of it
-    is shown. After a failure in between, the open store takes nothing more: opening it again tells
-    which root stands (owner, 2026-12-15; `StoreLog.publish(root:)`).
-27. **A store is never formatted over data.** Only a blank medium, or one whose first format was cut
-    short, is formatted; any other without a whole superblock is refused and left as it is (owner,
-    2026-12-15).
+    followed every object and map it reaches, in both its copies, over neither of the last two
+    publications, and a commit is answered only after the flush that followed. A disk that cannot
+    flush holds no store. What an open finds is flushed before anything of it is shown. After a failure in between, the open store takes nothing more: opening it again tells
+    which root stands (owner, 2026-12-15; `StoreEngine`, `StoreOpening`, `DiskExtent`).
+27. **A store is never formatted over data.** One is made only where the disk bears the whole mark of a
+    new one, for that place and that size, and the kernel's grant lets it; the mark goes only once the
+    store is read back. Any other disk without a whole store is refused and left as it is, zeros too
+    (owner, 2026-12-15; `FreshMark`, `StorageGrant.mayMakeStore`).
 28. **A digest is a name, not a right.** A session of the storage domain reads, names and links to
     only what its client reached through it from its collection, or stored through it; another right
-    of the same client does not count (owner, 2026-12-15; `SessionState`, `StorageService.put`).
-    The right to a collection is the right to all its revisions.
+    of the same client does not count (owner, 2026-12-15; `SessionState`, `KnownObjects`).
+    The right to a collection is the right to all the revisions it keeps.
 29. **A collection's history only grows.** A commit makes the revision after the newest and changes
     none before it; going back is a new revision with an old one's entries (owner, 2026-12-15;
-    `Transaction.restore(revision:)`).
+    `Transaction.restore(revision:)`). A collection made to keep no history keeps its newest alone, and
+    no client's right changes which kind it is.

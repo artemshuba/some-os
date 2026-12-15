@@ -9,14 +9,15 @@ public struct SessionReply: ~Copyable, Transferable {
     /// The object found or stored; nil when there is none.
     public let digest: Digest?
 
-    /// How many blocks of ``StoreGeometry/blockByteCount`` bytes that object takes: what a buffer to
-    /// read it into must hold.
+    /// How many blocks of ``StoreGeometry/blockByteCount`` bytes that object takes in the store: what a
+    /// buffer to read it into must hold.
     public let blockCount: Int
 
     /// The revision a commit made; 0 for the others.
     public let revision: UInt64
 
-    /// The request's buffer, read into for a read that is done. The client takes it out.
+    /// The request's buffer, read into for a read that is done, with nothing in it after the object. Nil when
+    /// the request was refused: the buffer went with it. The client takes it out.
     public var buffer: PageBuffer?
 
     /// The answer `result`, with what was found and `buffer` given back.

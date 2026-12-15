@@ -23,10 +23,17 @@ public struct Store: ~Copyable, Sendable {
     /// Revision `revision`, to read: the right to a collection is the right to its history. Revision 0 is
     /// the empty collection before its first commit.
     ///
-    /// - Throws: ``StoreError/noSuchRevision`` when the collection did not come to it, and
-    ///   ``StoreError/tooMany`` as ``snapshot()``.
+    /// - Throws: ``StoreError/noSuchRevision`` when the collection did not come to it, or does not keep it,
+    ///   and ``StoreError/tooMany`` as ``snapshot()``.
     public func snapshot(revision: UInt64) async throws(StoreError) -> Snapshot {
         try await openSnapshot(of: revision)
+    }
+
+    /// The newest revision before `revision` that the collection keeps; nil when there is none, which says
+    /// nothing of revision 0, always there and empty.
+    public func revision(before revision: UInt64) async throws(StoreError) -> UInt64? {
+        let found = try await ask(for: .revisionBefore, revision: revision).revision
+        return found > 0 ? found : nil
     }
 
     /// A transaction on top of the newest revision.
@@ -35,9 +42,10 @@ public struct Store: ~Copyable, Sendable {
     /// it is over.
     ///
     /// - Throws: ``StoreError/busy`` while another is open on the collection, ``StoreError/readOnly``
-    ///   without the right to change it, and ``StoreError/tooMany`` as ``snapshot()``.
+    ///   without the right to change it, ``StoreError/refused`` when the right says of its history what its
+    ///   first commit did not, and ``StoreError/tooMany`` as ``snapshot()``.
     public func begin() async throws(StoreError) -> Transaction {
-        var reply = try await open(for: .write)
+        var reply = try await ask(for: .write)
 
         guard let session = reply.session.take() else {
             throw .closed
@@ -48,7 +56,7 @@ public struct Store: ~Copyable, Sendable {
 
     /// A snapshot of `revision`, the newest when that is nil.
     private func openSnapshot(of revision: UInt64?) async throws(StoreError) -> Snapshot {
-        var reply = try await open(for: .read, revision: revision)
+        var reply = try await ask(for: .read, revision: revision)
 
         guard let session = reply.session.take() else {
             throw .closed
@@ -57,9 +65,8 @@ public struct Store: ~Copyable, Sendable {
         return Snapshot(of: reply.revision, through: Session(session))
     }
 
-    /// Asks for a session for `access`, on `revision` when that is given, and returns the answer when
-    /// there is one.
-    private func open(for access: StoreAccess, revision: UInt64? = nil) async throws(StoreError) -> StoreReply {
+    /// Asks for `access`, of `revision` when that is given, and returns the answer when it is no refusal.
+    private func ask(for access: StoreAccess, revision: UInt64? = nil) async throws(StoreError) -> StoreReply {
         let reply: StoreReply
 
         do throws(ChannelError) {

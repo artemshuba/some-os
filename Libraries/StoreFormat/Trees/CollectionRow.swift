@@ -1,5 +1,5 @@
 /// A collection as one state of the store has it: its newest revision.
-struct CollectionRow: TreeRow {
+public struct CollectionRow: TreeRow {
     static var schema: Schema { Schema(name: "store.collections", version: 1) }
 
     /// The name, the revision, the generation and the flags.
@@ -15,16 +15,16 @@ struct CollectionRow: TreeRow {
     let key: StoreName
 
     /// The newest revision, from 1 up.
-    let revision: UInt64
+    public let revision: UInt64
 
     /// The publication that made it the newest.
     let generation: UInt64
 
     /// Whether the collection keeps its older revisions, for good from its first commit.
-    let keepsHistory: Bool
+    public let keepsHistory: Bool
 
     /// The revision's entries; nil when it has none.
-    let entries: StoredLink?
+    public let entries: StoredLink?
 
     /// The revision as the collection's history has it once another is the newest.
     var asHistory: HistoryRow { HistoryRow(revision: revision, generation: generation, entries: entries) }

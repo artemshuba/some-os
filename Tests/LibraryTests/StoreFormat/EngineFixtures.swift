@@ -23,6 +23,20 @@ extension SimulatedDisk {
         return bytes
     }
 
+    /// A superblock of a store whose format has version `version`: what every version starts with, its
+    /// SHA-256 after it, and nothing that this one knows.
+    static func superblock(ofVersion version: UInt32) -> [UInt8] {
+        block { bytes in
+            for (index, byte) in "SWOSSTO1".utf8.enumerated() {
+                bytes[index] = byte
+            }
+
+            bytes.storeLittleEndian(version, at: 8)
+            bytes.storeLittleEndian(3 as UInt64, at: 16)
+            SHA256.digest(of: bytes.span.extracting(0..<64)).store(into: &bytes, at: 64)
+        }
+    }
+
     /// Opens the store on the disk, or makes one when the disk bears its mark.
     func openEngine(
         provision: StoreProvision = .fresh(firstBlock: firstBlock),
@@ -36,15 +50,16 @@ extension SimulatedDisk {
 extension StoreEngine where Medium == SimulatedMedium {
     /// The blocks of `value`'s object, with room for its seal.
     static func buffer<Value: StoredValue>(of value: Value) throws(StoreFailure) -> SimulatedMedium.Buffer {
-        let contents: ObjectContents
-
         do throws(ObjectError) {
-            contents = try ObjectContents(encoding: value)
+            return buffer(of: try ObjectContents(encoding: value))
         } catch {
             throw .refused(error)
         }
+    }
 
-        let blockCount = ObjectSeal.blockCount(for: contents.header)
+    /// The blocks of the object `contents`, with room for its seal.
+    static func buffer(of contents: ObjectContents) -> SimulatedMedium.Buffer {
+        let blockCount = contents.header.blockCount
         var bytes = [UInt8](repeating: 0, count: blockCount * StoreGeometry.blockByteCount)
         var span = bytes.mutableSpan
         contents.store(into: &span)
@@ -56,15 +71,35 @@ extension StoreEngine where Medium == SimulatedMedium {
         _ document: SampleDocument,
         knowing known: [StoredLink] = []
     ) async throws(StoreFailure) -> StoredLink {
-        let places = Dictionary(uniqueKeysWithValues: known.map { ($0.digest, $0.places) })
-        return try await put(try Self.buffer(of: document), knowing: places).link
+        var shown = KnownObjects(limit: 8)
+        #expect(shown.admit(known) == true)
+        return try await put(try ClientObject(try Self.buffer(of: document)), knowing: shown).link
+    }
+
+    /// Commits `edits`, however many, to the collection `name`, onto `entries`.
+    mutating func commit(
+        _ edits: [TreeEdit<EntryRow>],
+        onto entries: StoredLink?,
+        of name: StoreName,
+        keepsHistory: Bool = true
+    ) async throws(StoreFailure) -> CollectionRow {
+        var changes = EntryEdits(limit: edits.count)
+
+        for edit in edits {
+            switch edit {
+            case .put(let row): #expect(changes.set(row.key, to: row.value) == true)
+            case .remove(let name): #expect(changes.remove(name) == true)
+            }
+        }
+
+        return try await commit(changes, onto: entries, of: name, keepsHistory: keepsHistory)
     }
 
     /// The document that `link` names.
     func document(of link: StoredLink) async throws -> SampleDocument {
-        let size = link.places.primary.blockCount * StoreGeometry.blockByteCount
+        let size = link.blockCount * StoreGeometry.blockByteCount
         let empty = SimulatedMedium.Buffer(bytes: [UInt8](repeating: 0xff, count: size))
-        let filled = try await read(link, into: empty)
+        let filled = try await read(link, into: empty).takeBuffer()
         return try filled.withBytes { try ObjectContents(in: $0).decoded() }
     }
 

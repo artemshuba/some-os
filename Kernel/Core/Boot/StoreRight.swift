@@ -21,14 +21,18 @@ final class StoreRight {
     /// Whether the right is to write it too.
     private let canWrite: Bool
 
+    /// Whether the collection keeps its older revisions.
+    private let keepsHistory: Bool
+
     /// Where the holder gets the right at each life, until the supervisor lets the storage domain go.
     private var holder: Sender<Sender<StoreRequest>>?
 
     /// The holder's end of that channel, until it is granted.
     private var granted: Receiver<Sender<StoreRequest>>?
 
-    /// The right of `holder` to `collection`, to write it too when `canWrite` is true.
-    init(to collection: StoreName, canWrite: Bool, heldBy holder: SlotHolder) {
+    /// The right of `holder` to `collection`, which keeps its history when `keepsHistory` is true, and to
+    /// write it too when `canWrite` is.
+    init(to collection: StoreName, canWrite: Bool, keepsHistory: Bool = true, heldBy holder: SlotHolder) {
         let stores = DomainServices.makeChannel(
             of: Sender<StoreRequest>.self, capacity: StorageLives.expectedCount, senderHeldBy: .kernel,
             receiverHeldBy: holder)
@@ -38,6 +42,7 @@ final class StoreRight {
 
         self.collection = collection
         self.canWrite = canWrite
+        self.keepsHistory = keepsHistory
         self.holder = consume sender
         granted = consume receiver
     }
@@ -60,7 +65,8 @@ final class StoreRight {
         // A right the holder never takes closes with the channel, and the life finds its client gone.
         _ = holder?.sendWithoutWaiting(requests.first)
 
-        return StoreClient(collection: collection, canWrite: canWrite, requests: requests.second)
+        return StoreClient(
+            collection: collection, canWrite: canWrite, keepsHistory: keepsHistory, requests: requests.second)
     }
 
     /// Closes the channel of rights: a holder that waits for another life finds that none will come.

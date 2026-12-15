@@ -1,31 +1,53 @@
-"""Makes the disk image the boot gives the block device, and checks it after the boot.
+"""Makes the disk images the boot gives the block device, and checks one after the boot.
 
 Usage:
-    python3 -I Tools/disk-image.py make <image>
-    python3 -I Tools/disk-image.py keep <image>
-    python3 -I Tools/disk-image.py blank <image>
+    python3 -I Tools/disk-image.py make <image> [<size>]
+    python3 -I Tools/disk-image.py keep <image> [<size>]
+    python3 -I Tools/disk-image.py whole <image> [<size>]
     python3 -I Tools/disk-image.py check <image>
 
-`make` writes a 4 MiB image afresh: the host's bytes in its first 64 KiB, zeros after. `keep`
-does so only when there is no image of that size yet, so that a disk lives from run to run. `blank`
-writes zeros alone, for a store that takes the whole disk. `check`
-reads it after QEMU has exited and requires the scribe domain's bytes 512 KiB in, the host's
-bytes still at the start, and zeros in the rest of the first mebibyte. The other three are the
-storage domain's, whose store `Tools/read-store.py` checks. It prints "DISK: ..." and exits 0, or 1 with
-what differs.
+`make` makes the image afresh: the host's bytes in its first 64 KiB, and after its first mebibyte, the
+scribe domain's, the mark of a new extent, in which the storage domain may then make a store. The rest
+is zeros, and a hole in the file: an image of 1 TiB takes a few blocks of the host's disk. A size is a
+number of bytes, or of as many KiB, MiB, GiB or TiB with a K, M, G or T after it; 1G when none is given.
 
-The bytes are those of `Domains/Scribe/Scribe.swift`, `hostByte(at:)` and `scribeByte(at:)`: the
-same formulas, the same constants.
+`keep` does so only when there is no image yet, so that a disk lives from run to run. It never writes to
+one that is there: when a size is given and the image has another, it says so and exits 1.
+
+`whole` makes an image whose store takes the whole disk: the mark alone, in its first block.
+
+`check` reads the image after QEMU has exited and requires the scribe domain's bytes 512 KiB in, the
+host's bytes still at the start, and zeros in the rest of the first mebibyte. What follows is the
+storage domain's, which `Tools/read-store.py` reads. It prints "DISK: ..." and exits 0, or 1 with what
+differs.
+
+The bytes are those of `Domains/Scribe/Scribe.swift`, `hostByte(at:)` and `scribeByte(at:)`: the same
+formulas, the same constants. The mark is `FreshMark` of `Libraries/StoreFormat`, written here again.
 """
 
+import hashlib
 import os
+import struct
 import sys
 
-# The image's size: 8192 sectors of 512 bytes, as QEMU_MACHINE_FLAGS' null disk.
-IMAGE_BYTE_COUNT = 4 * 1024 * 1024
+# The size of a new image when none is asked for.
+DEFAULT_BYTE_COUNT = 1 << 30
 
-# The part checked here: the rest is the store's (`StorageDemonstration.firstBlock`).
+# What a letter after a size multiplies it by.
+SIZE_UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+
+# The part that is checked here, the scribe's: the store starts after it
+# (`StorageDemonstration.firstBlock`).
 CHECKED_BYTE_COUNT = 1024 * 1024
+
+# The bytes of a block of the store's.
+BLOCK_BYTE_COUNT = 4096
+
+# The mark of a new extent: its magic, the version of the store's format, the bytes of a block, the
+# extent's first block on the disk and its blocks; then the SHA-256 of all that.
+MARK = struct.Struct("<8sIIQQ")
+MARK_MAGIC = b"SWOSNEW2"
+FORMAT_VERSION = 2
 
 # The bytes of one sector (virtio 1.3, 5.2.6).
 SECTOR_BYTE_COUNT = 512
@@ -64,37 +86,82 @@ def expected_image():
     return image
 
 
-def make(path):
-    """Writes the image before the boot: the host's bytes, zeros after."""
-    image = bytearray(IMAGE_BYTE_COUNT)
-    image[0:BUFFER_BYTE_COUNT] = bytes(host_byte(offset) for offset in range(BUFFER_BYTE_COUNT))
+def byte_count(text):
+    """The bytes that `text`, a size such as 4M, says."""
+    unit = SIZE_UNITS.get(text[-1:].upper(), 1)
+    digits = text[:-1] if unit > 1 else text
 
-    with open(path, "wb") as file:
-        file.write(image)
+    if not digits.isdecimal() or int(digits) == 0 or int(digits) * unit % BLOCK_BYTE_COUNT:
+        sys.exit(f"DISK: {text} is no size: say a number of bytes, whole blocks of 4K, or one like 4M, 1G or 1T")
 
-
-def keep(path):
-    """Makes the image unless there is one."""
-    if not os.path.exists(path) or os.path.getsize(path) != IMAGE_BYTE_COUNT:
-        make(path)
+    return int(digits) * unit
 
 
-def blank(path):
-    """Writes an image of zeros."""
-    with open(path, "wb") as file:
-        file.write(bytes(IMAGE_BYTE_COUNT))
+def mark(first_block, block_count):
+    """The first block of a new extent of `block_count` blocks from `first_block` on."""
+    fields = MARK.pack(MARK_MAGIC, FORMAT_VERSION, BLOCK_BYTE_COUNT, first_block, block_count)
+    return (fields + hashlib.sha256(fields).digest()).ljust(BLOCK_BYTE_COUNT, b"\0")
+
+
+def write_image(path, size, pieces):
+    """Makes the image of `size` bytes that holds `pieces`, each at its offset, and zeros elsewhere.
+
+    It takes its name only once it is whole: whoever finds an image finds all of it."""
+    unfinished = f"{path}.new"
+
+    with open(unfinished, "wb") as file:
+        for offset, piece in pieces:
+            file.seek(offset)
+            file.write(piece)
+
+        file.truncate(size)
+
+    os.replace(unfinished, path)
+
+
+def make(path, size):
+    """Makes the image before the boot: the host's bytes, and the mark of a new store's extent."""
+    if size <= CHECKED_BYTE_COUNT:
+        sys.exit("DISK: an image has more than 1 MiB: the first is the scribe domain's")
+
+    first_block = CHECKED_BYTE_COUNT // BLOCK_BYTE_COUNT
+    write_image(path, size, [
+        (0, bytes(host_byte(offset) for offset in range(BUFFER_BYTE_COUNT))),
+        (CHECKED_BYTE_COUNT, mark(first_block, size // BLOCK_BYTE_COUNT - first_block)),
+    ])
+
+
+def keep(path, size):
+    """Makes the image unless there is one; returns the process's exit status."""
+    if not os.path.exists(path):
+        make(path, size or DEFAULT_BYTE_COUNT)
+        return 0
+
+    found = os.path.getsize(path)
+
+    if size not in (None, found):
+        print(f"DISK: {path} has {found} bytes, not the {size} asked for, and is left as it is: "
+              "`make run-fresh` replaces it with a new disk, and what is on it is lost")
+        return 1
+
+    return 0
+
+
+def whole(path, size):
+    """Makes an image that is one new extent."""
+    write_image(path, size, [(0, mark(0, size // BLOCK_BYTE_COUNT))])
 
 
 def check(path):
     """Checks the image after the boot; returns the process's exit status."""
     with open(path, "rb") as file:
-        image = file.read()
-
-    if len(image) != IMAGE_BYTE_COUNT:
-        print(f"DISK: {path} holds {len(image)} bytes, not {IMAGE_BYTE_COUNT}")
-        return 1
+        image = file.read(CHECKED_BYTE_COUNT)
 
     expected = expected_image()
+
+    if len(image) != len(expected):
+        print(f"DISK: {path} holds {len(image)} bytes")
+        return 1
 
     for offset in range(CHECKED_BYTE_COUNT):
         if image[offset] != expected[offset]:
@@ -107,25 +174,23 @@ def check(path):
 
 
 def main(arguments):
-    if len(arguments) != 2 or arguments[0] not in ("make", "keep", "blank", "check"):
-        print(__doc__.strip().splitlines()[2:7], file=sys.stderr)
+    command = arguments[0] if arguments else None
+
+    if command == "check" and len(arguments) == 2:
+        return check(arguments[1])
+
+    if command not in ("make", "keep", "whole") or len(arguments) not in (2, 3):
+        print("usage: disk-image.py make|keep|whole <image> [<size>] | check <image>", file=sys.stderr)
         return 2
 
-    command, path = arguments
-
-    if command == "make":
-        make(path)
-        return 0
+    path = arguments[1]
+    size = byte_count(arguments[2]) if len(arguments) == 3 else None
 
     if command == "keep":
-        keep(path)
-        return 0
+        return keep(path, size)
 
-    if command == "blank":
-        blank(path)
-        return 0
-
-    return check(path)
+    (make if command == "make" else whole)(path, size or DEFAULT_BYTE_COUNT)
+    return 0
 
 
 if __name__ == "__main__":

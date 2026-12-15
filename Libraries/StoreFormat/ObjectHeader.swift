@@ -37,8 +37,9 @@ public struct ObjectHeader: Equatable, Sendable {
     /// last block.
     public let objectByteCount: Int
 
-    /// How many blocks the object takes.
-    public var blockCount: Int { StoreGeometry.blockCount(for: objectByteCount) }
+    /// How many blocks the object takes in a store, with the places of its links and its seal after it:
+    /// what a buffer to store it from must hold.
+    public var blockCount: Int { Self.blockCount(objectByteCount: objectByteCount, linkCount: linkCount) }
 
     /// Where the payload starts in the object.
     var payloadOffset: Int { Self.byteCount + linkCount * Digest.byteCount }
@@ -52,15 +53,13 @@ public struct ObjectHeader: Equatable, Sendable {
             throw .tooManyLinks
         }
 
-        let linksEnd = Self.byteCount + linkCount * Digest.byteCount
-
-        guard payloadByteCount <= StoreGeometry.maximumObjectByteCount - linksEnd else {
-            throw .tooLarge
-        }
-
         self.schema = schema
         self.linkCount = linkCount
-        objectByteCount = linksEnd + payloadByteCount
+        objectByteCount = Self.byteCount + linkCount * Digest.byteCount + payloadByteCount
+
+        guard blockCount <= StoreGeometry.maximumObjectBlockCount else {
+            throw .tooLarge
+        }
     }
 
     /// The header of the object that starts at `offset` in `bytes`, which may go on past it.
@@ -80,11 +79,17 @@ public struct ObjectHeader: Equatable, Sendable {
         linkCount = Int(bytes.littleEndian(at: offset + Self.linkCountOffset, as: UInt32.self))
         objectByteCount = Int(bytes.littleEndian(at: offset + Self.objectByteCountOffset, as: UInt32.self))
 
-        guard linkCount <= Self.maximumLinkCount, objectByteCount <= StoreGeometry.maximumObjectByteCount,
+        guard linkCount <= Self.maximumLinkCount, blockCount <= StoreGeometry.maximumObjectBlockCount,
             objectByteCount >= Self.byteCount + linkCount * Digest.byteCount
         else {
             throw .damaged
         }
+    }
+
+    /// How many blocks an object of `objectByteCount` bytes and `linkCount` links takes in a store.
+    private static func blockCount(objectByteCount: Int, linkCount: Int) -> Int {
+        StoreGeometry.blockCount(
+            for: objectByteCount + linkCount * LocationPair.byteCount + ObjectSeal.byteCount)
     }
 
     /// Stores the header at the start of `bytes`.

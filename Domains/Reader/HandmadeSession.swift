@@ -36,7 +36,8 @@ struct HandmadeSession: ~Copyable {
         return try? await answers.second.receive()
     }
 
-    /// Asks for `operation`, and returns how it went; nil when no answer came.
+    /// Asks for `operation`, and returns how it went; nil when no answer came, or a refusal gave the request's
+    /// buffer back, with whatever the storage domain had in it.
     func ask(
         _ operation: SessionOperation,
         name: StoreName? = nil,
@@ -50,10 +51,11 @@ struct HandmadeSession: ~Copyable {
         let request = SessionRequest(
             operation, name: name, digest: digest, buffer: buffer, replyingOn: answers.first)
 
-        guard (try? await requests.send(request)) != nil, let reply = try? await answers.second.receive() else {
+        guard (try? await requests.send(request)) != nil, var reply = try? await answers.second.receive() else {
             return nil
         }
 
-        return reply.result
+        let hasBuffer = reply.buffer.take() != nil
+        return reply.result == .done || !hasBuffer ? reply.result : nil
     }
 }

@@ -2,8 +2,8 @@ import Block
 import SwiftOS
 
 /// A client of the disk domain: it reads what the host wrote at the start of the disk, writes its
-/// own bytes halfway in, has the disk flush them, and asks for a read past the disk's end, which the
-/// disk must refuse. One buffer of its own goes to the disk and back each time, never copied.
+/// own bytes 512 KiB in, has the disk flush them, asks how large the disk is, and then for a read past its
+/// end, which the disk must refuse. One buffer of its own goes to the disk and back each time, never copied.
 ///
 /// Each request carries the only sender of an answer channel of its own: a disk that ends, or drops
 /// the request, without answering closes that channel, and the scribe ends with a line instead of
@@ -20,9 +20,9 @@ public enum Scribe: DomainProgram {
     /// The sector it writes from: 512 KiB into the disk, where the host wrote nothing.
     public static let writtenSector: UInt64 = 1024
 
-    /// A sector its read past the end starts from: the disk has 8192 sectors, 4 MiB, so a buffer of
-    /// 128 sectors from here reaches 120 sectors past its end.
-    private static let pastTheEndSector: UInt64 = 8184
+    /// How many sectors before the disk's end its read past the end starts: fewer than its buffer has, so
+    /// the first are there and the others are not.
+    private static let sectorCountBeforeTheEnd: UInt64 = 8
 
     /// How many answers each request's answer channel holds: its one.
     private static let answerCapacity = 1
@@ -92,15 +92,8 @@ public enum Scribe: DomainProgram {
                     ? "read \(byteCount / kibibyte) KiB the host wrote, every byte as written, and wrote \(byteCount / kibibyte) KiB back"
                     : "read bytes that differ from the host's, or its write was not flushed")
 
-            // Ask for what the disk does not hold.
-            let refusalAnswers = try makeChannel(of: BlockReply.self, capacity: answerCapacity)
-            reply = try await ask(
-                grant.disk, .read(sector: pastTheEndSector, into: written, replyingOn: refusalAnswers.first),
-                on: refusalAnswers.second)
-            let refused = reply.result == .outOfRange && reply.buffer.take() != nil
-
             await grant.console.write(
-                refused
+                try await refusesAReadPastItsEnd(grant.disk, into: written)
                     ? "the disk refused a read past its end before its device saw it, and gave its buffer back"
                     : "the disk did not refuse a read past its end")
         } catch {
@@ -121,6 +114,27 @@ public enum Scribe: DomainProgram {
     /// ``writtenSector`` after the boot.
     public static func scribeByte(at offset: Int) -> UInt8 {
         UInt8(truncatingIfNeeded: offset &* scribeStride &+ offset / BlockRequest.sectorByteCount &+ scribeBias)
+    }
+
+    /// Asks `disk` how large it is, and then for what it does not hold, into `buffer`; returns whether it
+    /// refused that, and gave the buffer back.
+    private static func refusesAReadPastItsEnd(
+        _ disk: borrowing Sender<BlockRequest>, into buffer: consuming PageBuffer
+    ) async throws(ChannelError) -> Bool {
+        let sizeAnswers = try makeChannel(of: BlockReply.self, capacity: answerCapacity)
+        let measured = try await ask(disk, .measure(replyingOn: sizeAnswers.first), on: sizeAnswers.second)
+
+        guard let geometry = measured.geometry, geometry.sectorCount > sectorCountBeforeTheEnd else {
+            return false
+        }
+
+        let answers = try makeChannel(of: BlockReply.self, capacity: answerCapacity)
+        var reply = try await ask(
+            disk,
+            .read(
+                sector: geometry.sectorCount - sectorCountBeforeTheEnd, into: buffer, replyingOn: answers.first),
+            on: answers.second)
+        return reply.result == .outOfRange && reply.buffer.take() != nil
     }
 
     /// Sends `request` to `disk` and waits for its reply on `answers`, a channel of its own whose only

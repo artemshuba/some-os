@@ -40,6 +40,10 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **QEMU's `null-co` block driver needs no file:**
   `-blockdev driver=null-co,node-name=disk,size=…,read-zeroes=on` gives a virtio block device of that size that reads zeros and drops what is written, so the
   boot test needs no disk image until a stage writes and reads back.
+- **QEMU's block device offers `VIRTIO_BLK_F_FLUSH` whatever `write-cache=off` says,** until
+  `config-wce=off` goes with it: `-device virtio-blk-device,drive=disk,config-wce=off,write-cache=off`
+  is a disk without it. One that never offers it may lose what it answered; one that does, and is not
+  asked for it, may not (virtio 1.3, 5.2.6.2).
 - **Embedded Swift allows `discard self` only in a `@frozen` type,** and a frozen type's stored
   properties must be of `@usableFromInline` or public types: `PageBuffer` is frozen and
   `SlotName` usable from inline for `chainEntry()`. Converting an array of a non-optional type to

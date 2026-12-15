@@ -150,21 +150,18 @@ struct StoreEngineTests {
         #expect(again.places != first.places, "nobody told its writer that the store has it")
     }
 
-    @Test func onlyTheBlocksOfOneClientsObjectAreTaken() async throws {
-        var engine = try await SimulatedDisk.marked(blockCount: Self.blockCount).openEngine()
+    @Test func onlyTheBlocksOfOneClientsObjectAreTaken() throws {
         let whole = try StoreEngine.buffer(of: SampleDocument(title: "a")).bytes
-        let own = try StoreEngine.buffer(of: StoreRoot()).bytes
+        let own = StoreEngine.buffer(of: try HeadsRoot().encoded().contents()).bytes
         let refused: [([UInt8], ObjectError)] = [
             (SimulatedBlocks.blank, .damaged), (whole + SimulatedBlocks.blank, .damaged), (own, .wrongSchema),
         ]
 
         for (bytes, error) in refused {
-            await #expect(throws: StoreFailure.refused(error)) {
-                try await engine.put(SimulatedMedium.Buffer(bytes: bytes), knowing: [:]).link
+            #expect(throws: StoreFailure.refused(error)) {
+                try ClientObject(SimulatedMedium.Buffer(bytes: bytes)).digest
             }
         }
-
-        #expect(engine.current.generation == 1)
     }
 
     /// What lies after the object in its writer's memory reaches no disk, and no address reaches the
@@ -172,17 +169,32 @@ struct StoreEngineTests {
     @Test func nothingPassesBesideAnObject() async throws {
         let disk = SimulatedDisk.marked(blockCount: Self.blockCount)
         var engine = try await disk.openEngine()
-        var buffer = try StoreEngine.buffer(of: SampleDocument(title: "a"))
-        let size = try buffer.withBytes { try ObjectHeader(in: $0) }.objectByteCount
-        buffer.bytes.replaceSubrange(size..., with: repeatElement(0x5a, count: buffer.bytes.count - size))
+        var known = KnownObjects(limit: 4)
+        let origin = try await engine.put(SampleDocument(title: "origin"))
+        #expect(known.admit([origin]) == true)
 
-        let stored = try await engine.put(buffer, knowing: [:])
-        let link = stored.link
-        #expect(stored.buffer.bytes[size...].allSatisfy { $0 == 0 })
-        #expect(!disk.blocks[link.places.primary.block].contains(0x5a))
+        var document = SampleDocument(title: "a")
+        document.origin = ObjectID(origin.digest)
+        let clean = try StoreEngine.buffer(of: document).bytes
+        let size = try ObjectHeader(in: clean.span).objectByteCount
+        let dirty = clean[..<size] + repeatElement(0x5a, count: clean.count - size)
 
-        let read = try await engine.read(link, into: SimulatedMedium.Buffer(bytes: SimulatedBlocks.blank))
-        #expect(read.bytes[size...].allSatisfy { $0 == 0 })
+        // Written the first time, known the second: the buffer comes back as clean.
+        for isWritten in [true, false] {
+            let events = disk.events.count
+            let object = try ClientObject(SimulatedMedium.Buffer(bytes: Array(dirty)))
+            let stored = try await engine.put(object, knowing: known)
+            let link = stored.link
+            #expect(known.admit([link]) == true)
+            #expect(disk.events.count == events + (isWritten ? 1 : 0))
+            #expect(stored.takeBuffer().bytes == clean)
+            #expect(!disk.blocks[link.places.primary.block].contains(0x5a))
+
+            // Its links' places lie after it on the disk, and go to the reader beside the buffer.
+            let read = try await engine.read(link, into: SimulatedMedium.Buffer(bytes: SimulatedBlocks.blank))
+            #expect(read.links == [origin])
+            #expect(read.takeBuffer().bytes == clean)
+        }
     }
 
     /// A full store refuses, keeps its reserves and everything in it, and opens again.

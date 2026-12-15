@@ -5,8 +5,8 @@ import SwiftOS
 /// A client that takes all a store gives: it reaches every limit of the storage domain, and requires
 /// that each is an error it gets, and never the storage domain's end.
 ///
-/// Only a kernel built with `SELFTEST_STORAGE_LIMITS` starts it, on a store of its own, as large as a
-/// store may be. It leaves that store full, with one commit.
+/// Only a kernel built with `SELFTEST_STORAGE_LIMITS` starts it, on a store of its own over a whole disk.
+/// It leaves that store full. `Tests/Boot/check-store.py` knows what it commits.
 public enum Hoarder: DomainProgram {
     public static let name: StaticString = "hoarder"
 
@@ -16,38 +16,61 @@ public enum Hoarder: DomainProgram {
     /// How many sessions the storage domain keeps at once (`StorageService.maximumSessionCount`).
     private static let sessionLimit = 4
 
-    /// How many objects it shows one session (`SessionState.maximumAdmittedCount`).
+    /// How many objects it shows one session (`SessionState.maximumKnownCount`).
     private static let shownLimit = 256
+
+    /// How many names one transaction changes (`SessionState.maximumChangedNameCount`).
+    private static let changeLimit = 512
 
     /// How many times it drops a session and opens another at once.
     private static let turnoverCount = 64
 
     public static func run(_ grant: borrowing HoarderGrant) async {
-        guard let right = try? await grant.stores.receive() else {
-            await grant.console.write("was given no store")
-            return
-        }
-
-        let store = Store(right)
-
         do throws(StoreError) {
+            let store = try await right(from: grant.stores[0])
+            let second = try await right(from: grant.stores[1])
+            let third = try await right(from: grant.stores[2])
+            let fourth = try await right(from: grant.stores[3])
+
             try await storeLargest(in: store, grant)
-            let snapshot = try await fillCollection(of: store, grant)
-            try await fillSessions(of: store, beside: snapshot, grant)
-            try await fillLog(of: store, grant)
-            try await holdEverything(of: store, beside: snapshot, grant)
+            try await fillTransaction(of: store, grant)
+            try await growCollection(of: store, grant)
+            try await askAgainstItsPolicy(try await right(from: grant.contraryStores), grant)
+            try await fillSessions(of: store, grant)
+            try await fillEveryTransaction(of: store, second, third, fourth, grant)
+            try await fillStore(store, grant)
         } catch {
             await grant.console.write("was refused what is within the limits")
         }
     }
 
-    /// The entry `number` of the collection.
+    /// The right to one collection, from `stores`.
+    private static func right(
+        from stores: borrowing Receiver<Sender<StoreRequest>>
+    ) async throws(StoreError) -> Store {
+        guard let right = try? await stores.receive() else {
+            throw .closed
+        }
+
+        return Store(right)
+    }
+
+    /// The entry `number` of a collection.
     private static func entry(_ number: Int) throws(StoreError) -> Key<Note> {
         guard let name = StoreName("entry \(number)") else {
             throw .refused
         }
 
         return Key(name)
+    }
+
+    /// The name a store gives the note `number`.
+    private static func objectID(ofNote number: Int) throws(StoreError) -> ObjectID<Note> {
+        guard let objectID = try? ObjectID(of: Note(number)) else {
+            throw .tooLarge
+        }
+
+        return objectID
     }
 
     /// Writes `reached` when `isReached` is true, and otherwise that the limit of `what` is elsewhere.
@@ -91,15 +114,39 @@ public enum Hoarder: DomainProgram {
         }
     }
 
-    // MARK: - One session and one collection
+    // MARK: - One transaction and one collection
 
-    /// Commits a collection of as many entries as one may have, for as many notes as one session is
-    /// shown, and is refused one more of each.
-    private static func fillCollection(
+    /// Commits a transaction that is shown as many notes and changes as many names as one may, and is
+    /// refused one more of each, and another transaction beside it.
+    private static func fillTransaction(
         of store: borrowing Store, _ grant: borrowing HoarderGrant
-    ) async throws(StoreError) -> Snapshot {
-        let entryLimit = Directory.maximumEntryCount
+    ) async throws(StoreError) {
         var transaction = try await store.begin()
+        let isFull = try await fill(&transaction, grant)
+        let isAlone = await refusalOfTransaction(on: store) == .busy
+        let revision = try await transaction.commit().revision
+
+        await report(
+            isFull && isAlone && revision == 1,
+            "committed \(changeLimit) entries for the \(shownLimit) objects one session is shown, and was refused one more of each, and a second transaction",
+            else: "the objects a session is shown, or the names it changes", grant)
+    }
+
+    /// Why `store` began no transaction; nil when it did.
+    private static func refusalOfTransaction(on store: borrowing Store) async -> StoreError? {
+        do throws(StoreError) {
+            _ = try await store.begin()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    /// Stores as many notes in `transaction` as it may be shown, and has as many names stand for them as it
+    /// may change; returns whether it was refused one more of each, and could still change the same again.
+    private static func fill(
+        _ transaction: inout Transaction, _ grant: borrowing HoarderGrant
+    ) async throws(StoreError) -> Bool {
         var notes: [ObjectID<Note>] = []
 
         for number in 0..<shownLimit {
@@ -108,34 +155,103 @@ public enum Hoarder: DomainProgram {
 
         let shownRefusal = await refusal(of: Note(shownLimit), in: &transaction, grant)
 
-        for number in 0..<entryLimit {
+        for number in 0..<changeLimit {
             try await transaction.set(try entry(number), to: notes[number % notes.count])
         }
 
-        var entryRefusal: StoreError?
+        let setRefusal = try await refusal(ofSetting: changeLimit, to: notes[0], in: &transaction)
+        _ = try await transaction.put(Note(0), using: grant.allowance)
+        try await transaction.set(try entry(0), to: notes[0])
+        return shownRefusal == .tooMany && setRefusal == .tooMany
+    }
+
+    /// Why the entry `number` was not set to `note` in `transaction`; nil when it was.
+    private static func refusal(
+        ofSetting number: Int, to note: ObjectID<Note>, in transaction: inout Transaction
+    ) async throws(StoreError) -> StoreError? {
+        let key = try entry(number)
 
         do throws(StoreError) {
-            try await transaction.set(try entry(entryLimit), to: notes[0])
+            try await transaction.set(key, to: note)
+            return nil
         } catch {
-            entryRefusal = error
+            return error
+        }
+    }
+
+    /// Makes the collection twice as large as one transaction could, with names that share one note; removes
+    /// them all in the next; and goes back to the larger one in a third, which forgets what it had changed
+    /// before that, and not what it was shown.
+    private static func growCollection(
+        of store: borrowing Store, _ grant: borrowing HoarderGrant
+    ) async throws(StoreError) {
+        let added = changeLimit..<2 * changeLimit
+        let note = try objectID(ofNote: 0)
+        var growth = try await store.begin()
+        let shared = try await growth.read(try entry(0), using: grant.allowance)
+
+        for number in added {
+            try await growth.set(try entry(number), to: note)
         }
 
-        let snapshot = try await transaction.commit()
+        let grown = try await growth.commit()
+        let last = try await grown.read(try entry(added.upperBound - 1), using: grant.allowance)
+        var removal = try await store.begin()
+
+        for number in added {
+            try await removal.remove(try entry(number))
+        }
+
+        let goneBefore = try await removal.read(try entry(added.lowerBound), using: grant.allowance)
+        let removed = try await removal.commit()
+        let gone = try await removed.read(try entry(added.upperBound - 1), using: grant.allowance)
+        let kept = try await removed.read(try entry(added.lowerBound - 1), using: grant.allowance)
+
+        var way = try await store.begin()
+        _ = try await way.read(try entry(1), using: grant.allowance)
+        try await way.set(try entry(added.upperBound), to: try objectID(ofNote: 1))
+        try await way.restore(revision: grown.revision)
+        let forgotten = try await way.read(try entry(added.upperBound), using: grant.allowance)
+        try await way.set(try entry(0), to: try objectID(ofNote: 1))
+
+        let back = try await way.commit()
+        let changed = try await back.read(try entry(0), using: grant.allowance)
+        let again = try await back.read(try entry(added.upperBound - 1), using: grant.allowance)
+        let isGrown =
+            shared == Note(0) && last == shared && goneBefore == nil && gone == nil && kept == Note(shownLimit - 1)
 
         await report(
-            shownRefusal == .tooMany && entryRefusal == .tooMany && snapshot.revision == 1,
-            "committed \(entryLimit) entries for the \(shownLimit) objects one session is shown, and was refused one more of each",
-            else: "the objects of a session, or the entries of a collection", grant)
-        return snapshot
+            isGrown && forgotten == nil && changed == Note(1) && again == shared && back.revision == 4,
+            "grew the collection to \(added.upperBound) entries, removed \(added.count) at once, and went back with an object it was shown before",
+            else: "the entries of a collection", grant)
+    }
+
+    // MARK: - The collection's policy
+
+    /// Asks `store`, the right to a collection that keeps its history which says that it keeps none, for a
+    /// transaction, which must be refused, and for a snapshot.
+    private static func askAgainstItsPolicy(
+        _ store: borrowing Store, _ grant: borrowing HoarderGrant
+    ) async throws(StoreError) {
+        let refusal = await refusalOfTransaction(on: store)
+        let newest = try await store.snapshot().revision
+        let before = try await store.revision(before: newest)
+        let first = try await store.revision(before: 1)
+
+        await report(
+            refusal == .refused && before == newest - 1 && first == nil,
+            "was refused a transaction by a right that says its collection keeps no history, and read it by that",
+            else: "the policy of a collection", grant)
     }
 
     // MARK: - Sessions
 
-    /// Opens as many sessions as there may be beside `snapshot`, and is refused one more; then drops one
-    /// and opens another at once, again and again, and must never be refused.
+    /// Opens as many sessions as there may be, and is refused one more; then drops one and opens another at
+    /// once, again and again, and must never be refused.
     private static func fillSessions(
-        of store: borrowing Store, beside snapshot: borrowing Snapshot, _ grant: borrowing HoarderGrant
+        of store: borrowing Store, _ grant: borrowing HoarderGrant
     ) async throws(StoreError) {
+        let first = try await store.snapshot()
         let second = try await store.snapshot()
         let third = try await store.snapshot()
         var last = try await store.snapshot()
@@ -151,7 +267,7 @@ public enum Hoarder: DomainProgram {
             last = try await store.snapshot()
         }
 
-        let areSame = [second.revision, third.revision, last.revision].allSatisfy { $0 == snapshot.revision }
+        let areSame = [second.revision, third.revision, last.revision].allSatisfy { $0 == first.revision }
 
         await report(
             isRefused && areSame,
@@ -169,15 +285,47 @@ public enum Hoarder: DomainProgram {
         }
     }
 
-    // MARK: - The log
+    // MARK: - Everything
+
+    /// Fills a transaction on each of the four collections, as many as there may be sessions, and commits
+    /// them: the first while the others are still full, the most memory the storage domain is asked for.
+    private static func fillEveryTransaction(
+        of store: borrowing Store, _ second: borrowing Store, _ third: borrowing Store, _ fourth: borrowing Store,
+        _ grant: borrowing HoarderGrant
+    ) async throws(StoreError) {
+        var transaction = try await store.begin()
+        var secondTransaction = try await second.begin()
+        var thirdTransaction = try await third.begin()
+        var fourthTransaction = try await fourth.begin()
+        let base = transaction.base
+        var areFull = try await fill(&transaction, grant)
+        areFull = try await fill(&secondTransaction, grant) && areFull
+        areFull = try await fill(&thirdTransaction, grant) && areFull
+        areFull = try await fill(&fourthTransaction, grant) && areFull
+        let isRefused = await isRefusedSession(of: store)
+
+        let committed = try await transaction.commit()
+        let revisions = [
+            try await secondTransaction.commit().revision, try await thirdTransaction.commit().revision,
+            try await fourthTransaction.commit().revision,
+        ]
+
+        await report(
+            areFull && isRefused && committed.revision == base + 1 && revisions == [1, 1, 1],
+            "filled \(sessionLimit) transactions on as many collections at once, was refused a session more, and committed them all",
+            else: "everything at once", grant)
+    }
+
+    // MARK: - The store
 
     /// Stores notes until the store has no room, and is then refused a commit too, which must change
-    /// nothing; a note the store holds needs no room.
-    private static func fillLog(
-        of store: borrowing Store, _ grant: borrowing HoarderGrant
+    /// nothing; a note the transaction was shown needs no room.
+    private static func fillStore(
+        _ store: borrowing Store, _ grant: borrowing HoarderGrant
     ) async throws(StoreError) {
         var number = shownLimit
         var isFull = false
+        let base = try await store.snapshot().revision
 
         while !isFull {
             // A session is shown only so many notes: the next stores the rest.
@@ -199,19 +347,18 @@ public enum Hoarder: DomainProgram {
         let next = try await store.begin()
 
         await report(
-            commitRefusal == .full && next.base == 1,
+            commitRefusal == .full && next.base == base,
             "filled the store, was refused a note and a commit more, and its last commit stands",
             else: "the room of the store", grant)
     }
 
-    /// Why a commit to the full `store` was refused, whose value the store already holds; nil when it was
-    /// not.
+    /// Why a commit to the full `store` was refused, of a value it was shown there; nil when it was not.
     private static func refusalOfCommit(
         to store: borrowing Store, _ grant: borrowing HoarderGrant
     ) async throws(StoreError) -> StoreError? {
         var transaction = try await store.begin()
-        let held = try await transaction.put(Note(1), using: grant.allowance)
-        try await transaction.set(try entry(0), to: held)
+        _ = try await transaction.read(try entry(1), using: grant.allowance)
+        try await transaction.set(try entry(0), to: Note(1), using: grant.allowance)
 
         do throws(StoreError) {
             _ = try await transaction.commit()
@@ -219,42 +366,5 @@ public enum Hoarder: DomainProgram {
         } catch {
             return error
         }
-    }
-
-    // MARK: - Everything
-
-    /// Holds as many sessions as there may be, each shown as many notes as it may be, on the full store:
-    /// and then asks for a commit, the most memory the storage domain is ever asked for.
-    private static func holdEverything(
-        of store: borrowing Store, beside snapshot: borrowing Snapshot, _ grant: borrowing HoarderGrant
-    ) async throws(StoreError) {
-        let second = try await store.snapshot()
-        let third = try await store.snapshot()
-        var transaction = try await store.begin()
-        var areRight = true
-
-        for number in 0..<shownLimit {
-            let key = try entry(number)
-            let note = Note(number)
-            let first = try await snapshot.read(key, using: grant.allowance)
-            areRight = try await second.read(key, using: grant.allowance) == note && first == note && areRight
-            areRight = try await third.read(key, using: grant.allowance) == note && areRight
-            _ = try await transaction.put(note, using: grant.allowance)
-        }
-
-        let isRefused = await isRefusedSession(of: store)
-        let shownRefusal = await refusal(of: Note(shownLimit), in: &transaction, grant)
-        var commitRefusal: StoreError?
-
-        do throws(StoreError) {
-            _ = try await transaction.commit()
-        } catch {
-            commitRefusal = error
-        }
-
-        await report(
-            areRight && isRefused && shownRefusal == .tooMany && commitRefusal == .full,
-            "held \(sessionLimit) sessions, each shown \(shownLimit) objects of the full store, and was refused a commit",
-            else: "everything at once", grant)
     }
 }

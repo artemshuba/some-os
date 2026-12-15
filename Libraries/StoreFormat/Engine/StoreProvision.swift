@@ -1,5 +1,5 @@
 /// What whoever grants an extent says of it.
-enum StoreProvision: Equatable, Sendable {
+public enum StoreProvision: Equatable, Sendable {
     /// It should hold a store. Nothing is ever made in it.
     case existing
 

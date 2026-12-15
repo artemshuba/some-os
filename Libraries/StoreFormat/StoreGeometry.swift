@@ -8,17 +8,16 @@ public enum StoreGeometry {
     /// The most blocks one object takes: what one buffer holds.
     public static let maximumObjectBlockCount = 16
 
-    /// The blocks at the store's start that hold its superblocks.
-    public static let superblockCount = 2
+    /// The blocks at a store's start that hold the first copies of its publications. The second copies lie
+    /// at its end.
+    public static let publicationSlotCount = 3
 
-    /// The fewest blocks a store has: its superblocks, and one object.
-    public static let minimumBlockCount = 3
+    /// The most blocks a store has, 2^48: what the place of an object can say.
+    public static let maximumBlockCount = 0x1_0000_0000_0000
 
-    /// The most blocks a store has, 4 MiB: the index of its objects lies in memory.
-    public static let maximumBlockCount = 1024
-
-    /// The most bytes one object takes.
-    public static var maximumObjectByteCount: Int { maximumObjectBlockCount * blockByteCount }
+    /// The most bytes an object without links takes: what the store adds after it has room in its last
+    /// block.
+    public static var maximumObjectByteCount: Int { maximumObjectBlockCount * blockByteCount - ObjectSeal.byteCount }
 
     /// How many blocks `byteCount` bytes take.
     public static func blockCount(for byteCount: Int) -> Int {

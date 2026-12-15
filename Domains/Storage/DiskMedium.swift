@@ -10,35 +10,30 @@ struct DiskMedium: ~Copyable, StoreMedium {
     /// How many answers each request's answer channel holds: its one.
     private static let answerCapacity = 1
 
-    /// How many sectors of the disk a block takes.
-    private static var sectorsPerBlock: Int { StoreGeometry.blockByteCount / BlockRequest.sectorByteCount }
-
     /// Where the disk is asked.
     private let disk: Sender<BlockRequest>
 
     /// The pages the buffers come from.
     private let allowance: PageAllowance
 
-    /// The disk's first block that is the store's.
-    private let firstBlock: Int
-
-    let blockCount: Int
+    /// Which of the disk's blocks are the store's.
+    private let extent: DiskExtent
 
     /// What is told how far a commit came.
     private let watch: CommitWatch
 
-    /// The `blockCount` blocks from `firstBlock` on `disk`, read and written through pages of
-    /// `allowance`, whose commits `watch` follows.
+    var blockCount: Int { extent.blockCount }
+
+    /// The blocks `extent` of `disk`, read and written through pages of `allowance`, whose commits `watch`
+    /// follows.
     init(
-        disk: consuming Sender<BlockRequest>,
-        firstBlock: Int,
-        blockCount: Int,
+        _ extent: DiskExtent,
+        of disk: consuming Sender<BlockRequest>,
         allowance: consuming PageAllowance,
         watchedBy watch: CommitWatch
     ) {
+        self.extent = extent
         self.disk = disk
-        self.firstBlock = firstBlock
-        self.blockCount = blockCount
         self.allowance = allowance
         self.watch = watch
     }
@@ -54,11 +49,13 @@ struct DiskMedium: ~Copyable, StoreMedium {
     func read(_ block: Int, into buffer: consuming DiskBuffer) async throws(StoreFailure) -> DiskBuffer {
         let answers = try Self.makeAnswers()
         return try await transfer(
-            .read(sector: sector(of: block), into: buffer.takePages(), replyingOn: answers.first), on: answers.second)
+            .read(sector: extent.sector(of: block), into: buffer.takePages(), replyingOn: answers.first),
+            on: answers.second)
     }
 
     func write(_ buffer: consuming DiskBuffer, at block: Int) async throws(StoreFailure) -> DiskBuffer {
-        let isSuperblock = block < StoreGeometry.superblockCount
+        // The first of the two copies: a commit that ends between them is as whole as one that ends after.
+        let isSuperblock = block < StoreGeometry.publicationSlotCount
 
         if isSuperblock {
             await watch.reach(.beforeSuperblock)
@@ -66,7 +63,8 @@ struct DiskMedium: ~Copyable, StoreMedium {
 
         let answers = try Self.makeAnswers()
         return try await transfer(
-            .write(sector: sector(of: block), from: buffer.takePages(), replyingOn: answers.first), on: answers.second,
+            .write(sector: extent.sector(of: block), from: buffer.takePages(), replyingOn: answers.first),
+            on: answers.second,
             reaching: isSuperblock ? .superblockQueued : nil)
     }
 
@@ -83,11 +81,6 @@ struct DiskMedium: ~Copyable, StoreMedium {
         } catch {
             throw .medium
         }
-    }
-
-    /// The disk's sector the store's block `block` starts at.
-    private func sector(of block: Int) -> UInt64 {
-        UInt64((firstBlock + block) * Self.sectorsPerBlock)
     }
 
     /// Has the disk do `request`, a read or a write, and returns the buffer it gives back. A commit comes

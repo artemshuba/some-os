@@ -1,11 +1,12 @@
 import SwiftOS
 
-/// The answer to a ``StoreRequest``: the session, when there is one.
+/// The answer to a ``StoreRequest``: the session, when it opened one.
 public struct StoreReply: ~Copyable, Transferable {
     /// How it went.
     public let result: StoreResult
 
-    /// The revision the session is on; 0 when nothing was ever committed to the collection.
+    /// The revision the session is on, or the one that was asked about; 0 when there is none: nothing was
+    /// ever committed to the collection, or nothing is kept before.
     public let revision: UInt64
 
     /// Where the session's requests go: the right to what the session reaches. Nil unless the result is
@@ -17,6 +18,13 @@ public struct StoreReply: ~Copyable, Transferable {
         result = .done
         self.revision = revision
         self.session = consume session
+    }
+
+    /// The answer that the revision asked about is `revision`; nil when there is none.
+    public init(found revision: UInt64?) {
+        result = .done
+        self.revision = revision ?? 0
+        session = nil
     }
 
     /// The answer that no session was opened, as `result` says.

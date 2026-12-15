@@ -12,15 +12,21 @@ public struct BlockRequest: ~Copyable, Transferable {
     /// What the client asks.
     public let operation: BlockOperation
 
-    /// The first sector it reads or writes; 0 for a flush.
+    /// The first sector it reads or writes; 0 for the others.
     public let sector: UInt64
 
-    /// The buffer it reads into or writes from, whose size is a whole number of sectors; nil for a
-    /// flush. The disk takes it out to give it to its device.
+    /// The buffer it reads into or writes from, whose size is a whole number of sectors; nil for the
+    /// others. The disk takes it out to give it to its device.
     public var buffer: PageBuffer?
 
     /// Where the disk answers.
     public let reply: Sender<BlockReply>
+
+    /// A request to say what the disk is, answered on `reply`. It waits its turn as any other, so what was
+    /// asked before it is done by then.
+    public static func measure(replyingOn reply: consuming Sender<BlockReply>) -> BlockRequest {
+        BlockRequest(operation: .measure, sector: 0, buffer: nil, reply: reply)
+    }
 
     /// A request to read sectors from `sector` into `buffer`, as many as it holds, answered on
     /// `reply`.

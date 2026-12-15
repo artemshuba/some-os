@@ -52,12 +52,15 @@ struct StoreProvisionTests {
 
     /// A store of the first version holds data, whatever lies beside it.
     @Test func aStoreOfAnotherVersionIsLeftAlone() async throws {
-        let old = SimulatedDisk(blockCount: Self.blockCount)
-        _ = try await old.openStore()
-        await Self.requireRefusal(of: old.blocks, .unsupportedFormat)
+        // The first version kept its newest superblock in block 0 or 1, by its generation.
+        for block in 0...1 {
+            var blocks = SimulatedBlocks(count: Self.blockCount)
+            blocks[block] = SimulatedDisk.superblock(ofVersion: 1)
+            await Self.requireRefusal(of: blocks, .unsupportedFormat)
+        }
 
-        var both = old.blocks
-        both[FreshMark.block] = SimulatedDisk.marked(blockCount: Self.blockCount).blocks[FreshMark.block]
+        var both = SimulatedDisk.marked(blockCount: Self.blockCount).blocks
+        both[1] = SimulatedDisk.superblock(ofVersion: 1)
         await Self.requireRefusal(of: both, .unsupportedFormat)
     }
 
@@ -118,6 +121,33 @@ struct StoreProvisionTests {
             try await damaged.openEngine().current
         }
         #expect(damaged.blocks == blocks)
+    }
+
+    /// A loss of power as the mark was cleared leaves some of it beside the first publication. No later one
+    /// comes before it is gone: beside the second it is damage.
+    @Test func aMarkThatWasNotClearedGoesWithTheFirstOpening() async throws {
+        let disk = SimulatedDisk.marked(blockCount: Self.blockCount)
+        let mark = disk.blocks[FreshMark.block]
+        _ = try await disk.openEngine().current
+        let new = disk.blocks
+
+        var torn = mark
+        torn.replaceSubrange(0..<512, with: SimulatedBlocks.blank[0..<512])
+        torn[4000] = 1
+
+        for rest in [mark, torn] {
+            var blocks = new
+            blocks[FreshMark.block] = rest
+            let interrupted = SimulatedDisk(blocks)
+            #expect(try await interrupted.openEngine(provision: .existing).current.generation == 1)
+            #expect(interrupted.blocks == new)
+        }
+
+        var engine = try await disk.openEngine()
+        _ = try await engine.commit(SampleDocument(title: "a"), as: "x", of: "notes")
+        var blocks = disk.blocks
+        blocks[FreshMark.block] = mark
+        await Self.requireRefusal(of: blocks, .damaged(block: FreshMark.block))
     }
 
     /// The disk behind a null device answers every write, and keeps the mark it never had to be given.

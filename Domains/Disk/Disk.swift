@@ -28,10 +28,10 @@ public enum Disk: DomainProgram {
     private static let outsideConfigurationOffset = 256
 
     public static func run(_ grant: borrowing DiskGrant) async {
-        let geometry: DiskGeometry
+        let geometry: BlockGeometry
 
         do throws(VirtioError) {
-            geometry = try DiskGeometry(of: grant.device)
+            geometry = try BlockGeometry(of: grant.device)
         } catch {
             await grant.console.write("could not read its device's size")
             return
@@ -44,7 +44,7 @@ public enum Disk: DomainProgram {
         await grant.console.write(
             "found \(geometry.sectorCount) sectors of \(BlockRequest.sectorByteCount) bytes, "
                 + (geometry.isReadOnly ? "read-only" : "writable")
-                + (geometry.flushes ? ", with a write cache it flushes" : ", with no write cache"))
+                + (geometry.flushes ? ", with a write cache it flushes" : ", with no way to make a write durable"))
 
         var header: PageBuffer?
 
@@ -65,7 +65,7 @@ public enum Disk: DomainProgram {
     /// Serves requests until the last client lets its sender go, then says how many it served;
     /// leaves earlier where the grant says, after a line.
     private static func serveClients(
-        of geometry: DiskGeometry, header: inout PageBuffer?, _ grant: borrowing DiskGrant
+        of geometry: BlockGeometry, header: inout PageBuffer?, _ grant: borrowing DiskGrant
     ) async {
         var served = 0
         var onDevice = 0
@@ -120,7 +120,7 @@ public enum Disk: DomainProgram {
 
     /// Asks the device for the sector past the disk's end; returns whether the device failed it.
     private static func deviceFailsPastTheEnd(
-        of geometry: DiskGeometry, header: inout PageBuffer?, _ grant: borrowing DiskGrant
+        of geometry: BlockGeometry, header: inout PageBuffer?, _ grant: borrowing DiskGrant
     ) async -> Bool {
         do throws(PageError) {
             let page = try grant.allowance.take(pages: checkPages)
@@ -136,7 +136,7 @@ public enum Disk: DomainProgram {
     /// counts the requests that reached the device in `onDevice`.
     private static func serve(
         _ request: inout BlockRequest,
-        on geometry: DiskGeometry,
+        on geometry: BlockGeometry,
         header: inout PageBuffer?,
         _ device: borrowing VirtioDevice,
         onDevice: inout Int
@@ -144,13 +144,15 @@ public enum Disk: DomainProgram {
         let command: VirtioBlockCommand
 
         switch request.operation {
+        case .measure:
+            return BlockReply(geometry)
         case .read:
             command = .read
         case .write:
             command = .write
         case .flush:
             guard geometry.flushes else {
-                return BlockReply(.done, giving: nil)
+                return BlockReply(.unsupported, giving: nil)
             }
 
             onDevice += 1

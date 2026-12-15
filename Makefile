@@ -106,14 +106,25 @@ QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu 
 # and test-boot checks after the boot. A `-blockdev` of the `file` driver is a raw image.
 NULL_DISK := driver=null-co,node-name=disk,size=4194304,read-zeroes=on
 DISK_IMAGE_TOOL := Tools/disk-image.py
-STORE_READER := Tools/read-store.py
 
-# The reader of the stores of the format's version 2, which the library writes and no kernel does yet;
-# where the library's tests write them, and what checks them there.
-STORE_READER_2 := Tools/read-store-2.py
+# The host's reader of the store on an image, and what requires a boot's clients to have left in it what
+# they say; where the library's tests write stores, and what checks them there.
+STORE_READER := Tools/read-store.py
+STORE_CHECK := Tests/Boot/check-store.py
 STORE_IMAGES = $(BUILD_DIR)/store-images
 STORE_IMAGES_CHECK := Tests/LibraryTests/check-store-images.sh
 RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
+
+# The size of the disk `make run-fresh` makes, and `make run` when there is none, as 64G or 1T: the image
+# is a sparse file, as large on the host as what was written to it. Empty for the tool's own, 1G, and for
+# whatever the disk that is there has.
+DISK_SIZE :=
+
+# The size of the tests' disks, which QEMU_MACHINE_FLAGS' null disk has too, of the one that is as large as
+# a real disk, and of the one that the hoarder fills.
+TEST_DISK_SIZE := 4M
+LARGE_DISK_SIZE := 1T
+STORAGE_LIMITS_DISK_SIZE := 12M
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
 
 # with-screen-800x600: the machine flags $(1) with a GPU whose screen is 800x600, which the display
@@ -746,7 +757,7 @@ DOMAIN_DISK_STATUS_LINE := SwiftOS: domain disk: its device failed a read past t
 DOMAIN_SCRIBE_LINE := SwiftOS: domain scribe: read 64 KiB the host wrote, every byte as written, and wrote 64 KiB back
 DOMAIN_SCRIBE_REFUSED_LINE := SwiftOS: domain scribe: the disk refused a read past its end before its device saw \
 	it, and gave its buffer back
-DOMAIN_DISK_SERVED_LINE := SwiftOS: domain disk: served 4 requests, 3 of them on its device, and finished when its \
+DOMAIN_DISK_SERVED_LINE := SwiftOS: domain disk: served 5 requests, 3 of them on its device, and finished when its \
 	client let go
 DOMAIN_SCRIBE_END_LINE := SwiftOS: domain scribe: finished
 DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
@@ -759,9 +770,11 @@ DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
 # between the boots on an image (test-store).
 STORE_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 3 MiB
 STORE_NO_DOCUMENT_LINE := SwiftOS: domain author: found no document of its own, and writes the first
+STORE_LARGE_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 1048575 MiB
+STORE_LARGE_KEPT_LINE := SwiftOS: domain storage: opened a store of 1048575 MiB, published 5 times, with room for
 STORE_FIRST_COMMIT_LINE := SwiftOS: domain author: committed edition 1 as revision 1 and read it back, and the \
 	snapshot opened before shows none of it
-STORE_KEPT_LINE := SwiftOS: domain storage: opened a store of 3 MiB: 14 objects after 4 commits
+STORE_KEPT_LINE := SwiftOS: domain storage: opened a store of 3 MiB, published 5 times, with room for
 STORE_DOCUMENT_LINE := SwiftOS: domain author: found edition 1 of its document, kept since the last boot
 STORE_NEXT_COMMIT_LINE := SwiftOS: domain author: committed edition 2 as revision 4 and read it back, and the \
 	snapshot opened before shows none of it
@@ -810,26 +823,46 @@ STORE_LIVES_QUEUED_LINE := SwiftOS: storage: its first life faulted in a commit,
 	way$(STORE_LIVES_END)
 STORE_LIVES_ANSWER_LINE := SwiftOS: storage: its first life faulted after a commit, before its answer$(STORE_LIVES_END)
 
-# The lines of a disk that forgets what it is given, the null disk (test-store): the storage domain
-# refuses it, the author finds no store, and the reader gets nothing to read.
-STORE_NOT_KEPT_LINE := SwiftOS: domain storage: opened no store: the disk does not keep what it is given
+# The lines of a disk on which the storage domain may open no store, by what is unfit in it
+# (test-unfit-disks): the storage domain refuses it, the author finds no store, and the reader gets
+# nothing to read.
+UNFIT_LINE_START := SwiftOS: domain storage: opened no store:
+UNFIT_NOT_NEW := it holds no store and is not marked as new, and is left as it is
+UNFIT_FORMAT := its format is not one this domain knows, and is left as it is
+unfit-reason-null := $(UNFIT_NOT_NEW)
+unfit-reason-read-only := the disk is read-only
+unfit-reason-no-flush := the disk has no way to make a write durable
+unfit-reason-short := it was given too few blocks
+unfit-reason-first-version := $(UNFIT_FORMAT)
+unfit-reason-later-version := $(UNFIT_FORMAT)
+unfit-reason-two-stores := block 2 is damaged, and is left as it is
+unfit-reason-grown := its store was made for 768 blocks, and is left as it is
+unfit-reason-torn-mark := $(UNFIT_NOT_NEW)
+unfit-reason-other-mark := $(UNFIT_NOT_NEW)
 STORE_LOST_LINE := SwiftOS: domain author: lost its store: the storage domain is gone
 STORE_UNSENT_LINE := SwiftOS: domain reader: was sent no snapshot: the author is gone
 
 # The lines of a client that reaches every limit of the store (test-storage-limits, Domains/Hoarder):
-# of an object, of a session and a collection, of the sessions at once, of the store's room, and all of
-# them together.
-LIMITS_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 4 MiB
-LIMITS_OBJECT_LINE := SwiftOS: domain hoarder: stored an object of 65536 bytes and one of 512 links, and was \
+# of an object, of a transaction, of none in a collection, of a collection's policy, of the sessions at
+# once, of all of them together, and of the store's room; and that of the storage domain before it, which
+# may make no store.
+LIMITS_UNTRUSTED_LINE := SwiftOS: domain storage: opened no store: it holds no store and is not marked as new, and \
+	is left as it is
+LIMITS_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 12 MiB
+LIMITS_OBJECT_LINE := SwiftOS: domain hoarder: stored an object of 65488 bytes and one of 512 links, and was \
 	refused one more of each
-LIMITS_COLLECTION_LINE := SwiftOS: domain hoarder: committed 512 entries for the 256 objects one session is shown, \
-	and was refused one more of each
+LIMITS_TRANSACTION_LINE := SwiftOS: domain hoarder: committed 512 entries for the 256 objects one session is shown, \
+	and was refused one more of each, and a second transaction
+LIMITS_COLLECTION_LINE := SwiftOS: domain hoarder: grew the collection to 1024 entries, removed 512 at once, and \
+	went back with an object it was shown before
+LIMITS_POLICY_LINE := SwiftOS: domain hoarder: was refused a transaction by a right that says its collection keeps \
+	no history, and read it by that
 LIMITS_SESSIONS_LINE := SwiftOS: domain hoarder: opened 4 sessions and was refused one more, and 64 times dropped \
 	one and opened the next at once
+LIMITS_TOGETHER_LINE := SwiftOS: domain hoarder: filled 4 transactions on as many collections at once, was refused \
+	a session more, and committed them all
 LIMITS_ROOM_LINE := SwiftOS: domain hoarder: filled the store, was refused a note and a commit more, and its last \
 	commit stands
-LIMITS_TOGETHER_LINE := SwiftOS: domain hoarder: held 4 sessions, each shown 256 objects of the full store, and was \
-	refused a commit
 LIMITS_END_LINE := SwiftOS: domain hoarder: finished
 
 # The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
@@ -1070,8 +1103,8 @@ export QEMU QEMU_MACHINE_FLAGS
 .DEFAULT_GOAL := build
 .PHONY: build run run-fresh run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
-.PHONY: test-display-refused test-disk-departures test-short-replies test-store test-storage-faults \
-	test-storage-limits
+.PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
+	test-unfit-disks test-storage-faults test-storage-limits
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1085,15 +1118,15 @@ export QEMU QEMU_MACHINE_FLAGS
 build: $(KERNEL)
 
 # run: boots the kernel in QEMU with its serial port on this terminal, its disk the image the last run
-# left in $(RUN_DISK_IMAGE). The first run makes it; `run-fresh` and `clean` start over. The store
-# on it frees nothing, and is full after about a hundred runs.
+# left in $(RUN_DISK_IMAGE). The first run makes it, of DISK_SIZE; `run-fresh` and `clean` start over.
+# The store on it frees nothing, and grows by about 130 KiB a run.
 run: $(KERNEL)
-	python3 -I $(DISK_IMAGE_TOOL) keep $(RUN_DISK_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) keep $(RUN_DISK_IMAGE) $(DISK_SIZE)
 	$(QEMU) $(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(RUN_DISK_IMAGE)) -serial stdio -kernel $(KERNEL)
 
-# run-fresh: boots like `run`, with a new disk, which later runs then keep.
+# run-fresh: boots like `run`, with a new disk of DISK_SIZE, which later runs then keep.
 run-fresh: $(KERNEL)
-	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE) $(DISK_SIZE)
 	@$(MAKE) --no-print-directory run
 
 # The kernel `make run-display` boots: built with DISPLAY_WATCHED, so the display's frame stays on
@@ -1105,7 +1138,7 @@ RUN_DISPLAY_DIR = $(BUILD_DIR)/run-display
 # which shows the whole screen only after that. The window closes when the kernel powers off.
 run-display:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(RUN_DISPLAY_DIR) VARIANT_DEFINES=-DDISPLAY_WATCHED
-	python3 -I $(DISK_IMAGE_TOOL) keep $(RUN_DISK_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) keep $(RUN_DISK_IMAGE) $(DISK_SIZE)
 	$(QEMU) $(call with-disk-image,$(call with-window,$(QEMU_MACHINE_FLAGS)),$(RUN_DISK_IMAGE)) -serial stdio \
 		-kernel $(RUN_DISPLAY_DIR)/kernel.elf
 
@@ -1169,6 +1202,8 @@ test:
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-boot-smp4
 	@$(MAKE) --no-print-directory test-store
+	@$(MAKE) --no-print-directory test-large-disk
+	@$(MAKE) --no-print-directory test-unfit-disks
 	@$(MAKE) --no-print-directory test-storage-faults
 	@$(MAKE) --no-print-directory test-storage-limits
 	@$(MAKE) --no-print-directory test-display
@@ -1254,7 +1289,7 @@ test-store-images: check-tools
 	@rm -rf $(STORE_IMAGES)
 	@mkdir -p $(STORE_IMAGES)
 	SWIFTOS_STORE_IMAGES=$(abspath $(STORE_IMAGES)) $(SWIFT) test --filter StoreImageTests
-	sh $(STORE_IMAGES_CHECK) $(STORE_READER_2) $(STORE_IMAGES)
+	sh $(STORE_IMAGES_CHECK) $(STORE_READER) $(STORE_IMAGES)
 
 # test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
 # the kernel's modules, and requires each to fail with the error its first line names. Each is
@@ -1327,7 +1362,7 @@ QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 # the author's store.
 test-boot: $(KERNEL)
 	mkdir -p $(dir $(BOOT_PASS_DISK_IMAGE))
-	python3 -I $(DISK_IMAGE_TOOL) make $(BOOT_PASS_DISK_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) make $(BOOT_PASS_DISK_IMAGE) $(TEST_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(BOOT_PASS_DISK_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --expect-line-start '$(BOOT_MEMORY_LINE)' --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--qemu-arg -trace --qemu-arg enable=virtio_mmio_write_offset \
@@ -1351,7 +1386,7 @@ test-boot: $(KERNEL)
 		$(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	sh Tests/Boot/check-virtio.sh $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	python3 -I $(DISK_IMAGE_TOOL) check $(BOOT_PASS_DISK_IMAGE)
-	python3 -I $(STORE_READER) check $(BOOT_PASS_DISK_IMAGE) 1
+	python3 -I $(STORE_CHECK) author $(BOOT_PASS_DISK_IMAGE) 1
 
 # The store test's logs and its image.
 STORE_TEST_DIR = $(BUILD_DIR)/boot-test/store
@@ -1362,31 +1397,101 @@ STORE_DISK_IMAGE = $(STORE_TEST_DIR)/disk.img
 # domain's first life faults in that commit; the second finds it and commits the next edition. Each goes
 # back to the first edition at its end, so the third finds that and goes forward from the second. After
 # each, the host reads the store with a program of its own, which requires exactly those revisions, and
-# every equal value there once. Then boots on the null disk, which forgets what it is given: the storage
-# domain must refuse it, and the boot pass without a store.
+# the store's last block in use.
 test-store: $(KERNEL)
 	mkdir -p $(STORE_TEST_DIR)
-	python3 -I $(DISK_IMAGE_TOOL) make $(STORE_DISK_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORE_DISK_IMAGE) $(TEST_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
 		$(KERNEL) $(STORE_TEST_DIR)/first
-	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 1
+	python3 -I $(STORE_CHECK) author $(STORE_DISK_IMAGE) 1
 	python3 -I $(DISK_IMAGE_TOOL) keep $(STORE_DISK_IMAGE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_KEPT_LINE)' \
 		--expect-line-start '$(STORE_DOCUMENT_LINE)' --expect-line-start '$(STORE_NEXT_COMMIT_LINE)' \
 		--expect-line-start '$(STORE_NEXT_READ_LINE)' --expect-line-start '$(STORE_NEXT_UNCHANGED_LINE)' \
 		--expect-line-start '$(STORE_NEXT_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/second
-	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 2
+	python3 -I $(STORE_CHECK) author $(STORE_DISK_IMAGE) 2
 	python3 -I $(DISK_IMAGE_TOOL) keep $(STORE_DISK_IMAGE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_FORWARD_LINE)' \
 		--expect-line-start '$(STORE_THIRD_COMMIT_LINE)' --expect-line-start '$(STORE_THIRD_UNCHANGED_LINE)' \
 		--expect-line-start '$(STORE_THIRD_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/third
-	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 3
-	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_NOT_KEPT_LINE)' \
-		--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(STORE_UNSENT_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
-		$(KERNEL) $(STORE_TEST_DIR)/refused
+	python3 -I $(STORE_CHECK) author $(STORE_DISK_IMAGE) 3
+
+# test-large-disk: boots the normal kernel twice on a disk of 1 TiB, a sparse file, and has the host read
+# the store on it after: the same code, the same commits, and a store that reaches the disk's end.
+LARGE_DISK_DIR = $(BUILD_DIR)/boot-test/large-disk
+LARGE_DISK_IMAGE = $(LARGE_DISK_DIR)/disk.img
+test-large-disk: $(KERNEL)
+	mkdir -p $(LARGE_DISK_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) make $(LARGE_DISK_IMAGE) $(LARGE_DISK_SIZE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(LARGE_DISK_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(STORE_LARGE_EMPTY_LINE)' --expect-line-start '$(STORE_FIRST_COMMIT_LINE)' \
+		--expect-line-start '$(STORE_FIRST_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(LARGE_DISK_DIR)/first
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(LARGE_DISK_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(STORE_LARGE_KEPT_LINE)' --expect-line-start '$(STORE_NEXT_COMMIT_LINE)' \
+		--expect-line-start '$(STORE_NEXT_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(LARGE_DISK_DIR)/second
+	python3 -I $(DISK_IMAGE_TOOL) check $(LARGE_DISK_IMAGE)
+	python3 -I $(STORE_CHECK) author $(LARGE_DISK_IMAGE) 2
+	rm -f $(LARGE_DISK_IMAGE)
+
+# The unfit disks' files: what makes and checks their images, the image of a whole store that most are made
+# from, the size of the one too short for a store, and one that no disk here has.
+UNFIT_DISK_TOOL := Tests/Boot/unfit-disk.py
+UNFIT_DISKS_DIR = $(BUILD_DIR)/boot-test/unfit-disks
+UNFIT_STORE_IMAGE = $(UNFIT_DISKS_DIR)/store.img
+SHORT_DISK_SIZE := 1424K
+DIFFERENT_DISK_SIZE := 8M
+
+# unfit-boot: the recipe lines that boot on a disk unfit as $(1) says, $(UNFIT_DISKS_DIR)/$(1).img, with the
+# machine flags $(2), and require the storage domain's reason, and that it wrote nothing there.
+define unfit-boot
+	cp $(UNFIT_DISKS_DIR)/$(1).img $(UNFIT_DISKS_DIR)/disk.img
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(2),$(UNFIT_DISKS_DIR)/disk.img)' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,$(1)) \
+		--qemu-arg -trace --qemu-arg enable=virtqueue_pop $(KERNEL) $(UNFIT_DISKS_DIR)/$(1)
+	python3 -I $(UNFIT_DISK_TOOL) check $(UNFIT_DISKS_DIR)/$(1).img $(UNFIT_DISKS_DIR)/disk.img \
+		$(UNFIT_DISKS_DIR)/$(1)/qemu.log
+
+endef
+
+# unfit-store-boot: as unfit-boot, on the disk that $(UNFIT_DISK_TOOL) makes of kind $(1).
+define unfit-store-boot
+	python3 -I $(UNFIT_DISK_TOOL) make $(1) $(UNFIT_STORE_IMAGE) $(UNFIT_DISKS_DIR)/$(1).img
+	$(call unfit-boot,$(1),$(QEMU_MACHINE_FLAGS))
+endef
+
+# The boot test's arguments for a disk unfit as $(1) says.
+unfit-line-arguments = --expect-line-start '$(UNFIT_LINE_START) $(unfit-reason-$(1))' \
+	--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(STORE_UNSENT_LINE)' \
+	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)'
+
+# test-unfit-disks: boots the normal kernel on disks that may hold no store: the null disk, which forgets
+# what it is given; one that is read-only, one that cannot make a write durable and one too short, each
+# marked as new; and, from the store of a boot before, those that $(UNFIT_DISK_TOOL) breaks. The storage
+# domain must say why it opens none, write nothing, and the boot pass without a store. First, the tool that
+# keeps a disk from run to run must leave one alone that has another size than it is asked for.
+test-unfit-disks: $(KERNEL)
+	mkdir -p $(UNFIT_DISKS_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) make $(UNFIT_STORE_IMAGE) $(TEST_DISK_SIZE)
+	cp $(UNFIT_STORE_IMAGE) $(UNFIT_DISKS_DIR)/disk.img
+	! python3 -I $(DISK_IMAGE_TOOL) keep $(UNFIT_DISKS_DIR)/disk.img $(DIFFERENT_DISK_SIZE)
+	cmp $(UNFIT_STORE_IMAGE) $(UNFIT_DISKS_DIR)/disk.img
+	python3 -I $(DISK_IMAGE_TOOL) make $(UNFIT_DISKS_DIR)/read-only.img $(TEST_DISK_SIZE)
+	python3 -I $(DISK_IMAGE_TOOL) make $(UNFIT_DISKS_DIR)/no-flush.img $(TEST_DISK_SIZE)
+	python3 -I $(DISK_IMAGE_TOOL) make $(UNFIT_DISKS_DIR)/short.img $(SHORT_DISK_SIZE)
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,null) \
+		$(KERNEL) $(UNFIT_DISKS_DIR)/null
+	$(call unfit-boot,read-only,$(subst $(NULL_DISK),$(NULL_DISK)$(comma)read-only=on,$(QEMU_MACHINE_FLAGS)))
+	$(call unfit-boot,no-flush,$(subst drive=disk,drive=disk$(comma)config-wce=off$(comma)write-cache=off,$(QEMU_MACHINE_FLAGS)))
+	$(call unfit-boot,short,$(QEMU_MACHINE_FLAGS))
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(UNFIT_STORE_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
+		$(KERNEL) $(UNFIT_DISKS_DIR)/store
+	$(foreach kind,first-version later-version two-stores grown torn-mark other-mark,$(call unfit-store-boot,$(kind)))
 
 # test-storage-faults: boots a kernel whose storage domain, after the boot's own round, faults in the
 # author's commit in three more rounds on the same store: before the first flush, with the superblock
@@ -1400,7 +1505,7 @@ STORAGE_FAULTS_ROUNDS := 4
 test-storage-faults:
 	@$(MAKE) --no-print-directory selftest-kernel-storage-faults
 	mkdir -p $(STORAGE_FAULTS_DIR)
-	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_FAULTS_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_FAULTS_IMAGE) $(TEST_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_FAULTS_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
 		--expect-line-start '$(STORE_NOT_REPEATED_LINE)' --expect-line-start '$(STORE_LIVES_FLUSH_LINE)' \
@@ -1411,23 +1516,25 @@ test-storage-faults:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-faults/kernel.elf,$(STORAGE_FAULTS_DOMAIN_CPU_FAULTS)) \
 		$(STORAGE_FAULTS_DIR)/qemu.log
-	python3 -I $(STORE_READER) check $(STORAGE_FAULTS_IMAGE) $(STORAGE_FAULTS_ROUNDS)
+	python3 -I $(STORE_CHECK) author $(STORAGE_FAULTS_IMAGE) $(STORAGE_FAULTS_ROUNDS)
 
-# test-storage-limits: boots a kernel that gives the hoarder a store of its own over the whole blank
-# disk, 4 MiB, the largest a store may be. The hoarder must reach every limit of the storage domain, and
-# then all at once, each an error it gets; one more line of the kernel says how much heap that took. No
-# typed domain may fault that does not in every boot, and the host must find the store full, with the
-# hoarder's one commit.
+# test-storage-limits: boots a kernel that gives the hoarder a store of its own over a whole disk, marked
+# as new. A storage domain that may make no store must refuse it first, and leave the mark for the next.
+# The hoarder must reach every limit of the storage domain, then all at once, and last fill the store,
+# each an error it gets; one more line of the kernel says how much heap that took. No typed domain may
+# fault that does not in every boot, and the host must find the store full, with the hoarder's commits.
 STORAGE_LIMITS_DIR = $(BUILD_DIR)/boot-test/storage-limits
 STORAGE_LIMITS_IMAGE = $(STORAGE_LIMITS_DIR)/disk.img
 STORAGE_LIMITS_TIMEOUT_SECONDS := 30
 test-storage-limits:
 	@$(MAKE) --no-print-directory selftest-kernel-storage-limits
 	mkdir -p $(STORAGE_LIMITS_DIR)
-	python3 -I $(DISK_IMAGE_TOOL) blank $(STORAGE_LIMITS_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) whole $(STORAGE_LIMITS_IMAGE) $(STORAGE_LIMITS_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_LIMITS_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(STORAGE_LIMITS_TIMEOUT_SECONDS) \
+		--expect-line-start '$(LIMITS_UNTRUSTED_LINE)' \
 		--expect-line-start '$(LIMITS_EMPTY_LINE)' --expect-line-start '$(LIMITS_OBJECT_LINE)' \
+		--expect-line-start '$(LIMITS_TRANSACTION_LINE)' --expect-line-start '$(LIMITS_POLICY_LINE)' \
 		--expect-line-start '$(LIMITS_COLLECTION_LINE)' --expect-line-start '$(LIMITS_SESSIONS_LINE)' \
 		--expect-line-start '$(LIMITS_ROOM_LINE)' --expect-line-start '$(LIMITS_TOGETHER_LINE)' \
 		--expect-line-start '$(LIMITS_END_LINE)' --expect-line-start '$(STORE_SERVED_LINE)' \
@@ -1436,7 +1543,7 @@ test-storage-limits:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-limits/kernel.elf) \
 		$(STORAGE_LIMITS_DIR)/qemu.log
-	python3 -I $(STORE_READER) full $(STORAGE_LIMITS_IMAGE)
+	python3 -I $(STORE_CHECK) hoarder $(STORAGE_LIMITS_IMAGE)
 
 # The display test's files: its logs, the monitor's socket and the screenshot, and the script that
 # takes the screenshot and checks it.

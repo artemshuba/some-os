@@ -100,12 +100,14 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     // MARK: - Clients' objects
 
     /// Reads the client's object that `link` names into `buffer`, checks it, and gives the buffer back
-    /// with nothing in it after the object.
+    /// with nothing in it after the object, and the object's links.
     ///
     /// - Precondition: `buffer` holds as many blocks as the object takes.
     /// - Throws: ``StoreFailure/damaged(block:)`` when the blocks hold something else, and
     ///   ``StoreFailure/medium``.
-    func read(_ link: StoredLink, into buffer: consuming Medium.Buffer) async throws(StoreFailure) -> Medium.Buffer {
+    func read(_ link: StoredLink, into buffer: consuming Medium.Buffer) async throws(StoreFailure) -> ReadObject<
+        Medium.Buffer
+    > {
         let primary = link.places.primary
         precondition(buffer.blockCount == primary.blockCount, "a buffer is not as large as the object read into it")
 
@@ -119,15 +121,23 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
             throw .damaged(block: primary.block)
         }
 
+        let links: [StoredLink]
+
+        do {
+            links = try filled.withBytes { bytes throws(ObjectError) in try ObjectSeal.links(of: header, in: bytes) }
+        } catch {
+            throw .damaged(block: primary.block)
+        }
+
         filled.withMutableBytes { $0.clear(header.objectByteCount..<$0.count) }
-        return filled
+        return ReadObject(in: filled, links: links)
     }
 
     /// Writes the object of `header` and `digest` in `buffer` to free blocks one after another, with the
     /// places of its links, and gives the link to it and the buffer back, with nothing in it after the
     /// object.
     ///
-    /// - Precondition: `buffer` holds as many blocks as the object takes with its seal.
+    /// - Precondition: `buffer` holds as many blocks as the object takes.
     /// - Throws: ``StoreFailure/full`` and what reading a map or writing throws.
     mutating func write(
         _ buffer: consuming Medium.Buffer,

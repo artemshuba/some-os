@@ -1,9 +1,9 @@
 /// A client's object a store wrote, and the buffer it came in, given back.
-struct StoredObject<Buffer: StoreBuffer & ~Copyable>: ~Copyable, Sendable {
+public struct StoredObject<Buffer: StoreBuffer & ~Copyable>: ~Copyable, Sendable {
     /// The object's name and where it lies.
-    let link: StoredLink
+    public let link: StoredLink
 
-    /// The buffer the object was given in.
+    /// The buffer the object was given in, with nothing in it after the object.
     let buffer: Buffer
 
     /// The object of `link`, given in `buffer`.
@@ -13,7 +13,7 @@ struct StoredObject<Buffer: StoreBuffer & ~Copyable>: ~Copyable, Sendable {
     }
 
     /// Takes the buffer out.
-    consuming func takeBuffer() -> Buffer {
+    public consuming func takeBuffer() -> Buffer {
         buffer
     }
 }

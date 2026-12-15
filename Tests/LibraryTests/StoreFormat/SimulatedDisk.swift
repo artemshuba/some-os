@@ -38,9 +38,6 @@ final class SimulatedDisk: Sendable {
         /// Its work alone.
         case faithful
 
-        /// It answers every write, and gives zeros to every read.
-        case forgetful
-
         /// It answers every write, and keeps nothing it is given but in this block.
         case keepsOnly(block: Int)
 
@@ -93,18 +90,9 @@ final class SimulatedDisk: Sendable {
         state.withLock { $0.events.append(.commitAnswered) }
     }
 
-    /// Opens the store on the disk.
-    func openStore() async throws(StoreFailure) -> StoreLog<SimulatedMedium> {
-        try await StoreLog.open(SimulatedMedium(disk: self))
-    }
-
     /// The bytes of the `count` blocks from `block`.
     func read(_ block: Int, count: Int) throws(StoreFailure) -> [UInt8] {
         try request { state in
-            if case .forgetful = state.manner {
-                return [UInt8](repeating: 0, count: count * StoreGeometry.blockByteCount)
-            }
-
             // Not `joined()`, which goes byte by byte through code the tests' build does not optimize.
             var bytes: [UInt8] = []
 

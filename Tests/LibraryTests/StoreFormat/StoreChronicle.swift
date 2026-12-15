@@ -1,7 +1,7 @@
 import StoreFormat
 
 /// What a store should hold, kept by a test beside the store, and written as the host's decoder
-/// (`Tools/read-store-2.py`) writes what it finds.
+/// (`Tools/read-store.py`) writes what it finds.
 struct StoreChronicle {
     /// One revision of a collection.
     private struct Revision {

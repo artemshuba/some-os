@@ -34,8 +34,12 @@ final class StorageLives {
     /// The account of each life started, in order.
     private(set) var accounts: [PageAccount] = []
 
-    /// The disk's 4 KiB blocks that are the store's.
-    private let blocks: Range<Int>
+    /// The first of the disk's 4 KiB blocks that are the store's.
+    private let firstBlock: Int
+
+    /// Whether a life may make a store where the disk is marked as new. Each may: the one before may have
+    /// ended while it made one.
+    private let mayMakeStore: Bool
 
     /// The rights each life serves.
     private let rights: [StoreRight]
@@ -46,12 +50,13 @@ final class StorageLives {
     /// Where the disk domain is asked, until the supervisor lets the domain go.
     private var disk: Sender<BlockRequest>?
 
-    /// The lives of a storage domain that keeps its store in `blocks` of the disk it asks on `disk`, each
-    /// serving `rights`, the first of which faults at `fault`, when that is given; their console channels
-    /// are drained together with `console`.
+    /// The lives of a storage domain that keeps its store from block `firstBlock` on of the disk it asks on
+    /// `disk`, or makes it there when `mayMakeStore` is true, each serving `rights`, the first of which
+    /// faults at `fault`, when that is given; their console channels are drained together with `console`.
     init(
         on disk: consuming Sender<BlockRequest>,
-        in blocks: Range<Int>,
+        from firstBlock: Int,
+        mayMakeStore: Bool,
         serving rights: [StoreRight],
         faultingAt fault: StorageFault?,
         drainedWith console: ConsoleChannel
@@ -59,7 +64,8 @@ final class StorageLives {
         consoles = (0..<Self.expectedCount).map { _ in
             ConsoleChannel(name: Storage.name, sharingReadinessWith: console)
         }
-        self.blocks = blocks
+        self.firstBlock = firstBlock
+        self.mayMakeStore = mayMakeStore
         self.rights = rights
         self.fault = fault
         self.disk = consume disk
@@ -75,8 +81,8 @@ final class StorageLives {
         return StorageGrant(
             console: DomainServices.mintConsole(writingTo: console(of: life), heldBy: domain.holder),
             disk: diskRight(for: domain.holder),
-            firstBlock: blocks.lowerBound,
-            blockCount: blocks.count,
+            firstBlock: firstBlock,
+            mayMakeStore: mayMakeStore,
             allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
             clients: clients(for: domain.holder),
             fault: life == 1 ? fault : nil)
@@ -111,7 +117,7 @@ final class StorageLives {
     /// A channel `holder` receives on, with a client for each right in it and closed behind them.
     private func clients(for holder: SlotHolder) -> Receiver<StoreClient> {
         let channel = DomainServices.makeChannel(
-            of: StoreClient.self, capacity: rights.count, senderHeldBy: .kernel, receiverHeldBy: holder)
+            of: StoreClient.self, capacity: max(1, rights.count), senderHeldBy: .kernel, receiverHeldBy: holder)
         let sender = channel.first
 
         for right in rights {

@@ -17,7 +17,7 @@ import SwiftOS
 /// At the end it goes back to revision 1, the first edition, as a new revision; the next boot goes
 /// forward again, from the edition this one left.
 ///
-/// `Tools/read-store.py` checks the disk's image after the boot.
+/// `Tests/Boot/check-store.py` checks the disk's image after the boot.
 public enum Author: DomainProgram {
     public static let name: StaticString = "author"
 
@@ -128,7 +128,11 @@ public enum Author: DomainProgram {
             return nil
         }
 
-        let before = try await store.snapshot(revision: newest.revision - 1)
+        guard let revision = try await store.revision(before: newest.revision) else {
+            return LastEdition(document: found, revision: newest.revision)
+        }
+
+        let before = try await store.snapshot(revision: revision)
 
         guard let older = try await before.read(Keys.welcome, using: grant.allowance), older.edition > found.edition
         else {

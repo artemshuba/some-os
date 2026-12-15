@@ -33,6 +33,15 @@ struct ObjectTests {
         func encode(into encoder: inout ObjectEncoder) {}
     }
 
+    /// A value of another type than a document.
+    private struct OtherDocument: StoredValue {
+        static var schema: Schema { Schema(name: "other.document", version: 2) }
+
+        init(from decoder: inout ObjectDecoder, version: UInt32) throws(ObjectError) {}
+
+        func encode(into encoder: inout ObjectEncoder) {}
+    }
+
     /// A document with a value of every kind, and a link.
     private static var document: SampleDocument {
         var document = SampleDocument(title: "Привет", changeCount: -5, isFinished: true, body: [0, 1, 255])
@@ -100,7 +109,7 @@ struct ObjectTests {
     @Test func anObjectOfAnotherTypeIsRefused() throws {
         let contents = try ObjectContents(encoding: Self.document)
 
-        #expect(throws: ObjectError.wrongSchema) { try contents.decoded(as: StoreRoot.self) }
+        #expect(throws: ObjectError.wrongSchema) { try contents.decoded(as: OtherDocument.self) }
     }
 
     /// Reading what a disk gave never traps, whatever it gave, and a changed object has another
@@ -154,67 +163,6 @@ struct ObjectTests {
 
         #expect(throws: ObjectError.tooLarge) {
             try ObjectContents(encoding: SampleDocument(title: "", body: [UInt8](repeating: 7, count: largest + 1)))
-        }
-    }
-
-    @Test func aDirectoryKeepsItsNamesInOrderEachOnce() throws {
-        let digests = (0..<4).map { SHA256.digest(of: [UInt8($0)].span) }
-        var directory = Directory()
-        directory["b"] = digests[0]
-        directory["c"] = digests[1]
-        directory["a"] = digests[2]
-        directory["b"] = digests[3]
-        directory["c"] = nil
-        directory["d"] = nil
-
-        #expect(directory.entries.map(\.name) == ["a", "b"])
-        #expect(directory["a"] == digests[2])
-        #expect(directory["b"] == digests[3])
-        #expect(directory["c"] == nil)
-
-        let root = StoreRoot(collections: directory)
-        #expect(try ObjectContents(encoding: root).decoded(as: StoreRoot.self) == root)
-    }
-
-    @Test func aDirectoryOutOfOrderOrWithANameTwiceIsDamaged() {
-        let digest = SHA256.digest(of: [1].span)
-
-        for names: [StoreName] in [["b", "a"], ["a", "a"]] {
-            var encoder = ObjectEncoder()
-
-            for name in names {
-                encoder.write(name)
-                encoder.write(link: digest)
-            }
-
-            #expect(throws: ObjectError.damaged) {
-                var decoder = ObjectDecoder(payload: encoder.payload, links: encoder.links)
-                _ = try StoreRoot(from: &decoder, version: 1)
-            }
-        }
-    }
-
-    @Test func aCollectionHasAtMostAsManyEntriesAsAnObjectHasLinks() throws {
-        var entries = Directory()
-
-        for index in 0..<Directory.maximumEntryCount {
-            entries[try #require(StoreName("entry \(index)"))] = SHA256.digest(of: [1].span)
-        }
-
-        let full = StoreCollection(revision: 1, previous: nil, entries: entries)
-        #expect(try ObjectContents(encoding: full).decoded(as: StoreCollection.self) == full)
-
-        entries["one more"] = SHA256.digest(of: [1].span)
-        #expect(throws: ObjectError.tooManyLinks) {
-            try ObjectContents(encoding: StoreCollection(revision: 1, previous: nil, entries: entries))
-        }
-    }
-
-    @Test func aCollectionWithNoRevisionOrNoneAfterItIsDamaged() throws {
-        for revision in [0, UInt64.max] {
-            let contents = try ObjectContents(
-                encoding: StoreCollection(revision: revision, previous: nil, entries: Directory()))
-            #expect(throws: ObjectError.damaged) { try contents.decoded(as: StoreCollection.self) }
         }
     }
 }

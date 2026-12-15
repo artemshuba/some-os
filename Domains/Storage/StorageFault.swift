@@ -8,8 +8,8 @@ public enum StorageFault: Sendable {
     /// one.
     case beforeSuperblock
 
-    /// The new superblock is on its way to the disk domain, which serves it before anything the next life
-    /// asks. The next life finds the new root.
+    /// The first copy of the new superblock is on its way to the disk domain, which serves it before
+    /// anything the next life asks. The next life finds the new root by that copy, and writes the second.
     case superblockQueued
 
     /// The new root is durable, and the client was not told. The next life finds it.

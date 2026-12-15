@@ -21,11 +21,13 @@ public enum StoreResult: UInt8, Transferable, BitwiseCopyable {
     /// The store has no room left.
     case full
 
-    /// A limit was reached: of sessions, of a collection's entries, or of what one session was shown.
+    /// A limit was reached: of sessions, of the names one transaction changes, of what one session was shown,
+    /// or of the store's collections.
     case tooMany
 
     /// The request is none the storage domain serves: something it needs is missing, its buffer is not
-    /// one object's, or the object has a schema of the store's own.
+    /// one object's, the object has a schema of the store's own, or the client's right says of the
+    /// collection's history what its first commit did not.
     case refused
 
     /// The object's bytes are not the ones that were stored.

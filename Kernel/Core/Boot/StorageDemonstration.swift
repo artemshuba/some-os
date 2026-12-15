@@ -21,18 +21,19 @@ import SwiftOS
 /// diary. Then the author commits once more, and ends; the reader's snapshots show what they did.
 ///
 /// The host checks the store's image after the boot, and boots again on it (`make test-store`). A disk
-/// that keeps nothing is refused: the storage domain says so and ends, and the author finds no store.
+/// that holds no store and is not marked as new is refused, as is one that cannot keep a store: the
+/// storage domain says so and ends, and the author finds no store (`make test-unfit-disks`).
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum StorageDemonstration {
-    /// The disk's 4 KiB blocks that are the store's: the scribe has the first mebibyte, and the store the
-    /// other three. `Tools/read-store.py` knows them too.
-    private static var blocks: Range<Int> { 256..<1024 }
+    /// The first of the disk's 4 KiB blocks that are the store's: the scribe has the first mebibyte, and the
+    /// store the rest, however large the disk is. `Tools/disk-image.py` and `Tools/read-store.py` know it too.
+    private static let firstBlock = 256
 
     /// The collection of the author's document, which the reader may read.
     private static var documents: StoreName { "author" }
 
-    /// The author's own collection, which no other domain has a right to.
+    /// The author's own collection, which no other domain has a right to, and which keeps no history.
     private static var diary: StoreName { "diary" }
 
     /// How many snapshots, and how many answers, wait between the author and the reader.
@@ -69,11 +70,12 @@ enum StorageDemonstration {
         let author = TypedDomain(name: Author.name)
         let reader = TypedDomain(name: Reader.name)
         let writeDocuments = StoreRight(to: documents, canWrite: true, heldBy: author.holder)
-        let writeDiary = StoreRight(to: diary, canWrite: true, heldBy: author.holder)
+        let writeDiary = StoreRight(to: diary, canWrite: true, keepsHistory: false, heldBy: author.holder)
         let readDocuments = StoreRight(to: documents, canWrite: false, heldBy: reader.holder)
 
         let round = StorageRound(
-            over: port, in: blocks, serving: [writeDocuments, writeDiary, readDocuments], faultingAt: fault)
+            over: port, from: firstBlock, mayMakeStore: true, serving: [writeDocuments, writeDiary, readDocuments],
+            faultingAt: fault)
         let authorConsole = round.makeConsole(name: Author.name)
         let readerConsole = round.makeConsole(name: Reader.name)
         let authorAccount = PageAccount(pageLimit: Author.allowancePages)
