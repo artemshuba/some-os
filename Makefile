@@ -765,6 +765,22 @@ STORE_SERVED_LINE := SwiftOS: domain storage: served its clients until they let 
 STORE_AUTHOR_END_LINE := SwiftOS: domain author: finished
 STORE_STORAGE_END_LINE := SwiftOS: domain storage: finished
 
+# The lines of a storage domain whose first life faults in the commit (every boot on an image): the
+# author's loss, what it learned from the next life, the fault, and the kernel's word on the lives,
+# for each point of a commit (Domains/Storage/StorageFault.swift). Every boot faults before the
+# superblock; test-storage-faults at the other points too.
+STORE_LOST_IN_COMMIT_LINE := SwiftOS: domain author: lost the storage domain in its commit, and waits for the next
+STORE_REPEATED_LINE := SwiftOS: domain author: found its commit not done by the next storage domain, and repeats it
+STORE_NOT_REPEATED_LINE := SwiftOS: domain author: found its commit done by the next storage domain, and does not \
+	repeat it
+STORE_FAULTED_LINE := SwiftOS: domain storage: stopped by a fault: a run-time check failed at 0x
+STORE_LIVES_END := , and the next opened the store through the same disk domain
+STORE_LIVES_LINE := SwiftOS: storage: its first life faulted in a commit, before its superblock$(STORE_LIVES_END)
+STORE_LIVES_FLUSH_LINE := SwiftOS: storage: its first life faulted in a commit, before its first flush$(STORE_LIVES_END)
+STORE_LIVES_QUEUED_LINE := SwiftOS: storage: its first life faulted in a commit, with its superblock on its \
+	way$(STORE_LIVES_END)
+STORE_LIVES_ANSWER_LINE := SwiftOS: storage: its first life faulted after a commit, before its answer$(STORE_LIVES_END)
+
 # The lines of a disk that forgets what it is given, the null disk (test-store): the storage domain
 # refuses it, and the author finds no store.
 STORE_NOT_KEPT_LINE := SwiftOS: domain storage: opened no store: the disk does not keep what it is given
@@ -844,22 +860,31 @@ VIRTIO_LINE := SwiftOS: virtio: entropy at 0x000000000a003e00, block at 0x000000
 # these aside.
 DOMAIN_CPU_FAULTS := 177
 
+# The faults of a boot whose disk keeps a store: StorageDemonstration.swift's storage domain faults
+# once more, in its first life. On the null disk it has no commit to fault in.
+STORE_DOMAIN_CPU_FAULTS := 178
+
+# The faults of the kernel of test-storage-faults, whose storage domain faults in three more rounds.
+STORAGE_FAULTS_DOMAIN_CPU_FAULTS := 181
+
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
 # the image is built by an earlier line of the same recipe.
 preemption-point = --preemption-point "$$($(LLVM_NM) $(1) | awk '$$3 == "arch_preempted" { print "0x" $$1 }')"
 
 # demonstrations-log-flags: the exception-log check's options for a boot of the image $(1) that runs
-# every demonstration: its ticks, its boxes' exceptions, its typed domains' contained faults and
-# their preemptions.
-demonstrations-log-flags = --interrupts $(TICK_INTERRUPTS) --boxes --domain-faults $(DOMAIN_CPU_FAULTS) \
+# every demonstration: its ticks, its boxes' exceptions, its typed domains' contained faults, $(2) of
+# them or those of a boot on the null disk, and their preemptions.
+demonstrations-log-flags = --interrupts $(TICK_INTERRUPTS) --boxes --domain-faults $(or $(2),$(DOMAIN_CPU_FAULTS)) \
 	$(call preemption-point,$(1))
 
 # The boot test's arguments for the store's lines that every boot on an image writes, and those of
 # the first boot on it.
 store-line-arguments = --expect-line-start '$(STORE_DROPPED_LINE)' --expect-line-start '$(STORE_CANCELLED_LINE)' \
 	--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(STORE_AUTHOR_END_LINE)' \
-	--expect-line-start '$(STORE_STORAGE_END_LINE)'
+	--expect-line-start '$(STORE_STORAGE_END_LINE)' --expect-line-start '$(STORE_LOST_IN_COMMIT_LINE)' \
+	--expect-line-start '$(STORE_REPEATED_LINE)' --expect-line-start '$(STORE_FAULTED_LINE)' \
+	--expect-line-start '$(STORE_LIVES_LINE)'
 store-first-line-arguments = --expect-line-start '$(STORE_EMPTY_LINE)' \
 	--expect-line-start '$(STORE_NO_DOCUMENT_LINE)' --expect-line-start '$(STORE_FIRST_COMMIT_LINE)' \
 	$(store-line-arguments)
@@ -995,7 +1020,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .DEFAULT_GOAL := build
 .PHONY: build run run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
-.PHONY: test-display-refused test-disk-departures test-short-replies test-store
+.PHONY: test-display-refused test-disk-departures test-short-replies test-store test-storage-faults
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1031,7 +1056,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1050,6 +1075,7 @@ SELFTEST_KERNEL_DEFINES_early-allocation := -DSELFTEST_EARLY_ALLOCATION
 SELFTEST_KERNEL_DEFINES_interrupt-allocation := -DSELFTEST_INTERRUPT_ALLOCATION
 SELFTEST_KERNEL_DEFINES_disk-departures := -DSELFTEST_DISK_DEPARTURES
 SELFTEST_KERNEL_DEFINES_short-replies := -DSELFTEST_SHORT_REPLIES
+SELFTEST_KERNEL_DEFINES_storage-faults := -DSELFTEST_STORAGE_FAULTS
 
 # How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
 # Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
@@ -1084,6 +1110,7 @@ test:
 	@$(MAKE) --no-print-directory test-boot
 	@$(MAKE) --no-print-directory test-boot-smp4
 	@$(MAKE) --no-print-directory test-store
+	@$(MAKE) --no-print-directory test-storage-faults
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1252,7 +1279,7 @@ test-boot: $(KERNEL)
 		$(call box-line-arguments,$(KERNEL)) $(store-first-line-arguments) \
 		$(foreach probe,$(ZEROED_DATA_PROBES),$(call poison-probe,$(KERNEL),$(probe))) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL)) \
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(call demonstrations-log-flags,$(KERNEL),$(STORE_DOMAIN_CPU_FAULTS)) \
 		$(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	sh Tests/Boot/check-virtio.sh $(BUILD_DIR)/boot-test/$(BOOT_PASS_NAME)/qemu.log
 	python3 -I $(DISK_IMAGE_TOOL) check $(BOOT_PASS_DISK_IMAGE)
@@ -1263,7 +1290,8 @@ STORE_TEST_DIR = $(BUILD_DIR)/boot-test/store
 STORE_DISK_IMAGE = $(STORE_TEST_DIR)/disk.img
 
 # test-store: boots the normal kernel twice on one image. The first boot formats the store and
-# commits the author's document; the second finds it and commits the next edition. After each, the
+# commits the author's document, though the storage domain's first life faults in that commit; the
+# second finds it and commits the next edition. After each, the
 # host reads the store with a program of its own, which requires exactly those revisions, and every
 # equal value there once. Then boots on the null disk, which forgets what it is given: the storage
 # domain must refuse it, and the boot pass without a store.
@@ -1282,6 +1310,31 @@ test-store: $(KERNEL)
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_NOT_KEPT_LINE)' \
 		--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
 		$(KERNEL) $(STORE_TEST_DIR)/refused
+
+# test-storage-faults: boots a kernel whose storage domain, after the boot's own round, faults in the
+# author's commit in three more rounds on the same store: before the first flush, with the superblock
+# on its way to the disk domain, and once the commit is done but not answered. The author must find
+# its commit not done after the first and done after the other two, and never repeat a done one; the
+# host then finds exactly the revisions of four rounds, as of four boots. The boot must pass, with the
+# disk domain living through each round and every page, slot and buffer back.
+STORAGE_FAULTS_DIR = $(BUILD_DIR)/boot-test/storage-faults
+STORAGE_FAULTS_IMAGE = $(STORAGE_FAULTS_DIR)/disk.img
+STORAGE_FAULTS_ROUNDS := 4
+test-storage-faults:
+	@$(MAKE) --no-print-directory selftest-kernel-storage-faults
+	mkdir -p $(STORAGE_FAULTS_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_FAULTS_IMAGE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_FAULTS_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
+		--expect-line-start '$(STORE_NOT_REPEATED_LINE)' --expect-line-start '$(STORE_LIVES_FLUSH_LINE)' \
+		--expect-line-start '$(STORE_LIVES_QUEUED_LINE)' --expect-line-start '$(STORE_LIVES_ANSWER_LINE)' \
+		--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(BUILD_DIR)/selftest-storage-faults/kernel.elf $(STORAGE_FAULTS_DIR)
+	sh Tests/Boot/check-storage-lives.sh $(STORAGE_FAULTS_DIR)/serial.log
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-faults/kernel.elf,$(STORAGE_FAULTS_DOMAIN_CPU_FAULTS)) \
+		$(STORAGE_FAULTS_DIR)/qemu.log
+	python3 -I $(STORE_READER) check $(STORAGE_FAULTS_IMAGE) $(STORAGE_FAULTS_ROUNDS)
 
 # The display test's files: its logs, the monitor's socket and the screenshot, and the script that
 # takes the screenshot and checks it.

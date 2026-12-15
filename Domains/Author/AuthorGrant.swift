@@ -7,7 +7,7 @@ public struct AuthorGrant: ~Copyable, Sendable {
     /// The domain's console.
     public let console: Console
 
-    /// Where its right to write the collection comes from.
+    /// Where its right to write the collection comes from: one for each life of the storage domain.
     public let stores: Receiver<Sender<StoreRequest>>
 
     /// The pages it may take: what it reads into and writes from.

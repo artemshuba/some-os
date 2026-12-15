@@ -9,12 +9,16 @@ actor SharedLog {
     /// The log; nil while a task uses it.
     private var log: StoreLog<DiskMedium>?
 
+    /// What is told when a commit begins and ends.
+    private let watch: CommitWatch
+
     /// The tasks waiting for their turn.
     private var turnstile = Turnstile()
 
-    /// Shares `log`.
-    init(_ log: consuming StoreLog<DiskMedium>) {
+    /// Shares `log`, whose commits `watch` follows.
+    init(_ log: consuming StoreLog<DiskMedium>, watchedBy watch: CommitWatch) {
         self.log = consume log
+        self.watch = watch
     }
 
     /// The newest revision of the collection `name`; nil when nothing was committed to it.
@@ -75,7 +79,9 @@ actor SharedLog {
         var log = try await take()
 
         do throws(StoreFailure) {
+            await watch.begin()
             let collection = try await log.commit(entries, to: name)
+            await watch.reach(.beforeAnswer)
             giveBack(log)
             return collection
         } catch {

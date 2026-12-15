@@ -17,9 +17,11 @@
 #   before it asks again, so the device takes them in that order, which is checked too: a flush before
 #   the write would make nothing durable;
 # - under the storage domain, on a blank disk, it takes the disk domain's own read again, the reads of
-#   the two superblocks, then three publications of a root: the format's and the author's two commits
-#   (Libraries/StoreFormat/StoreLog.swift). Each ends as a commit must, in the writes of its objects,
-#   a flush, the write of its superblock and a flush, and nothing else is ever flushed;
+#   the two superblocks, and the publication of a root by the format. Each publication ends as a commit
+#   must, in the writes of its objects, a flush, the write of its superblock and a flush
+#   (Libraries/StoreFormat/StoreLog.swift). Then the first life's commit stops at its first flush,
+#   where the domain faults; the next life reads the two superblocks and flushes before it shows what
+#   it found; and the author's two commits follow. Nothing else is ever flushed;
 # - each life of the display sends three commands of a command and a response, 1+1, to find the
 #   screen, make the resource and show it, and attaches its frame with a command, the memory entry
 #   the kernel writes and a response, 1+2 (Domains/Display/GPUControl.swift); then it shows each
@@ -84,12 +86,12 @@ awk '
         if (chains["1:1+0"] != 1 || chains["1:2+0"] != 3) {
             fail("expected the entropy device to take one request of one written descriptor and three chains of two")
         }
-        if (blockOrder !~ /^RRWFRRRWFWF[RW]*WFWF[RW]*WFWFR*$/) {
-            fail("expected the block device to take the requests of the scribe, then a format and two commits, not " blockOrder)
+        if (blockOrder !~ /^RRWFRRRWFWF[RW]*WFRRF[RW]*WFWF[RW]*WFWFR*$/) {
+            fail("expected the block device to take the requests of the scribe, then a format, a commit cut short, an open and two commits, not " blockOrder)
         }
         if (chains["3:1+1"] != 246 || chains["3:1+2"] != 2) {
             fail("expected the GPU to take 246 commands and two attachments with their memory entries")
         }
-        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device the requests of the scribe and then a format and two commits, each flushed before its superblock and after, and the GPU 246 commands and two attachments"
+        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device the requests of the scribe and then a format, a commit cut short, an open and two commits, each flushed before its superblock and after, and the GPU 246 commands and two attachments"
     }
 ' "$1"

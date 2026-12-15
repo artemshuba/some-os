@@ -8,6 +8,9 @@ import SwiftOS
 /// It opens the store the disk holds, or formats blank blocks, and then serves every client until the
 /// last lets go. The format and the order of writes that makes a commit durable are the `StoreFormat`
 /// library's; who may see what is decided here (``StorageService``, ``SessionState``).
+///
+/// It keeps nothing a next life needs: whatever ends it, the next opens the store as the disk holds it.
+/// A life the kernel asks to fault does so in its first commit (``StorageFault``).
 public enum Storage: DomainProgram {
     public static let name: StaticString = "storage"
 
@@ -22,10 +25,11 @@ public enum Storage: DomainProgram {
     private static let blocksPerMebibyte = 256
 
     public static func run(_ grant: borrowing StorageGrant) async {
+        let watch = CommitWatch(for: grant.fault)
         let log: StoreLog<DiskMedium>
 
         do throws(StoreFailure) {
-            log = try await StoreLog.open(try medium(of: grant))
+            log = try await StoreLog.open(try medium(of: grant, watchedBy: watch))
         } catch {
             await grant.console.write("opened no store: \(reason(of: error))")
             return
@@ -39,7 +43,7 @@ public enum Storage: DomainProgram {
 
         do throws(ChannelError) {
             let endings = try makeChannel(of: StorageEnding.self, capacity: endingCapacity)
-            let service = StorageService(of: SharedLog(log), endings: endings.first)
+            let service = StorageService(of: SharedLog(log, watchedBy: watch), endings: endings.first)
             let finished = await serve(grant.clients, with: service, endings: endings.second)
             await grant.console.write(
                 finished
@@ -50,14 +54,17 @@ public enum Storage: DomainProgram {
         }
     }
 
-    /// The blocks `grant` gives the store.
-    private static func medium(of grant: borrowing StorageGrant) throws(StoreFailure) -> DiskMedium {
+    /// The blocks `grant` gives the store, with commits that `watch` follows.
+    private static func medium(
+        of grant: borrowing StorageGrant, watchedBy watch: CommitWatch
+    ) throws(StoreFailure) -> DiskMedium {
         guard let disk = try? grant.disk.duplicate(), let allowance = try? grant.allowance.duplicate() else {
             throw .medium
         }
 
         return DiskMedium(
-            disk: disk, firstBlock: grant.firstBlock, blockCount: grant.blockCount, allowance: allowance)
+            disk: disk, firstBlock: grant.firstBlock, blockCount: grant.blockCount, allowance: allowance,
+            watchedBy: watch)
     }
 
     /// Serves every client of `clients` with `service` until the last has left; returns false when the

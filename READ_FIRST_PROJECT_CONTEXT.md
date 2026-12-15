@@ -78,6 +78,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
 | `make test-store` | Boots the kernel twice on one disk image, has the second boot find the document the first committed, and reads the store from the host after each. Part of `make test`. |
+| `make test-storage-faults` | Boots a kernel whose storage domain faults at every point of a commit, and checks that no commit is lost or done twice. Part of `make test`. |
 | `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the painter's last frame is on the screen, shown through the display's second life, and checks every pixel. Part of `make test`. |
 | `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
@@ -201,7 +202,8 @@ The order is **(default)**; it follows what each step needs from the one before.
   built: the store's format and log in the new `Libraries/` layer, tested on the host against a disk
   that loses its power at every step. Stage S2 built: the storage domain over the disk, its `Store`
   protocol, the author as its client, and the host's own reader of the store; a document outlives
-  the boot (`make test-store`). The domain has one life yet.
+  the boot (`make test-store`). Stage S3 built: the storage domain is supervised, faults in a commit
+  in every boot, and its next life and the author settle what became of it (`test-storage-faults`).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

@@ -17,6 +17,8 @@ final class DomainServices: KernelServices, Sendable {
 
     private static let refusedReason: StaticString = "a channel refused a message it had room for"
 
+    private static let notTheKernelsReason: StaticString = "the kernel duplicated a sender it does not hold"
+
     /// Installs the services in SwiftOS, once, at boot: before the first capability is made, by the
     /// kernel or for a domain. Later calls change nothing.
     ///
@@ -43,6 +45,25 @@ final class DomainServices: KernelServices, Sendable {
         let sender = mintForGrant(.sender(channel), heldBy: senderHolder)
         let receiver = mintForGrant(.receiver(channel), heldBy: receiverHolder)
         return Pair(Sender(slot: SlotName(sender)), Receiver(slot: SlotName(receiver)))
+    }
+
+    /// A second sender on the channel of `sender`, the kernel's, held by `holder`, minted by the kernel as
+    /// part of a grant.
+    static func duplicate<Message: Transferable & ~Copyable>(
+        _ sender: borrowing Sender<Message>, heldBy holder: SlotHolder
+    ) -> Sender<Message> {
+        let name = sender.slot
+
+        let duplicate = TypedDomain.asKernel {
+            guard case .sender(let channel)? = DomainRegistry.content(of: SlotID(name), heldBy: .kernel) else {
+                panic(notTheKernelsReason)
+            }
+
+            channel.addSender()
+            return DomainRegistry.mintForGrant(.sender(channel), heldBy: holder)
+        }
+
+        return Sender(slot: SlotName(duplicate))
     }
 
     /// A slot for a grant, minted as kernel code.

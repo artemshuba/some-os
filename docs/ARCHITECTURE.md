@@ -1292,13 +1292,29 @@ drives the device and knows no store. `Protocols/Store` is what a client imports
    next transaction.
 6. **When a commit fails halfway,** nobody knows which root the disk holds (invariant 26). The
    storage domain leaves the request unanswered and ends; the next to open the store finds out.
-7. **The proof.** The author finds its document's last edition, commits the next, reads it back, and
-   sees none of it through the snapshot it opened before. It is refused a second transaction beside
-   its first, drops that, and cancels a commit on its way. `Tools/read-store.py`, a second
-   implementation of the format, then reads the image: every object whole and there once, and every
-   revision of every boot with its edition. `make test-store` does it over two boots on one image,
-   and has the null disk, which forgets what it is given, refused. The kernel prints the storage
-   domain's peak: 64 KiB of its 256 KiB arena, most of it the index.
+7. **A life ends, and the next opens the store.** The storage domain is supervised on a fresh grant
+   for each life, and keeps nothing a next life needs. The kernel's `StorageLives` holds what
+   outlives it: a sender to the disk domain, of which each life gets a second
+   (`DomainServices.duplicate(_:heldBy:)`), so the disk domain never finds its last client gone
+   between two lives; and the channel on which the author gets its right at each life. What a life
+   had queued at the disk domain stays queued, and is served before anything the next life asks, so
+   an open never misses a superblock that was on its way. When the supervisor lets the domain go, the
+   kernel drops both, the disk domain ends, and an author that waits finds no store.
+8. **What the author does about it.** Its commit throws `.outcomeUnknown(base:)`. It waits for its
+   right at the next life, begins a transaction, and compares its base: past the old one, the commit
+   was done and is not repeated; otherwise it commits again. `StorageFault` names the four points at
+   which a life can fault on purpose in its first commit: before the first flush and before the
+   superblock the old root stands; with the superblock on its way and before the answer, the new one.
+9. **The proof.** The author finds its document's last edition and commits the next; the first life
+   faults before its superblock, and the author commits again through the second. It reads the edition
+   back, and sees none of it through the snapshot it opened before. It is refused a second
+   transaction beside its first, drops that, and cancels a commit on its way. `Tools/read-store.py`, a
+   second implementation of the format, then reads the image: every object whole and there once, and
+   every revision of every boot with its edition, so a commit that was lost or done twice shows.
+   `make test-store` does it over two boots on one image, and has the null disk, which forgets what it
+   is given, refused. `make test-storage-faults` runs three more rounds on one store, one for each
+   other point of a commit. The kernel prints the storage domain's peak: 65 KiB of its 256 KiB arena,
+   most of it the index.
 
 ## The display
 
@@ -1469,6 +1485,7 @@ apart.
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | The store's log frees nothing, and an open reads and hashes all of it: 3 MiB take about 50 ms of hashing in QEMU. | A store that fills up: the links are apart from the payload so that a collector can walk them. |
+| The author settles only a commit the storage domain ended in. Ended under any other call, it gives up with a line. | A client that must go on through every end of a service it uses. |
 | The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
 | A newest superblock that went bad after it was written looks like one a loss of power tore, so the store opens at the commit before it and says nothing. | A disk whose bytes go bad: a notice when one of the two superblocks is broken. |
@@ -1633,7 +1650,7 @@ Planned **(default)**:
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, superblocks, the log, recovery | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `StoreLog.swift`, `Superblock.swift`, `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift`, `StoreRecoveryTests.swift` |
-| The storage domain: sessions, rights, commits, its protocol, its client, the host's reader | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Kernel/Core/Boot`, `Tools` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedLog.swift`, `DiskMedium.swift`, `Author.swift`, `StorageDemonstration.swift`, `read-store.py` |
+| The storage domain: sessions, rights, commits, its protocol, its client, the host's reader | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Kernel/Core/Boot`, `Tools` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedLog.swift`, `DiskMedium.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `StorageDemonstration.swift`, `StorageLives.swift`, `read-store.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |

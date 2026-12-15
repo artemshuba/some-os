@@ -165,7 +165,8 @@ them here when the owner or the code says otherwise.
     (`Supervisor.start(_:grantingEachLife:)`): each life is a domain of its own, whose end closes
     every slot it held, so the device is reset and its buffers come back before the grant of the
     next life is made. No buffer, request or slot of an earlier life reaches the next, and its
-    allowance is whole (owner, 2026-12-15, M6). A driver with one life, as the disk is, ends with
+    allowance is whole (owner, 2026-12-15, M6). The storage domain, which drives no device, is
+    supervised the same way. A driver with one life, as the disk is, ends with
     its device reset and its clients' channels closed.
 26. **A store's root reaches only durable objects.** A superblock is written only after a flush that
     followed every object its root reaches, over the older of the two, and a commit is answered only

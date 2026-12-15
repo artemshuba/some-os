@@ -5,7 +5,8 @@ import SwiftOS
 /// A client of the storage domain: it keeps a document that outlives the boot.
 ///
 /// Each boot it finds the last edition, commits the next one, and reads it back, while a snapshot it
-/// opened before still shows what was there. Then it ends a transaction in each of the other ways: one
+/// opened before still shows what was there. When the storage domain ends in that commit, the author
+/// learns from the next one whether it was done, and repeats it only if it was not. Then it ends a transaction in each of the other ways: one
 /// it drops, after it was refused a second beside it, and one whose commit is cancelled while it waits
 /// for its answer.
 ///
@@ -27,11 +28,10 @@ public enum Author: DomainProgram {
 
     public static func run(_ grant: borrowing AuthorGrant) async {
         do throws(StoreError) {
-            let store = Store(try await right(from: grant.stores))
-            // Kept open on purpose: the commit that made it ended its transaction, so others may begin.
-            let committed = try await commitNextEdition(to: store, grant)
-            try await dropTransaction(on: store, at: committed.revision, grant)
-            try await cancelCommit(on: store, at: committed.revision, grant)
+            // Its snapshot stays open on purpose: the commit ended its transaction, so others may begin.
+            let settled = try await commitNextEdition(grant)
+            try await dropTransaction(on: settled.store, at: settled.snapshot.revision, grant)
+            try await cancelCommit(on: settled.store, at: settled.snapshot.revision, grant)
         } catch {
             await grant.console.write(
                 error == .closed ? "lost its store: the storage domain is gone" : "its store refused it")
@@ -51,25 +51,73 @@ public enum Author: DomainProgram {
 
     // MARK: - The commit
 
-    /// Commits the next edition of the document `store` keeps, checks what its snapshots show, and
-    /// returns the one the commit gave.
+    /// Commits the next edition of the author's document to the store `grant` gives it the right to, once,
+    /// however many storage domains that takes.
+    ///
+    /// A storage domain that ends in the commit leaves its outcome unknown. The next one tells, by the
+    /// revision a new transaction starts from, whether there is anything left to commit.
     private static func commitNextEdition(
-        to store: borrowing Store, _ grant: borrowing AuthorGrant
-    ) async throws(StoreError) -> Snapshot {
-        let before = try await store.snapshot()
-        let found = try await before.read(Keys.welcome, using: grant.allowance)
+        _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) -> SettledCommit {
+        var unknownBase: UInt64?
 
-        if let found {
-            let isWhole = try await before.read(found.text, using: grant.allowance) == text()
-            await grant.console.write(
-                isWhole
-                    ? "found edition \(found.edition) of its document, kept since the last boot"
-                    : "found its document, but not its text")
-        } else {
+        while true {
+            let store = Store(try await right(from: grant.stores))
+            let transaction = try await store.begin()
+            let before = try await store.snapshot()
+
+            if let unknownBase {
+                let isDone = transaction.base > unknownBase
+                await grant.console.write(
+                    isDone
+                        ? "found its commit done by the next storage domain, and does not repeat it"
+                        : "found its commit not done by the next storage domain, and repeats it")
+
+                if isDone {
+                    return SettledCommit(store: store, snapshot: before)
+                }
+            } else {
+                try await report(before, grant)
+            }
+
+            do throws(StoreError) {
+                let committed = try await commitNextEdition(after: before, in: transaction, grant)
+                return SettledCommit(store: store, snapshot: committed)
+            } catch {
+                guard case .outcomeUnknown(let base) = error else {
+                    throw error
+                }
+
+                await grant.console.write("lost the storage domain in its commit, and waits for the next")
+                unknownBase = base
+            }
+        }
+    }
+
+    /// Says what `snapshot` holds of the last boot.
+    private static func report(
+        _ snapshot: borrowing Snapshot, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) {
+        guard let found = try await snapshot.read(Keys.welcome, using: grant.allowance) else {
             await grant.console.write("found no document of its own, and writes the first")
+            return
         }
 
-        var transaction = try await store.begin()
+        let isWhole = try await snapshot.read(found.text, using: grant.allowance) == text()
+        await grant.console.write(
+            isWhole
+                ? "found edition \(found.edition) of its document, kept since the last boot"
+                : "found its document, but not its text")
+    }
+
+    /// Commits the edition after the one `before` holds in `transaction`, checks what both snapshots show,
+    /// and returns the one the commit gave.
+    private static func commitNextEdition(
+        after before: borrowing Snapshot,
+        in transaction: consuming Transaction,
+        _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) -> Snapshot {
+        let found = try await before.read(Keys.welcome, using: grant.allowance)
         let textID = try await transaction.put(text(), using: grant.allowance)
         let next = Document(title: title, edition: (found?.edition ?? 0) + 1, text: textID)
         let nextID = try await transaction.put(next, using: grant.allowance)

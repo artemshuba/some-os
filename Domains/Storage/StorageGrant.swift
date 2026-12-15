@@ -3,7 +3,7 @@ import Store
 import SwiftOS
 
 /// What the storage domain is started with: its console, the disk and which of its blocks hold the
-/// store, its allowance of pages, and its clients.
+/// store, its allowance of pages, its clients, and where it faults on purpose, if it does.
 public struct StorageGrant: ~Copyable, Sendable {
     /// The domain's console.
     public let console: Console
@@ -24,13 +24,17 @@ public struct StorageGrant: ~Copyable, Sendable {
     /// then serves them until the last lets go.
     public let clients: Receiver<StoreClient>
 
+    /// Where in its first commit it faults on purpose; nil for a life that does not.
+    public let fault: StorageFault?
+
     public init(
         console: consuming Console,
         disk: consuming Sender<BlockRequest>,
         firstBlock: Int,
         blockCount: Int,
         allowance: consuming PageAllowance,
-        clients: consuming Receiver<StoreClient>
+        clients: consuming Receiver<StoreClient>,
+        fault: StorageFault?
     ) {
         self.console = console
         self.disk = disk
@@ -38,5 +42,6 @@ public struct StorageGrant: ~Copyable, Sendable {
         self.blockCount = blockCount
         self.allowance = allowance
         self.clients = clients
+        self.fault = fault
     }
 }
