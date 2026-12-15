@@ -167,13 +167,13 @@ struct StoreSizeTests {
                     #expect(taken.insert(block).inserted, "block \(block)")
                 }
             } catch {
-                #expect(error == .full)
+                #expect(error == .full(needing: layout.pool.count - taken.count + count))
                 most = count - 1
             }
         }
 
         #expect(taken.count == layout.pool.count)
         #expect(taken.min() == layout.pool.lowerBound && taken.max() == layout.pool.upperBound - 1)
-        await #expect(throws: StoreFailure.full) { try await blocks.take(1, for: .primary, on: medium) }
+        await #expect(throws: StoreFailure.full(needing: 1)) { try await blocks.take(1, for: .primary, on: medium) }
     }
 }

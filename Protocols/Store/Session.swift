@@ -55,7 +55,7 @@ struct Session: ~Copyable, Sendable {
             throw unanswered ?? StoreError(error)
         }
 
-        if let refusal = StoreError(reply.result) {
+        if let refusal = StoreError(reply.result, waitingWith: reply.ticket) {
             throw refusal
         }
 

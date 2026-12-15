@@ -18,7 +18,7 @@ enum TreeRewrite<Row: TreeRow> {
 
     /// The root of the tree under `root` after `edits`, which are in order; nil when no row is left.
     ///
-    /// - Throws: ``StoreFailure/full`` and what reading and writing objects throws.
+    /// - Throws: ``StoreFailure/full(needing:)`` and what reading and writing objects throws.
     static func root<Medium: StoreMedium & ~Copyable>(
         after edits: [TreeEdit<Row>],
         of root: StoredLink?,
@@ -32,7 +32,8 @@ enum TreeRewrite<Row: TreeRow> {
 
         while top.count > top.capacity {
             guard top.height < TreeNode<Row>.maximumHeight else {
-                throw .full
+                // No store is as large as a tree of this height.
+                throw .full(needing: .max)
             }
 
             var rows: [BranchRow<Row.Key>] = []

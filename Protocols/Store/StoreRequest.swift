@@ -1,7 +1,7 @@
 import SwiftOS
 
-/// A client's request for a session on its collection, or about its revisions, over the channel that is its
-/// right to it.
+/// A client's request for a session on its collection, about its revisions, or to wait for room in the
+/// store, over the channel that is its right to the collection.
 public struct StoreRequest: ~Copyable, Transferable {
     /// What the client wants.
     public let access: StoreAccess
@@ -10,6 +10,9 @@ public struct StoreRequest: ~Copyable, Transferable {
     /// starts from that.
     public let revision: UInt64?
 
+    /// What the client waits with for room; nil when it wants something else.
+    public let ticket: SpaceTicket?
+
     /// Where the storage domain answers.
     public let reply: Sender<StoreReply>
 
@@ -17,6 +20,15 @@ public struct StoreRequest: ~Copyable, Transferable {
     public init(_ access: StoreAccess, revision: UInt64? = nil, replyingOn reply: consuming Sender<StoreReply>) {
         self.access = access
         self.revision = revision
+        ticket = nil
+        self.reply = reply
+    }
+
+    /// A request to answer on `reply` once there is room, or will be none, for what `ticket` was given for.
+    public init(waitingWith ticket: SpaceTicket, replyingOn reply: consuming Sender<StoreReply>) {
+        access = .waitForSpace
+        revision = nil
+        self.ticket = ticket
         self.reply = reply
     }
 

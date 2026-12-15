@@ -26,7 +26,7 @@ public struct StorageGrant: ~Copyable, Sendable {
     /// then serves them until the last lets go.
     public let clients: Receiver<StoreClient>
 
-    /// Where in its first commit it faults on purpose; nil for a life that does not.
+    /// Where in its first commit, or in making room, it faults on purpose; nil for a life that does not.
     public let fault: StorageFault?
 
     public init(

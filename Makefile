@@ -121,10 +121,11 @@ RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 DISK_SIZE :=
 
 # The size of the tests' disks, which QEMU_MACHINE_FLAGS' null disk has too, of the one that is as large as
-# a real disk, and of the one that the hoarder fills.
+# a real disk, of the one that has room for all the hoarder does, and of the one that the churner fills.
 TEST_DISK_SIZE := 4M
 LARGE_DISK_SIZE := 1T
 STORAGE_LIMITS_DISK_SIZE := 12M
+STORAGE_SPACE_DISK_SIZE := 4M
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
 
 # with-screen-800x600: the machine flags $(1) with a GPU whose screen is 800x600, which the display
@@ -270,7 +271,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # only Core sees: a domain's own search path holds SwiftOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
-	Painter Compositor Display Storage Author Reader Hoarder
+	Painter Compositor Display Storage Author Reader Hoarder Churner
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -844,8 +845,7 @@ STORE_UNSENT_LINE := SwiftOS: domain reader: was sent no snapshot: the author is
 
 # The lines of a client that reaches every limit of the store (test-storage-limits, Domains/Hoarder):
 # of an object, of a transaction, of none in a collection, of a collection's policy, of the sessions at
-# once, of all of them together, and of the store's room; and that of the storage domain before it, which
-# may make no store.
+# once, and of all of them together; and that of the storage domain before it, which may make no store.
 LIMITS_UNTRUSTED_LINE := SwiftOS: domain storage: opened no store: it holds no store and is not marked as new, and \
 	is left as it is
 LIMITS_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 12 MiB
@@ -861,9 +861,26 @@ LIMITS_SESSIONS_LINE := SwiftOS: domain hoarder: opened 4 sessions and was refus
 	one and opened the next at once
 LIMITS_TOGETHER_LINE := SwiftOS: domain hoarder: filled 4 transactions on as many collections at once, was refused \
 	a session more, and committed them all
-LIMITS_ROOM_LINE := SwiftOS: domain hoarder: filled the store, was refused a note and a commit more, and its last \
-	commit stands
 LIMITS_END_LINE := SwiftOS: domain hoarder: finished
+
+# The lines of a client that has the storage domain make room (test-storage-space, Domains/Churner): that it
+# found every commit, though the storage domain ended while it made room; that a full store takes removals, and
+# has room again once the snapshot is gone that kept what was removed; that a client may wait for room; that
+# what an open transaction stored stays; and those of the storage domain, which says what it freed, and of the kernel, which says where it faulted.
+SPACE_CHURN_LINE := SwiftOS: domain churner: made its commits beside a snapshot of revision
+SPACE_LOST_LINE := SwiftOS: domain churner: lost the storage domain, and goes on with the next
+SPACE_FULL_LINE := SwiftOS: domain churner: filled the store, and removed 6 leaves there one by one, which a \
+	snapshot kept: no room for as many
+SPACE_UNPINNED_LINE := SwiftOS: domain churner: found room once it let the snapshot go
+SPACE_WAIT_LINE := SwiftOS: domain churner: gave up a wait for room, and was served while it waited again
+SPACE_STORED_LINE := SwiftOS: domain churner: committed what it had stored before room was made
+SPACE_DONE_LINE := SwiftOS: domain churner: removed every leaf, lost no commit and made none twice
+SPACE_LOSS_LINE := SwiftOS: domain churner: lost a commit
+SPACE_FREED_LINE := SwiftOS: domain storage: made room
+SPACE_FIRST_FAULT_LINE := SwiftOS: storage: its first life faulted at step 1 of making room, and the next opened
+SPACE_LATER_FAULT_LINE := SwiftOS: storage: its first life faulted at step 333 of making room, and the next opened
+SPACE_AWAITED_FAULT_LINE := SwiftOS: storage: its first life faulted making room that a client waited for, and the \
+	next opened
 
 # The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
 # and Domains/Display): the screen the GPU reports and the frame each life of the display attaches,
@@ -945,6 +962,9 @@ STORE_DOMAIN_CPU_FAULTS := 178
 
 # The faults of the kernel of test-storage-faults, whose storage domain faults in three more rounds.
 STORAGE_FAULTS_DOMAIN_CPU_FAULTS := 181
+
+# The faults of the kernel of test-storage-space, whose storage domain faults in three rounds.
+STORAGE_SPACE_DOMAIN_CPU_FAULTS := 180
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -1104,7 +1124,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: build run run-fresh run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
-	test-unfit-disks test-storage-faults test-storage-limits
+	test-unfit-disks test-storage-faults test-storage-limits test-storage-space test-storage-boots
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1146,7 +1166,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1167,6 +1187,7 @@ SELFTEST_KERNEL_DEFINES_disk-departures := -DSELFTEST_DISK_DEPARTURES
 SELFTEST_KERNEL_DEFINES_short-replies := -DSELFTEST_SHORT_REPLIES
 SELFTEST_KERNEL_DEFINES_storage-faults := -DSELFTEST_STORAGE_FAULTS
 SELFTEST_KERNEL_DEFINES_storage-limits := -DSELFTEST_STORAGE_LIMITS
+SELFTEST_KERNEL_DEFINES_storage-space := -DSELFTEST_STORAGE_SPACE
 
 # How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
 # Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
@@ -1206,6 +1227,7 @@ test:
 	@$(MAKE) --no-print-directory test-unfit-disks
 	@$(MAKE) --no-print-directory test-storage-faults
 	@$(MAKE) --no-print-directory test-storage-limits
+	@$(MAKE) --no-print-directory test-storage-space
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1520,9 +1542,9 @@ test-storage-faults:
 
 # test-storage-limits: boots a kernel that gives the hoarder a store of its own over a whole disk, marked
 # as new. A storage domain that may make no store must refuse it first, and leave the mark for the next.
-# The hoarder must reach every limit of the storage domain, then all at once, and last fill the store,
-# each an error it gets; one more line of the kernel says how much heap that took. No typed domain may
-# fault that does not in every boot, and the host must find the store full, with the hoarder's commits.
+# The hoarder must reach every limit of the storage domain, then all at once, each an error it gets; one
+# more line of the kernel says how much heap that took. No typed domain may fault that does not in every
+# boot, and the host must find the hoarder's commits.
 STORAGE_LIMITS_DIR = $(BUILD_DIR)/boot-test/storage-limits
 STORAGE_LIMITS_IMAGE = $(STORAGE_LIMITS_DIR)/disk.img
 STORAGE_LIMITS_TIMEOUT_SECONDS := 30
@@ -1536,7 +1558,7 @@ test-storage-limits:
 		--expect-line-start '$(LIMITS_EMPTY_LINE)' --expect-line-start '$(LIMITS_OBJECT_LINE)' \
 		--expect-line-start '$(LIMITS_TRANSACTION_LINE)' --expect-line-start '$(LIMITS_POLICY_LINE)' \
 		--expect-line-start '$(LIMITS_COLLECTION_LINE)' --expect-line-start '$(LIMITS_SESSIONS_LINE)' \
-		--expect-line-start '$(LIMITS_ROOM_LINE)' --expect-line-start '$(LIMITS_TOGETHER_LINE)' \
+		--expect-line-start '$(LIMITS_TOGETHER_LINE)' \
 		--expect-line-start '$(LIMITS_END_LINE)' --expect-line-start '$(STORE_SERVED_LINE)' \
 		--expect-line-start '$(STORE_STORAGE_END_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
 		$(BUILD_DIR)/selftest-storage-limits/kernel.elf $(STORAGE_LIMITS_DIR)
@@ -1544,6 +1566,53 @@ test-storage-limits:
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-limits/kernel.elf) \
 		$(STORAGE_LIMITS_DIR)/qemu.log
 	python3 -I $(STORE_CHECK) hoarder $(STORAGE_LIMITS_IMAGE)
+
+# test-storage-space: boots a kernel that gives the churner a store of its own over a small disk, and has it
+# commit many times what that holds, in four rounds. In three the storage domain's first life faults while it
+# makes room. Every round must end with no commit lost and none done twice, and the host must find the same.
+STORAGE_SPACE_DIR = $(BUILD_DIR)/boot-test/storage-space
+STORAGE_SPACE_IMAGE = $(STORAGE_SPACE_DIR)/disk.img
+STORAGE_SPACE_TIMEOUT_SECONDS := 180
+STORAGE_SPACE_ROUNDS := 4
+test-storage-space:
+	@$(MAKE) --no-print-directory selftest-kernel-storage-space
+	mkdir -p $(STORAGE_SPACE_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) whole $(STORAGE_SPACE_IMAGE) $(STORAGE_SPACE_DISK_SIZE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_SPACE_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(STORAGE_SPACE_TIMEOUT_SECONDS) \
+		--expect-line-start '$(SPACE_CHURN_LINE)' --expect-line-start '$(SPACE_LOST_LINE)' \
+		--expect-line-start '$(SPACE_FULL_LINE)' --expect-line-start '$(SPACE_UNPINNED_LINE)' \
+		--expect-line-start '$(SPACE_WAIT_LINE)' --expect-line-start '$(SPACE_STORED_LINE)' \
+		--expect-line-start '$(SPACE_DONE_LINE)' \
+		--expect-line-start '$(SPACE_FREED_LINE)' --expect-line-start '$(SPACE_FIRST_FAULT_LINE)' \
+		--expect-line-start '$(SPACE_LATER_FAULT_LINE)' --expect-line-start '$(SPACE_AWAITED_FAULT_LINE)' \
+		--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		--reject-line-start '$(SPACE_LOSS_LINE)' \
+		$(BUILD_DIR)/selftest-storage-space/kernel.elf $(STORAGE_SPACE_DIR)
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-space/kernel.elf,$(STORAGE_SPACE_DOMAIN_CPU_FAULTS)) \
+		$(STORAGE_SPACE_DIR)/qemu.log
+	test "$$(grep -c '^$(SPACE_DONE_LINE)' $(STORAGE_SPACE_DIR)/serial.log)" = $(STORAGE_SPACE_ROUNDS)
+	python3 -I $(STORE_CHECK) churner $(STORAGE_SPACE_IMAGE) $(STORAGE_SPACE_ROUNDS)
+
+# test-storage-boots: boots the normal kernel $(STORAGE_BOOT_COUNT) times on one small image, as `make run`
+# would over a long time: many times the commits it has room for. `make test` leaves it out, as it takes half an
+# hour.
+STORAGE_BOOTS_DIR = $(BUILD_DIR)/boot-test/storage-boots
+STORAGE_BOOTS_IMAGE = $(STORAGE_BOOTS_DIR)/disk.img
+STORAGE_BOOT_COUNT := 300
+# Far more than a boot takes, as the Mac may be busy with something else for so long a time.
+STORAGE_BOOTS_TIMEOUT_SECONDS := 60
+test-storage-boots: $(KERNEL)
+	mkdir -p $(STORAGE_BOOTS_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_BOOTS_IMAGE) $(TEST_DISK_SIZE)
+	boot=0; while [ $$boot -lt $(STORAGE_BOOT_COUNT) ]; do \
+		boot=$$((boot + 1)); \
+		QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_BOOTS_IMAGE))' \
+			sh $(BOOT_TEST) --expect pass --timeout $(STORAGE_BOOTS_TIMEOUT_SECONDS) \
+			--expect-line-start '$(STORE_SERVED_LINE)' $(KERNEL) $(STORAGE_BOOTS_DIR) || exit 1; \
+	done
+	python3 -I $(STORE_CHECK) old-author $(STORAGE_BOOTS_IMAGE) $(STORAGE_BOOT_COUNT)
 
 # The display test's files: its logs, the monitor's socket and the screenshot, and the script that
 # takes the screenshot and checks it.

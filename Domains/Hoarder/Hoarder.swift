@@ -5,8 +5,9 @@ import SwiftOS
 /// A client that takes all a store gives: it reaches every limit of the storage domain, and requires
 /// that each is an error it gets, and never the storage domain's end.
 ///
-/// Only a kernel built with `SELFTEST_STORAGE_LIMITS` starts it, on a store of its own over a whole disk.
-/// It leaves that store full. `Tests/Boot/check-store.py` knows what it commits.
+/// Only a kernel built with `SELFTEST_STORAGE_LIMITS` starts it, on a store of its own over a whole disk,
+/// which has room for it all: what a full one does is the churner's to find (`Domains/Churner`).
+/// `Tests/Boot/check-store.py` knows what it commits.
 public enum Hoarder: DomainProgram {
     public static let name: StaticString = "hoarder"
 
@@ -38,7 +39,6 @@ public enum Hoarder: DomainProgram {
             try await askAgainstItsPolicy(try await right(from: grant.contraryStores), grant)
             try await fillSessions(of: store, grant)
             try await fillEveryTransaction(of: store, second, third, fourth, grant)
-            try await fillStore(store, grant)
         } catch {
             await grant.console.write("was refused what is within the limits")
         }
@@ -314,57 +314,5 @@ public enum Hoarder: DomainProgram {
             areFull && isRefused && committed.revision == base + 1 && revisions == [1, 1, 1],
             "filled \(sessionLimit) transactions on as many collections at once, was refused a session more, and committed them all",
             else: "everything at once", grant)
-    }
-
-    // MARK: - The store
-
-    /// Stores notes until the store has no room, and is then refused a commit too, which must change
-    /// nothing; a note the transaction was shown needs no room.
-    private static func fillStore(
-        _ store: borrowing Store, _ grant: borrowing HoarderGrant
-    ) async throws(StoreError) {
-        var number = shownLimit
-        var isFull = false
-        let base = try await store.snapshot().revision
-
-        while !isFull {
-            // A session is shown only so many notes: the next stores the rest.
-            var transaction = try await store.begin()
-
-            for _ in 0..<shownLimit where !isFull {
-                let refusal = await refusal(of: Note(number), in: &transaction, grant)
-                isFull = refusal == .full
-
-                guard isFull || refusal == nil else {
-                    throw .refused
-                }
-
-                number += 1
-            }
-        }
-
-        let commitRefusal = try await refusalOfCommit(to: store, grant)
-        let next = try await store.begin()
-
-        await report(
-            commitRefusal == .full && next.base == base,
-            "filled the store, was refused a note and a commit more, and its last commit stands",
-            else: "the room of the store", grant)
-    }
-
-    /// Why a commit to the full `store` was refused, of a value it was shown there; nil when it was not.
-    private static func refusalOfCommit(
-        to store: borrowing Store, _ grant: borrowing HoarderGrant
-    ) async throws(StoreError) -> StoreError? {
-        var transaction = try await store.begin()
-        _ = try await transaction.read(try entry(1), using: grant.allowance)
-        try await transaction.set(try entry(0), to: Note(1), using: grant.allowance)
-
-        do throws(StoreError) {
-            _ = try await transaction.commit()
-            return nil
-        } catch {
-            return error
-        }
     }
 }

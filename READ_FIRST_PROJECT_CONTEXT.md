@@ -84,6 +84,8 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make test-unfit-disks` | Boots the kernel on ten disks that may hold no store, read-only, too short, of another format or damaged, and checks that nothing is written to them. Part of `make test`. |
 | `make test-storage-faults` | Boots a kernel whose storage domain faults at every point of a commit, and checks that no commit is lost or done twice. Part of `make test`. |
 | `make test-storage-limits` | Boots a kernel whose one client of the store reaches every limit of it, and all at once, and checks that each is an error it gets. Part of `make test`. |
+| `make test-storage-space` | Boots a kernel whose client commits many times what a small store holds, while the storage domain makes room and faults doing it. Part of `make test`. |
+| `make test-storage-boots` | Boots the normal kernel 300 times on one small image, in about half an hour. Not part of `make test`. |
 | `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the painter's last frame is on the screen, shown through the display's second life, and checks every pixel. Part of `make test`. |
 | `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
@@ -220,7 +222,8 @@ The order is **(default)**; it follows what each step needs from the one before.
   (`make test-store-images`). S6.2 built: the storage domain runs it on the whole disk, whatever its
   size, and leaves one that is not its own as it is (`test-large-disk`, `test-unfit-disks`). S6.3
   built: which older revisions stay, and the walk that frees what nothing reaches, in the library
-  alone (`make test-host`); the storage domain does not run it yet.
+  (`make test-host`). S6.4 built: the storage domain runs it beside its clients, open sessions keep what
+  they reach, a full store takes removals, and a client may wait for room (`test-storage-space`).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

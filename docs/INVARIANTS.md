@@ -190,4 +190,4 @@ them here when the owner or the code says otherwise.
     A block taken after that walk began is marked before anything is written to it, and one freed is
     taken again only once the publication that says so is durable. A session pins what it is given
     before anybody else uses the engine. Any error on the way frees nothing that was not walked
-    **(default)** (`StoreEngine.reclaim`, `ObjectSpace.marks`, `Pins`).
+    **(default)** (`StoreEngine.reclaim`, `ObjectSpace.marks`, `Pins`, `SessionHold`).

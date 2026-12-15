@@ -10,6 +10,9 @@ public struct KnownObjects: Sendable {
     /// Where each lies.
     private var places: [Digest: LocationPair] = [:]
 
+    /// How many there are.
+    public var count: Int { places.count }
+
     /// Whether there are as many as there may be.
     public var isFull: Bool { places.count >= limit }
 

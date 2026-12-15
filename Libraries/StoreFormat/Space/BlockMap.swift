@@ -64,7 +64,7 @@ struct BlockMap: Sendable {
 
     /// Takes `count` free blocks one after another for `side`, and returns the first.
     ///
-    /// - Throws: ``StoreFailure/full`` when there are none, ``StoreFailure/medium`` and
+    /// - Throws: ``StoreFailure/full(needing:)`` when there are none, ``StoreFailure/medium`` and
     ///   ``StoreFailure/damaged(block:)`` when a map could not be read. Nothing was taken then.
     mutating func take<Medium: StoreMedium & ~Copyable>(
         _ count: Int,
@@ -91,7 +91,8 @@ struct BlockMap: Sendable {
             }
         }
 
-        throw .full
+        // So many may be free, and not one after another.
+        throw .full(needing: freeBlockCount + count)
     }
 
     /// Takes the blocks of `range`, which lie in one zone and are free.

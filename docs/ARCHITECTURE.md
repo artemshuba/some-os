@@ -1280,8 +1280,8 @@ header names the payload's type and version (`Schema`), and a type writes and re
 
 Nothing that the current publication or the one before it reaches is ever written over. A block becomes
 free only by a cycle that walks over everything reached (`StoreEngine.startReclaiming`, then `reclaim`
-once for each step, so that commits may come between any two). The library has it and its tests run it;
-the storage domain starts none yet, so a running store still only fills up. A cycle has four parts:
+once for each step, so that commits may come between any two). The storage domain runs one whenever it is
+time to ("Making room" below). A cycle has four parts:
 
 1. **Choosing** (`HistorySelection`). Of a collection's older revisions the last 15 stay, and then fewer
    the older they are (`AgeRule`): 35 of 100, 142 of a million. Of those, the newest of all collections
@@ -1298,6 +1298,11 @@ the storage domain starts none yet, so a running store still only fills up. A cy
 4. **Sweeping** (`BlockMap.free`). What has no mark becomes free, up to 16 zones in one publication. It
    takes no block of the pool, so a full store can do it. An error before this frees nothing.
 
+An ordinary change leaves two reserves of 98 blocks each (`StoreLayout`), and is refused where it would not,
+with the number of blocks that have to be free for it. A commit that only removes may use the first of them,
+and one that removes a single name the second too, when nothing else is left (`CommitRoom`). When there is no
+room to keep the revision before it either, such a commit lets that go. So a full store still takes one.
+
 `Tools/read-store.py` reads a store from the host, and shares no code with the library.
 
 ## The storage domain
@@ -1308,7 +1313,7 @@ reader (`Domains/Reader`) may read the first; the storage domain (`Domains/Stora
 in its part of the disk and has no device; the disk domain drives the device and knows no store.
 `Protocols/Store` is what a client imports. `StorageDemonstration` starts the two clients, after the
 scribe's round, over the same port, on a `StorageRound`: the disk domain and the supervised storage
-domain, which `StorageLimitsDemonstration` uses too.
+domain, which `StorageLimitsDemonstration` and `StorageSpaceDemonstration` use too.
 
 The storage domain is told where on the disk its store starts, and takes everything from there to the
 disk's end: the disk domain says how much that is, whether it can be written, and whether a write can be
@@ -1383,9 +1388,9 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
     a collection has as many entries as were added, and a store 512 collections. Each limit is an error
     its client gets, and never the storage domain's end. `make test-storage-limits` gives the hoarder
     (`Domains/Hoarder`) a store over the whole disk: it reaches each limit, fills four transactions on
-    four collections at once, commits them, and last fills the store. That takes about 473 KiB of the
-    storage domain's heap. A large disk adds the maps it keeps in memory, some 30 of 4 KiB at most, so
-    the domain asks for 768 KiB; the boot's own round takes 111, and 128 on a disk of 1 TiB.
+    four collections at once, and commits them. That takes about 480 KiB of the storage domain's heap, and
+    some 650 while it makes room on a disk that is short of it. A large disk adds the maps it keeps in
+    memory, some 30 of 4 KiB at most, so the domain asks for 1 MiB.
 12. **History.** A collection keeps its older revisions or does not, as its client's right says
     (`StoreClient.keepsHistory`), and its first commit settles it: a right that says otherwise later may
     read it, and begins no transaction. The right to a collection is the right to all the revisions it
@@ -1399,6 +1404,30 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
     goes back to revision 1; the next boot finds the first edition there, looks at the revision
     before, restores that and goes forward from it. A boot cut short before the way back left its
     last edition as the newest, and the author goes on from it.
+13. **Making room.** One task of the domain's runs the cycles (`SharedStore.makeRoom`), and sleeps until there
+    is one to run: when little room is left (`StoreEngine.needsReclaiming`), or when a client was refused for
+    want of it and something changed since the last began (`Housekeeping`). It takes the engine as a
+    session does, for one step. After a step, a session that waits comes before the next, so a client waits
+    for one step at most: a few reads of the disk, or one publication.
+14. **What a session keeps.** Everything a session can reach is under the entries it reads, or under those it
+    was shown something in before, or was stored by it. `SessionHold` pins these, in the same turn of the
+    engine that found or wrote them. Its end lets them go; when another task has the engine just then, that is
+    done as the engine comes back. Pins are in memory alone: a life that ends takes them with it, and its
+    clients' sessions are over as well.
+15. **Waiting for room.** A client that is refused for want of room hears `.full` when making room would give
+    none, and otherwise `.reclaiming` with a `SpaceTicket`. The ticket holds nothing and grants nothing: it
+    says how many blocks have to be free, and how many the transaction had stored by then, which the client
+    stores again when it starts over. `Store.waitForSpace` sends it back, and the answer comes when the cycle
+    ends (`SpaceWaiter`), or at once when there is room. A client that waits is an entry in a
+    list, not a task, so the storage domain goes on serving it. It waits for one whole cycle more when something changed during the
+    first, and then hears `.full`: so nobody waits for ever, and a client that repeats what was refused
+    comes to an end. When the storage domain ends, the channel closes, and the client asks the next life.
+16. **The proof of that.** `make test-storage-space` gives the churner (`Domains/Churner`) a store of 4 MiB. In
+    each of four rounds two of its tasks make 60 commits each beside a snapshot; then it fills the store,
+    removes leaves there one by one under a snapshot, which must give no room, lets that go, which must, gives
+    up one wait and is served during another. In three of the rounds the storage domain faults while it
+    makes room: at the first step, at the 333rd, and while a client waits. The host then finds every commit
+    once. `make test-storage-boots` boots the normal kernel 300 times on one image.
 
 ## The display
 
@@ -1568,7 +1597,8 @@ apart.
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
-| The storage domain frees nothing: the library can, but the domain starts no cycle, and its sessions pin nothing. When the disk `make run` keeps is full, the author says so, and `make run-fresh` starts over. | A store that fills up: cycles beside the clients, in the domain. |
+| A client that waits for room gets none kept for it: another may take it first, and then it waits again. One that gives up keeps its place among the 16 until the cycle ends. Nobody is told when room comes after a wait ended in `.full`. The author waits for none. | Many clients that compete for the last room, or one that must not be overtaken. |
+| A domain whose clients have all left ends only once the cycle under way has: about two seconds on an empty disk of 1 TiB, in QEMU, and longer on a full one. | A machine that must turn off at once. |
 | The walk that finds free blocks reads every object that has links, each time. Marks of more than four zones go to the disk. One object of a client's that is damaged and has links ends the cycle, and nothing is freed while it is reached. | A disk so large that a cycle takes too long beside its clients, or one that loses blocks. |
 | The author settles only a commit the storage domain ended in. Ended under any other call, it gives up with a line. | A client that must go on through every end of a service it uses. |
 | The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once, whoever opens them, so one client can leave the others none, and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
@@ -1650,7 +1680,7 @@ Built:
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
   real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
   virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Storage`, which keeps a store
-  on the disk, its clients `Author`, `Reader` and `Hoarder`, the last for a self-test kernel alone,
+  on the disk, its clients `Author`, `Reader`, `Hoarder` and `Churner`, the last two for self-test kernels alone,
   `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
@@ -1739,7 +1769,7 @@ Planned **(default)**:
 | The store's format: the hash, objects, schemas, values | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift` |
 | The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
 | Making room in the store: which revisions stay, the walk, pins, freeing | `Libraries/StoreFormat/Reclaim`, `Tests/LibraryTests/StoreFormat/Reclaim` | `StoreEngine+Reclaiming.swift`, `AgeRule.swift`, `HistorySelection.swift`, `HistoryPruning.swift`, `RootWalk.swift`, `StoreWalk.swift`, `BlockMarks.swift`, `Pins.swift`, `ReclaimInterleavingTests.swift`, `ReclaimRecoveryTests.swift` |
-| The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
+| The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Domains/Churner`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `SessionHold.swift`, `Housekeeping.swift`, `SpaceTicket.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `Churner.swift`, `Shelf.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `StorageSpaceDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |

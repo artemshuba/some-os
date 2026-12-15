@@ -38,12 +38,33 @@ actor StorageService {
         self.endings = endings
     }
 
+    /// Makes room in the store whenever it is time to, until ``finish()``; says so when that ended the store.
+    func makeRoom() async {
+        do throws(StoreFailure) {
+            try await store.makeRoom()
+        } catch {
+            if error == .ended {
+                try? await endings.send(.storeEnded)
+            }
+        }
+    }
+
+    /// Has ``makeRoom()`` return once it is done with what it is at.
+    func finish() async {
+        await store.close()
+    }
+
     // MARK: - Clients
 
     /// Serves `served` until it lets its right go and every session it opened has ended.
     func serve(_ served: ServedClient) async {
         await withDiscardingTaskGroup { group in
             while let request = try? await served.client.requests.receive() {
+                guard request.access != .waitForSpace else {
+                    await wait(request, on: served.client.collection)
+                    continue
+                }
+
                 if let session = await open(request, for: served.client) {
                     group.addTask { await self.serve(session) }
                 }
@@ -75,18 +96,23 @@ actor StorageService {
 
         var refusal = StoreResult.unavailable
 
+        // The right may say of the collection's history what its first commit did not: a commit would fail.
         do throws(StoreFailure) {
-            let (revision, state) = try await start(request, for: client)
+            let opened = try await store.open(
+                request.revision, of: client.collection, keepingHistory: isWriting ? client.keepsHistory : nil)
 
             if let channel = try? makeChannel(of: SessionRequest.self, capacity: Self.sessionRequestCapacity) {
-                let session = ServedSession(channel.second, from: state)
+                let session = ServedSession(
+                    channel.second, from: SessionState(on: opened, for: client, isWriting: isWriting))
 
                 // When the client is gone, the channel closes with this answer, and the session ends.
-                try? await request.reply.send(StoreReply(openedOn: revision, channel.first))
+                try? await request.reply.send(StoreReply(openedOn: opened.number, channel.first))
 
                 finishOpening(session, isWriting: isWriting)
                 return session
             }
+
+            await store.end(opened.hold)
         } catch {
             refusal = StoreResult(error)
         }
@@ -108,29 +134,6 @@ actor StorageService {
         } catch {
             return StoreReply(refusing: StoreResult(error))
         }
-    }
-
-    /// The revision that the session `request` asks for is on, and the state it starts from.
-    ///
-    /// - Throws: ``StoreFailure/otherPolicy`` when `client` would write a collection that was made to keep its
-    ///   history, and has the right to one that does not, or the other way round: its commit would fail.
-    private func start(
-        _ request: borrowing StoreRequest, for client: borrowing StoreClient
-    ) async throws(StoreFailure) -> (revision: UInt64, state: SessionState) {
-        let isWriting = request.access == .write
-
-        if let revision = request.revision {
-            let found = try await store.revision(revision, of: client.collection)
-            return (revision, SessionState(on: found?.entries, for: client, isWriting: isWriting))
-        }
-
-        let head = try await store.head(of: client.collection)
-
-        guard !isWriting || head.map({ $0.keepsHistory == client.keepsHistory }) ?? true else {
-            throw .otherPolicy
-        }
-
-        return (head?.revision ?? 0, SessionState(on: head?.entries, for: client, isWriting: isWriting))
     }
 
     /// Counts a new session of `client` as being opened, and its transaction when `isWriting` is true;
@@ -167,6 +170,15 @@ actor StorageService {
         }
 
         return nil
+    }
+
+    /// Whether a transaction on `collection` is open whose client has not let it go.
+    private func isWriting(_ collection: StoreName) -> Bool {
+        guard let writer = writers[collection] else {
+            return false
+        }
+
+        return writer.map { !$0.requests.isAbandoned } ?? true
     }
 
     /// Notes that the client of `session` was answered: it is open, a transaction when `isWriting` is
@@ -206,6 +218,7 @@ actor StorageService {
             try? await request.reply.send(reply)
         }
 
+        await store.end(state.hold)
         sessions.removeAll { $0 === session }
         endWriting(of: state.isWriting ? state.collection : nil)
     }
@@ -229,7 +242,43 @@ actor StorageService {
                 return nil
             }
 
+            if case .full(let neededBlockCount) = error, await makesRoom(for: neededBlockCount) {
+                return SessionReply(
+                    waitingWith: SpaceTicket(
+                        neededBlockCount: neededBlockCount, storedBlockCount: state.storedBlockCount))
+            }
+
             return SessionReply(StoreResult(error))
+        }
+    }
+
+    // MARK: - Room
+
+    /// Whether room is made now for a client that was refused for want of `neededBlockCount` free blocks, or
+    /// was meanwhile; false when that would not help. A client that let a snapshot go to make room is not told
+    /// that there is none.
+    private func makesRoom(for neededBlockCount: Int) async -> Bool {
+        if await store.makesRoom(for: neededBlockCount) {
+            return true
+        }
+
+        await waitForDroppedSessions()
+        return await store.makesRoom(for: neededBlockCount)
+    }
+
+    /// Has the client that asked `request`, on `collection`, wait for room. What it let go before it asked
+    /// counts as gone.
+    private func wait(_ request: consuming StoreRequest, on collection: StoreName) async {
+        await waitForDroppedSessions()
+        await store.wait(SpaceWaiter(request, isWriting: isWriting(collection)))
+    }
+
+    /// Waits until every session is over whose client let it go: what it kept may be freed then.
+    private func waitForDroppedSessions() async {
+        while sessions.contains(where: { $0.requests.isAbandoned }) {
+            guard let barrier = try? turnstile.join(), await Turnstile.wait(for: barrier) else {
+                return
+            }
         }
     }
 }

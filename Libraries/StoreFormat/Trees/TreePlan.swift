@@ -6,6 +6,9 @@ struct TreePlan<Row: TreeRow> {
     /// How many nodes the edits reach at each level, the leaves first.
     private var touchedCounts: [Int] = []
 
+    /// How many others beside them there are at each level for them to be joined with, at most one for each.
+    private var neighborCounts: [Int] = []
+
     /// Notes that `edits` reach the node that `link` names, at `position`, and the nodes they reach under
     /// it. Reads no leaf but a root.
     ///
@@ -23,7 +26,10 @@ struct TreePlan<Row: TreeRow> {
             return
         }
 
-        for (index, own) in edits.split(among: children) where !own.isEmpty {
+        let touched = edits.split(among: children).filter { !$0.edits.isEmpty }
+        noteNeighbors(min(touched.count, children.count - touched.count), atHeight: height - 1)
+
+        for (index, own) in touched {
             if height == 1 {
                 note(1, atHeight: 0)
             } else {
@@ -38,7 +44,8 @@ struct TreePlan<Row: TreeRow> {
     ///
     /// At each level a reached node becomes itself and the neighbor it is joined with when it has become
     /// short, or the two halves it is cut into when it has too many rows; what is added to it beyond that
-    /// fills nodes of its own. A level gains at most the nodes cut from the one below.
+    /// fills nodes of its own. A level gains at most the nodes cut from the one below. A node whose last
+    /// child is joined with one under another node lost all its others, which were counted.
     func nodeCount(puts: Int) -> Int {
         var total = 0
         var added = puts
@@ -48,8 +55,9 @@ struct TreePlan<Row: TreeRow> {
             let touched = touchedCounts[height]
             let isRoot = height == touchedCounts.count - 1
             let capacity = height == 0 ? Row.leafCapacity : Row.branchCapacity
-            let cut = min(touched, added) + added / capacity
-            topCount = touched + (isRoot ? cut : touched + added / capacity)
+            let halved = min(touched, added)
+            let cut = halved + added / capacity
+            topCount = touched + (isRoot ? cut : min(touched, neighborCounts[height] + halved) + added / capacity)
             total += topCount
             added = cut
         }
@@ -72,9 +80,16 @@ struct TreePlan<Row: TreeRow> {
     private mutating func note(_ count: Int, atHeight height: Int) {
         while touchedCounts.count <= height {
             touchedCounts.append(0)
+            neighborCounts.append(0)
         }
 
         touchedCounts[height] += count
+    }
+
+    /// Adds `count` to the neighbors of those at `height`.
+    private mutating func noteNeighbors(_ count: Int, atHeight height: Int) {
+        note(0, atHeight: height)
+        neighborCounts[height] += count
     }
 }
 

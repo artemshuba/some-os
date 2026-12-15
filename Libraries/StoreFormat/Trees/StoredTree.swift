@@ -123,7 +123,7 @@ struct StoredTree<Row: TreeRow>: Equatable, Sendable {
     /// differ are written, each once but for a few.
     ///
     /// - Precondition: The keys of `edits` ascend: a tree made from others would be whole, and unreadable.
-    /// - Throws: ``StoreFailure/full`` and what reading and writing objects throws. What was written
+    /// - Throws: ``StoreFailure/full(needing:)`` and what reading and writing objects throws. What was written
     ///   then belongs to nothing.
     func applying<Medium: StoreMedium & ~Copyable>(
         _ edits: [TreeEdit<Row>],

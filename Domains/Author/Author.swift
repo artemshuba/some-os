@@ -14,8 +14,8 @@ import SwiftOS
 /// author knows the page's digest. Before its later commits it sends its snapshot to the reader, another
 /// domain.
 ///
-/// At the end it goes back to revision 1, the first edition, as a new revision; the next boot goes
-/// forward again, from the edition this one left.
+/// At the end it goes back to the oldest revision the store keeps, as a new one: the first edition, until
+/// after many boots that went to make room. The next boot goes forward again, from the edition this one left.
 ///
 /// `Tests/Boot/check-store.py` checks the disk's image after the boot.
 public enum Author: DomainProgram {
@@ -56,7 +56,7 @@ public enum Author: DomainProgram {
     private static func complaint(about error: StoreError) -> String {
         switch error {
         case .closed: "lost its store: the storage domain is gone"
-        case .full: "found its store full: nothing in it is ever freed"
+        case .full, .reclaiming: "found its store full, and does not wait for room"
         default: "its store refused it"
         }
     }
@@ -342,54 +342,5 @@ public enum Author: DomainProgram {
         await grant.console.write(
             "cancelled a commit on its way, and the base of the next transaction told that it "
                 + (isDone ? "was done" : "was not done"))
-    }
-
-    // MARK: - History
-
-    /// Goes back to revision 1 as a new revision, which must hold the first edition, and checks that the
-    /// revision it leaves is still there. A revision the collection did not come to is refused.
-    private static func goBack(
-        on store: borrowing Store, _ grant: borrowing AuthorGrant
-    ) async throws(StoreError) {
-        var transaction = try await store.begin()
-        let left = transaction.base
-        let document = try await transaction.read(Keys.welcome, using: grant.allowance)
-        let isRefused = await isRefusedRevision(left + 1, of: store, in: &transaction)
-
-        try await transaction.restore(revision: 1)
-        let back = try await transaction.commit()
-        let first = try await back.read(Keys.welcome, using: grant.allowance)
-        let draft = try await back.read(Keys.draft, using: grant.allowance)
-
-        let behind = try await store.snapshot(revision: left)
-        let isKept = try await behind.read(Keys.welcome, using: grant.allowance) == document
-        let isRight = isRefused && isKept && first?.edition == 1 && draft == first && back.revision == left + 1
-
-        await grant.console.write(
-            isRight
-                ? "went back to edition 1 as revision \(back.revision), and revision \(left) still holds edition \(document?.edition ?? 0)"
-                : "went back, and found something else")
-    }
-
-    /// Whether `revision`, which the collection did not come to, is refused both to read from `store` and to
-    /// restore in `transaction`.
-    private static func isRefusedRevision(
-        _ revision: UInt64, of store: borrowing Store, in transaction: inout Transaction
-    ) async -> Bool {
-        do throws(StoreError) {
-            _ = try await store.snapshot(revision: revision)
-            return false
-        } catch {
-            guard error == .noSuchRevision else {
-                return false
-            }
-        }
-
-        do throws(StoreError) {
-            try await transaction.restore(revision: revision)
-            return false
-        } catch {
-            return error == .noSuchRevision
-        }
     }
 }

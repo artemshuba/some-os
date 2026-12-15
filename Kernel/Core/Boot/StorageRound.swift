@@ -105,7 +105,7 @@ final class StorageRound {
 
     /// Writes how each life of the storage domain ended, whether the first faulted where it was asked to
     /// and the next served to its end, and the most memory the last held at once. A storage domain that
-    /// refused its disk had one life, and no commit to fault in.
+    /// refused its disk had one life, and nothing to fault in.
     private func writeLives(to console: inout Drivers.Console) {
         let endings = supervisor.recentEndings
 
@@ -128,13 +128,18 @@ final class StorageRound {
         console.write(" KiB at most\n")
     }
 
-    /// Writes where in a commit `fault` is.
+    /// Writes where `fault` is.
     private static func writeMoment(of fault: StorageFault, to console: inout Drivers.Console) {
         switch fault {
         case .beforeFlush: console.write("in a commit, before its first flush")
         case .beforeSuperblock: console.write("in a commit, before its superblock")
         case .superblockQueued: console.write("in a commit, with its superblock on its way")
         case .beforeAnswer: console.write("after a commit, before its answer")
+        case .makingRoom(let turn):
+            console.write("at step ")
+            console.write(decimal: turn)
+            console.write(" of making room")
+        case .whileAwaited: console.write("making room that a client waited for")
         }
     }
 }

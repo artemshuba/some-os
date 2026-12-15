@@ -203,7 +203,7 @@ struct StoreEngineTests {
         var engine = try await disk.openEngine()
         var committed: UInt64 = 0
 
-        await #expect(throws: StoreFailure.full) {
+        let refusal = await #expect(throws: StoreFailure.self) {
             while true {
                 let body = [UInt8](repeating: UInt8(committed & 0xff), count: 20_000)
                 let document = SampleDocument(title: "\(committed)", body: body)
@@ -211,6 +211,13 @@ struct StoreEngineTests {
             }
         }
 
+        // It says how much must be free, and more than is.
+        guard case .full(let needing) = refusal else {
+            Issue.record("\(String(describing: refusal))")
+            return
+        }
+
+        #expect(needing > engine.freeBlockCount && needing < engine.freeBlockCount + 40)
         #expect(committed > 20)
         #expect(engine.hasEnded == false)
         #expect(engine.space.blocks.freeBlockCount >= 196, "the working and the emergency reserve")

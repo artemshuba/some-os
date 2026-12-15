@@ -26,18 +26,28 @@ struct SessionState: Sendable {
     /// The entries of the revision the session is on.
     private var entries: StoredLink?
 
-    /// What the transaction changed in them.
+    /// What keeps those, and all the session was shown, from being freed.
+    private(set) var hold: SessionHold
+
+    /// How many objects it was shown before it came to ``entries``.
+    private var earlierKnownCount = 0
+
+    /// How many blocks the transaction stored objects in.
+    private(set) var storedBlockCount = 0
+
+    /// What the transaction changed in the entries.
     private var edits = EntryEdits(limit: maximumChangedNameCount)
 
     /// The objects the session was shown.
     private var known = KnownObjects(limit: maximumKnownCount)
 
-    /// A session on `entries`, a revision of the collection that `client` has the right to; a transaction
+    /// A session on `opened`, a revision of the collection that `client` has the right to; a transaction
     /// when `isWriting` is true.
-    init(on entries: StoredLink?, for client: borrowing StoreClient, isWriting: Bool) {
+    init(on opened: OpenedRevision, for client: borrowing StoreClient, isWriting: Bool) {
         collection = client.collection
         keepsHistory = client.keepsHistory
-        self.entries = entries
+        entries = opened.entries
+        hold = opened.hold
         self.isWriting = isWriting
     }
 
@@ -167,8 +177,12 @@ struct SessionState: Sendable {
 
         // The store takes no link to what is not known. Without that a client could store an object that
         // links to a digest it guessed, read it, and so be shown what it guessed.
-        let stored = try await store.put(object, knowing: known)
+        let stored = try await store.put(object, knowing: known, in: hold)
         let digest = stored.link.digest
+
+        if known[digest] == nil {
+            storedBlockCount += stored.link.blockCount
+        }
 
         guard known.admit([stored.link]) else {
             return SessionReply(.tooMany)
@@ -208,8 +222,7 @@ struct SessionState: Sendable {
             return SessionReply(.refused)
         }
 
-        entries = try await store.revision(revision, of: collection)?.entries
-        edits = EntryEdits(limit: Self.maximumChangedNameCount)
+        go(to: try await store.move(hold, to: revision, of: collection, keeping: shownEntries))
         return SessionReply(.done)
     }
 
@@ -217,10 +230,22 @@ struct SessionState: Sendable {
     ///
     /// - Throws: ``StoreFailure/ended`` when nobody knows whether it was done.
     private mutating func commit(to store: SharedStore) async throws(StoreFailure) -> SessionReply {
-        let committed = try await store.commit(edits, onto: entries, of: collection, keepsHistory: keepsHistory)
-        entries = committed.entries
-        edits = EntryEdits(limit: Self.maximumChangedNameCount)
+        let committed = try await store.commit(
+            edits, onto: entries, of: collection, keepsHistory: keepsHistory, in: hold, keeping: shownEntries)
+        go(to: committed)
         isWriting = false
-        return SessionReply(.done, revision: committed.revision)
+        return SessionReply(.done, revision: committed.number)
+    }
+
+    /// The entries the session is on, when it was shown something since it came to them: it may still read
+    /// that when it is on others.
+    private var shownEntries: StoredLink? { known.count > earlierKnownCount ? entries : nil }
+
+    /// Has the session be on `opened`, with no changes.
+    private mutating func go(to opened: OpenedRevision) {
+        entries = opened.entries
+        hold = opened.hold
+        edits = EntryEdits(limit: Self.maximumChangedNameCount)
+        earlierKnownCount = known.count
     }
 }

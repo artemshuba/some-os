@@ -25,8 +25,8 @@ public enum StoreFailure: Error, Equatable, Sendable {
     /// alone.
     case damaged(block: Int)
 
-    /// The store has no room for the object. Nothing was changed.
-    case full
+    /// The store has no room for it, and would have with `needing` blocks free in all. Nothing was changed.
+    case full(needing: Int)
 
     /// The store holds no object of that digest.
     case absent

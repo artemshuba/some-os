@@ -35,12 +35,15 @@ enum DiskDemonstration {
     /// device is quiet and every page of theirs came back. A kernel built with
     /// `SELFTEST_DISK_DEPARTURES` runs a round for each of ``departures`` between the two.
     ///
-    /// One built with `SELFTEST_STORAGE_LIMITS` runs ``StorageLimitsDemonstration`` in place of all these.
+    /// One built with `SELFTEST_STORAGE_LIMITS` runs ``StorageLimitsDemonstration`` in place of all these, and
+    /// one built with `SELFTEST_STORAGE_SPACE` runs ``StorageSpaceDemonstration``.
     static func run(over device: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) -> Bool {
         let port = VirtioPort(device)
 
         #if SELFTEST_STORAGE_LIMITS
             return StorageLimitsDemonstration.run(over: port, writingTo: &console)
+        #elseif SELFTEST_STORAGE_SPACE
+            return StorageSpaceDemonstration.run(over: port, writingTo: &console)
         #else
             return runRounds(over: port, writingTo: &console)
         #endif

@@ -68,7 +68,7 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
 
     /// Writes `object` to two free blocks, and returns the link to it.
     ///
-    /// - Throws: ``StoreFailure/full`` and what reading a map or writing throws. The blocks taken stay
+    /// - Throws: ``StoreFailure/full(needing:)`` and what reading a map or writing throws. The blocks taken stay
     ///   taken.
     mutating func place(_ object: StoreObject) async throws(StoreFailure) -> StoredLink {
         let primary = try await take(1, for: .primary)
@@ -145,7 +145,7 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     /// object.
     ///
     /// - Precondition: `buffer` holds as many blocks as the object takes.
-    /// - Throws: ``StoreFailure/full`` and what reading a map or writing throws.
+    /// - Throws: ``StoreFailure/full(needing:)`` and what reading a map or writing throws.
     mutating func write(
         _ buffer: consuming Medium.Buffer,
         header: ObjectHeader,

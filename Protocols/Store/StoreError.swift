@@ -31,8 +31,14 @@ public enum StoreError: Error, Equatable, Sendable {
     /// The collection has no such revision: it did not come to it yet, or keeps no history.
     case noSuchRevision
 
-    /// The store has no room left.
+    /// The store has no room left, and making room would give none, unless something is removed or a
+    /// snapshot is let go.
     case full
+
+    /// The store has no room left now, and the storage domain is making some. ``Store/waitForSpace(_:)``
+    /// waits for it with the ticket, and what was refused may then be asked again. A refused commit ended
+    /// its transaction; any other refusal leaves it open as it was.
+    case reclaiming(SpaceTicket)
 
     /// A limit was reached: of sessions, of the names one transaction changes, of what one session was shown,
     /// or of the store's collections.
@@ -61,8 +67,9 @@ public enum StoreError: Error, Equatable, Sendable {
     /// make.
     case outOfResources
 
-    /// What the storage domain's refusal `result` means to the client; nil when it did what was asked.
-    init?(_ result: StoreResult) {
+    /// What the storage domain's refusal `result` means to the client, with the ticket it gave, if it did;
+    /// nil when it did what was asked.
+    init?(_ result: StoreResult, waitingWith ticket: SpaceTicket? = nil) {
         switch result {
         case .done: return nil
         case .busy: self = .busy
@@ -70,6 +77,7 @@ public enum StoreError: Error, Equatable, Sendable {
         case .notReached: self = .notReached
         case .noSuchRevision: self = .noSuchRevision
         case .full: self = .full
+        case .reclaiming: self = ticket.map { .reclaiming($0) } ?? .full
         case .tooMany: self = .tooMany
         case .refused: self = .refused
         case .damaged: self = .damaged

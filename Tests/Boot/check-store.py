@@ -3,12 +3,18 @@ are exactly those they say they committed, from the store's first block to its l
 
 Usage:
     python3 -I Tests/Boot/check-store.py author <image> <boots>
+    python3 -I Tests/Boot/check-store.py old-author <image> <boots>
     python3 -I Tests/Boot/check-store.py hoarder <image>
+    python3 -I Tests/Boot/check-store.py churner <image> <rounds>
 
 `author` requires what `Domains/Author` leaves after as many boots, or rounds of its storage domain, on one
 image: every revision of each, with its edition. A commit that was lost shows as a revision missing, one
-done twice as a revision too many. `hoarder` requires what `Domains/Hoarder` leaves on a disk that is all
-the store's: its collections, and no room.
+done twice as a revision too many. `old-author` requires it after so many boots that the store had to let
+old revisions go: as many commits, and every revision that is left whole.
+
+`hoarder` requires what `Domains/Hoarder` leaves on a disk that is all the store's. `churner` requires what
+`Domains/Churner` leaves there after as many rounds in which the storage domain made room: every commit once,
+each revision that is kept with its own page, and no leaf left.
 
 The store is read by `Tools/read-store.py`, which shares no code with the one that wrote it. Prints
 "STORE: ..." and exits 0, or 1 with what is wrong.
@@ -44,9 +50,10 @@ HOARD_ENTRY_COUNTS = [512, 1024, 512, 1024, 1024]
 OTHER_HOARDS = ["hoard 2", "hoard 3", "hoard 4"]
 HOARDERS_PUBLICATION_COUNT = 1 + len(HOARD_ENTRY_COUNTS) + len(OTHER_HOARDS)
 
-# The most blocks an ordinary change leaves free, and the fewest, which nothing but its publication takes
-# (`StoreLayout`): the hoarder fills the store up to there.
-FREE_BLOCK_COUNTS = range(98, 2 * 98 + 1)
+# The churner's collections, the commits it makes to the first in a round, and the bytes of its pages.
+LEDGER, SCRATCH = "ledger", "scratch"
+COMMITS_PER_ROUND = 60
+PAGE_SIZE = 9_000
 
 
 class Collection:
@@ -134,6 +141,23 @@ def check_author(store, boots):
             "the diary says something else")
 
 
+def check_old_author(store, boots):
+    """Requires what the author leaves after `boots` boots, when old revisions went to make room."""
+    commits = boots * COMMITS_PER_BOOT
+    found = collections(store)
+    require(sorted(found) == ["author", "diary"], "the collections are not the author's two")
+
+    documents = found["author"]
+    require(documents.revision == commits, f"the collection is at revision {documents.revision}, not {commits}")
+    require(1 < len(documents.revisions) < commits, f"{len(documents.revisions)} of {commits} revisions are left")
+
+    for revision, entries in documents.revisions.items():
+        title, edition, text = document(store, entries["welcome"])
+        require((title, text) == (TITLE, TEXT) and 1 <= edition <= boots, f"revision {revision} is not as written")
+
+    require(text_of(store, found["diary"].revisions[1]["page"]) == DIARY_TEXT, "the diary says something else")
+
+
 def check_hoarder(store):
     """Requires what the hoarder leaves."""
     found = collections(store)
@@ -156,20 +180,44 @@ def check_hoarder(store):
                 for number in range(CHANGE_COUNT, 2 * CHANGE_COUNT)), "the entries that share a note have others")
     require(note(store, found[HOARD].revisions[4]["entry 0"]) == 1, "the way back changed nothing")
 
-    # What no commit followed takes room that no publication counts: only blocks never written are free.
-    free = sum(1 for block in store.geometry.pool if not any(store.read(block)))
-    require(free in FREE_BLOCK_COUNTS, f"{free} blocks are free in a full store")
+
+def page(store, link):
+    """The number of the revision that the churner's page `link` was made for."""
+    stored = store.object_at(link, set())
+    require((stored.schema, stored.version) == ("churner.page", 1), "a page is something else")
+    revision, size, filling = struct.unpack(f"<QI{PAGE_SIZE}s", stored.payload)
+    require(size == PAGE_SIZE and filling == bytes([revision % 256]) * PAGE_SIZE, "a page is filled with something else")
+    return revision
+
+
+def check_churner(store, rounds):
+    """Requires what the churner leaves after `rounds` rounds."""
+    found = collections(store)
+    require(sorted(found) == [LEDGER, SCRATCH], "the collections are not the churner's")
+
+    ledger, scratch = found[LEDGER], found[SCRATCH]
+    require(ledger.keeps_history and ledger.revision == rounds * COMMITS_PER_ROUND,
+            f"the ledger is at revision {ledger.revision}, not {rounds * COMMITS_PER_ROUND}")
+
+    for revision, entries in ledger.revisions.items():
+        require(list(entries) == ["page"] and page(store, entries["page"]) == revision,
+                f"revision {revision} of the ledger has another page")
+
+    require(not scratch.keeps_history and list(scratch.revisions) == [scratch.revision], "the scratch has a history")
+    require(list(scratch.revisions[scratch.revision]) == ["page"], "the scratch has leaves left")
+    page(store, scratch.revisions[scratch.revision]["page"])
 
 
 def main(arguments):
     """Checks the store the arguments say, and returns the exit status."""
-    if not (len(arguments) == 3 and arguments[0] == "author" and arguments[2].isdecimal()
+    if not (len(arguments) == 3 and arguments[0] in ("author", "old-author", "churner") and arguments[2].isdecimal()
             or len(arguments) == 2 and arguments[0] == "hoarder"):
-        print("usage: check-store.py author <image> <boots> | hoarder <image>", file=sys.stderr)
+        print("usage: check-store.py author|old-author <image> <boots> | hoarder <image> | churner <image> <rounds>",
+              file=sys.stderr)
         return 2
 
-    # The hoarder's store takes the whole disk (`StorageLimitsDemonstration.firstBlock`).
-    first = 0 if arguments[0] == "hoarder" else READER["FIRST_BLOCK"]
+    # The stores of the self-test kernels take the whole disk (`StorageLimitsDemonstration.firstBlock`).
+    first = 0 if arguments[0] in ("hoarder", "churner") else READER["FIRST_BLOCK"]
 
     try:
         with open(arguments[1], "rb") as file:
@@ -178,6 +226,10 @@ def main(arguments):
 
             if arguments[0] == "author":
                 check_author(store, int(arguments[2]))
+            elif arguments[0] == "old-author":
+                check_old_author(store, int(arguments[2]))
+            elif arguments[0] == "churner":
+                check_churner(store, int(arguments[2]))
             else:
                 check_hoarder(store)
     except (READER["StoreError"], struct.error, KeyError, ValueError) as error:

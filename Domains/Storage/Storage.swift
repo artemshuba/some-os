@@ -12,7 +12,8 @@ import SwiftOS
 /// library's; who may see what is decided here (``StorageService``, ``SessionState``).
 ///
 /// It keeps nothing a next life needs: whatever ends it, the next opens the store as the disk holds it.
-/// A life the kernel asks to fault does so in its first commit (``StorageFault``).
+/// Beside its clients it makes room in the store (``SharedStore/makeRoom()``). A life the kernel asks to fault
+/// does so in its first commit or while it makes room (``StorageFault``).
 public enum Storage: DomainProgram {
     public static let name: StaticString = "storage"
 
@@ -20,9 +21,9 @@ public enum Storage: DomainProgram {
     /// Its clients' buffers are theirs.
     public static let allowancePages = 32
 
-    /// 768 KiB: at every limit of its sessions at once, with a commit, it takes about 480 on a small disk
-    /// (`make test-storage-limits` prints how much), and on a large one it holds some 30 more maps of 4 KiB.
-    public static let heapPageCount = 192
+    /// 1 MiB: at every limit of its sessions at once, with a commit and while it makes room, it takes about 660
+    /// KiB on a small disk, and on a large one it holds some 30 more maps of 4 KiB.
+    public static let heapPageCount = 256
 
     /// How many endings wait for the main task: the service sends one for each client, and one more.
     private static let endingCapacity = 8
@@ -53,12 +54,19 @@ public enum Storage: DomainProgram {
 
         do throws(ChannelError) {
             let endings = try makeChannel(of: StorageEnding.self, capacity: endingCapacity)
-            let service = StorageService(of: SharedStore(engine, watchedBy: watch), endings: endings.first)
+            let store = SharedStore(engine, watchedBy: watch)
+            let service = StorageService(of: store, endings: endings.first)
             let finished = await serve(grant.clients, with: service, endings: endings.second)
+
+            if let line = await store.report.line {
+                await grant.console.write(line)
+            }
+
             await grant.console.write(
                 finished
                     ? "served its clients until they let go"
-                    : "a commit failed on its way to the disk, so it ends: the next to open the store finds out")
+                    : "what it published failed on its way to the disk, so it ends: the next to open the store finds out"
+            )
         } catch {
             await grant.console.write("could not make its channels")
         }
@@ -109,6 +117,7 @@ public enum Storage: DomainProgram {
     ) async -> Bool {
         await withDiscardingTaskGroup { group in
             var clientCount = 0
+            group.addTask { await service.makeRoom() }
 
             while let client = try? await clients.receive() {
                 let served = ServedClient(client)
@@ -125,6 +134,7 @@ public enum Storage: DomainProgram {
                 clientCount -= 1
             }
 
+            await service.finish()
             return true
         }
     }

@@ -16,6 +16,9 @@ public struct SessionReply: ~Copyable, Transferable {
     /// The revision a commit made; 0 for the others.
     public let revision: UInt64
 
+    /// What to wait for room with; nil unless the result is ``StoreResult/reclaiming``.
+    public let ticket: SpaceTicket?
+
     /// The request's buffer, read into for a read that is done, with nothing in it after the object. Nil when
     /// the request was refused: the buffer went with it. The client takes it out.
     public var buffer: PageBuffer?
@@ -32,7 +35,18 @@ public struct SessionReply: ~Copyable, Transferable {
         self.digest = digest
         self.blockCount = blockCount
         self.revision = revision
+        ticket = nil
         self.buffer = buffer
+    }
+
+    /// The answer that there is no room now, and that `ticket` is to wait for some with.
+    public init(waitingWith ticket: SpaceTicket) {
+        result = .reclaiming
+        digest = nil
+        blockCount = 0
+        revision = 0
+        self.ticket = ticket
+        buffer = nil
     }
 
     /// An answer carries the capability of its buffer.

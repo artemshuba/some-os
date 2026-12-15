@@ -18,8 +18,12 @@ public enum StoreResult: UInt8, Transferable, BitwiseCopyable {
     /// The collection has no such revision.
     case noSuchRevision
 
-    /// The store has no room left.
+    /// The store has no room left, and making room would give none.
     case full
+
+    /// The store has no room left now, and the storage domain is making some. The answer has a ticket to
+    /// wait with.
+    case reclaiming
 
     /// A limit was reached: of sessions, of the names one transaction changes, of what one session was shown,
     /// or of the store's collections.
