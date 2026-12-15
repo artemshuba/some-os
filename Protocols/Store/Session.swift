@@ -38,12 +38,14 @@ struct Session: ~Copyable, Sendable {
         _ operation: SessionOperation,
         name: StoreName? = nil,
         digest: Digest? = nil,
+        revision: UInt64? = nil,
         buffer: consuming PageBuffer? = nil,
         unanswered: StoreError? = nil
     ) async throws(StoreError) -> SessionReply {
         let answers = try Self.makeAnswers()
         try await send(
-            SessionRequest(operation, name: name, digest: digest, buffer: buffer, replyingOn: answers.first))
+            SessionRequest(
+                operation, name: name, digest: digest, revision: revision, buffer: buffer, replyingOn: answers.first))
 
         let reply: SessionReply
 

@@ -60,6 +60,33 @@ struct StoreLogTests {
         #expect(try await log.collection("other") == other)
     }
 
+    @Test func everyRevisionOfACollectionIsFoundAgainByItsNumber() async throws {
+        let disk = SimulatedDisk(blockCount: Self.blockCount)
+        var log = try await disk.openStore()
+        var committed: [StoreCollection] = []
+
+        for title in ["a", "b", "c"] {
+            let digest = try await log.append(SampleDocument(title: title))
+            committed.append(try await log.commit(Self.directory(digest), to: Self.notes))
+            _ = try await log.commit(Self.directory(digest), to: "other")
+        }
+
+        let opened = try await disk.openStore()
+
+        for collection in committed {
+            #expect(try await opened.collection(Self.notes, revision: collection.revision) == collection)
+        }
+
+        #expect(try await opened.collection(Self.notes, revision: 0) == nil, "the empty one before the first")
+        #expect(try await opened.collection("absent", revision: 0) == nil)
+        await #expect(throws: StoreFailure.noSuchRevision) {
+            try await opened.collection(Self.notes, revision: 4)
+        }
+        await #expect(throws: StoreFailure.noSuchRevision) {
+            try await opened.collection("absent", revision: 1)
+        }
+    }
+
     @Test func anObjectTheStoreHoldsIsNotWrittenAgain() async throws {
         let disk = SimulatedDisk(blockCount: Self.blockCount)
         var log = try await disk.openStore()

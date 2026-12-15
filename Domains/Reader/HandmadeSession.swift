@@ -12,14 +12,28 @@ struct HandmadeSession: ~Copyable {
 
     /// A session to read the collection that `store` is the right to; nil when none was opened.
     init?(on store: borrowing Sender<StoreRequest>) async {
-        guard let answers = try? makeChannel(of: StoreReply.self, capacity: 1),
-            (try? await store.send(StoreRequest(.read, replyingOn: answers.first))) != nil,
-            var reply = try? await answers.second.receive(), let requests = reply.session.take()
-        else {
+        guard var reply = await Self.open(.read, revision: nil, on: store), let requests = reply.session.take() else {
             return nil
         }
 
         self.requests = requests
+    }
+
+    /// Asks `store` for a session for `access` on `revision`, and returns the answer; nil when none came.
+    static func open(
+        _ access: StoreAccess, revision: UInt64?, on store: borrowing Sender<StoreRequest>
+    ) async -> StoreReply? {
+        guard let answers = try? makeChannel(of: StoreReply.self, capacity: 1) else {
+            return nil
+        }
+
+        let request = StoreRequest(access, revision: revision, replyingOn: answers.first)
+
+        guard (try? await store.send(request)) != nil else {
+            return nil
+        }
+
+        return try? await answers.second.receive()
     }
 
     /// Asks for `operation`, and returns how it went; nil when no answer came.

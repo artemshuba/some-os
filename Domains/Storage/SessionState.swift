@@ -64,6 +64,11 @@ struct SessionState: Sendable {
         entries[name] = nil
     }
 
+    /// Has the entries be `entries`, those of an earlier revision.
+    mutating func restore(_ entries: Directory) {
+        self.entries = entries
+    }
+
     /// Notes that the changes were committed: the session only reads from now on.
     mutating func finishWriting() {
         isWriting = false

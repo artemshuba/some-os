@@ -15,6 +15,9 @@ public enum StoreResult: UInt8, Transferable, BitwiseCopyable {
     /// one it stored.
     case notReached
 
+    /// The collection has no such revision.
+    case noSuchRevision
+
     /// The store has no room left.
     case full
 

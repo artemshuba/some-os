@@ -21,12 +21,20 @@ actor SharedLog {
         self.watch = watch
     }
 
-    /// The newest revision of the collection `name`; nil when nothing was committed to it.
-    func collection(_ name: StoreName) async throws(StoreFailure) -> StoreCollection? {
+    /// Revision `revision` of the collection `name`, the newest when that is not given; nil when it is the
+    /// empty one before the first commit.
+    func collection(_ name: StoreName, revision: UInt64? = nil) async throws(StoreFailure) -> StoreCollection? {
         let log = try await take()
 
         do throws(StoreFailure) {
-            let collection = try await log.collection(name)
+            let collection: StoreCollection?
+
+            if let revision {
+                collection = try await log.collection(name, revision: revision)
+            } else {
+                collection = try await log.collection(name)
+            }
+
             giveBack(log)
             return collection
         } catch {

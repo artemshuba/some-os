@@ -87,6 +87,17 @@ public struct Transaction: ~Copyable, Sendable {
         _ = try await session.ask(.remove, name: key.name)
     }
 
+    /// Makes the collection hold what it held in `revision`: every entry of that revision, and no other.
+    /// What this transaction changed before is gone; what it changes after is on top.
+    ///
+    /// It commits as any change does, as the next revision: history only grows, and the revisions
+    /// between stay. Revision 0 is the empty collection.
+    ///
+    /// - Throws: ``StoreError/noSuchRevision`` when the collection did not come to it.
+    public mutating func restore(revision: UInt64) async throws(StoreError) {
+        _ = try await session.ask(.restore, revision: revision)
+    }
+
     /// Makes the changes the collection's next revision, durably and all at once, and returns that
     /// revision to read.
     ///

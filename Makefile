@@ -747,18 +747,26 @@ DOMAIN_DISK_END_LINE := SwiftOS: domain disk: finished
 
 # The store's lines (Kernel/Core/Boot/StorageDemonstration.swift, Domains/Storage, Domains/Author and
 # Domains/Reader): what the storage domain found in its blocks, what the author found, its commit, its
-# dropped transaction, its diary refused through its other collection, and its cancelled commit; what
-# the reader read, what it was refused, and what its snapshots show in the end; and how they ended.
-# What the domains found, the commit and the edition read differ between the first boot on an image and
-# the next (test-store).
+# dropped transaction, its diary refused through its other collection, its cancelled commit, and its
+# way back to the first edition; what the reader read, what it was refused, and what its snapshots show
+# in the end; and how they ended. What the domains found, the commits and the edition read differ
+# between the boots on an image (test-store).
 STORE_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 3 MiB
 STORE_NO_DOCUMENT_LINE := SwiftOS: domain author: found no document of its own, and writes the first
 STORE_FIRST_COMMIT_LINE := SwiftOS: domain author: committed edition 1 as revision 1 and read it back, and the \
 	snapshot opened before shows none of it
-STORE_KEPT_LINE := SwiftOS: domain storage: opened a store of 3 MiB: 12 objects after 3 commits
+STORE_KEPT_LINE := SwiftOS: domain storage: opened a store of 3 MiB: 14 objects after 4 commits
 STORE_DOCUMENT_LINE := SwiftOS: domain author: found edition 1 of its document, kept since the last boot
-STORE_NEXT_COMMIT_LINE := SwiftOS: domain author: committed edition 2 as revision 3 and read it back, and the \
+STORE_NEXT_COMMIT_LINE := SwiftOS: domain author: committed edition 2 as revision 4 and read it back, and the \
 	snapshot opened before shows none of it
+STORE_FORWARD_LINE := SwiftOS: domain author: found edition 1 of its document, which a boot went back to, and goes \
+	forward from edition 2
+STORE_THIRD_COMMIT_LINE := SwiftOS: domain author: committed edition 3 as revision 7 and read it back, and the \
+	snapshot opened before shows none of it
+STORE_BACK_LINE := SwiftOS: domain author: went back to edition 1 as revision
+STORE_FIRST_BACK_LINE := $(STORE_BACK_LINE) 3, and revision 2 still holds edition 1
+STORE_NEXT_BACK_LINE := $(STORE_BACK_LINE) 6, and revision 5 still holds edition 2
+STORE_THIRD_BACK_LINE := $(STORE_BACK_LINE) 9, and revision 8 still holds edition 3
 STORE_DROPPED_LINE := SwiftOS: domain author: was refused a second transaction beside its first, \
 	dropped that, and the next began where it had
 STORE_CANCELLED_LINE := SwiftOS: domain author: cancelled a commit on its way, and the base of the next \
@@ -771,9 +779,10 @@ STORE_NEXT_READ_LINE := SwiftOS: domain reader: read edition 2 $(STORE_READ_END)
 STORE_READ_ONLY_LINE := SwiftOS: domain reader: was refused a transaction, and every change it asked for by hand
 STORE_GUESS_LINE := SwiftOS: domain reader: was refused a page of the diary the author keeps, though it worked \
 	out its digest
-STORE_UNCHANGED_END := through both snapshots after the author committed the next and ended
+STORE_UNCHANGED_END := through both snapshots after two more and the end of the author, and the next by its number
 STORE_FIRST_UNCHANGED_LINE := SwiftOS: domain reader: still read revision 1 $(STORE_UNCHANGED_END)
-STORE_NEXT_UNCHANGED_LINE := SwiftOS: domain reader: still read revision 3 $(STORE_UNCHANGED_END)
+STORE_NEXT_UNCHANGED_LINE := SwiftOS: domain reader: still read revision 4 $(STORE_UNCHANGED_END)
+STORE_THIRD_UNCHANGED_LINE := SwiftOS: domain reader: still read revision 7 $(STORE_UNCHANGED_END)
 STORE_READER_END_LINE := SwiftOS: domain reader: finished
 STORE_SERVED_LINE := SwiftOS: domain storage: served its clients until they let go
 STORE_AUTHOR_END_LINE := SwiftOS: domain author: finished
@@ -921,6 +930,7 @@ store-line-arguments = --expect-line-start '$(STORE_DROPPED_LINE)' --expect-line
 store-first-line-arguments = --expect-line-start '$(STORE_EMPTY_LINE)' \
 	--expect-line-start '$(STORE_NO_DOCUMENT_LINE)' --expect-line-start '$(STORE_FIRST_COMMIT_LINE)' \
 	--expect-line-start '$(STORE_FIRST_READ_LINE)' --expect-line-start '$(STORE_FIRST_UNCHANGED_LINE)' \
+	--expect-line-start '$(STORE_FIRST_BACK_LINE)' \
 	$(store-line-arguments)
 
 # The boot test's arguments for every line above, in $(1), the kernel image.
@@ -1052,7 +1062,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: build run run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
+.PHONY: build run run-fresh run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-storage-faults \
 	test-storage-limits
@@ -1068,22 +1078,28 @@ export QEMU QEMU_MACHINE_FLAGS
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
 
-# run: boots the kernel in QEMU with its serial port on this terminal, its disk a fresh image in
-# $(RUN_DISK_IMAGE).
+# run: boots the kernel in QEMU with its serial port on this terminal, its disk the image the last run
+# left in $(RUN_DISK_IMAGE). The first run makes it; `run-fresh` and `clean` start over. The store
+# on it frees nothing, and is full after about a hundred runs.
 run: $(KERNEL)
-	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) keep $(RUN_DISK_IMAGE)
 	$(QEMU) $(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(RUN_DISK_IMAGE)) -serial stdio -kernel $(KERNEL)
+
+# run-fresh: boots like `run`, with a new disk, which later runs then keep.
+run-fresh: $(KERNEL)
+	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)
+	@$(MAKE) --no-print-directory run
 
 # The kernel `make run-display` boots: built with DISPLAY_WATCHED, so the display's frame stays on
 # the screen long enough to look at.
 RUN_DISPLAY_DIR = $(BUILD_DIR)/run-display
 
-# run-display: boots like `run`, with QEMU's screen in a window and a kernel that keeps the display's
-# Swift logo on it for thirty seconds instead of one, time to resize the window, which shows the
-# whole screen only after that. The window closes when the kernel powers off.
+# run-display: boots like `run`, on the same disk, with QEMU's screen in a window and a kernel that
+# keeps the display's Swift logo on it for thirty seconds instead of one, time to resize the window,
+# which shows the whole screen only after that. The window closes when the kernel powers off.
 run-display:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(RUN_DISPLAY_DIR) VARIANT_DEFINES=-DDISPLAY_WATCHED
-	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE)
+	python3 -I $(DISK_IMAGE_TOOL) keep $(RUN_DISK_IMAGE)
 	$(QEMU) $(call with-disk-image,$(call with-window,$(QEMU_MACHINE_FLAGS)),$(RUN_DISK_IMAGE)) -serial stdio \
 		-kernel $(RUN_DISPLAY_DIR)/kernel.elf
 
@@ -1326,11 +1342,12 @@ test-boot: $(KERNEL)
 STORE_TEST_DIR = $(BUILD_DIR)/boot-test/store
 STORE_DISK_IMAGE = $(STORE_TEST_DIR)/disk.img
 
-# test-store: boots the normal kernel twice on one image. The first boot formats the store and
-# commits the author's document, though the storage domain's first life faults in that commit; the
-# second finds it and commits the next edition. After each, the
-# host reads the store with a program of its own, which requires exactly those revisions, and every
-# equal value there once. Then boots on the null disk, which forgets what it is given: the storage
+# test-store: boots the normal kernel three times on one image, which it keeps between the boots as
+# `run` does. The first boot formats the store and commits the author's document, though the storage
+# domain's first life faults in that commit; the second finds it and commits the next edition. Each goes
+# back to the first edition at its end, so the third finds that and goes forward from the second. After
+# each, the host reads the store with a program of its own, which requires exactly those revisions, and
+# every equal value there once. Then boots on the null disk, which forgets what it is given: the storage
 # domain must refuse it, and the boot pass without a store.
 test-store: $(KERNEL)
 	mkdir -p $(STORE_TEST_DIR)
@@ -1339,12 +1356,19 @@ test-store: $(KERNEL)
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
 		$(KERNEL) $(STORE_TEST_DIR)/first
 	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 1
+	python3 -I $(DISK_IMAGE_TOOL) keep $(STORE_DISK_IMAGE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_KEPT_LINE)' \
 		--expect-line-start '$(STORE_DOCUMENT_LINE)' --expect-line-start '$(STORE_NEXT_COMMIT_LINE)' \
 		--expect-line-start '$(STORE_NEXT_READ_LINE)' --expect-line-start '$(STORE_NEXT_UNCHANGED_LINE)' \
-		$(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/second
+		--expect-line-start '$(STORE_NEXT_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/second
 	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 2
+	python3 -I $(DISK_IMAGE_TOOL) keep $(STORE_DISK_IMAGE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_FORWARD_LINE)' \
+		--expect-line-start '$(STORE_THIRD_COMMIT_LINE)' --expect-line-start '$(STORE_THIRD_UNCHANGED_LINE)' \
+		--expect-line-start '$(STORE_THIRD_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/third
+	python3 -I $(STORE_READER) check $(STORE_DISK_IMAGE) 3
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_NOT_KEPT_LINE)' \
 		--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(STORE_UNSENT_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
 		$(KERNEL) $(STORE_TEST_DIR)/refused

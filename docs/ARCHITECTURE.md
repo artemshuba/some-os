@@ -1231,8 +1231,8 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    sector past the end, which the device must fail, so a disk that ignored the status would show.
    The scribe reads 64 KiB the host wrote at the start of the disk, checks every byte, writes its
    own 64 KiB at 512 KiB, has them flushed, and asks for a read past the end, which the disk
-   refuses. `make run` and `test-boot` give the block device a fresh image of 4 MiB from
-   `Tools/disk-image.py`; after the boot, test-boot checks that its first mebibyte holds the host's
+   refuses. `test-boot` gives the block device a fresh image of 4 MiB from
+   `Tools/disk-image.py`, and `make run` the one its last run left, made when there is none; after the boot, test-boot checks that its first mebibyte holds the host's
    bytes and the scribe's, and zeros elsewhere. The other three are the storage domain's. The other boots keep the null disk of
    `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so. A kernel built with
    `SELFTEST_DISK_DEPARTURES` then runs three more rounds whose disk leaves on purpose around the
@@ -1271,8 +1271,8 @@ domain, which `StorageLimitsDemonstration` uses too.
 
 1. **What a client holds.** A `Store` is the right to one collection, to read it or also to write
    it: the kernel chose which when it made the channel, so the client never names a collection.
-   `snapshot()` and `begin()` open sessions. A `Snapshot` reads one revision, which never changes,
-   and may be sent to another domain. A `Transaction` collects changes nobody else sees;
+   `snapshot()`, `snapshot(revision:)` and `begin()` open sessions. A `Snapshot` reads one revision,
+   which never changes, and may be sent to another domain. A `Transaction` collects changes nobody else sees;
    `commit()` consumes it and returns the snapshot of what it made, and one that is dropped is
    aborted. Each is a sender on a channel of its own, so dropping it is all an ending needs. A
    `Key<Value>` names an entry and its type; an `ObjectID<Value>` names one version of a value.
@@ -1316,18 +1316,19 @@ domain, which `StorageLimitsDemonstration` uses too.
 9. **The proof.** The author finds its document's last edition and commits the next; the first life
    faults before its superblock, and the author commits again through the second. It reads the edition
    back, and sees none of it through the snapshot it opened before. It is refused a second
-   transaction beside its first, drops that, and cancels a commit on its way. `Tools/read-store.py`, a
+   transaction beside its first, drops that, cancels a commit on its way, and goes back to its first
+   edition. `Tools/read-store.py`, a
    second implementation of the format, then reads the image: every object whole and there once, and
    every revision of every boot with its edition, so a commit that was lost or done twice shows.
-   `make test-store` does it over two boots on one image, and has the null disk, which forgets what it
+   `make test-store` does it over three boots on one image, and has the null disk, which forgets what it
    is given, refused. `make test-storage-faults` runs three more rounds on one store, one for each
    other point of a commit.
 10. **The reader.** It opens a snapshot by its own right, and is sent another by the author; both read
     the same document. A transaction is refused it, and so is every change it asks for message by
     message on a session that only reads (`HandmadeSession`), as a program without the protocol's
     library could. It knows what the author's diary says, works out the page's digest
-    (`ObjectID(of:)`), and is refused the page. Then the author commits its next revision and ends:
-    both snapshots still show the old one, and a new snapshot the new. The reader shares no code with
+    (`ObjectID(of:)`), and is refused the page. Then the author commits two revisions more and ends:
+    both snapshots still show the old one, and the reader finds the next by its number. The reader shares no code with
     the author; they agree on the schema, which each object carries.
 11. **The limits.** An object has at most 64 KiB and 512 links; a collection 512 entries; a store 1024
     blocks; the storage domain keeps 4 sessions at once and shows each at most 256 objects. Each is an
@@ -1335,7 +1336,17 @@ domain, which `StorageLimitsDemonstration` uses too.
     hoarder (`Domains/Hoarder`) a store over the whole disk: it reaches each limit, then all at once,
     and asks for a commit. That takes 370 KiB of the storage domain's heap: by the sizes of what they
     hold, the index of a full store about 82, the sets of the shown objects about 66, the sessions'
-    entries 128, and a commit's copies of the entries most of the rest. So the domain asks for 512 KiB; the boot's own round takes 79.
+    entries 128, and a commit's copies of the entries most of the rest. So the domain asks for 512 KiB; the boot's own round takes 84.
+12. **History.** Each revision links to the one before it, so nothing new is stored to keep the old:
+    the right to a collection is the right to all its revisions. `snapshot(revision:)` walks the
+    links back from the newest and reads each revision on the way; revision 0 is the empty collection, and
+    one that was never made is an error, `.noSuchRevision`. `restore(revision:)` in a transaction has
+    its entries be an older revision's, and its commit makes them the next revision: nothing is
+    undone, history only grows, and no object is written again. A transaction always starts from the
+    newest revision, so one asked for on an older is refused. At the end of each boot the author
+    goes back to revision 1; the next boot finds the first edition there, looks at the revision
+    before, restores that and goes forward from it. A boot cut short before the way back left its
+    last edition as the newest, and the author goes on from it.
 
 ## The display
 
@@ -1505,7 +1516,8 @@ apart.
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
-| The store's log frees nothing, and an open reads and hashes all of it: 3 MiB take about 50 ms of hashing in QEMU. | A store that fills up: the links are apart from the payload so that a collector can walk them. |
+| The store's log frees nothing, and an open reads and hashes all of it: 3 MiB take about 50 ms of hashing in QEMU. The disk `make run` keeps is full after about a hundred runs; the author then says so, and `make run-fresh` starts over. | A store that fills up: the links are apart from the payload so that a collector can walk them. |
+| An older revision is found by walking back from the newest, one object read for each on the way. | A collection with thousands of revisions: links that skip. |
 | The author settles only a commit the storage domain ended in. Ended under any other call, it gives up with a line. | A client that must go on through every end of a service it uses. |
 | The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once, whoever opens them, so one client can leave the others none, and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |

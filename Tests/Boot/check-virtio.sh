@@ -21,7 +21,7 @@
 #   must, in the writes of its objects, a flush, the write of its superblock and a flush
 #   (Libraries/StoreFormat/StoreLog.swift). Then the first life's commit stops at its first flush,
 #   where the domain faults; the next life reads the two superblocks and flushes before it shows what
-#   it found; and the author's two commits follow, with that of its diary between them. Nothing else is
+#   it found; and the author's three commits follow, with that of its diary after the first. Nothing else is
 #   ever flushed;
 # - each life of the display sends three commands of a command and a response, 1+1, to find the
 #   screen, make the resource and show it, and attaches its frame with a command, the memory entry
@@ -87,12 +87,12 @@ awk '
         if (chains["1:1+0"] != 1 || chains["1:2+0"] != 3) {
             fail("expected the entropy device to take one request of one written descriptor and three chains of two")
         }
-        if (blockOrder !~ /^RRWFRRRWFWF[RW]*WFRRF[RW]*WFWF[RW]*WFWF[RW]*WFWFR*$/) {
-            fail("expected the block device to take the requests of the scribe, then a format, a commit cut short, an open and three commits, not " blockOrder)
+        if (blockOrder !~ /^RRWFRRRWFWF[RW]*WFRRF[RW]*WFWF[RW]*WFWF[RW]*WFWF[RW]*WFWFR*$/) {
+            fail("expected the block device to take the requests of the scribe, then a format, a commit cut short, an open and four commits, not " blockOrder)
         }
         if (chains["3:1+1"] != 246 || chains["3:1+2"] != 2) {
             fail("expected the GPU to take 246 commands and two attachments with their memory entries")
         }
-        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device the requests of the scribe and then a format, a commit cut short, an open and three commits, each flushed before its superblock and after, and the GPU 246 commands and two attachments"
+        print "VIRTIO: every queue setup followed feature negotiation; the entropy device took three chains of two, the block device the requests of the scribe and then a format, a commit cut short, an open and four commits, each flushed before its superblock and after, and the GPU 246 commands and two attachments"
     }
 ' "$1"

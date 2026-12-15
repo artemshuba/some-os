@@ -179,3 +179,7 @@ them here when the owner or the code says otherwise.
 28. **A digest is a name, not a right.** A session of the storage domain reads, names and links to
     only what its client reached through it from its collection, or stored through it; another right
     of the same client does not count (owner, 2026-12-15; `SessionState`, `StorageService.put`).
+    The right to a collection is the right to all its revisions.
+29. **A collection's history only grows.** A commit makes the revision after the newest and changes
+    none before it; going back is a new revision with an old one's entries (owner, 2026-12-15;
+    `Transaction.restore(revision:)`).

@@ -28,6 +28,9 @@ public enum StoreError: Error, Equatable, Sendable {
     /// The client never reached this object through this session: knowing its digest is no right to it.
     case notReached
 
+    /// The collection has no such revision: it did not come to it yet.
+    case noSuchRevision
+
     /// The store has no room left.
     case full
 
@@ -64,6 +67,7 @@ public enum StoreError: Error, Equatable, Sendable {
         case .busy: self = .busy
         case .readOnly: self = .readOnly
         case .notReached: self = .notReached
+        case .noSuchRevision: self = .noSuchRevision
         case .full: self = .full
         case .tooMany: self = .tooMany
         case .refused: self = .refused

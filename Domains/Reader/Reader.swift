@@ -6,8 +6,9 @@ import SwiftOS
 ///
 /// It reads the author's document through a snapshot of its own and through one the author sent it, and
 /// is refused everything its right does not say: a transaction, a change asked by hand, and a page of
-/// the author's diary, whose digest it works out itself. Once the author has committed the next revision
-/// and ended, both snapshots still show what they did.
+/// the author's diary, whose digest it works out itself. Once the author has committed two revisions more
+/// and ended, both snapshots still show what they did, and the right to the collection reaches each
+/// revision by its number.
 public enum Reader: DomainProgram {
     public static let name: StaticString = "reader"
 
@@ -29,7 +30,7 @@ public enum Reader: DomainProgram {
             await tryToChange(opened, grant)
             try await guess(through: opened, sent, grant)
 
-            // The author commits its next revision now, and ends, which closes the channel.
+            // The author makes its other commits now, and ends, which closes the channel.
             try? await grant.readings.send(sent.revision)
             while (try? await grant.snapshots.receive()) != nil {}
 
@@ -105,9 +106,11 @@ public enum Reader: DomainProgram {
             return
         }
 
-        var everyWasRefused = refusal == .readOnly
+        // A transaction starts from the newest revision, never from one the request names.
+        let older = await HandmadeSession.open(.write, revision: 1, on: opened.requests)?.result
+        var everyWasRefused = refusal == .readOnly && older == .refused
 
-        for operation in [SessionOperation.put, .set, .remove, .commit] {
+        for operation in [SessionOperation.put, .set, .remove, .restore, .commit] {
             let result = await session.ask(operation, name: Keys.welcome.name)
             everyWasRefused = everyWasRefused && result == .readOnly
         }
@@ -152,20 +155,23 @@ public enum Reader: DomainProgram {
     }
 
     /// Reads what the snapshots of `opened` and `sent` show once the author has committed and ended,
-    /// which must be `document`, as its draft too, which the newest revision no longer has.
+    /// which must be `document`, as its draft too. The next revision, found by its number, has no draft,
+    /// and one more came after it.
     private static func readAgain(
         _ opened: borrowing OpenedStore, _ sent: borrowing Snapshot, expecting document: Document?,
         _ grant: borrowing ReaderGrant
     ) async throws(StoreError) {
         let newest = try await opened.store.snapshot()
-        let newestDraft = try await newest.read(Keys.draft, using: grant.allowance)
+        let next = try await opened.store.snapshot(revision: sent.revision + 1)
+        let nextDraft = try await next.read(Keys.draft, using: grant.allowance)
         let ownDraft = try await opened.snapshot.read(Keys.draft, using: grant.allowance)
         let sentDraft = try await sent.read(Keys.draft, using: grant.allowance)
         let isUnchanged = document != nil && ownDraft == document && sentDraft == document
 
         await grant.console.write(
-            isUnchanged && newest.revision == sent.revision + 1 && newestDraft == nil
-                ? "still read revision \(sent.revision) through both snapshots after the author committed the next and ended"
-                : "found its snapshots changed, or the next commit missing")
+            isUnchanged && next.revision == sent.revision + 1 && nextDraft == nil
+                && newest.revision == next.revision + 1
+                ? "still read revision \(sent.revision) through both snapshots after two more and the end of the author, and the next by its number"
+                : "found its snapshots changed, or the later commits missing")
     }
 }

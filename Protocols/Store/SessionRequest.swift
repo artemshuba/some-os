@@ -1,7 +1,7 @@
 import StoreFormat
 import SwiftOS
 
-/// One request on an open session: what to do, the name, the digest and the buffer it needs, and the
+/// One request on an open session: what to do, the name, the digest, the revision and the buffer it needs, and the
 /// sender to answer on.
 ///
 /// The buffer travels with the request and comes back in the answer (``SessionReply``): the storage
@@ -16,6 +16,9 @@ public struct SessionRequest: ~Copyable, Transferable {
     /// The object it is about; nil when it is about none.
     public let digest: Digest?
 
+    /// The revision it is about; nil when it is about none.
+    public let revision: UInt64?
+
     /// The pages of the object to read or to store; nil for the others. The storage domain takes it
     /// out.
     public var buffer: PageBuffer?
@@ -28,12 +31,14 @@ public struct SessionRequest: ~Copyable, Transferable {
         _ operation: SessionOperation,
         name: StoreName? = nil,
         digest: Digest? = nil,
+        revision: UInt64? = nil,
         buffer: consuming PageBuffer? = nil,
         replyingOn reply: consuming Sender<SessionReply>
     ) {
         self.operation = operation
         self.name = name
         self.digest = digest
+        self.revision = revision
         self.buffer = buffer
         self.reply = reply
     }

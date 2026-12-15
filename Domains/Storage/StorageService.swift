@@ -57,6 +57,12 @@ actor StorageService {
     private func open(_ request: borrowing StoreRequest, for client: borrowing StoreClient) async -> ServedSession? {
         let isWriting = request.access == .write
 
+        // A transaction starts from the newest revision: its base says so, and a client relies on it.
+        guard !isWriting || request.revision == nil else {
+            try? await request.reply.send(StoreReply(refusing: .refused))
+            return nil
+        }
+
         if let refusal = await claimSession(for: client, isWriting: isWriting) {
             try? await request.reply.send(StoreReply(refusing: refusal))
             return nil
@@ -65,15 +71,15 @@ actor StorageService {
         var refusal = StoreResult.unavailable
 
         do throws(StoreFailure) {
-            let newest = try await log.collection(client.collection)
+            let opened = try await log.collection(client.collection, revision: request.revision)
             let state = SessionState(
-                collection: client.collection, entries: newest?.entries ?? Directory(), isWriting: isWriting)
+                collection: client.collection, entries: opened?.entries ?? Directory(), isWriting: isWriting)
 
             if let channel = try? makeChannel(of: SessionRequest.self, capacity: Self.sessionRequestCapacity) {
                 let session = ServedSession(channel.second, from: state)
 
                 // When the client is gone, the channel closes with this answer, and the session ends.
-                try? await request.reply.send(StoreReply(openedOn: newest?.revision ?? 0, channel.first))
+                try? await request.reply.send(StoreReply(openedOn: opened?.revision ?? 0, channel.first))
 
                 finishOpening(session, isWriting: isWriting)
                 return session
@@ -182,6 +188,8 @@ actor StorageService {
                 return set(request.name, to: request.digest, &state)
             case .remove:
                 return remove(request.name, &state)
+            case .restore:
+                return try await restore(request.revision, &state)
             case .commit:
                 return try await commit(&state)
             }
@@ -325,6 +333,20 @@ actor StorageService {
         }
 
         state.remove(name)
+        return SessionReply(.done)
+    }
+
+    /// Has the transaction's entries be those of `revision`. It is shown none of their objects by that.
+    private func restore(_ revision: UInt64?, _ state: inout SessionState) async throws(StoreFailure) -> SessionReply {
+        guard state.isWriting else {
+            return SessionReply(.readOnly)
+        }
+
+        guard let revision else {
+            return SessionReply(.refused)
+        }
+
+        state.restore(try await log.collection(state.collection, revision: revision)?.entries ?? Directory())
         return SessionReply(.done)
     }
 

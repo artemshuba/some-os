@@ -71,9 +71,9 @@ HOARDERS_COLLECTION = "hoard"
 HOARDED_ENTRY_COUNT = 512
 HOARDED_NOTE_COUNT = 256
 
-# How many commits the author makes in a boot: the next edition, and the draft's removal; and once, in
-# the first, the diary's.
-COMMITS_PER_BOOT = 2
+# How many commits the author makes in a boot: the next edition, the draft's removal, and the way back
+# to the first revision; and once, in the first, the diary's.
+COMMITS_PER_BOOT = 3
 COMMITS_ONCE = 1
 
 # The objects the author's boots leave: once, the root of the format, the text, and the text and the
@@ -247,8 +247,9 @@ def check(store, boots):
     require(len(revisions) == commits, f"the collection has {len(revisions)} revisions, not {commits}")
 
     for revision in revisions:
-        edition = (revision.number + 1) // COMMITS_PER_BOOT
-        has_draft = revision.number % COMMITS_PER_BOOT == 1
+        boot, commit = divmod(revision.number - 1, COMMITS_PER_BOOT)
+        edition = 1 if commit == 2 else boot + 1
+        has_draft = commit != 1
         names = {"draft", "welcome"} if has_draft else {"welcome"}
         require(set(revision.entries) == names, f"revision {revision.number} has other entries")
         require(len(set(revision.entries.values())) == 1, f"revision {revision.number}'s draft differs")

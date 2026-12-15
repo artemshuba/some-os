@@ -2,11 +2,13 @@
 
 Usage:
     python3 -I Tools/disk-image.py make <image>
+    python3 -I Tools/disk-image.py keep <image>
     python3 -I Tools/disk-image.py blank <image>
     python3 -I Tools/disk-image.py check <image>
 
-`make` writes a 4 MiB image afresh: the host's bytes in its first 64 KiB, zeros after. `blank` writes
-zeros alone, for a store that takes the whole disk. `check`
+`make` writes a 4 MiB image afresh: the host's bytes in its first 64 KiB, zeros after. `keep`
+does so only when there is no image of that size yet, so that a disk lives from run to run. `blank`
+writes zeros alone, for a store that takes the whole disk. `check`
 reads it after QEMU has exited and requires the scribe domain's bytes 512 KiB in, the host's
 bytes still at the start, and zeros in the rest of the first mebibyte. The other three are the
 storage domain's, whose store `Tools/read-store.py` checks. It prints "DISK: ..." and exits 0, or 1 with
@@ -16,6 +18,7 @@ The bytes are those of `Domains/Scribe/Scribe.swift`, `hostByte(at:)` and `scrib
 same formulas, the same constants.
 """
 
+import os
 import sys
 
 # The image's size: 8192 sectors of 512 bytes, as QEMU_MACHINE_FLAGS' null disk.
@@ -70,6 +73,12 @@ def make(path):
         file.write(image)
 
 
+def keep(path):
+    """Makes the image unless there is one."""
+    if not os.path.exists(path) or os.path.getsize(path) != IMAGE_BYTE_COUNT:
+        make(path)
+
+
 def blank(path):
     """Writes an image of zeros."""
     with open(path, "wb") as file:
@@ -98,14 +107,18 @@ def check(path):
 
 
 def main(arguments):
-    if len(arguments) != 2 or arguments[0] not in ("make", "blank", "check"):
-        print(__doc__.strip().splitlines()[2:6], file=sys.stderr)
+    if len(arguments) != 2 or arguments[0] not in ("make", "keep", "blank", "check"):
+        print(__doc__.strip().splitlines()[2:7], file=sys.stderr)
         return 2
 
     command, path = arguments
 
     if command == "make":
         make(path)
+        return 0
+
+    if command == "keep":
+        keep(path)
         return 0
 
     if command == "blank":

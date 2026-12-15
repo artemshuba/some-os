@@ -11,8 +11,11 @@ import SwiftOS
 /// whose commit is cancelled while it waits for its answer.
 ///
 /// It keeps a diary in a second collection, which its transaction on the first cannot reach, though the
-/// author knows the page's digest. Before its last commit it sends its snapshot to the reader, another
+/// author knows the page's digest. Before its later commits it sends its snapshot to the reader, another
 /// domain.
+///
+/// At the end it goes back to revision 1, the first edition, as a new revision; the next boot goes
+/// forward again, from the edition this one left.
 ///
 /// `Tools/read-store.py` checks the disk's image after the boot.
 public enum Author: DomainProgram {
@@ -43,9 +46,18 @@ public enum Author: DomainProgram {
             try await reachForDiary(page, through: settled.store, grant)
             await show(settled.snapshot, grant)
             try await cancelCommit(on: settled.store, at: revision, grant)
+            try await goBack(on: settled.store, grant)
         } catch {
-            await grant.console.write(
-                error == .closed ? "lost its store: the storage domain is gone" : "its store refused it")
+            await grant.console.write(complaint(about: error))
+        }
+    }
+
+    /// What the author says when `error` ends its work.
+    private static func complaint(about error: StoreError) -> String {
+        switch error {
+        case .closed: "lost its store: the storage domain is gone"
+        case .full: "found its store full: nothing in it is ever freed"
+        default: "its store refused it"
         }
     }
 
@@ -77,6 +89,7 @@ public enum Author: DomainProgram {
             let diary = Store(try await right(from: grant.diaries))
             let transaction = try await store.begin()
             let before = try await store.snapshot()
+            let last = try await lastEdition(in: store, newest: before, grant)
 
             if let unknownBase {
                 let isDone = transaction.base > unknownBase
@@ -89,11 +102,11 @@ public enum Author: DomainProgram {
                     return SettledCommit(store: store, diary: diary, snapshot: before)
                 }
             } else {
-                try await report(before, grant)
+                try await report(before, last, grant)
             }
 
             do throws(StoreError) {
-                let committed = try await commitNextEdition(after: before, in: transaction, grant)
+                let committed = try await commitNextEdition(after: last, over: before, in: transaction, grant)
                 return SettledCommit(store: store, diary: diary, snapshot: committed)
             } catch {
                 guard case .outcomeUnknown(let base) = error else {
@@ -106,12 +119,38 @@ public enum Author: DomainProgram {
         }
     }
 
-    /// Says what `snapshot` holds of the last boot.
+    /// The last edition there is: in `newest`, or in the revision before it, when a boot went back to the
+    /// first edition in the newest. A boot that was cut short may have left either.
+    private static func lastEdition(
+        in store: borrowing Store, newest: borrowing Snapshot, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) -> LastEdition? {
+        guard let found = try await newest.read(Keys.welcome, using: grant.allowance) else {
+            return nil
+        }
+
+        let before = try await store.snapshot(revision: newest.revision - 1)
+
+        guard let older = try await before.read(Keys.welcome, using: grant.allowance), older.edition > found.edition
+        else {
+            return LastEdition(document: found, revision: newest.revision)
+        }
+
+        return LastEdition(document: older, revision: before.revision)
+    }
+
+    /// Says what `snapshot`, the newest, and `last` hold of the boots before.
     private static func report(
-        _ snapshot: borrowing Snapshot, _ grant: borrowing AuthorGrant
+        _ snapshot: borrowing Snapshot, _ last: LastEdition?, _ grant: borrowing AuthorGrant
     ) async throws(StoreError) {
         guard let found = try await snapshot.read(Keys.welcome, using: grant.allowance) else {
             await grant.console.write("found no document of its own, and writes the first")
+            return
+        }
+
+        if let last, last.revision != snapshot.revision {
+            await grant.console.write(
+                "found edition \(found.edition) of its document, which a boot went back to, and goes forward from edition \(last.document.edition)"
+            )
             return
         }
 
@@ -122,16 +161,23 @@ public enum Author: DomainProgram {
                 : "found its document, but not its text")
     }
 
-    /// Commits the edition after the one `before` holds in `transaction`, checks what both snapshots show,
-    /// and returns the one the commit gave.
+    /// Commits the edition after `last` in `transaction`, which starts from the revision of `before`;
+    /// checks what both snapshots show, and returns the one the commit gave.
     private static func commitNextEdition(
-        after before: borrowing Snapshot,
+        after last: LastEdition?,
+        over before: borrowing Snapshot,
         in transaction: consuming Transaction,
         _ grant: borrowing AuthorGrant
     ) async throws(StoreError) -> Snapshot {
         let found = try await before.read(Keys.welcome, using: grant.allowance)
+
+        if let last, last.revision != before.revision {
+            try await transaction.restore(revision: last.revision)
+        }
+
+        let restored = try await transaction.read(Keys.welcome, using: grant.allowance)
         let textID = try await transaction.put(text(), using: grant.allowance)
-        let next = Document(title: title, edition: (found?.edition ?? 0) + 1, text: textID)
+        let next = Document(title: title, edition: (restored?.edition ?? 0) + 1, text: textID)
         let nextID = try await transaction.put(next, using: grant.allowance)
         let isSameObject = try await transaction.put(next, using: grant.allowance) == nextID
         try await transaction.set(Keys.welcome, to: nextID)
@@ -142,7 +188,7 @@ public enum Author: DomainProgram {
         let textAfter = try await committed.read(textID, using: grant.allowance)
         let stillBefore = try await before.read(Keys.welcome, using: grant.allowance)
         let isRight =
-            isSameObject && after == next && textAfter == text() && stillBefore == found
+            isSameObject && restored == last?.document && after == next && textAfter == text() && stillBefore == found
             && committed.revision == before.revision + 1
 
         await grant.console.write(
@@ -292,5 +338,54 @@ public enum Author: DomainProgram {
         await grant.console.write(
             "cancelled a commit on its way, and the base of the next transaction told that it "
                 + (isDone ? "was done" : "was not done"))
+    }
+
+    // MARK: - History
+
+    /// Goes back to revision 1 as a new revision, which must hold the first edition, and checks that the
+    /// revision it leaves is still there. A revision the collection did not come to is refused.
+    private static func goBack(
+        on store: borrowing Store, _ grant: borrowing AuthorGrant
+    ) async throws(StoreError) {
+        var transaction = try await store.begin()
+        let left = transaction.base
+        let document = try await transaction.read(Keys.welcome, using: grant.allowance)
+        let isRefused = await isRefusedRevision(left + 1, of: store, in: &transaction)
+
+        try await transaction.restore(revision: 1)
+        let back = try await transaction.commit()
+        let first = try await back.read(Keys.welcome, using: grant.allowance)
+        let draft = try await back.read(Keys.draft, using: grant.allowance)
+
+        let behind = try await store.snapshot(revision: left)
+        let isKept = try await behind.read(Keys.welcome, using: grant.allowance) == document
+        let isRight = isRefused && isKept && first?.edition == 1 && draft == first && back.revision == left + 1
+
+        await grant.console.write(
+            isRight
+                ? "went back to edition 1 as revision \(back.revision), and revision \(left) still holds edition \(document?.edition ?? 0)"
+                : "went back, and found something else")
+    }
+
+    /// Whether `revision`, which the collection did not come to, is refused both to read from `store` and to
+    /// restore in `transaction`.
+    private static func isRefusedRevision(
+        _ revision: UInt64, of store: borrowing Store, in transaction: inout Transaction
+    ) async -> Bool {
+        do throws(StoreError) {
+            _ = try await store.snapshot(revision: revision)
+            return false
+        } catch {
+            guard error == .noSuchRevision else {
+                return false
+            }
+        }
+
+        do throws(StoreError) {
+            try await transaction.restore(revision: revision)
+            return false
+        } catch {
+            return error == .noSuchRevision
+        }
     }
 }

@@ -10,6 +10,8 @@ extension StoreResult {
             self = .full
         case .absent:
             self = .notReached
+        case .noSuchRevision:
+            self = .noSuchRevision
         case .damaged:
             self = .damaged
         case .refused(.tooLarge), .refused(.tooManyLinks):

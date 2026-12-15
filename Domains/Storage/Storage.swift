@@ -107,7 +107,7 @@ public enum Storage: DomainProgram {
         case .damaged(let block): "block \(block) is damaged, and is left as it is"
         case .unsupportedFormat: "its format is not one this domain knows, and is left as it is"
         case .tooSmall: "it was given too few blocks"
-        case .medium, .full, .absent, .refused, .ended: "the disk did not read or write its blocks"
+        case .medium, .full, .absent, .noSuchRevision, .refused, .ended: "the disk did not read or write its blocks"
         }
     }
 }

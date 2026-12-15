@@ -17,13 +17,16 @@ public struct Store: ~Copyable, Sendable {
     ///
     /// - Throws: ``StoreError/tooMany`` when the storage domain has as many sessions as it keeps.
     public func snapshot() async throws(StoreError) -> Snapshot {
-        var reply = try await open(for: .read)
+        try await openSnapshot(of: nil)
+    }
 
-        guard let session = reply.session.take() else {
-            throw .closed
-        }
-
-        return Snapshot(of: reply.revision, through: Session(session))
+    /// Revision `revision`, to read: the right to a collection is the right to its history. Revision 0 is
+    /// the empty collection before its first commit.
+    ///
+    /// - Throws: ``StoreError/noSuchRevision`` when the collection did not come to it, and
+    ///   ``StoreError/tooMany`` as ``snapshot()``.
+    public func snapshot(revision: UInt64) async throws(StoreError) -> Snapshot {
+        try await openSnapshot(of: revision)
     }
 
     /// A transaction on top of the newest revision.
@@ -43,13 +46,25 @@ public struct Store: ~Copyable, Sendable {
         return Transaction(from: reply.revision, through: Session(session))
     }
 
-    /// Asks for a session for `access`, and returns the answer when there is one.
-    private func open(for access: StoreAccess) async throws(StoreError) -> StoreReply {
+    /// A snapshot of `revision`, the newest when that is nil.
+    private func openSnapshot(of revision: UInt64?) async throws(StoreError) -> Snapshot {
+        var reply = try await open(for: .read, revision: revision)
+
+        guard let session = reply.session.take() else {
+            throw .closed
+        }
+
+        return Snapshot(of: reply.revision, through: Session(session))
+    }
+
+    /// Asks for a session for `access`, on `revision` when that is given, and returns the answer when
+    /// there is one.
+    private func open(for access: StoreAccess, revision: UInt64? = nil) async throws(StoreError) -> StoreReply {
         let reply: StoreReply
 
         do throws(ChannelError) {
             let answers = try makeChannel(of: StoreReply.self, capacity: Session.answerCapacity)
-            try await requests.send(StoreRequest(access, replyingOn: answers.first))
+            try await requests.send(StoreRequest(access, revision: revision, replyingOn: answers.first))
             reply = try await answers.second.receive()
         } catch {
             throw StoreError(error)

@@ -68,7 +68,8 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | Command | What it does |
 |---|---|
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |
-| `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk a fresh image in `build/disk.img`; it powers off at the end, so the command returns. |
+| `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk the image the last run left in `build/disk.img`, so the store lives from run to run; it powers off at the end, so the command returns. |
+| `make run-fresh` | As `make run`, with a new disk, which later runs then keep. |
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
 | `make test` | Every check in `docs/TESTING.md`, stopping at the first failure. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |
@@ -77,7 +78,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
-| `make test-store` | Boots the kernel twice on one disk image, has the second boot find the document the first committed, and reads the store from the host after each. Part of `make test`. |
+| `make test-store` | Boots the kernel three times on one disk image, has each boot find the document the one before committed, and go back to its first edition and forward again, and reads the store from the host after each. Part of `make test`. |
 | `make test-storage-faults` | Boots a kernel whose storage domain faults at every point of a commit, and checks that no commit is lost or done twice. Part of `make test`. |
 | `make test-storage-limits` | Boots a kernel whose one client of the store reaches every limit of it, and all at once, and checks that each is an error it gets. Part of `make test`. |
 | `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the painter's last frame is on the screen, shown through the display's second life, and checks every pixel. Part of `make test`. |
@@ -206,7 +207,8 @@ The order is **(default)**; it follows what each step needs from the one before.
   the boot (`make test-store`). Stage S3 built: the storage domain is supervised, faults in a commit
   in every boot, and its next life and the author settle what became of it (`test-storage-faults`).
   Stage S4 built: a second client, the reader, gets what its right says and nothing else, and every
-  limit of the store is an error its client gets (`test-storage-limits`).
+  limit of the store is an error its client gets (`test-storage-limits`). Stage S5 built: any older
+  revision opens by its number, going back to one is a new revision, and `make run` keeps its disk.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

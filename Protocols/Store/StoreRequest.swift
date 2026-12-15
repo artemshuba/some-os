@@ -5,12 +5,16 @@ public struct StoreRequest: ~Copyable, Transferable {
     /// What the session is for.
     public let access: StoreAccess
 
+    /// The revision to read; nil for the newest, and for a session that writes, which starts from that.
+    public let revision: UInt64?
+
     /// Where the storage domain answers.
     public let reply: Sender<StoreReply>
 
-    /// A request for a session for `access`, answered on `reply`.
-    public init(_ access: StoreAccess, replyingOn reply: consuming Sender<StoreReply>) {
+    /// A request for a session for `access`, on `revision` when that is given, answered on `reply`.
+    public init(_ access: StoreAccess, revision: UInt64? = nil, replyingOn reply: consuming Sender<StoreReply>) {
         self.access = access
+        self.revision = revision
         self.reply = reply
     }
 

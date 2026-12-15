@@ -21,6 +21,9 @@ public enum SessionOperation: UInt8, Transferable, BitwiseCopyable {
     /// Remove the entry of a name.
     case remove
 
+    /// Have the entries be those of an earlier revision.
+    case restore
+
     /// Make the entries the collection's next revision. The session then reads that revision.
     case commit
 }

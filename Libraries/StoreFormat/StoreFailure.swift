@@ -23,6 +23,9 @@ public enum StoreFailure: Error, Equatable, Sendable {
     /// The store holds no object of that digest.
     case absent
 
+    /// The collection has no such revision: it did not come to it yet.
+    case noSuchRevision
+
     /// The bytes given are no object, a value cannot be one, or an object does not hold the value asked
     /// for. Nothing was changed.
     case refused(ObjectError)
