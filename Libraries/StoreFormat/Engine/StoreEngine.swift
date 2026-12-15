@@ -188,11 +188,10 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
             links.append(link.places)
         }
 
-        let neededBlockCount =
-            header.blockCount + space.layout.workingReserve + StoreLayout.emergencyReserve
+        let reserve = space.layout.workingReserve + StoreLayout.emergencyReserve
 
-        guard neededBlockCount <= freeBlockCount else {
-            throw .full(needing: neededBlockCount)
+        guard header.blockCount + reserve <= freeBlockCount else {
+            throw .full(needing: header.blockCount + reserve)
         }
 
         if space.blocks.changedZoneCount >= Self.maximumChangedZoneCount {
@@ -200,14 +199,16 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
         }
 
         let digest = object.digest
-        return try await space.write(object.takeBuffer(), header: header, digest: digest, links: links)
+        return try await space.write(
+            object.takeBuffer(), header: header, digest: digest, links: links, leaving: reserve)
     }
 
     /// Makes `entries` with `edits` the next revision of the collection `name`, durably, and returns it.
     ///
-    /// `entries` are the newest revision's, or an older one's to go back to. The revision that was the newest goes into the history, when the
-    /// collection keeps one: `keepsHistory` says so at its first commit, and must say the same ever after. Only
-    /// a commit that just removes may leave that revision out, in a store too full to keep it.
+    /// `entries` are the newest revision's, or an older one's to go back to. The revision that was the newest
+    /// goes into the history, when the collection keeps one: `keepsHistory` says so at its first commit, and
+    /// must say the same ever after. Only a commit that just removes may leave that revision out, in a store
+    /// too full to keep it.
     ///
     /// - Throws: ``StoreFailure/full(needing:)``, ``StoreFailure/otherPolicy`` and ``StoreFailure/ended``, and what
     ///   reading throws, all of which leave the collection as it was. When ``hasEnded`` is true after a

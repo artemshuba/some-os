@@ -111,7 +111,7 @@ struct StoreSizeTests {
         for round in 0..<3 {
             // More zones than stay in memory, so that every map is read again in the next round.
             for zone in 2..<22 {
-                _ = try await blocks.take(1, for: .primary, on: medium)
+                _ = try await blocks.takeBlock(for: .primary, on: medium)
                 let block = zone * StoreLayout.zoneBlockCount + round
                 try await blocks.take(block..<block + 1, on: medium)
             }
@@ -160,20 +160,21 @@ struct StoreSizeTests {
             let count = Int.random(in: 1...most, using: &random)
 
             do throws(StoreFailure) {
-                let first = try await blocks.take(
-                    count, for: Bool.random(using: &random) ? .primary : .mirror, on: medium)
-
-                for block in first..<first + count {
-                    #expect(taken.insert(block).inserted, "block \(block)")
+                for run in try await blocks.takeRuns(of: count, leaving: 0, on: medium) {
+                    for block in run {
+                        #expect(taken.insert(block).inserted, "block \(block)")
+                    }
                 }
             } catch {
-                #expect(error == .full(needing: layout.pool.count - taken.count + count))
+                // So many are not free in one zone, or not with two more for the list of their pieces.
+                let free = layout.pool.count - taken.count
+                #expect([.full(needing: free + count), .full(needing: count + 2)].contains(error))
                 most = count - 1
             }
         }
 
         #expect(taken.count == layout.pool.count)
         #expect(taken.min() == layout.pool.lowerBound && taken.max() == layout.pool.upperBound - 1)
-        await #expect(throws: StoreFailure.full(needing: 1)) { try await blocks.take(1, for: .primary, on: medium) }
+        await #expect(throws: StoreFailure.full(needing: 1)) { try await blocks.takeBlock(for: .primary, on: medium) }
     }
 }

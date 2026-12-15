@@ -55,7 +55,12 @@ struct ReclaimTrace: ~Copyable {
 
     /// An empty store of `blockCount` blocks, what happens in which `seed` decides.
     init(blockCount: Int, seed: UInt64, limits: ReclaimLimits) async throws {
-        disk = SimulatedDisk.marked(blockCount: blockCount)
+        try await self.init(on: SimulatedDisk.marked(blockCount: blockCount), seed: seed, limits: limits)
+    }
+
+    /// The store on `disk`, none of whose collections is in ``names``, what happens in which `seed` decides.
+    init(on disk: SimulatedDisk, seed: UInt64, limits: ReclaimLimits) async throws {
+        self.disk = disk
         engine = try await disk.openEngine()
         random = SeededGenerator(seed: seed)
         self.limits = limits

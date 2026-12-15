@@ -324,7 +324,7 @@ class Store:
         stored = StoredObject(data, digest, places)
         require(bool(stored.links) == first.has_links, "an object's place is wrong about its links")
         internal = stored.schema.startswith("store.") and stored.schema != "store.chunk"
-        require(first.is_fragmented or internal == (len(copies) == 2), f"a {stored.schema} has {len(copies)} copies")
+        require(internal == (len(copies) == 2 and not first.is_fragmented), f"a {stored.schema} has {len(copies)} copies")
         return stored, blocks
 
     def read_descriptor(self, copies, digest, places):

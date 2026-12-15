@@ -71,9 +71,7 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     /// - Throws: ``StoreFailure/full(needing:)`` and what reading a map or writing throws. The blocks taken stay
     ///   taken.
     mutating func place(_ object: StoreObject) async throws(StoreFailure) -> StoredLink {
-        let primary = try await take(1, for: .primary)
-        let mirror = try await take(1, for: .mirror)
-        return try await write(object, at: BlockPair(primary: primary, mirror: mirror))
+        try await write(object, at: try await takePair())
     }
 
     /// Writes `object` to the blocks `copies`, which the caller took, and returns the link to it.
@@ -117,12 +115,7 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
     > {
         let primary = link.places.primary
         precondition(buffer.blockCount == primary.blockCount, "a buffer is not as large as the object read into it")
-
-        guard !primary.isFragmented, layout.holds(link.places) else {
-            throw .damaged(block: primary.block)
-        }
-
-        var filled = try await medium.read(primary.block, into: buffer)
+        var filled = try await medium.read(try await runs(of: link), into: buffer)
 
         guard let header = filled.withBytes({ ObjectSeal.header(of: link, in: $0) }) else {
             throw .damaged(block: primary.block)
@@ -140,45 +133,133 @@ struct ObjectSpace<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable {
         return ReadObject(in: filled, links: links)
     }
 
-    /// Writes the object of `header` and `digest` in `buffer` to free blocks one after another, with the
-    /// places of its links, and gives the link to it and the buffer back, with nothing in it after the
-    /// object.
+    /// The runs of blocks that the object `link` names lies in, once, in the order of its bytes: one, or the
+    /// pieces that its descriptor lists, read from its first copy or else its second.
+    ///
+    /// - Throws: ``StoreFailure/damaged(block:)`` when neither copy is its descriptor, or a block lies where no
+    ///   object does, and ``StoreFailure/medium``.
+    func runs(of link: StoredLink) async throws(StoreFailure) -> [Range<Int>] {
+        let primary = link.places.primary
+
+        guard layout.holds(link.places) else {
+            throw .damaged(block: primary.block)
+        }
+
+        guard primary.isFragmented else {
+            return [primary.blocks]
+        }
+
+        guard let mirror = link.places.mirror else {
+            throw .damaged(block: primary.block)
+        }
+
+        var runs: [Range<Int>] = []
+
+        _ = try await medium.readCopy(at: BlockPair(primary: primary.block, mirror: mirror.block)) { bytes in
+            runs = FragmentDescriptor(of: link, in: bytes)?.runs.map { $0.blocks } ?? []
+            return !runs.isEmpty
+        }
+
+        guard runs.allSatisfy({ layout.pool.contains($0) }) else {
+            throw .damaged(block: primary.block)
+        }
+
+        return runs
+    }
+
+    /// Writes the object of `header` and `digest` in `buffer` to free blocks, with the places of its links, and
+    /// gives the link to it and the buffer back, with nothing in it after the object. It lies in one run, or
+    /// where none so long was found, in pieces.
     ///
     /// - Precondition: `buffer` holds as many blocks as the object takes.
-    /// - Throws: ``StoreFailure/full(needing:)`` and what reading a map or writing throws.
+    /// - Throws: ``StoreFailure/full(needing:)`` when fewer than `reserve` blocks would be left free, and nothing
+    ///   was taken then; and what reading a map or writing throws, after which what was taken stays taken.
     mutating func write(
         _ buffer: consuming Medium.Buffer,
         header: ObjectHeader,
         digest: Digest,
-        links: [LocationPair]
+        links: [LocationPair],
+        leaving reserve: Int
     ) async throws(StoreFailure) -> StoredObject<Medium.Buffer> {
-        let block = try await take(buffer.blockCount, for: .primary)
-        let places = LocationPair(
-            primary: Locator(block: block, blockCount: buffer.blockCount, hasLinks: !links.isEmpty))
+        let blockCount = buffer.blockCount
+        let runs = try await blocks.takeRuns(of: blockCount, leaving: reserve, on: medium)
+
+        for run in runs {
+            await protect(run)
+        }
+
+        // Of several runs, the object's place is the list of them.
+        let list = runs.count > 1 ? try await takePair() : nil
+        let places = Self.places(of: blockCount, at: runs[0], list, hasLinks: !links.isEmpty)
+        let link = StoredLink(digest: digest, places: places)
+
         var buffer = buffer
         buffer.withMutableBytes { ObjectSeal.store(places, links: links, after: header, into: &$0) }
-
-        var written = try await medium.write(buffer, at: block)
+        var written = try await medium.write(buffer, at: runs)
         written.withMutableBytes { $0.clear(header.objectByteCount..<$0.count) }
-        return StoredObject(link: StoredLink(digest: digest, places: places), buffer: written)
+
+        if let list {
+            try await writeDescriptor(of: link, in: runs, at: list)
+        }
+
+        return StoredObject(link: link, buffer: written)
+    }
+
+    /// The places of an object of `blockCount` blocks in the run `run`, or in pieces whose list is at `list`.
+    private static func places(
+        of blockCount: Int,
+        at run: Range<Int>,
+        _ list: BlockPair?,
+        hasLinks: Bool
+    ) -> LocationPair {
+        guard let list else {
+            return LocationPair(primary: Locator(block: run.lowerBound, blockCount: blockCount, hasLinks: hasLinks))
+        }
+
+        return LocationPair(
+            primary: Locator(block: list.primary, blockCount: blockCount, hasLinks: hasLinks, isFragmented: true),
+            mirror: Locator(block: list.mirror, blockCount: blockCount, hasLinks: hasLinks, isFragmented: true))
+    }
+
+    /// Writes to `copies` that the object `link` names lies in `runs`.
+    ///
+    /// - Throws: ``StoreFailure/medium``.
+    private func writeDescriptor(
+        of link: StoredLink,
+        in runs: [Range<Int>],
+        at copies: BlockPair
+    ) async throws(StoreFailure) {
+        let pieces = runs.map { Locator(block: $0.lowerBound, blockCount: $0.count, hasLinks: false) }
+
+        guard let descriptor = FragmentDescriptor(object: link, runs: pieces) else {
+            preconditionFailure("the blocks taken for an object are no pieces of it")
+        }
+
+        var buffer = try medium.makeBuffer(blockCount: 1)
+        buffer.withMutableBytes { descriptor.store(into: &$0) }
+        try await medium.writeCopies(buffer, at: copies)
     }
 
     // MARK: - Free blocks
 
-    /// Takes `count` free blocks one after another for `side`, which the walk under way then spares, and
-    /// returns the first.
+    /// Takes two free blocks for the copies of one, which the walk under way then spares.
     ///
-    /// - Throws: What ``BlockMap/take(_:for:on:)`` throws.
-    private mutating func take(_ count: Int, for side: BlockMap.Side) async throws(StoreFailure) -> Int {
-        let block = try await blocks.take(count, for: side, on: medium)
+    /// - Throws: What ``BlockMap/takeBlock(for:on:)`` throws.
+    private mutating func takePair() async throws(StoreFailure) -> BlockPair {
+        let primary = try await blocks.takeBlock(for: .primary, on: medium)
+        await protect(primary..<primary + 1)
+        let mirror = try await blocks.takeBlock(for: .mirror, on: medium)
+        await protect(mirror..<mirror + 1)
+        return BlockPair(primary: primary, mirror: mirror)
+    }
 
+    /// Has the walk under way spare `run`, which was just taken.
+    private mutating func protect(_ run: Range<Int>) async {
         do throws(StoreFailure) {
-            try await marks?.set(.protected, for: block..<block + count, on: medium)
+            try await marks?.set(.protected, for: run, on: medium)
         } catch {
             // What is stored now has its blocks. It is the walk that cannot go on.
             marks = nil
         }
-
-        return block
     }
 }

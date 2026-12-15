@@ -200,7 +200,7 @@ struct ReclaimTests {
         let left = engine.space.blocks.freeBlockCount - StoreLayout.emergencyReserve
 
         for _ in 0..<left {
-            _ = try await engine.space.blocks.take(1, for: .primary, on: engine.space.medium)
+            _ = try await engine.space.blocks.takeBlock(for: .primary, on: engine.space.medium)
         }
 
         let outcome = try await engine.reclaimAll()

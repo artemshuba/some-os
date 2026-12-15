@@ -29,11 +29,12 @@ for image in "$directory"/*.img; do
     count=$((count + 1))
 done
 
-[ "$count" -ge 5 ] || { echo "store-images: only $count images were written" >&2; exit 1; }
+[ "$count" -ge 6 ] || { echo "store-images: only $count images were written" >&2; exit 1; }
 
 # One bit of every block in use, in turn: each is of a superblock, a map or an object, of which the
-# decoder must miss none. Blocks nothing reaches may hold anything.
-python3 -I - "$decoder" "$directory/commits.img" "$broken" "$(head -n 1 "$directory/commits.txt")" <<'END'
+# decoder must miss none, the lists of an object's pieces among them. Blocks nothing reaches may hold anything.
+for name in commits pieces; do
+python3 -I - "$decoder" "$directory/$name.img" "$broken" "$(head -n 1 "$directory/$name.txt")" <<'END'
 import runpy
 import shutil
 import sys
@@ -74,4 +75,5 @@ with open(broken, "r+b") as file:
 
 print(f"store-images: a wrong bit in any of {len(blocks)} blocks is found")
 END
+done
 rm -f "$broken" "$found" "$directory/difference.txt"

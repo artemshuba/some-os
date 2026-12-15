@@ -1125,6 +1125,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
 	test-unfit-disks test-storage-faults test-storage-limits test-storage-space test-storage-boots
+.PHONY: test-storage-pieces
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1228,6 +1229,7 @@ test:
 	@$(MAKE) --no-print-directory test-storage-faults
 	@$(MAKE) --no-print-directory test-storage-limits
 	@$(MAKE) --no-print-directory test-storage-space
+	@$(MAKE) --no-print-directory test-storage-pieces
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1594,6 +1596,27 @@ test-storage-space:
 		$(STORAGE_SPACE_DIR)/qemu.log
 	test "$$(grep -c '^$(SPACE_DONE_LINE)' $(STORAGE_SPACE_DIR)/serial.log)" = $(STORAGE_SPACE_ROUNDS)
 	python3 -I $(STORE_CHECK) churner $(STORAGE_SPACE_IMAGE) $(STORAGE_SPACE_ROUNDS)
+
+# test-storage-pieces: boots the normal kernel $(STORAGE_PIECES_BOOT_COUNT) times on an image that the library's
+# tests made, of a store with no two free blocks side by side. What the author stores then lies in pieces, and
+# stays whole while the storage domain makes room. The host finds it so, and all that the image held before.
+STORAGE_PIECES_DIR = $(BUILD_DIR)/boot-test/storage-pieces
+STORAGE_PIECES_IMAGE = $(STORAGE_PIECES_DIR)/disk.img
+STORAGE_PIECES_BOOT_COUNT := 5
+test-storage-pieces: $(KERNEL)
+	mkdir -p $(STORAGE_PIECES_DIR)
+	SWIFTOS_STORE_IMAGES=$(abspath $(STORAGE_PIECES_DIR)) $(SWIFT) test --filter StoreImageTests.aStoreWithHolesAlone
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_PIECES_IMAGE) $(TEST_DISK_SIZE)
+	dd if=$(STORAGE_PIECES_DIR)/holes.img of=$(STORAGE_PIECES_IMAGE) bs=1m skip=1 seek=1 conv=notrunc
+	boot=0; while [ $$boot -lt $(STORAGE_PIECES_BOOT_COUNT) ]; do \
+		boot=$$((boot + 1)); \
+		QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_PIECES_IMAGE))' \
+			sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+			--expect-line-start '$(STORE_SERVED_LINE)' $(KERNEL) $(STORAGE_PIECES_DIR)/$$boot || exit 1; \
+	done
+	grep '^$(SPACE_FREED_LINE)' $(STORAGE_PIECES_DIR)/*/serial.log
+	python3 -I $(DISK_IMAGE_TOOL) check $(STORAGE_PIECES_IMAGE)
+	python3 -I $(STORE_CHECK) holed-author $(STORAGE_PIECES_IMAGE) $(STORAGE_PIECES_BOOT_COUNT)
 
 # test-storage-boots: boots the normal kernel $(STORAGE_BOOT_COUNT) times on one small image, as `make run`
 # would over a long time: many times the commits it has room for. `make test` leaves it out, as it takes half an

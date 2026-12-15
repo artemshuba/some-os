@@ -9,8 +9,8 @@ import _Concurrency
 /// from the first. Only an object just found makes another leave, so no object is read more often than
 /// a few times, and a chain of a million objects takes a few million reads.
 ///
-/// Each step reads one object at most, or searches one zone's marks, so that clients get their turn
-/// between two.
+/// Each step reads one object at most and the list of the pieces of another, or searches one zone's marks,
+/// so that clients get their turn between two.
 struct StoreWalk: Sendable {
     /// How much memory a walk may take.
     struct Limits: Sendable {
@@ -121,7 +121,7 @@ struct StoreWalk: Sendable {
             let link = links[queue[last].next]
             queue[last].next += 1
 
-            // The object just found goes first: the others wait until it is done.
+            // An object just found to have links goes first: the others wait until it is done.
             if try await find(link, as: queue[last].linkedKind, in: &space) {
                 return
             }
@@ -142,8 +142,8 @@ struct StoreWalk: Sendable {
 
     // MARK: - Objects found
 
-    /// Marks the object that `link` names, unless it was found before, and returns whether it was put in
-    /// the queue for the sake of its links.
+    /// Marks the object that `link` names, unless it was found before, and returns whether that is enough for
+    /// one step: the object was put in the queue for the sake of its links, or the list of its pieces was read.
     private mutating func find<Medium: StoreMedium & ~Copyable>(
         _ link: StoredLink,
         as kind: ObjectKind?,
@@ -151,7 +151,7 @@ struct StoreWalk: Sendable {
     ) async throws(StoreFailure) -> Bool {
         let primary = link.places.primary
 
-        guard !primary.isFragmented, space.layout.holds(link.places) else {
+        guard space.layout.holds(link.places) else {
             throw .damaged(block: primary.block)
         }
 
@@ -163,14 +163,16 @@ struct StoreWalk: Sendable {
             return false
         }
 
-        for copy in link.places.copies {
-            foundBlockCount += copy.blockCount
-            try await Self.set(mark, for: copy.blocks, in: &space)
+        let pieces = primary.isFragmented ? try await space.runs(of: link) : []
+
+        for blocks in link.places.copies.map({ $0.blocks }) + pieces {
+            foundBlockCount += blocks.count
+            try await Self.set(mark, for: blocks, in: &space)
         }
 
-        // Its parent says where it lies and that it leads nowhere, so there is nothing to read it for.
+        // What says where it lies says that it leads nowhere, too, so there is nothing to read it for.
         guard primary.hasLinks else {
-            return false
+            return primary.isFragmented
         }
 
         try await Self.set(.pending, for: primary.block..<primary.block + 1, in: &space)

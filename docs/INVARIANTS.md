@@ -169,7 +169,8 @@ them here when the owner or the code says otherwise.
     supervised the same way. A driver with one life, as the disk is, ends with
     its device reset and its clients' channels closed.
 26. **A store's root reaches only durable objects.** A superblock is written only after a flush that
-    followed every object and map it reaches, in both its copies, over neither of the last two
+    followed every object and map it reaches, in both its copies, every piece of an object in pieces and both
+    lists of them, over neither of the last two
     publications, and a commit is answered only after the flush that followed. A disk that cannot
     flush holds no store. What an open finds is flushed before anything of it is shown. After a failure in between, the open store takes nothing more: opening it again tells
     which root stands (owner, 2026-12-15; `StoreEngine`, `StoreOpening`, `DiskExtent`).
@@ -189,5 +190,6 @@ them here when the owner or the code says otherwise.
     both publications that may be opened and everything an open session pins, and did not come to it.
     A block taken after that walk began is marked before anything is written to it, and one freed is
     taken again only once the publication that says so is durable. A session pins what it is given
-    before anybody else uses the engine. Any error on the way frees nothing that was not walked
+    before anybody else uses the engine. Any error on the way frees nothing that was not walked, as when
+    neither list of an object's pieces is whole
     **(default)** (`StoreEngine.reclaim`, `ObjectSpace.marks`, `Pins`, `SessionHold`).

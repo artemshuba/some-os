@@ -6,6 +6,9 @@ struct FragmentDescriptor: Equatable, Sendable {
     /// The fewest pieces: an object in one lies there without a descriptor.
     static let minimumRunCount = 2
 
+    /// How many copies of one there are, a block each.
+    static let copyCount = 2
+
     /// What a descriptor starts with: `SWOSFRG2`, its first character in the lowest byte.
     private static let magic: UInt64 = 0x3247_5246_534f_5753
 
@@ -84,6 +87,18 @@ struct FragmentDescriptor: Equatable, Sendable {
         }
 
         self.init(object: object, runs: runs)
+    }
+
+    /// The object whose descriptor `bytes`, a block's, seem to hold; nil when they hold something else. Only
+    /// ``init(of:in:)`` says whether the descriptor is whole.
+    static func object(in bytes: Span<UInt8>) -> StoredLink? {
+        guard bytes.littleEndian(at: 0, as: UInt64.self) == magic,
+            let places = LocationPair(in: bytes, at: placesOffset), places.primary.isFragmented
+        else {
+            return nil
+        }
+
+        return StoredLink(digest: Digest(in: bytes, at: digestOffset), places: places)
     }
 
     /// Stores the descriptor in `bytes`, a block's.

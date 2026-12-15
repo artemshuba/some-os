@@ -4,13 +4,16 @@ are exactly those they say they committed, from the store's first block to its l
 Usage:
     python3 -I Tests/Boot/check-store.py author <image> <boots>
     python3 -I Tests/Boot/check-store.py old-author <image> <boots>
+    python3 -I Tests/Boot/check-store.py holed-author <image> <boots>
     python3 -I Tests/Boot/check-store.py hoarder <image>
     python3 -I Tests/Boot/check-store.py churner <image> <rounds>
 
 `author` requires what `Domains/Author` leaves after as many boots, or rounds of its storage domain, on one
 image: every revision of each, with its edition. A commit that was lost shows as a revision missing, one
 done twice as a revision too many. `old-author` requires it after so many boots that the store had to let
-old revisions go: as many commits, and every revision that is left whole.
+old revisions go: as many commits, and every revision that is left whole. `holed-author` requires that on an
+image which held a store with no two free blocks side by side before the first boot
+(`StoreImageTests.aStoreWithHolesAlone`), where all revisions may be left: what was there is there still, and the author's text lies in pieces.
 
 `hoarder` requires what `Domains/Hoarder` leaves on a disk that is all the store's. `churner` requires what
 `Domains/Churner` leaves there after as many rounds in which the storage domain made room: every commit once,
@@ -49,6 +52,11 @@ HOARD = "hoard"
 HOARD_ENTRY_COUNTS = [512, 1024, 512, 1024, 1024]
 OTHER_HOARDS = ["hoard 2", "hoard 3", "hoard 4"]
 HOARDERS_PUBLICATION_COUNT = 1 + len(HOARD_ENTRY_COUNTS) + len(OTHER_HOARDS)
+
+# What the store with holes alone held: a note between any two holes, and two papers in pieces, with the bytes of
+# their bodies.
+HOLES, PAPERS = "holes", "papers"
+PAPER_SIZES = {"follower": 6_000, "large": 62_000}
 
 # The churner's collections, the commits it makes to the first in a round, and the bytes of its pages.
 LEDGER, SCRATCH = "ledger", "scratch"
@@ -143,19 +151,59 @@ def check_author(store, boots):
 
 def check_old_author(store, boots):
     """Requires what the author leaves after `boots` boots, when old revisions went to make room."""
-    commits = boots * COMMITS_PER_BOOT
     found = collections(store)
     require(sorted(found) == ["author", "diary"], "the collections are not the author's two")
+    check_kept_revisions(store, found, boots)
+    left = len(found["author"].revisions)
+    require(left < boots * COMMITS_PER_BOOT, f"all {left} revisions are left")
 
+
+def check_kept_revisions(store, found, boots):
+    """Requires the author's commits of `boots` boots in `found`, some of whose revisions may have gone."""
+    commits = boots * COMMITS_PER_BOOT
     documents = found["author"]
     require(documents.revision == commits, f"the collection is at revision {documents.revision}, not {commits}")
-    require(1 < len(documents.revisions) < commits, f"{len(documents.revisions)} of {commits} revisions are left")
+    require(len(documents.revisions) > 1, "no older revision is left")
 
     for revision, entries in documents.revisions.items():
         title, edition, text = document(store, entries["welcome"])
         require((title, text) == (TITLE, TEXT) and 1 <= edition <= boots, f"revision {revision} is not as written")
 
     require(text_of(store, found["diary"].revisions[1]["page"]) == DIARY_TEXT, "the diary says something else")
+
+
+def is_in_pieces(link):
+    """Whether the object `link` names lies in pieces."""
+    return READER["Locator"](struct.unpack("<QQ", link[1])[0]).is_fragmented
+
+
+def sample(store, link):
+    """The title and the body of the library's tests' document `link`."""
+    stored = store.object_at(link, set())
+    require((stored.schema, stored.version) == ("sample.document", 2), "a document is something else")
+    (title_size,) = struct.unpack_from("<I", stored.payload)
+    title, _, _, body_size = struct.unpack_from(f"<4x{title_size}sq?I", stored.payload)
+    start = struct.calcsize(f"<4x{title_size}sq?I")
+    return title.decode("utf-8"), stored.payload[start:start + body_size]
+
+
+def check_holed_author(store, boots):
+    """Requires what the author leaves after `boots` boots on a store that had holes alone."""
+    found = collections(store)
+    require(sorted(found) == ["author", "diary", HOLES, PAPERS], "the collections are not the author's and the image's")
+    check_kept_revisions(store, found, boots)
+
+    for entries in found["author"].revisions.values():
+        (passage,) = store.object_at(entries["welcome"], set()).links
+        require(is_in_pieces(passage), "the author's text found a run of blocks where there was none")
+
+    for name, size in PAPER_SIZES.items():
+        link = found[PAPERS].revisions[1][name]
+        title, body = sample(store, link)
+        require(is_in_pieces(link) and (title, len(body)) == (name, size), f"the paper {name} is not as it was")
+
+    for name, link in found[HOLES].revisions[1].items():
+        require(sample(store, link) == (name.replace("note", "at"), b""), f"the {name} is not as it was")
 
 
 def check_hoarder(store):
@@ -210,9 +258,10 @@ def check_churner(store, rounds):
 
 def main(arguments):
     """Checks the store the arguments say, and returns the exit status."""
-    if not (len(arguments) == 3 and arguments[0] in ("author", "old-author", "churner") and arguments[2].isdecimal()
+    if not (len(arguments) == 3 and arguments[0] in ("author", "old-author", "holed-author", "churner") and arguments[2].isdecimal()
             or len(arguments) == 2 and arguments[0] == "hoarder"):
-        print("usage: check-store.py author|old-author <image> <boots> | hoarder <image> | churner <image> <rounds>",
+        print("usage: check-store.py author|old-author|holed-author <image> <boots> | hoarder <image> | "
+              "churner <image> <rounds>",
               file=sys.stderr)
         return 2
 
@@ -228,6 +277,8 @@ def main(arguments):
                 check_author(store, int(arguments[2]))
             elif arguments[0] == "old-author":
                 check_old_author(store, int(arguments[2]))
+            elif arguments[0] == "holed-author":
+                check_holed_author(store, int(arguments[2]))
             elif arguments[0] == "churner":
                 check_churner(store, int(arguments[2]))
             else:

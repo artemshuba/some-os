@@ -40,21 +40,20 @@ extension ObjectSpace where Medium: ~Copyable {
     func walkedObject(of link: StoredLink) async throws(StoreFailure) -> WalkedObject {
         let primary = link.places.primary
 
-        guard !primary.isFragmented, layout.holds(link.places), link.places.mirror == nil || primary.blockCount == 1
-        else {
-            throw .damaged(block: primary.block)
-        }
-
         var object: WalkedObject?
 
-        if let mirror = link.places.mirror {
+        if let mirror = link.places.mirror, !primary.isFragmented {
+            guard layout.holds(link.places), primary.blockCount == 1 else {
+                throw .damaged(block: primary.block)
+            }
+
             _ = try await medium.readCopy(at: BlockPair(primary: primary.block, mirror: mirror.block)) { bytes in
                 object = WalkedObject(link, in: bytes)
                 return object != nil
             }
         } else {
-            let buffer = try await medium.read(
-                primary.block, into: try medium.makeBuffer(blockCount: primary.blockCount))
+            let runs = try await runs(of: link)
+            let buffer = try await medium.read(runs, into: try medium.makeBuffer(blockCount: primary.blockCount))
             object = buffer.withBytes { WalkedObject(link, in: $0) }
         }
 
@@ -65,13 +64,18 @@ extension ObjectSpace where Medium: ~Copyable {
         return object
     }
 
-    /// The object whose first copy starts at `block`, which the same walk read before and found to be what
-    /// its parent says. Its seal then says that these are still the same bytes.
+    /// The object whose first copy, or the first list of its pieces, starts at `block`, which the same walk
+    /// read before and found to be what its parent says. Its seal then says that these are still the same
+    /// bytes.
     ///
     /// - Throws: ``StoreFailure/damaged(block:)`` when no object starts there that says so itself, and
     ///   ``StoreFailure/medium``.
     func walkedObject(at block: Int) async throws(StoreFailure) -> WalkedObject {
         let first = try await medium.read(block, into: try medium.makeBuffer(blockCount: 1))
+
+        if let link = first.withBytes({ FragmentDescriptor.object(in: $0) }), link.places.primary.block == block {
+            return try await walkedObject(of: link)
+        }
 
         guard let header = first.withBytes({ try? ObjectHeader(in: $0) }),
             layout.pool.contains(block..<block + header.blockCount)

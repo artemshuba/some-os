@@ -12,6 +12,9 @@ struct ReachedBlocks {
     /// Where the links' digests start.
     private static let linksOffset = 64
 
+    /// Where the number of an object's pieces lies in the list of them, and the pieces after it.
+    private static let pieceCountOffset = 56, piecesOffset = 64
+
     /// The bytes of a digest, and of the two places of a link.
     private static let digestByteCount = 32, placesByteCount = 16
 
@@ -21,10 +24,17 @@ struct ReachedBlocks {
     /// The first blocks of the objects' first copies.
     private var found: Set<Int> = []
 
-    /// What `locator`, the 64 bits of the format, names: the blocks, and whether the object has links.
-    private static func place(_ locator: UInt64) -> (blocks: Range<Int>, hasLinks: Bool) {
+    /// What `locator`, the 64 bits of the format, names: the blocks, whether the object has links, and whether
+    /// the block is the list of its pieces.
+    private static func place(_ locator: UInt64) -> (blocks: Range<Int>, hasLinks: Bool, isList: Bool) {
         let first = Int(locator & 0xffff_ffff_ffff)
-        return (first..<first + Int(locator >> 48 & 0xf) + 1, locator >> 52 & 1 == 1)
+        let isList = locator >> 53 & 1 == 1
+        return (first..<first + (isList ? 1 : Int(locator >> 48 & 0xf) + 1), locator >> 52 & 1 == 1, isList)
+    }
+
+    /// The blocks of the pieces that `list`, a block, names, in their order.
+    private static func pieces(_ list: [UInt8]) -> [Int] {
+        (0..<Int(integer(list, pieceCountOffset, 8))).flatMap { place(integer(list, piecesOffset + $0 * 8, 8)).blocks }
     }
 
     /// Adds all that the object whose two places are `places`, zero for none, leads to on `disk`.
@@ -44,11 +54,14 @@ struct ReachedBlocks {
                 blocks.formUnion(Self.place(mirror).blocks)
             }
 
+            let content = place.isList ? Self.pieces(disk[place.blocks.lowerBound]) : Array(place.blocks)
+            blocks.formUnion(content)
+
             guard place.hasLinks else {
                 continue
             }
 
-            let bytes = place.blocks.reduce(into: [UInt8]()) { $0 += disk[$1] }
+            let bytes = content.reduce(into: [UInt8]()) { $0 += disk[$1] }
             let end = Int(Self.integer(bytes, Self.sizeOffset, 4))
             let count = Int(Self.integer(bytes, Self.sizeOffset + 4, 4))
             precondition(end >= Self.linksOffset + count * Self.digestByteCount, "an object's links do not fit it")

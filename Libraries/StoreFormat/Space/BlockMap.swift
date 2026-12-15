@@ -16,6 +16,9 @@ struct BlockMap: Sendable {
     /// How many maps stay in memory that nothing was taken from: enough for both sides' paths.
     private static let keptMapCount = 16
 
+    /// How many zones with enough free blocks are looked at for a run of them, before an object goes in pieces.
+    private static let searchedZoneCount = 8
+
     /// How many free blocks the store has, counting what was taken since the last publication.
     private(set) var freeBlockCount: Int
 
@@ -62,37 +65,65 @@ struct BlockMap: Sendable {
 
     // MARK: - Taking blocks
 
-    /// Takes `count` free blocks one after another for `side`, and returns the first.
+    /// Takes a free block for `side`, and returns it.
     ///
-    /// - Throws: ``StoreFailure/full(needing:)`` when there are none, ``StoreFailure/medium`` and
+    /// - Throws: ``StoreFailure/full(needing:)`` when there is none, ``StoreFailure/medium`` and
     ///   ``StoreFailure/damaged(block:)`` when a map could not be read. Nothing was taken then.
-    mutating func take<Medium: StoreMedium & ~Copyable>(
-        _ count: Int,
+    mutating func takeBlock<Medium: StoreMedium & ~Copyable>(
         for side: Side,
         on medium: borrowing Medium
     ) async throws(StoreFailure) -> Int {
         let start = side == .primary ? primaryZone : mirrorZone
 
-        // From where the last ones were found to the end, then from the beginning.
-        for zones in [start..<layout.zoneCount, 0..<start] {
-            var first = zones.lowerBound
-
-            while let zone = try await zone(in: first..<zones.upperBound, holding: count, on: medium) {
-                if let block = try await take(count, inZone: zone, on: medium) {
-                    switch side {
-                    case .primary: primaryZone = zone
-                    case .mirror: mirrorZone = zone
-                    }
-
-                    return block
-                }
-
-                first = zone + 1
-            }
+        guard let zone = try await zone(from: start, for: 1, on: medium),
+            let runs = try await freeRuns(of: 1, inZone: zone, on: medium)
+        else {
+            throw .full(needing: 1)
         }
 
-        // So many may be free, and not one after another.
-        throw .full(needing: freeBlockCount + count)
+        switch side {
+        case .primary: primaryZone = zone
+        case .mirror: mirrorZone = zone
+        }
+
+        try await take(runs[0], on: medium)
+        return runs[0].lowerBound
+    }
+
+    /// Takes `count` free blocks of one zone, and returns them in their order: one run, or when none so long
+    /// was found, several, none of which is as long.
+    ///
+    /// The next search goes on from where this one ended, so an object that went in pieces does not keep the
+    /// ones after it from finding a run further on.
+    ///
+    /// - Throws: ``StoreFailure/full(needing:)`` when fewer than `reserve` would be left, the two blocks counted
+    ///   that the list of several runs takes, and when no zone has `count` free; ``StoreFailure/medium`` and
+    ///   ``StoreFailure/damaged(block:)`` when a map could not be read. Nothing was taken then.
+    mutating func takeRuns<Medium: StoreMedium & ~Copyable>(
+        of count: Int,
+        leaving reserve: Int,
+        on medium: borrowing Medium
+    ) async throws(StoreFailure) -> [Range<Int>] {
+        // A store with its reserves free has far more in some zone than any object takes.
+        guard let zone = try await zone(from: primaryZone, for: count, on: medium),
+            let runs = try await freeRuns(of: count, inZone: zone, on: medium)
+        else {
+            throw .full(needing: freeBlockCount + count)
+        }
+
+        let needed = count + (runs.count > 1 ? FragmentDescriptor.copyCount : 0) + reserve
+
+        guard needed <= freeBlockCount else {
+            throw .full(needing: needed)
+        }
+
+        primaryZone = zone
+
+        for run in runs {
+            try await take(run, on: medium)
+        }
+
+        return runs
     }
 
     /// Takes the blocks of `range`, which lie in one zone and are free.
@@ -114,21 +145,44 @@ struct BlockMap: Sendable {
         try await add(-range.count, toFreeUnder: place, on: medium)
     }
 
-    /// Takes the first `count` free blocks one after another of `zone`; nil when it has no such run.
-    private mutating func take<Medium: StoreMedium & ~Copyable>(
-        _ count: Int,
+    /// `count` free blocks of the zone `zone` in as few runs as there are, or nearly; nil when it has fewer.
+    private mutating func freeRuns<Medium: StoreMedium & ~Copyable>(
+        of count: Int,
         inZone zone: Int,
         on medium: borrowing Medium
-    ) async throws(StoreFailure) -> Int? {
+    ) async throws(StoreFailure) -> [Range<Int>]? {
+        let first = zone * StoreLayout.zoneBlockCount
         let found = try await map(MapPlace(level: 0, index: zone), on: medium)
+        return found.map.freeRuns(of: count)?.map { first + $0.lowerBound..<first + $0.upperBound }
+    }
 
-        guard let run = found.map.freeRun(of: count) else {
-            return nil
+    /// The zone to take `count` blocks from: the first from `start` on, and then from the store's first, that has
+    /// them free one after another. When several had them scattered, the last of those; nil when none has as many.
+    private mutating func zone<Medium: StoreMedium & ~Copyable>(
+        from start: Int,
+        for count: Int,
+        on medium: borrowing Medium
+    ) async throws(StoreFailure) -> Int? {
+        var scattered: Int?
+        var searchedCount = 0
+
+        for zones in [start..<layout.zoneCount, 0..<start] {
+            var first = zones.lowerBound
+
+            while searchedCount < Self.searchedZoneCount,
+                let zone = try await zone(in: first..<zones.upperBound, holding: count, on: medium)
+            {
+                if try await map(MapPlace(level: 0, index: zone), on: medium).map.freeRun(of: count) != nil {
+                    return zone
+                }
+
+                scattered = zone
+                searchedCount += 1
+                first = zone + 1
+            }
         }
 
-        let first = zone * StoreLayout.zoneBlockCount + run.lowerBound
-        try await take(first..<first + count, on: medium)
-        return first
+        return scattered
     }
 
     /// Counts `change` more free blocks under every map above `place`.
@@ -246,17 +300,17 @@ struct BlockMap: Sendable {
 
         if place != layout.topMap {
             let above = try await map(place.parent, on: medium)
-            current = try Self.entry(of: place, in: above.map, layout)
+            current = try above.map.entry(of: place, in: layout)
             previous = current
 
             // The version before may have had another entry for this map, and its slot is not free yet.
             if above.previous != above.current {
-                let version = try await version(above.previous, of: place.parent, on: medium)
-                previous = try Self.entry(of: place, in: version, layout)
+                let version = try await medium.allocationMap(above.previous, at: place.parent, in: layout)
+                previous = try version.entry(of: place, in: layout)
             }
         }
 
-        let version = try await version(current, of: place, on: medium)
+        let version = try await medium.allocationMap(current, at: place, in: layout)
         var found = LoadedMap(
             map: version, freeBlockCount: current.freeBlockCount(of: place, in: layout), current: current,
             previous: previous)
@@ -264,7 +318,7 @@ struct BlockMap: Sendable {
         if place.level > 0 {
             for position in 0..<version.childCount {
                 let child = place.child(position)
-                let entry = try Self.entry(of: child, in: version, layout)
+                let entry = try version.entry(of: child, in: layout)
                 found.childFreeBlockCounts.append(entry.freeBlockCount(of: child, in: layout))
             }
         }
@@ -277,41 +331,6 @@ struct BlockMap: Sendable {
 
         loaded[number] = found
         return found
-    }
-
-    /// The version of the map `place` that `entry` stands for.
-    private func version<Medium: StoreMedium & ~Copyable>(
-        _ entry: MapEntry,
-        of place: MapPlace,
-        on medium: borrowing Medium
-    ) async throws(StoreFailure) -> AllocationMap {
-        guard case .written(let slot, _, let digest) = entry else {
-            return AllocationMap(initial: place, in: layout)
-        }
-
-        let blocks = layout.mapBlocks(place, slot: slot)
-        let buffer = try await medium.readCopy(at: blocks) { SHA256.digest(of: $0) == digest }
-
-        do {
-            return try buffer.withBytes { bytes throws(ObjectError) in
-                try AllocationMap(bytes, at: place, in: layout)
-            }
-        } catch {
-            throw .damaged(block: blocks.primary)
-        }
-    }
-
-    /// What `above` says of the map `place` under it.
-    private static func entry(
-        of place: MapPlace,
-        in above: AllocationMap,
-        _ layout: StoreLayout
-    ) throws(StoreFailure) -> MapEntry {
-        do {
-            return try above.entry(place.positionInParent)
-        } catch {
-            throw .damaged(block: layout.mapBlocks(above.place, slot: 0).primary)
-        }
     }
 
     /// Lets the maps go that nothing was taken from, once there are many.

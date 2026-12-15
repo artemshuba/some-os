@@ -50,7 +50,7 @@ struct FullStoreRemovalTests {
     /// Takes all blocks of `engine`'s store but `freeBlockCount`, for nothing.
     private static func leave(_ freeBlockCount: Int, in engine: inout StoreEngine<SimulatedMedium>) async throws {
         while engine.freeBlockCount > freeBlockCount {
-            _ = try await engine.space.blocks.take(1, for: .primary, on: engine.space.medium)
+            _ = try await engine.space.blocks.takeBlock(for: .primary, on: engine.space.medium)
         }
 
         try #require(engine.freeBlockCount == freeBlockCount)

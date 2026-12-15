@@ -134,6 +134,29 @@ struct StoreImageTests {
         try StoreImages.write(disk, as: "pieces", chronicle)
     }
 
+    /// A store with holes alone, where the engine itself puts objects in pieces, one of them with links. The
+    /// normal kernel boots on this image, too (`make test-storage-pieces`).
+    @Test func aStoreWithHolesAlone() async throws {
+        let disk = try await HoledStore.disk(blockCount: 768)
+        var engine = try await disk.openEngine()
+        var chronicle = StoreChronicle()
+        let notes = try await engine.documents(in: try await engine.head(of: HoledStore.name)?.entries)
+        chronicle.commit(notes.mapValues { $0.described }, to: HoledStore.name)
+
+        let large = SampleDocument(title: "large", body: [UInt8](repeating: 7, count: 62_000))
+        var follower = SampleDocument(title: "follower", body: [UInt8](repeating: 8, count: 6_000))
+        follower.origin = try ObjectID(of: large)
+        let largeLink = try await engine.put(large)
+        let followerLink = try await engine.put(follower, knowing: [largeLink])
+        #expect(largeLink.places.primary.isFragmented && followerLink.places.primary.isFragmented)
+
+        _ = try await engine.commit(
+            [.put(EntryRow(name: "follower", value: followerLink)), .put(EntryRow(name: "large", value: largeLink))],
+            onto: nil, of: "papers")
+        chronicle.commit(["follower": follower.described, "large": large.described], to: "papers")
+        try StoreImages.write(disk, as: "holes", chronicle)
+    }
+
     /// Writes `document` in as many pieces as it has blocks, each apart from the others.
     private static func placeInPieces(
         _ document: SampleDocument,
@@ -142,8 +165,8 @@ struct StoreImageTests {
         var bytes = try StoreEngine.buffer(of: document).bytes
         let header = try ObjectHeader(in: bytes.span)
         let blockCount = bytes.count / StoreGeometry.blockByteCount
-        let primary = try await space.blocks.take(1, for: .primary, on: space.medium)
-        let mirror = try await space.blocks.take(1, for: .mirror, on: space.medium)
+        let primary = try await space.blocks.takeBlock(for: .primary, on: space.medium)
+        let mirror = try await space.blocks.takeBlock(for: .mirror, on: space.medium)
         let places = LocationPair(
             primary: Locator(block: primary, blockCount: blockCount, hasLinks: false, isFragmented: true),
             mirror: Locator(block: mirror, blockCount: blockCount, hasLinks: false, isFragmented: true))
@@ -153,8 +176,8 @@ struct StoreImageTests {
 
         for index in 0..<blockCount {
             let first = index * StoreGeometry.blockByteCount
-            let block = try await space.blocks.take(1, for: .primary, on: space.medium)
-            _ = try await space.blocks.take(1, for: .primary, on: space.medium)
+            let block = try await space.blocks.takeBlock(for: .primary, on: space.medium)
+            _ = try await space.blocks.takeBlock(for: .primary, on: space.medium)
             try space.medium.disk.write(Array(bytes[first..<first + StoreGeometry.blockByteCount]), at: block)
             runs.append(Locator(block: block, blockCount: 1, hasLinks: false))
         }
@@ -182,7 +205,8 @@ struct StoreImageTests {
             var span = block.mutableSpan
             contents.store(into: &span)
             let stored = try await space.write(
-                SimulatedMedium.Buffer(bytes: block), header: contents.header, digest: contents.digest, links: [])
+                SimulatedMedium.Buffer(bytes: block), header: contents.header, digest: contents.digest, links: [],
+                leaving: 0)
             rows.append(.put(ChunkRow(index: UInt64(rows.count), chunk: stored.link)))
         }
 

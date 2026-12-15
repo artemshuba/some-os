@@ -17,8 +17,8 @@ import SwiftOS
 public enum Storage: DomainProgram {
     public static let name: StaticString = "storage"
 
-    /// The pages of its allowance: the store's own objects take one block each, and few are held at once.
-    /// Its clients' buffers are theirs.
+    /// The pages of its allowance: the most are an object of 16 blocks that it walks over, a piece of it on the
+    /// way there, of 15 at most, and the block it was found by. Its clients' buffers are theirs.
     public static let allowancePages = 32
 
     /// 1 MiB: at every limit of its sessions at once, with a commit and while it makes room, it takes about 660

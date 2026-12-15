@@ -30,7 +30,7 @@ struct StoreAudit {
         for state in [publication.state, publication.previousState] {
             if let state {
                 let heads = try await space.headsRoot(state.heads)
-                add(state.heads)
+                try await add(state.heads, in: space)
 
                 for row in try await follow(heads.collections, in: space) {
                     try await followEntries(row.entries, in: space)
@@ -60,7 +60,7 @@ struct StoreAudit {
         var left: [(StoredLink, TreePosition<Row.Key>)] = tree.root.map { [($0, .root)] } ?? []
 
         while let (link, position) = left.popLast() {
-            add(link)
+            try await add(link, in: space)
 
             switch try await StoredTree<Row>.node(link, at: position, in: space) {
             case .leaf(let found):
@@ -81,7 +81,7 @@ struct StoreAudit {
         in space: borrowing ObjectSpace<SimulatedMedium>
     ) async throws {
         for entry in try await follow(StoredTree<EntryRow>(root: root), in: space) {
-            add(entry.value)
+            try await add(entry.value, in: space)
         }
     }
 
@@ -110,15 +110,17 @@ struct StoreAudit {
         blocks.formUnion([copies.primary, copies.mirror])
     }
 
-    /// Adds the blocks of every copy of `link`'s object.
-    private mutating func add(_ link: StoredLink) {
-        if link.places.mirror != nil && !blocks.contains(link.places.primary.block) {
+    /// Adds the blocks of every copy of `link`'s object, or of its pieces and both lists of them.
+    private mutating func add(_ link: StoredLink, in space: borrowing ObjectSpace<SimulatedMedium>) async throws {
+        let isFragmented = link.places.primary.isFragmented
+
+        if link.places.mirror != nil && !isFragmented && !blocks.contains(link.places.primary.block) {
             mirroredLinks.append(link.places)
         }
 
-        for copy in link.places.copies {
-            blocks.formUnion(copy.blocks)
-            poolBlocks.formUnion(copy.blocks)
+        for run in link.places.copies.map({ $0.blocks }) + (isFragmented ? try await space.runs(of: link) : []) {
+            blocks.formUnion(run)
+            poolBlocks.formUnion(run)
         }
     }
 }

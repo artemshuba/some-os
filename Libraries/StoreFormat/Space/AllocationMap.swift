@@ -176,6 +176,30 @@ struct AllocationMap: Sendable {
         return nil
     }
 
+    /// `count` free bits in as few runs as there are, or nearly, in their order: one run when there is one so
+    /// long. Nil when the zone has fewer free.
+    func freeRuns(of count: Int) -> [Range<Int>]? {
+        var left = self
+        var runs: [Range<Int>] = []
+        var missing = count
+        var length = count
+
+        // The longest first: none longer than `length` is left.
+        while missing > 0, length > 0 {
+            length = min(length, missing)
+
+            if let run = left.freeRun(of: length) {
+                left.occupy(run)
+                runs.append(run)
+                missing -= length
+            } else {
+                length -= 1
+            }
+        }
+
+        return missing == 0 ? runs.sorted { $0.lowerBound < $1.lowerBound } : nil
+    }
+
     /// The entry of the map `position` under this one.
     ///
     /// - Throws: ``ObjectError/damaged``, which a map that was read never does.

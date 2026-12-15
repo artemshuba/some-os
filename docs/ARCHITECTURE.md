@@ -1264,6 +1264,11 @@ header names the payload's type and version (`Schema`), and a type writes and re
    its objects. On the disk the addresses follow the object, under a seal (`ObjectSeal`) that also
    says where the object itself lies; the digest covers the value alone, and no address reaches a
    client. The store's own objects have two copies, a client's has one.
+   An object lies in one run of blocks. When none so long is found, it lies in up to 16 pieces, and the link
+   names a list of them, a block in two copies (`FragmentDescriptor`). Blocks free in small holes are so as good
+   as any. The search looks at no more than 8 zones (`BlockMap.takeRuns`), takes all pieces from the last of
+   them, and goes on from there for the next object, so it finds longer runs further on, and a put costs a few
+   reads on a disk of any size.
 4. **Entries, collections and histories** are B+ trees of one-block nodes (`StoredTree`). A change
    writes a path of new nodes and shares the rest with the tree before. Replacing one entry writes
    15 blocks in a store of 3 MiB and 35 in one of 1 TiB with trees of four levels.
@@ -1294,12 +1299,13 @@ time to ("Making room" below). A cycle has four parts:
    followed. Two bits for each block say what was found (`BlockMarks`): in
    memory when they fit, or in the two bitmaps after the superblocks. At most 64 objects wait on the way
    down; one that has to leave is found again by its mark, so a chain of any length takes a few reads an
-   object. A block taken meanwhile is marked as it is taken, before anything is written there.
+   object. Of an object in pieces both lists and every piece are marked, from the list; when neither copy of
+   that is whole, the cycle ends and frees nothing. A block taken meanwhile is marked as it is taken, before anything is written there.
 4. **Sweeping** (`BlockMap.free`). What has no mark becomes free, up to 16 zones in one publication. It
    takes no block of the pool, so a full store can do it. An error before this frees nothing.
 
 An ordinary change leaves two reserves of 98 blocks each (`StoreLayout`), and is refused where it would not,
-with the number of blocks that have to be free for it. A commit that only removes may use the first of them,
+with the number of blocks that have to be free for it, the two of a list of pieces among them. A commit that only removes may use the first of them,
 and one that removes a single name the second too, when nothing else is left (`CommitRoom`). When there is no
 room to keep the revision before it either, such a commit lets that go. So a full store still takes one.
 
@@ -1332,7 +1338,8 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
    `Key<Value>` names an entry and its type; an `ObjectID<Value>` names one version of a value.
 2. **What travels.** Every request carries the only sender of its own answer's channel. A value is
    encoded in the client, in pages of its own allowance, and those pages go to the storage domain,
-   to the disk domain and to the device, and come back, never copied. A read takes two requests:
+   to the disk domain and to the device, and come back, never copied, but for an object in pieces, each of
+   which goes through pages of the storage domain's. A read takes two requests:
    how many blocks the object has, then a buffer of that size.
 3. **Who may see what.** A digest opens nothing. `SessionState` keeps the objects a session was
    shown (`KnownObjects`): under a name of its entries, as a link of one it read, or stored by it. It reads, names
@@ -1408,7 +1415,7 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
     is one to run: when little room is left (`StoreEngine.needsReclaiming`), or when a client was refused for
     want of it and something changed since the last began (`Housekeeping`). It takes the engine as a
     session does, for one step. After a step, a session that waits comes before the next, so a client waits
-    for one step at most: a few reads of the disk, or one publication.
+    for one step at most: the reads of one object and of one list of pieces, or one publication.
 14. **What a session keeps.** Everything a session can reach is under the entries it reads, or under those it
     was shown something in before, or was stored by it. `SessionHold` pins these, in the same turn of the
     engine that found or wrote them. Its end lets them go; when another task has the engine just then, that is
@@ -1427,7 +1434,8 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
     removes leaves there one by one under a snapshot, which must give no room, lets that go, which must, gives
     up one wait and is served during another. In three of the rounds the storage domain faults while it
     makes room: at the first step, at the 333rd, and while a client waits. The host then finds every commit
-    once. `make test-storage-boots` boots the normal kernel 300 times on one image.
+    once. `make test-storage-boots` boots the normal kernel 300 times on one image, and
+    `make test-storage-pieces` five times on one with no two free blocks side by side.
 
 ## The display
 
@@ -1598,6 +1606,7 @@ apart.
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
 | A client that waits for room gets none kept for it: another may take it first, and then it waits again. One that gives up keeps its place among the 16 until the cycle ends. Nobody is told when room comes after a wait ended in `.full`. The author waits for none. | Many clients that compete for the last room, or one that must not be overtaken. |
+| An object in pieces stays so until its value is stored again: nothing moves objects to make longer runs. Each piece is read and written by itself, through a buffer it is copied from or into. | A store that has been nearly full for long, whose large values are read often. |
 | A domain whose clients have all left ends only once the cycle under way has: about two seconds on an empty disk of 1 TiB, in QEMU, and longer on a full one. | A machine that must turn off at once. |
 | The walk that finds free blocks reads every object that has links, each time. Marks of more than four zones go to the disk. One object of a client's that is damaged and has links ends the cycle, and nothing is freed while it is reached. | A disk so large that a cycle takes too long beside its clients, or one that loses blocks. |
 | The author settles only a commit the storage domain ended in. Ended under any other call, it gives up with a line. | A client that must go on through every end of a service it uses. |
@@ -1767,7 +1776,7 @@ Planned **(default)**:
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `BlockGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, schemas, values | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift` |
-| The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
+| The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `FragmentDescriptor.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
 | Making room in the store: which revisions stay, the walk, pins, freeing | `Libraries/StoreFormat/Reclaim`, `Tests/LibraryTests/StoreFormat/Reclaim` | `StoreEngine+Reclaiming.swift`, `AgeRule.swift`, `HistorySelection.swift`, `HistoryPruning.swift`, `RootWalk.swift`, `StoreWalk.swift`, `BlockMarks.swift`, `Pins.swift`, `ReclaimInterleavingTests.swift`, `ReclaimRecoveryTests.swift` |
 | The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Domains/Churner`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `SessionHold.swift`, `Housekeeping.swift`, `SpaceTicket.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `Churner.swift`, `Shelf.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `StorageSpaceDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
