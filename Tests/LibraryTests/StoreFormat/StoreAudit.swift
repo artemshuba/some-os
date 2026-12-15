@@ -1,0 +1,124 @@
+import Testing
+
+@testable import StoreFormat
+
+/// Everything one publication of a store reaches, followed link by link: what no write may touch while
+/// the publication is the current one or the one before it.
+struct StoreAudit {
+    /// The blocks reached, the publication's own two and its maps' included.
+    private(set) var blocks: Set<Int> = []
+
+    /// The blocks of the pool among them.
+    private(set) var poolBlocks: Set<Int> = []
+
+    /// Where the store's own objects among what it reaches lie, which have two copies.
+    private(set) var mirroredLinks: [LocationPair] = []
+
+    /// Where everything lies.
+    private let layout: StoreLayout
+
+    /// Follows all links of `publication` on `disk`.
+    init(of publication: Publication, on disk: SimulatedDisk) async throws {
+        layout = try #require(StoreLayout(blockCount: publication.blockCount))
+        let medium = SimulatedMedium(disk: disk)
+        let space = ObjectSpace(
+            medium: medium, layout: layout,
+            blocks: BlockMap(layout: layout, current: publication.map, previous: .initial))
+        add(layout.publicationBlocks(slot: publication.slot))
+        try followMap(publication.map, at: layout.topMap, on: disk)
+
+        for state in [publication.state, publication.previousState] {
+            if let state {
+                let heads = try await space.headsRoot(state.heads)
+                add(state.heads)
+
+                for row in try await follow(heads.collections, in: space) {
+                    try await followEntries(row.entries, in: space)
+                }
+            }
+        }
+
+        for row in try await follow(StoredTree<CollectionHistoryRow>(root: publication.histories), in: space) {
+            for revision in try await follow(StoredTree<HistoryRow>(root: row.revisions), in: space) {
+                try await followEntries(revision.entries, in: space)
+            }
+        }
+    }
+
+    /// The current publication on `disk`, and the one before it.
+    static func pair(on disk: SimulatedDisk) async throws -> [Publication] {
+        let layout = try #require(StoreLayout(blockCount: disk.blockCount))
+        return try await PublicationSlots(on: SimulatedMedium(disk: disk), layout).pair()?.all ?? []
+    }
+
+    /// Every row of `tree`, whose nodes it adds.
+    private mutating func follow<Row: TreeRow>(
+        _ tree: StoredTree<Row>,
+        in space: borrowing ObjectSpace<SimulatedMedium>
+    ) async throws -> [Row] {
+        var rows: [Row] = []
+        var left: [(StoredLink, TreePosition<Row.Key>)] = tree.root.map { [($0, .root)] } ?? []
+
+        while let (link, position) = left.popLast() {
+            add(link)
+
+            switch try await StoredTree<Row>.node(link, at: position, in: space) {
+            case .leaf(let found):
+                rows += found
+            case .branch(let height, let children):
+                for index in children.indices {
+                    left.append((children[index].child, position.child(index, of: children, height: height)))
+                }
+            }
+        }
+
+        return rows
+    }
+
+    /// Adds the entries in the tree `root` and their values.
+    private mutating func followEntries(
+        _ root: StoredLink?,
+        in space: borrowing ObjectSpace<SimulatedMedium>
+    ) async throws {
+        for entry in try await follow(StoredTree<EntryRow>(root: root), in: space) {
+            add(entry.value)
+        }
+    }
+
+    /// Adds the blocks of the version of the map `place` that `entry` stands for, and of those under it.
+    private mutating func followMap(_ entry: MapEntry, at place: MapPlace, on disk: SimulatedDisk) throws {
+        guard let slot = entry.slot else {
+            return
+        }
+
+        let copies = layout.mapBlocks(place, slot: slot)
+        add(copies)
+
+        guard place.level > 0 else {
+            return
+        }
+
+        let map = try AllocationMap(disk.blocks[copies.primary].span, at: place, in: layout)
+
+        for position in 0..<map.childCount {
+            try followMap(try map.entry(position), at: place.child(position), on: disk)
+        }
+    }
+
+    /// Adds both blocks of `copies`.
+    private mutating func add(_ copies: BlockPair) {
+        blocks.formUnion([copies.primary, copies.mirror])
+    }
+
+    /// Adds the blocks of every copy of `link`'s object.
+    private mutating func add(_ link: StoredLink) {
+        if link.places.mirror != nil && !blocks.contains(link.places.primary.block) {
+            mirroredLinks.append(link.places)
+        }
+
+        for copy in link.places.copies {
+            blocks.formUnion(copy.blocks)
+            poolBlocks.formUnion(copy.blocks)
+        }
+    }
+}

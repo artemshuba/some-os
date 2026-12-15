@@ -78,6 +78,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
+| `make test-store-images` | Has the engine for a store of any size, which no kernel runs yet, write stores of up to 1 TiB to sparse images, and reads them with a decoder of the host's own. Part of `make test`. |
 | `make test-store` | Boots the kernel three times on one disk image, has each boot find the document the one before committed, and go back to its first edition and forward again, and reads the store from the host after each. Part of `make test`. |
 | `make test-storage-faults` | Boots a kernel whose storage domain faults at every point of a commit, and checks that no commit is lost or done twice. Part of `make test`. |
 | `make test-storage-limits` | Boots a kernel whose one client of the store reaches every limit of it, and all at once, and checks that each is an error it gets. Part of `make test`. |
@@ -209,6 +210,9 @@ The order is **(default)**; it follows what each step needs from the one before.
   Stage S4 built: a second client, the reader, gets what its right says and nothing else, and every
   limit of the store is an error its client gets (`test-storage-limits`). Stage S5 built: any older
   revision opens by its number, going back to one is a new revision, and `make run` keeps its disk.
+  Stage S6 makes the store fit any disk and free what nothing reaches
+  (`artifacts/design/storage-space/spec.md`). S6.1 built: the new format and its engine, tested on
+  the host alone; the storage domain still runs the format of S5 (`make test-store-images`).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

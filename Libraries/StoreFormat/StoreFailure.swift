@@ -13,6 +13,14 @@ public enum StoreFailure: Error, Equatable, Sendable {
     /// The store is of a format this program does not know. It may hold data, so it is left alone.
     case unsupportedFormat
 
+    /// The medium holds neither a store nor the mark of a fresh one that this program may format. It may
+    /// hold data, so it is left alone.
+    case notProvisioned
+
+    /// The store was made for an extent of `blockCount` blocks, and this is another: its second copies lie
+    /// elsewhere.
+    case otherExtent(blockCount: Int)
+
     /// Block `block` does not hold what the store says it does. The store may hold data, so it is left
     /// alone.
     case damaged(block: Int)
@@ -25,6 +33,9 @@ public enum StoreFailure: Error, Equatable, Sendable {
 
     /// The collection has no such revision: it did not come to it yet.
     case noSuchRevision
+
+    /// The collection was made to keep its history, or not to, and the commit asks for the other.
+    case otherPolicy
 
     /// The bytes given are no object, a value cannot be one, or an object does not hold the value asked
     /// for. Nothing was changed.

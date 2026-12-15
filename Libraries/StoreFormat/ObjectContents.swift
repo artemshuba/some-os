@@ -7,7 +7,7 @@ public struct ObjectContents: Equatable, Sendable {
     public let links: [Digest]
 
     /// The payload's bytes.
-    private let payload: [UInt8]
+    let payload: [UInt8]
 
     /// The object's digest.
     var digest: Digest {
@@ -27,6 +27,15 @@ public struct ObjectContents: Equatable, Sendable {
             schema: Value.schema, linkCount: encoder.links.count, payloadByteCount: encoder.payload.count)
         links = encoder.links
         payload = encoder.payload
+    }
+
+    /// The object of `schema` that links to `links` and holds `payload`.
+    ///
+    /// - Throws: ``ObjectError/tooLarge`` or ``ObjectError/tooManyLinks``.
+    init(schema: Schema, links: [Digest], payload: [UInt8]) throws(ObjectError) {
+        header = try ObjectHeader(schema: schema, linkCount: links.count, payloadByteCount: payload.count)
+        self.links = links
+        self.payload = payload
     }
 
     /// The object at the start of `bytes`, which may go on past it.

@@ -8,6 +8,9 @@ public struct Digest: BitwiseCopyable, Hashable, Sendable {
     /// The bytes of one of its four words.
     private static let wordByteCount = 8
 
+    /// 32 bytes of zero, which the format writes where there is no digest. No bytes are known to have it.
+    static var zero: Digest { Digest([0, 0, 0, 0, 0, 0, 0, 0]) }
+
     /// The digest's bytes 0 to 7, the first the most significant.
     private let first: UInt64
 

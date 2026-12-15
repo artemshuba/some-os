@@ -16,9 +16,9 @@ extension StoreResult {
             self = .damaged
         case .refused(.tooLarge), .refused(.tooManyLinks):
             self = .tooMany
-        case .refused:
+        case .refused, .otherPolicy:
             self = .refused
-        case .medium, .notKept, .tooSmall, .unsupportedFormat, .ended:
+        case .medium, .notKept, .tooSmall, .unsupportedFormat, .notProvisioned, .otherExtent, .ended:
             self = .unavailable
         }
     }

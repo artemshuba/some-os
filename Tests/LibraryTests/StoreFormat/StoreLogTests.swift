@@ -134,13 +134,13 @@ struct StoreLogTests {
         let disk = SimulatedDisk(blockCount: Self.blockCount)
         var log = try await disk.openStore()
         let contents = try ObjectContents(encoding: SampleDocument(title: "one block"))
-        var bytes = SimulatedDisk.blankBlock
+        var bytes = SimulatedBlocks.blank
         var span = bytes.mutableSpan
         contents.store(into: &span)
         bytes[StoreGeometry.blockByteCount - 1] = 0x5a
 
         _ = try await log.append(SimulatedMedium.Buffer(bytes: bytes)).digest
-        #expect(!disk.blocks.contains { $0.contains(0x5a) && $0.starts(with: bytes[..<64]) })
+        #expect(!disk.blocks.written.values.contains { $0.contains(0x5a) && $0.starts(with: bytes[..<64]) })
     }
 
     @Test func aFullStoreRefusesAndKeepsWhatItHas() async throws {
@@ -192,7 +192,7 @@ struct StoreLogTests {
         let disk = SimulatedDisk(blockCount: Self.blockCount)
         _ = try await disk.openStore().root
 
-        let cut = SimulatedDisk(Array(disk.blocks.dropLast()))
+        let cut = SimulatedDisk(disk.blocks.cut(to: disk.blockCount - 1))
         await #expect(throws: StoreFailure.damaged(block: 1)) { try await cut.openStore().root }
     }
 

@@ -26,7 +26,7 @@ struct SimulatedMedium: StoreMedium {
     /// The disk.
     let disk: SimulatedDisk
 
-    var blockCount: Int { disk.blocks.count }
+    var blockCount: Int { disk.blockCount }
 
     func makeBuffer(blockCount: Int) throws(StoreFailure) -> Buffer {
         Buffer(bytes: [UInt8](repeating: 0, count: blockCount * StoreGeometry.blockByteCount))

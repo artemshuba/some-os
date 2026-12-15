@@ -1259,6 +1259,38 @@ write and flush.
 4. **Opening** takes the newer whole superblock, flushes, then reads the log up to the tail, checks
    every digest and every link, and keeps where each object lies in memory.
 
+### The engine for a store of any size
+
+The library also holds the format's version 2 and its engine, `StoreEngine`, which no kernel runs yet:
+the host's tests do, on simulated disks of up to 2^48 blocks. Version 1 reads all of its log to
+open; version 2 reads at most eleven blocks, whatever the store's size.
+
+1. **The layout** (`StoreLayout`) follows from the number of blocks alone. The superblocks and the
+   allocation maps have places of their own at both ends of the store, each in three slots and two
+   copies. Between them lies the pool, where all objects are, after two bitmaps kept for a collector.
+2. **An allocation map** has a bit for each block of a zone of 126 MiB, and a map above has an entry
+   for each of 100 under it, with its digest and its free blocks (`BlockMap`). Finding a free block
+   reads one path of maps. A zone nothing was stored in has no map written, so a large disk is
+   formatted as fast as a small one.
+3. **A link** is an object's digest and where it lies (`StoredLink`), so the store needs no index of
+   its objects. On the disk the addresses follow the object, under a seal (`ObjectSeal`) that also
+   says where the object itself lies; the digest covers the value alone, and no address reaches a
+   client. The store's own objects have two copies, a client's has one.
+4. **Entries, collections and histories** are B+ trees of one-block nodes (`StoredTree`). A change
+   writes a path of new nodes and shares the rest with the tree before. Replacing one entry writes
+   15 blocks in a store of 3 MiB and 35 in one of 1 TiB with trees of four levels.
+5. **A publication** (`Publication`) is written as version 1's superblock is: objects and maps, flush,
+   both copies, flush. It names the current state and the one before the last commit, and the
+   histories apart from both, so that letting old revisions go changes neither state.
+   `StoreEngine.commit` publishes a new state; `checkpoint` and `removeRevisions` publish the same one.
+6. **Opening** (`StoreOpening`) takes the newest whole publication, requires the one before it to fit,
+   writes again a copy that a loss of power cut short, and checks every root. A store is made only
+   in an extent whose first block bears the mark of a new one (`FreshMark`); zeros are not enough.
+
+Nothing that the current publication or the one before it reaches is ever written over, and no block
+is ever freed: that takes a walk over everything reached, which is not built.
+`Tools/read-store-2.py` reads such a store from the host, and shares no code with the library.
+
 ## The storage domain
 
 Four typed domains keep a typed value across boots, each with only the right it needs. The author
@@ -1603,7 +1635,8 @@ Built:
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
 - `Libraries` — the libraries, one folder and one module each, which protocols and domains may
-  import: today `StoreFormat`, the store's format, its hash and its log.
+  import: today `StoreFormat`, the store's format, its hash and its log, and in `Space`, `Trees` and
+  `Engine` the format's version 2, which no domain uses yet.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
   `SwiftOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
   collections, snapshots and transactions, and `Screen`, the screen's size, a
@@ -1684,6 +1717,7 @@ Planned **(default)**:
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, superblocks, the log, recovery | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `StoreLog.swift`, `Superblock.swift`, `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift`, `StoreRecoveryTests.swift` |
+| The store of any size: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store-2.py` |
 | The storage domain: sessions, rights, commits, its protocol, its clients, the host's reader | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Kernel/Core/Boot`, `Tools` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedLog.swift`, `DiskMedium.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `read-store.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |

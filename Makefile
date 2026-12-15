@@ -107,6 +107,12 @@ QEMU_MACHINE_FLAGS := -machine virt,gic-version=2 -accel tcg,thread=single -cpu 
 NULL_DISK := driver=null-co,node-name=disk,size=4194304,read-zeroes=on
 DISK_IMAGE_TOOL := Tools/disk-image.py
 STORE_READER := Tools/read-store.py
+
+# The reader of the stores of the format's version 2, which the library writes and no kernel does yet;
+# where the library's tests write them, and what checks them there.
+STORE_READER_2 := Tools/read-store-2.py
+STORE_IMAGES = $(BUILD_DIR)/store-images
+STORE_IMAGES_CHECK := Tests/LibraryTests/check-store-images.sh
 RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
 
@@ -1156,6 +1162,7 @@ test-kernels:
 test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
+	@$(MAKE) --no-print-directory test-store-images
 	@$(MAKE) --no-print-directory test-hosted-seam
 	@$(MAKE) --no-print-directory test-fixture
 	@$(MAKE) --no-print-directory test-kernels
@@ -1240,6 +1247,14 @@ test-harness:
 # test-host: runs the unit tests of Support and of the libraries on macOS with the pinned toolchain.
 test-host: check-tools
 	$(SWIFT) test
+
+# test-store-images: has the store library write stores of up to 1 TiB to sparse disk images, and
+# reads them with a decoder that shares no code with it.
+test-store-images: check-tools
+	@rm -rf $(STORE_IMAGES)
+	@mkdir -p $(STORE_IMAGES)
+	SWIFTOS_STORE_IMAGES=$(abspath $(STORE_IMAGES)) $(SWIFT) test --filter StoreImageTests
+	sh $(STORE_IMAGES_CHECK) $(STORE_READER_2) $(STORE_IMAGES)
 
 # test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
 # the kernel's modules, and requires each to fail with the error its first line names. Each is
@@ -1772,14 +1787,17 @@ $(SWIFTOS_MODULE): $(SWIFTOS_SOURCES) $(CONCURRENCY_MODULE) Makefile FORCE | che
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(SWIFTOS_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name SwiftOS \
 		-emit-module -emit-module-path $@ $(SWIFTOS_SOURCES)
 
+# The sources of library $(1), in its directory and the ones in it.
+swift-library-sources = $(sort $(wildcard Libraries/$(1)/*.swift Libraries/$(1)/*/*.swift))
+
 # Each library: its sources must pass the domain rules, importing the concurrency runtime alone, then
 # compile without the kernel's package name.
 define swift-library-rule
-$(SWIFT_LIBRARY_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Libraries/$(1)/*.swift)) $(DOMAIN_CHECK) \
+$(SWIFT_LIBRARY_MODULE_DIR)/$(1).swiftmodule: $(call swift-library-sources,$(1)) $(DOMAIN_CHECK) \
 		$(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
-	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '_Concurrency' $(SWIFTC) $(sort $(wildcard Libraries/$(1)/*.swift)) -- \
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '_Concurrency' $(SWIFTC) $(call swift-library-sources,$(1)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(SWIFT_LIBRARY_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
-		$(sort $(wildcard Libraries/$(1)/*.swift))
+		$(call swift-library-sources,$(1))
 endef
 $(foreach library,$(SWIFT_LIBRARIES),$(eval $(call swift-library-rule,$(library))))
 

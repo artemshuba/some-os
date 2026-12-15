@@ -1,0 +1,192 @@
+import CryptoKit
+import Foundation
+import Testing
+
+@testable import StoreFormat
+
+/// Writes stores to disk images, each with a text of what it should hold, for a decoder that shares no
+/// code with the library: `make test-store-images` runs both.
+@Suite(.enabled(if: StoreImages.directory != nil))
+struct StoreImageTests {
+    @Test func anEmptyStore() async throws {
+        let disk = SimulatedDisk.marked(blockCount: 768)
+        _ = try await disk.openEngine()
+        try StoreImages.write(disk, as: "empty", StoreChronicle())
+    }
+
+    /// Everything a commit may do, in the demonstration's 3 MiB.
+    @Test func aStoreOfManyKindsOfCommits() async throws {
+        let disk = SimulatedDisk.marked(blockCount: 768)
+        var engine = try await disk.openEngine()
+        var chronicle = StoreChronicle()
+        let origin = SampleDocument(title: "origin", body: [UInt8](repeating: 7, count: 9000))
+        let originLink = try await engine.put(origin)
+        var firstEntries: StoredLink?
+
+        for number in 1...7 {
+            var document = SampleDocument(title: "Grüße \(number)", changeCount: Int64(number))
+            document.origin = number % 2 == 0 ? ObjectID(originLink.digest) : nil
+            let link = try await engine.put(document, knowing: [originLink])
+            let name = StoreName(stringLiteral: "entry \(number % 4)")
+            var entries = chronicle.entries(of: "notes")
+            entries[name] = document.described
+            let head = try await engine.head(of: "notes")
+            let row = try await engine.commit(
+                [.put(EntryRow(name: name, value: link))], onto: head?.entries, of: "notes")
+            chronicle.commit(entries, to: "notes")
+            firstEntries = firstEntries ?? row.entries
+
+            let page = SampleDocument(title: "page \(number)", isFinished: true)
+            _ = try await engine.commit(page, as: "page", of: "diary", keepsHistory: false)
+            chronicle.commit(["page": page.described], to: "diary", keepsHistory: false)
+        }
+
+        // A name removed, the way back to the first revision, and a collection with nothing in it.
+        var entries = chronicle.entries(of: "notes")
+        entries["entry 2"] = nil
+        let head = try await engine.head(of: "notes")
+        _ = try await engine.commit([.remove("entry 2")], onto: head?.entries, of: "notes")
+        chronicle.commit(entries, to: "notes")
+        _ = try await engine.commit([], onto: firstEntries, of: "notes")
+        chronicle.commit(chronicle.entries(of: "notes", at: 1), to: "notes")
+        _ = try await engine.commit([], onto: nil, of: "a void")
+        chronicle.commit([:], to: "a void")
+
+        try await engine.removeRevisions([2, 3], of: "notes")
+        chronicle.removeRevisions([2, 3], of: "notes")
+
+        // The state before the last commit outlives any number of publications that change no state.
+        for _ in 0..<1000 {
+            try await engine.checkpoint()
+            chronicle.checkpoint()
+        }
+
+        try StoreImages.write(disk, as: "commits", chronicle)
+    }
+
+    /// Trees of several levels, and copies half of 64 GiB or 1 TiB apart.
+    @Test(arguments: [1 << 24, 1 << 28])
+    func aLargeStoreWithTallTrees(blockCount: Int) async throws {
+        let disk = SimulatedDisk.marked(blockCount: blockCount)
+        var engine = try await disk.openEngine()
+        var chronicle = StoreChronicle()
+        let shared = SampleDocument(title: "shared")
+        let link = try await engine.put(shared)
+        let names = (0..<3000).map { StoreName(stringLiteral: "entry \(10_000 + $0)") }
+        _ = try await engine.commit(names.map { .put(EntryRow(name: $0, value: link)) }, onto: nil, of: "notes")
+        chronicle.commit(Dictionary(uniqueKeysWithValues: names.map { ($0, shared.described) }), to: "notes")
+
+        for number in 0..<60 {
+            let document = SampleDocument(title: "changed \(number)")
+            let name = names[number * 47]
+            var entries = chronicle.entries(of: "notes")
+            entries[name] = document.described
+            _ = try await engine.commit(document, as: name, of: "notes")
+            chronicle.commit(entries, to: "notes")
+
+            let other = StoreName(stringLiteral: "collection \(100 + number)")
+            _ = try await engine.commit(document, as: "x", of: other)
+            chronicle.commit(["x": document.described], to: other)
+        }
+
+        try StoreImages.write(disk, as: "tall-\(blockCount)", chronicle)
+    }
+
+    /// An object in pieces, and a value too large for one object: the library reads and writes their
+    /// records, and no commit makes them yet.
+    @Test func anObjectInPiecesAndALargeValue() async throws {
+        let disk = SimulatedDisk.marked(blockCount: 768)
+        var opened = try await StoreOpening.open(
+            SimulatedMedium(disk: disk), provision: .fresh(firstBlock: SimulatedDisk.firstBlock),
+            keepsCopiesTogether: false)
+        var chronicle = StoreChronicle()
+        let document = SampleDocument(title: "in pieces", body: [UInt8](repeating: 5, count: 10_000))
+        let pieces = try await Self.placeInPieces(document, in: &opened.space)
+        let bytes = (0..<2 * LargeValue.chunkByteCount + 100).map { UInt8(truncatingIfNeeded: $0 * $0 >> 3) }
+        let large = try await Self.placeLarge(bytes, in: &opened.space)
+        let empty = try await opened.space.place(
+            LargeValue(byteCount: 0, chunks: StoredTree(root: nil)).encoded())
+
+        // The blocks taken by hand become the store's with a publication of the same state.
+        let first = opened.current
+        let map = try await opened.space.blocks.write(to: opened.space.medium)
+        try await opened.space.write(
+            Publication(
+                generation: 2, blockCount: first.blockCount, freeBlockCount: opened.space.blocks.freeBlockCount,
+                sweptFreeBlockCount: first.sweptFreeBlockCount, map: map, predecessor: first.checksum,
+                state: first.state, previousState: nil, histories: nil))
+        chronicle.checkpoint()
+
+        var engine = try await disk.openEngine()
+        _ = try await engine.commit(
+            [
+                .put(EntryRow(name: "empty", value: empty)), .put(EntryRow(name: "large", value: large)),
+                .put(EntryRow(name: "pieces", value: pieces)),
+            ], onto: nil, of: "notes")
+        let digest = { (bytes: [UInt8]) in
+            CryptoKit.SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        }
+        chronicle.commit(
+            [
+                "empty": "large, 0 bytes, \(digest([]))", "large": "large, \(bytes.count) bytes, \(digest(bytes))",
+                "pieces": document.described,
+            ], to: "notes")
+        try StoreImages.write(disk, as: "pieces", chronicle)
+    }
+
+    /// Writes `document` in as many pieces as it has blocks, each apart from the others.
+    private static func placeInPieces(
+        _ document: SampleDocument,
+        in space: inout ObjectSpace<SimulatedMedium>
+    ) async throws -> StoredLink {
+        var bytes = try StoreEngine.buffer(of: document).bytes
+        let header = try ObjectHeader(in: bytes.span)
+        let blockCount = bytes.count / StoreGeometry.blockByteCount
+        let primary = try await space.blocks.take(1, for: .primary, on: space.medium)
+        let mirror = try await space.blocks.take(1, for: .mirror, on: space.medium)
+        let places = LocationPair(
+            primary: Locator(block: primary, blockCount: blockCount, hasLinks: false, isFragmented: true),
+            mirror: Locator(block: mirror, blockCount: blockCount, hasLinks: false, isFragmented: true))
+        var span = bytes.mutableSpan
+        ObjectSeal.store(places, links: [], after: header, into: &span)
+        var runs: [Locator] = []
+
+        for index in 0..<blockCount {
+            let first = index * StoreGeometry.blockByteCount
+            let block = try await space.blocks.take(1, for: .primary, on: space.medium)
+            _ = try await space.blocks.take(1, for: .primary, on: space.medium)
+            try space.medium.disk.write(Array(bytes[first..<first + StoreGeometry.blockByteCount]), at: block)
+            runs.append(Locator(block: block, blockCount: 1, hasLinks: false))
+        }
+
+        let digest = StoreFormat.SHA256.digest(of: bytes.span.extracting(0..<header.objectByteCount))
+        let link = StoredLink(digest: digest, places: places)
+        let descriptor = try #require(FragmentDescriptor(object: link, runs: runs))
+        let block = SimulatedMedium.Buffer(bytes: SimulatedDisk.block { descriptor.store(into: &$0) })
+        try await space.medium.writeCopies(block, at: BlockPair(primary: primary, mirror: mirror))
+        return link
+    }
+
+    /// Writes `bytes` as a large value.
+    private static func placeLarge(
+        _ bytes: [UInt8],
+        in space: inout ObjectSpace<SimulatedMedium>
+    ) async throws -> StoredLink {
+        var rows: [TreeEdit<ChunkRow>] = []
+
+        for start in stride(from: 0, to: bytes.count, by: LargeValue.chunkByteCount) {
+            let payload = Array(bytes[start..<min(bytes.count, start + LargeValue.chunkByteCount)])
+            let contents = try ObjectContents(schema: LargeValue.chunkSchema, links: [], payload: payload)
+            let blockCount = ObjectSeal.blockCount(for: contents.header)
+            var block = [UInt8](repeating: 0, count: blockCount * StoreGeometry.blockByteCount)
+            var span = block.mutableSpan
+            contents.store(into: &span)
+            let stored = try await space.write(
+                SimulatedMedium.Buffer(bytes: block), header: contents.header, digest: contents.digest, links: [])
+            rows.append(.put(ChunkRow(index: UInt64(rows.count), chunk: stored.link)))
+        }
+
+        let chunks = try await StoredTree<ChunkRow>(root: nil).applying(rows, in: &space)
+        return try await space.place(LargeValue(byteCount: UInt64(bytes.count), chunks: chunks).encoded())
+    }
+}

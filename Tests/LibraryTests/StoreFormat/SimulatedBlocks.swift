@@ -1,0 +1,38 @@
+import StoreFormat
+
+/// The blocks of a simulated disk, of which only the ones ever written take memory, so that it may be as
+/// large as a real one.
+struct SimulatedBlocks: Equatable, Sendable {
+    /// A block of zeros, what every block holds until it is written.
+    static let blank = [UInt8](repeating: 0, count: StoreGeometry.blockByteCount)
+
+    /// How many blocks there are.
+    let count: Int
+
+    /// The blocks that were written.
+    private(set) var written: [Int: [UInt8]] = [:]
+
+    /// `count` blank blocks.
+    init(count: Int) {
+        self.count = count
+    }
+
+    /// The bytes of block `block`.
+    subscript(block: Int) -> [UInt8] {
+        get {
+            precondition(block >= 0 && block < count, "a block outside the disk is read")
+            return written[block] ?? Self.blank
+        }
+        set {
+            precondition(block >= 0 && block < count, "a block outside the disk is written")
+            written[block] = newValue
+        }
+    }
+
+    /// The first `count` blocks alone.
+    func cut(to count: Int) -> SimulatedBlocks {
+        var blocks = SimulatedBlocks(count: count)
+        blocks.written = written.filter { $0.key < count }
+        return blocks
+    }
+}

@@ -25,6 +25,8 @@ let package = Package(
             name: "StoreFormat",
             path: "Libraries/StoreFormat",
             swiftSettings: [
+                // Its tests hash gigabytes, in Swift of its own: optimized, or they take minutes.
+                .unsafeFlags(["-O"]),
                 .strictMemorySafety(),
                 .treatWarning("StrictMemorySafety", as: .error),
             ]

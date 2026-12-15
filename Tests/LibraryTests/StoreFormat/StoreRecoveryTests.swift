@@ -165,7 +165,7 @@ struct StoreRecoveryTests {
         let disk = try await Self.run()
         let newest = Int(try await disk.openStore().generation % 2)
         var blocks = disk.blocks
-        blocks[newest] = Array(blocks[newest][..<40] + SimulatedDisk.blankBlock[40...])
+        blocks[newest] = Array(blocks[newest][..<40] + SimulatedBlocks.blank[40...])
 
         let revision = try await Self.checkedRevision(of: try await SimulatedDisk(blocks).openStore())
         #expect(revision == UInt64(Self.commitCount - 1))

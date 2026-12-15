@@ -28,6 +28,9 @@ final class SimulatedDisk: Sendable {
 
         /// Its first bytes, this many, are there, and the block's old bytes after them.
         case torn(Int)
+
+        /// Only these of its eight sectors are there, the first one's bit the lowest.
+        case sectors(UInt8)
     }
 
     /// What the disk does besides its work.
@@ -38,6 +41,9 @@ final class SimulatedDisk: Sendable {
         /// It answers every write, and gives zeros to every read.
         case forgetful
 
+        /// It answers every write, and keeps nothing it is given but in this block.
+        case keepsOnly(block: Int)
+
         /// It refuses the request of this number, from 0, and does the others.
         case refuses(request: Int)
     }
@@ -45,7 +51,7 @@ final class SimulatedDisk: Sendable {
     /// What changes as the disk works.
     private struct State {
         /// The blocks as a read sees them.
-        var blocks: [[UInt8]]
+        var blocks: SimulatedBlocks
 
         /// Everything asked so far that changes the disk, one write for each block.
         var events: [Event] = []
@@ -57,14 +63,14 @@ final class SimulatedDisk: Sendable {
         var manner: Manner
     }
 
-    /// A block of zeros.
-    static var blankBlock: [UInt8] { [UInt8](repeating: 0, count: StoreGeometry.blockByteCount) }
-
     /// The disk's blocks and what it was asked.
     private let state: Mutex<State>
 
     /// The blocks as a read sees them, flushed or not.
-    var blocks: [[UInt8]] { state.withLock { $0.blocks } }
+    var blocks: SimulatedBlocks { state.withLock { $0.blocks } }
+
+    /// How many blocks the disk has.
+    var blockCount: Int { state.withLock { $0.blocks.count } }
 
     /// Everything the disk was asked that changes it, in order.
     var events: [Event] { state.withLock { $0.events } }
@@ -73,13 +79,13 @@ final class SimulatedDisk: Sendable {
     var requestCount: Int { state.withLock { $0.requestCount } }
 
     /// A disk that holds `blocks`, all durable.
-    init(_ blocks: [[UInt8]], manner: Manner = .faithful) {
+    init(_ blocks: SimulatedBlocks, manner: Manner = .faithful) {
         state = Mutex(State(blocks: blocks, manner: manner))
     }
 
     /// A blank disk of `blockCount` blocks.
     convenience init(blockCount: Int, manner: Manner = .faithful) {
-        self.init(Array(repeating: Self.blankBlock, count: blockCount), manner: manner)
+        self.init(SimulatedBlocks(count: blockCount), manner: manner)
     }
 
     /// Notes that the test was told its commit is done.
@@ -102,8 +108,8 @@ final class SimulatedDisk: Sendable {
             // Not `joined()`, which goes byte by byte through code the tests' build does not optimize.
             var bytes: [UInt8] = []
 
-            for one in state.blocks[block..<block + count] {
-                bytes.append(contentsOf: one)
+            for one in block..<block + count {
+                bytes.append(contentsOf: state.blocks[one])
             }
 
             return bytes
@@ -116,6 +122,11 @@ final class SimulatedDisk: Sendable {
             for index in 0..<bytes.count / StoreGeometry.blockByteCount {
                 let start = index * StoreGeometry.blockByteCount
                 let one = Array(bytes[start..<start + StoreGeometry.blockByteCount])
+
+                if case .keepsOnly(let kept) = state.manner, kept != block + index {
+                    continue
+                }
+
                 state.blocks[block + index] = one
                 state.events.append(.write(block: block + index, bytes: one))
             }
