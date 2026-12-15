@@ -113,6 +113,10 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **Partly consuming a public `~Copyable` struct from another module needs `@frozen`.** Taking
   `device.window` and `device.line` apart in `Core` fails with "cannot partially consume non-frozen
   type"; `DomainDevice` is `@frozen` for this.
+- **Reading one element of an `InlineArray` in a loop may copy the whole array each time.** At
+  `-Osize` in 6.4.3 a 256-byte `InlineArray` parameter was copied with `memcpy` for every word read,
+  which made SHA-256 over thirty times slower. Pass its `span` and index that; look for `memcpy`
+  in the disassembly when a loop over a table is slow.
 - **A getter cannot return a `Span` or a `MutableSpan`** without the experimental `Lifetimes`
   feature in 6.4.3 ("'@_lifetime' attribute is only valid when experimental feature Lifetimes is
   enabled"; "a mutating method cannot return a ~Escapable result"). Lend it to a closure instead,

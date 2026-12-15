@@ -9,14 +9,15 @@
 # `_Concurrency` for macOS. Each becomes a module and an object; nothing is linked or run, as Core
 # defines `malloc` and the runtime's hooks, which would stand in for the host's.
 #
-# Usage: hosted-seam.sh swiftc sdk build-directory 'protocol...' domain...
+# Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' domain...
 set -eu
 
 swiftc=$1
 sdk=$2
 build=$3
-protocols=$4
-shift 4
+libraries=$4
+protocols=$5
+shift 5
 
 # The host's triple: arm64 macOS 26, the first whose standard library has `InlineArray`, as the
 # host tests' package says.
@@ -61,6 +62,10 @@ build Arch "-I $modules" Kernel/Arch/host-stub
 build Drivers "-I $modules" Kernel/Drivers
 build SwiftOS "" Kernel/SwiftOS
 
+for library in $libraries; do
+    build "$library" "" "Libraries/$library"
+done
+
 for protocol in $protocols; do
     build "$protocol" "-I $modules" "Protocols/$protocol"
 done
@@ -70,4 +75,4 @@ for domain in "$@"; do
 done
 
 build Core "-I $modules" Kernel/Core
-echo "HOSTED SEAM: Support, Platform, Drivers, SwiftOS, the protocols, $# domains and Core build for $HOST_TARGET against the stub Arch"
+echo "HOSTED SEAM: Support, Platform, Drivers, SwiftOS, the libraries, the protocols, $# domains and Core build for $HOST_TARGET against the stub Arch"

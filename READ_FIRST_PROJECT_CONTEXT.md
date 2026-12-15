@@ -94,8 +94,9 @@ search path. `docs/ARCHITECTURE.md`, "Repository map", says what each folder hol
 | `Arch` | `Kernel/Arch/aarch64` | `Support`, `Platform` | Everything that knows the CPU |
 | `Drivers` | `Kernel/Drivers` | `Support`, `Platform` | The only code that knows MMIO addresses and register layouts |
 | `SwiftOS` | `Kernel/SwiftOS` | `_Concurrency` | What a typed domain imports: its capabilities and channels |
-| one per protocol | `Protocols/<Name>` | `SwiftOS` | The messages of one kind of service, such as `Block`, built in the kernel's package |
-| one per domain | `Domains/<Name>` | `SwiftOS`, the protocols | The typed domains, built under the domain rules |
+| one per library | `Libraries/<Name>` | `_Concurrency` | Pure logic a service and its clients share, such as `StoreFormat`, tested on the host |
+| one per protocol | `Protocols/<Name>` | `SwiftOS`, the libraries | The messages of one kind of service, such as `Block`, built in the kernel's package |
+| one per domain | `Domains/<Name>` | `SwiftOS`, the protocols, the libraries | The typed domains, built under the domain rules |
 | `Core` | `Kernel/Core` | `Arch`, `Drivers`, `Support`, `SwiftOS`, the protocols, the domains | The portable kernel |
 
 Outside `Kernel/`: `Programs` (what boxes run), `Tests`, `Tools` (build steps and the domain rules)
@@ -131,8 +132,8 @@ that touches it, and to change.
 14. **Unchecked code runs in a hardware domain:** a box at EL0, in a translation tree of its own.
 15. **One source above the bottom layer:** everything above `Arch` and the drivers builds for bare
     metal and for the hosted application.
-16. **What a typed domain is built from:** the domain rules, `SwiftOS` and the protocols, so it
-    cannot forge a capability or reach the kernel.
+16. **What a typed domain is built from:** the domain rules, `SwiftOS`, the protocols and the
+    libraries, so it cannot forge a capability or reach the kernel.
 17. **What lives in a typed domain's arena:** its own objects, tasks and actors, and nothing outside
     points into it.
 18. **Who holds a right:** every capability is a slot in one table that records its holder.
@@ -148,7 +149,9 @@ that touches it, and to change.
     buffer the domain gave up or attached, and frees a buffer's frames only once the device
     returned it or was reset.
 25. **A driver's next life starts from a reset device:** it is a new domain on a fresh grant, made
-    after the last life's slots closed **(default)**.
+    after the last life's slots closed.
+26. **A store's root reaches only durable objects:** objects, flush, superblock, flush, answer.
+27. **A store is never formatted over data:** only a blank medium is, or a format cut short.
 
 ## Milestones
 
@@ -192,6 +195,10 @@ The order is **(default)**; it follows what each step needs from the one before.
   longer hangs the boot, the scribe's answers come on a channel per request, the drivers read only
   what their devices say they wrote, and `check-virtio.sh` checks the block device's order; three
   boot tests show it (`test-display-refused`, `test-disk-departures`, `test-short-replies`).
+- **Storage** (owner, 2026-12-15; `artifacts/design/storage/spec.md`): immutable typed objects named
+  by their hashes, snapshots and transactions, in a supervised domain over the disk. Stage S1
+  built: the store's format and log in the new `Libraries/` layer, tested on the host against a disk
+  that loses its power at every step. No domain uses it yet.
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

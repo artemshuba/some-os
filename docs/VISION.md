@@ -2,7 +2,7 @@
 
 The concept and the target architecture, approved by the owner on 2026-12-11. This file says where
 the system is going; `ARCHITECTURE.md` (once it exists) says what is built. Last updated:
-2026-12-14.
+2026-12-15.
 
 ## The idea
 
@@ -69,6 +69,11 @@ the same system on a machine and hosted in a Mac application.
    - Code above the bottom layer cannot use macOS libraries, and the compiler enforces it: the same
      source must build for bare metal, where those libraries do not exist.
    - Graphics through Metal in the hosted application is a side benefit.
+10. **What is stored is typed, immutable objects** (owner, 2026-12-15). An object is named by the
+    hash of its bytes, a change is a transaction that makes a new version and moves a root, and an
+    old root is a snapshot. The hash is a name and never a right: access is a capability, as
+    everywhere. Files and directories are a later view of the same objects, for the POSIX
+    personality. The store is a supervised typed domain, and the kernel knows none of its formats.
 
 ## The layers
 
@@ -120,8 +125,6 @@ Bottom layer    machine: Arch (boot, exceptions, MMU, context switch), device tr
 
 - The graphics stack and its API. Whatever it is, it has two executors behind one interface, as
   principle 9 requires: Metal when hosted, and one that works on a machine.
-- The storage model (typed objects, a content-addressed store with snapshots, or a plain
-  filesystem).
 - What the system offers AI agents.
 - WebAssembly as a third way to run foreign code.
 

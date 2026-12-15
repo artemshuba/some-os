@@ -560,16 +560,22 @@ from `arch_preempted` on the preempted thread, which returns when the thread is 
   path.
 - **Typed domains add a module each, over one more.** `SwiftOS` imports only `_Concurrency` and is
   built with the kernel's package name, `SwiftOSKernel`, as `Core` is. A domain in `Domains/` is
-  built after it, with `SwiftOS` and the runtime's module alone on its search path and without the
+  built after it, with `SwiftOS`, the protocols, the libraries and the runtime's module alone on its
+  search path and without the
   package name, and only after `Tools/check-domain.sh` passed its sources (see "Typed domains").
   `Core` imports each domain, to start it.
+- **Libraries sit under both.** A library in `Libraries/` is pure logic that a service and its
+  clients share, such as `StoreFormat`, how a store lies on a disk. It is built under the domain
+  rules with the runtime's module alone on its search path, so it can name no capability, and it is
+  tested on the host. `Support` is not for this: it holds the kernel's own logic, which no domain
+  may reach.
 - **Protocols sit between them.** A protocol in `Protocols/` is the messages of one kind of
   service, such as `Block`'s `BlockRequest` and `BlockReply`, which the domain serving it and its
   clients both import. A message that carries a capability needs a witness only the kernel's
   package can make, so a protocol is built with the package name, after `SwiftOS`, importing it
-  alone and passing the domain rules; lint keeps it from naming a slot or the kernel's link
+  and the libraries alone and passing the domain rules; lint keeps it from naming a slot or the kernel's link
   (`PROTOCOL_FORBIDDEN_WORDS`), so it describes capabilities and makes none. A domain may import
-  the protocols besides `SwiftOS` (`check-domain.sh --imports`).
+  the protocols and the libraries besides `SwiftOS` (`check-domain.sh --imports`).
 - **Embedded Swift generates all code in the last step.** `Support`, `Arch` and `Drivers` are
   emitted as module files only. `Core` is compiled last into the one Swift object, which then
   holds the code of all five modules and of the standard library parts they use.
@@ -1232,6 +1238,25 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    scribe's write (`DiskDeparture`): before receiving it, with it received, and with it served on
    the device; each time the scribe ends with a line, the device is reset and every page is back.
 
+## The store's format
+
+`Libraries/StoreFormat` says how a store lies on blocks of 4 KiB, and does everything with it that
+needs no disk of its own. No domain uses it yet. Its medium is a protocol, `StoreMedium`: read,
+write and flush.
+
+1. **An object** is a header, its links to other objects and a payload, in whole blocks, at most 16.
+   Its name is the SHA-256 of those bytes (`Digest`), so an object never changes: a new version is a
+   new object. The header names the payload's type and version (`Schema`), and a type writes and
+   reads its own payload (`StoredValue`).
+2. **The store** is two superblocks, then the log: objects one after another, up to the tail. The
+   superblock names the tail and the root; the root (`StoreRoot`) names the collections, and each
+   `StoreCollection` its entries and the digest of its revision before.
+3. **A commit** appends its objects past the tail, where nothing refers to them, flushes, writes the
+   next superblock over the older of the two, and flushes again. A loss of power leaves the old root
+   or the new one, each with everything it reaches.
+4. **Opening** takes the newer whole superblock, flushes, then reads the log up to the tail, checks
+   every digest and every link, and keeps where each object lies in memory.
+
 ## The display
 
 Three typed domains bring a starting screen to the virtio GPU: the painter draws it, the
@@ -1400,6 +1425,8 @@ apart.
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 | The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
+| The store's log frees nothing, and an open reads and hashes all of it: 3 MiB take about 50 ms of hashing in QEMU. | A store that fills up: the links are apart from the payload so that a collector can walk them. |
+| A newest superblock that went bad after it was written looks like one a loss of power tore, so the store opens at the commit before it and says nothing. | A disk whose bytes go bad: a notice when one of the two superblocks is broken. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
@@ -1478,6 +1505,8 @@ Built:
   virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
+- `Libraries` — the libraries, one folder and one module each, which protocols and domains may
+  import: today `StoreFormat`, the store's format, its hash and its log.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
   `SwiftOS`: today `Block`, a disk's requests and answers, and `Screen`, the screen's size, a
   painter's surfaces and the links to each life of the display.
@@ -1511,6 +1540,7 @@ Built:
   program, `libc/`, the port of picolibc to the trap interface, and `standard/`, the programs on
   it.
 - `Tests/SupportTests` — host unit tests, in folders that mirror `Kernel/Support`.
+- `Tests/LibraryTests` — host unit tests of the libraries, one folder for each.
 - `Tests/Boot` — the boot test: runs QEMU under a timeout and classifies the outcome; its
   self-test and the fake QEMU it runs against.
 - `Tests/Build` — `Rejected/`, sources that must fail to compile with the kernel's flags, each
@@ -1555,6 +1585,7 @@ Planned **(default)**:
 | Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
 | Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `DiskGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
+| The store's format: the hash, objects, superblocks, the log, recovery | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `StoreLog.swift`, `Superblock.swift`, `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift`, `StoreRecoveryTests.swift` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
@@ -1589,7 +1620,7 @@ Planned **(default)**:
 | Text and number output | `Kernel/Support/Formatting` | `ByteSink.swift` |
 | Physical and virtual addresses, pages | `Kernel/Support/Memory` | `PhysicalAddress.swift`, `VirtualAddress.swift`, `PageGeometry.swift` |
 | Page frames | `Kernel/Support/Memory`, `Kernel/Arch/aarch64/Memory` | `PageFrameAllocator.swift`, `PageFrameRun.swift`, `Machine+Memory.swift` |
-| Host tests | `Tests/SupportTests` | `Package.swift` |
+| Host tests | `Tests/SupportTests`, `Tests/LibraryTests` | `Package.swift` |
 | Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh`, `harness-self-test.sh` |
 | Sources that must not compile, the exception paths' check, the build's own test | `Tests/Build` | `Rejected/`, `exception-paths.sh`, `build-system-test.sh` |
 | Mechanical checks | `Tests/Lint` | `source-checks.sh` |

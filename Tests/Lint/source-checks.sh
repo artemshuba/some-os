@@ -27,13 +27,16 @@ SUPPORT_IMPORTS='Synchronization'
 PLATFORM_IMPORTS='Support'
 ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
-# Core imports SwiftOS, the typed domains, which it starts, and the protocols, whose messages it
-# carries between them: each folder of Domains/ and of Protocols/ is one module.
+# Core imports SwiftOS, the typed domains, which it starts, the protocols, whose messages it carries
+# between them, and the libraries those are built on: each folder of Domains/, Protocols/ and
+# Libraries/ is one module.
 CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(echo $(ls Domains 2>/dev/null)) \
-$(echo $(ls Protocols 2>/dev/null))"
+$(echo $(ls Protocols 2>/dev/null)) $(echo $(ls Libraries 2>/dev/null))"
 SWIFTOS_IMPORTS='_Concurrency _Volatile'
-# A protocol imports SwiftOS alone; the build's domain rules say the same of it and of a domain.
-PROTOCOL_IMPORTS='SwiftOS'
+# A library imports the concurrency runtime alone, and a protocol SwiftOS and the libraries: each
+# folder of Libraries/ is one module. The build's domain rules say the same of them and of a domain.
+LIBRARY_IMPORTS='_Concurrency'
+PROTOCOL_IMPORTS="SwiftOS $(echo $(ls Libraries 2>/dev/null))"
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
 # modifiers (`public`, `internal`, `package`) before the keyword.
@@ -252,7 +255,7 @@ report() {
 # scripts, the Makefile and the package manifest. Build output is not source.
 source_files() {
     {
-        find Kernel Tests Tools -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
+        find Kernel Libraries Protocols Domains Tests Tools -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
             -o -name '*.modulemap' -o -name '*.ld' -o -name '*.sh' \)
         echo Makefile
         echo Package.swift
@@ -391,6 +394,7 @@ import_violations=$(
     check_imports Kernel/Drivers "$DRIVERS_IMPORTS"
     check_imports Kernel/Core "$CORE_IMPORTS"
     check_imports Kernel/SwiftOS "$SWIFTOS_IMPORTS"
+    check_imports Libraries "$LIBRARY_IMPORTS"
     check_imports Protocols "$PROTOCOL_IMPORTS"
 )
 if [ -n "$import_violations" ]; then

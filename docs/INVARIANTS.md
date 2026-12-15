@@ -1,7 +1,7 @@
 # Stable invariants
 
 The rules every change keeps. `READ_FIRST_PROJECT_CONTEXT.md` lists them in one line each; this
-file holds the rule itself and is the one to change. Last updated: 2026-12-14.
+file holds the rule itself and is the one to change. Last updated: 2026-12-15.
 
 Rules 1–10 are **(default)**: engineering rules for a kernel, proposed before any code existed.
 Rules 11–15 follow from the concept the owner approved on 2026-12-11 (`docs/VISION.md`). Change
@@ -10,8 +10,9 @@ them here when the owner or the code says otherwise.
 1. **Dependencies point down.** `Core` never reads a system register or an MMIO address; it calls
    `Arch` and `Drivers`. `Support` imports nothing from the kernel. `Platform` imports only
    `Support`, and `Core` never imports `Platform`. `SwiftOS` imports only `_Concurrency` and
-   `_Volatile`; a typed domain imports only `SwiftOS` and the protocols of `Protocols/` (item
-   16), and only `Core` imports the domains. Each layer is a Swift module compiled with only the
+   `_Volatile`; a library of `Libraries/` imports only `_Concurrency`, and a protocol only
+   `SwiftOS` and the libraries; a typed domain imports only `SwiftOS`, the protocols and the
+   libraries (item 16), and only `Core` imports the domains. Each layer is a Swift module compiled with only the
    modules it may import on its search path, and `make lint` checks the imports and the
    bottom-layer names `Core` must not use.
 2. **Embedded Swift only.** Nothing that needs the Swift runtime, Foundation or reflection. The C
@@ -47,8 +48,8 @@ them here when the owner or the code says otherwise.
 9. **A hang is a failure.** Every QEMU run in a test has a timeout. Success is an explicit marker on
    the serial port; a missing marker fails the test. A kernel panic prints its reason and powers
    QEMU off, so a failing boot ends instead of hanging.
-10. **Pure logic is tested on the host.** Anything in `Support` has unit tests that run on macOS
-    with `swift test`, without QEMU.
+10. **Pure logic is tested on the host.** Anything in `Support` or in a library of `Libraries/` has
+    unit tests that run on macOS with `swift test`, without QEMU.
 11. **Hardware is discovered, not assumed.** A driver takes its registers and its interrupts
     from the device tree, by claiming the node its `compatible` string matches, and each node is
     claimed once. A driver that is a typed domain gets them from the kernel, which claims the node
@@ -84,14 +85,17 @@ them here when the owner or the code says otherwise.
     hosted.
 16. **What a typed domain is built from.** Its module passes the domain rules
     (`Tools/check-domain.sh`: no `unsafe` in any form, no attribute but a few safe ones, no import
-    but `SwiftOS` and the protocols, no global or static constant but a literal), sees no kernel
+    but `SwiftOS`, the protocols and the libraries, no global or static constant but a literal),
+    sees no kernel
     module but `SwiftOS`, and is never built with the kernel's package name, so it cannot forge a
     capability or reach the kernel's link. The compiler does the rest: strict memory safety, Swift
     6's checks of shared state, `~Copyable` capabilities (owner, 2026-12-13, M5). A protocol, the
     messages of one kind of service in `Protocols/<Name>`, is built in the kernel's package so that
     its messages may carry capabilities, and under the domain rules otherwise; it names no slot and
     no link to the kernel, which lint checks, so it can describe a capability but not make one
-    (owner, 2026-12-14, M6).
+    (owner, 2026-12-14, M6). A library, the pure logic a service and its clients share in
+    `Libraries/<Name>`, is built under the same rules with the concurrency runtime alone on its
+    search path: it can name no capability (owner, 2026-12-15).
 17. **What lives in a typed domain's arena.** A domain's own objects, tasks and actors live in its
     arena, a heap over one run of page frames: on its thread, its own code, at kernel depth 0 with
     the thread's heap word naming the arena, allocates there, and every kernel entry a domain
@@ -163,3 +167,11 @@ them here when the owner or the code says otherwise.
     next life is made. No buffer, request or slot of an earlier life reaches the next, and its
     allowance is whole (owner, 2026-12-15, M6). A driver with one life, as the disk is, ends with
     its device reset and its clients' channels closed.
+26. **A store's root reaches only durable objects.** A superblock is written only after a flush that
+    followed every object its root reaches, over the older of the two, and a commit is answered only
+    after the flush that followed its superblock. What an open finds is flushed before anything of it
+    is shown. After a failure in between, the open store takes nothing more: opening it again tells
+    which root stands (owner, 2026-12-15; `StoreLog.publish(root:)`).
+27. **A store is never formatted over data.** Only a blank medium, or one whose first format was cut
+    short, is formatted; any other without a whole superblock is refused and left as it is (owner,
+    2026-12-15).

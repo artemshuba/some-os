@@ -2,10 +2,10 @@
 
 import PackageDescription
 
-/// The host build of the kernel's pure logic, for unit tests on macOS.
+/// The host build of the kernel's pure logic and of the libraries, for unit tests on macOS.
 ///
 /// The kernel itself is built by the Makefile for bare metal and is not a product of this package.
-/// `Support` is compiled here from the same sources, with strict memory safety as an error, as in
+/// `Support` and the libraries are compiled here from the same sources, with strict memory safety as an error, as in
 /// the kernel build. macOS 26 is the first whose standard library has `InlineArray`, which the
 /// thread-stack region's bitmap is; the `Synchronization` module the kernel's atomics come from is
 /// older.
@@ -20,6 +20,19 @@ let package = Package(
                 .strictMemorySafety(),
                 .treatWarning("StrictMemorySafety", as: .error),
             ]
+        ),
+        .target(
+            name: "StoreFormat",
+            path: "Libraries/StoreFormat",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "StoreFormatTests",
+            dependencies: ["StoreFormat"],
+            path: "Tests/LibraryTests/StoreFormat"
         ),
         .testTarget(
             name: "SupportTests",

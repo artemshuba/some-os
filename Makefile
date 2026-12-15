@@ -240,10 +240,17 @@ BUNDLE_OBJECT := $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Box/bundle.o
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE)) \
 	$(SWIFTOS_MODULE)
 
+# The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
+# such as a format on the disk. Each is built by the domain rules and sees only the concurrency
+# runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
+SWIFT_LIBRARIES := StoreFormat
+SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
+SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
+
 # The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
-# only Core sees: a domain's own search path holds SwiftOS, the protocols and the concurrency
-# runtime, nothing else.
+# only Core sees: a domain's own search path holds SwiftOS, the protocols, the libraries and the
+# concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
 	Painter Compositor Display
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
@@ -253,7 +260,7 @@ DOMAIN_CHECK := Tools/check-domain.sh
 # The protocols: Swift modules in Protocols/<Name>/, each the messages of one kind of service, which
 # the domains that serve it and those that use it import. A message that carries a capability needs
 # a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
-# follows the domain rules, importing SwiftOS alone.
+# follows the domain rules, importing SwiftOS and the libraries alone.
 PROTOCOLS := Block Screen
 PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
 PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
@@ -391,8 +398,10 @@ SWIFT_FLAGS := \
 #   Platform and of ArchAssembly: Embedded Swift compiles the code of Arch and Drivers inside Core's
 #   build, and that code uses both. Lint keeps Core from importing either itself. Core, SwiftOS and
 #   the domains see `_Concurrency`, which the build makes (see the concurrency runtime below).
-# - A protocol sees SwiftOS and `_Concurrency`.
-# - A domain sees SwiftOS, the protocols and `_Concurrency`, and nothing of the kernel's.
+# - A library sees only `_Concurrency`.
+# - A protocol sees SwiftOS, the libraries and `_Concurrency`.
+# - A domain sees SwiftOS, the protocols, the libraries and `_Concurrency`, and nothing of the
+#   kernel's.
 SUPPORT_SEARCH_PATHS :=
 PLATFORM_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
 ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
@@ -400,9 +409,11 @@ DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR)
 SWIFTOS_SEARCH_PATHS := -I $(CONCURRENCY_MODULE_DIR)
 CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
 	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR) -I $(SWIFTOS_MODULE_DIR) \
-	-I $(PROTOCOL_MODULE_DIR) -I $(DOMAIN_MODULE_DIR)
-PROTOCOL_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
-DOMAIN_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(PROTOCOL_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
+	-I $(SWIFT_LIBRARY_MODULE_DIR) -I $(PROTOCOL_MODULE_DIR) -I $(DOMAIN_MODULE_DIR)
+SWIFT_LIBRARY_SEARCH_PATHS := -I $(CONCURRENCY_MODULE_DIR)
+PROTOCOL_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
+DOMAIN_SEARCH_PATHS := -I $(SWIFTOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I $(PROTOCOL_MODULE_DIR) \
+	-I $(CONCURRENCY_MODULE_DIR)
 
 # The assembler's flags: the same target, with debug line information for the debugger, the
 # directory of CPUState.h and BoxFrame.h, the constants the assembly files share, and the directory
@@ -1079,7 +1090,8 @@ debug: $(KERNEL)
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Protocols Domains Tests Package.swift
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests \
+		Package.swift
 	sh $(SOURCE_CHECKS)
 	sh $(BOOT_STRINGS_CHECK)
 
@@ -1109,7 +1121,7 @@ clean:
 test-harness:
 	sh $(HARNESS_SELF_TEST) $(BUILD_DIR)/harness-self-test
 
-# test-host: runs the Support module's unit tests on macOS with the pinned toolchain.
+# test-host: runs the unit tests of Support and of the libraries on macOS with the pinned toolchain.
 test-host: check-tools
 	$(SWIFT) test
 
@@ -1120,7 +1132,7 @@ test-host: check-tools
 # Core fixtures inside Core, with the concurrency runtime's module, for the same reason. Domain
 # fixtures are built as a typed domain is: the domain rules first, then the compiler against
 # SwiftOS alone; and the accepted domain sources must build that way.
-test-fixture: $(LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) $(DOMAIN_CHECK) \
+test-fixture: $(LIBRARY_MODULES) $(SWIFT_LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) $(DOMAIN_CHECK) \
 	| check-tools
 	@mkdir -p $(BUILD_DIR)/fixture
 	@if [ -z "$(REJECTED_SOURCES)" ]; then echo "REJECTED SOURCES: none in $(REJECTED_SOURCES_DIR)"; exit 1; fi
@@ -1132,7 +1144,7 @@ test-fixture: $(LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURR
 			echo "REJECTED SOURCE: $$source must start with \"$(EXPECTED_ERROR_PREFIX) <text>\""; exit 1; \
 		fi; \
 		case "$$source" in \
-			*/Domain/*) set -- sh $(DOMAIN_CHECK) --imports '$(PROTOCOLS)' $(SWIFTC) "$$source" -- \
+			*/Domain/*) set -- sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES) $(PROTOCOLS)' $(SWIFTC) "$$source" -- \
 				$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name "$$name" ;; \
 			*/Drivers/*) set -- $(SWIFTC) $(SWIFT_FLAGS) $(DRIVERS_SEARCH_PATHS) -module-name Drivers \
 				$(DRIVERS_SOURCES) ;; \
@@ -1154,8 +1166,8 @@ test-fixture: $(LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURR
 	@for source in $(ACCEPTED_DOMAIN_SOURCES); do \
 		name=$$(basename "$$source" .swift); \
 		log="$(BUILD_DIR)/fixture/accepted-$$name.log"; \
-		if ! sh $(DOMAIN_CHECK) --imports '$(PROTOCOLS)' $(SWIFTC) "$$source" -- $(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) \
-			-module-name "$$name" -emit-sil -o /dev/null "$$source" > "$$log" 2>&1; then \
+		if ! sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES) $(PROTOCOLS)' $(SWIFTC) "$$source" -- \
+			$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name "$$name" -emit-sil -o /dev/null "$$source" > "$$log" 2>&1; then \
 			cat "$$log"; \
 			echo "ACCEPTED SOURCE: $$source did not build as a typed domain"; exit 1; \
 		fi; \
@@ -1500,7 +1512,7 @@ test-exception-paths: $(KERNEL) | check-tools
 # declares the machine's interface and runs nothing. Objects only: nothing is linked or run. The
 # SDK is the one `xcrun` names.
 test-hosted-seam: | check-tools
-	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam '$(PROTOCOLS)' $(DOMAINS)
+	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam '$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' $(DOMAINS)
 
 # test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
 # deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.
@@ -1557,31 +1569,42 @@ $(SWIFTOS_MODULE): $(SWIFTOS_SOURCES) $(CONCURRENCY_MODULE) Makefile FORCE | che
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(SWIFTOS_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name SwiftOS \
 		-emit-module -emit-module-path $@ $(SWIFTOS_SOURCES)
 
-# Each protocol: its sources must pass the domain rules, importing SwiftOS alone, then compile in the
-# kernel's package, so that its messages may carry capabilities.
+# Each library: its sources must pass the domain rules, importing the concurrency runtime alone, then
+# compile without the kernel's package name.
+define swift-library-rule
+$(SWIFT_LIBRARY_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Libraries/$(1)/*.swift)) $(DOMAIN_CHECK) \
+		$(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '_Concurrency' $(SWIFTC) $(sort $(wildcard Libraries/$(1)/*.swift)) -- \
+		$(SWIFTC) $(SWIFT_FLAGS) $(SWIFT_LIBRARY_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
+		$(sort $(wildcard Libraries/$(1)/*.swift))
+endef
+$(foreach library,$(SWIFT_LIBRARIES),$(eval $(call swift-library-rule,$(library))))
+
+# Each protocol: its sources must pass the domain rules, importing SwiftOS and the libraries alone,
+# then compile in the kernel's package, so that its messages may carry capabilities.
 define protocol-rule
 $(PROTOCOL_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Protocols/$(1)/*.swift)) $(SWIFTOS_MODULE) \
-		$(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
-	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) $(SWIFTC) $(sort $(wildcard Protocols/$(1)/*.swift)) -- \
+		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES)' $(SWIFTC) $(sort $(wildcard Protocols/$(1)/*.swift)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(PROTOCOL_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name $(1) \
 		-emit-module -emit-module-path $$@ $(sort $(wildcard Protocols/$(1)/*.swift))
 endef
 $(foreach protocol,$(PROTOCOLS),$(eval $(call protocol-rule,$(protocol))))
 
-# Each domain: its sources must pass the domain rules, importing SwiftOS and the protocols alone,
-# then compile without the kernel's package name. One step does both, so a refused source never
+# Each domain: its sources must pass the domain rules, importing SwiftOS, the protocols and the
+# libraries alone, then compile without the kernel's package name. One step does both, so a refused source never
 # leaves a module behind.
 define domain-rule
 $(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Domains/$(1)/*.swift)) $(SWIFTOS_MODULE) $(PROTOCOL_MODULES) \
-		$(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
-	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(PROTOCOLS)' $(SWIFTC) $(sort $(wildcard Domains/$(1)/*.swift)) -- \
+		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES) $(PROTOCOLS)' $(SWIFTC) $(sort $(wildcard Domains/$(1)/*.swift)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
 		$(sort $(wildcard Domains/$(1)/*.swift))
 endef
 $(foreach domain,$(DOMAINS),$(eval $(call domain-rule,$(domain))))
 
 # Embedded Swift generates the code of every imported module here, the domains' included.
-$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(SWIFT_LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \
 		Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name Core -c -o $@ \
 		$(CORE_SOURCES)

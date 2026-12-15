@@ -19,8 +19,9 @@
 # - any attribute but the few in SAFE_ATTRIBUTES. The others are the escape hatches (`@unchecked`,
 #   `@preconcurrency`, `@safe`, `@c` and the underscored ones, which name symbols by hand), or global
 #   actors, whose state would outlive the domain that made it;
-# - an import other than a plain `import SwiftOS`, or of a module `--imports` names (the protocols,
-#   for a domain): of another module, of a submodule or a single declaration, or re-exported. The
+# - an import other than a plain `import SwiftOS`, or of a module `--imports` names (the protocols
+#   and the libraries, for a domain; the concurrency runtime, for a library, which is checked by the
+#   same rules and cannot see SwiftOS): of another module, of a submodule or a single declaration, or re-exported. The
 #   rule reads the parse tree, so an import is found wherever the text puts it, after other code on
 #   its line included;
 # - a global or static constant whose value is not a literal. Its value would be made once, in
@@ -115,7 +116,7 @@ for source in $sources; do
             sub(/^module="/, "", module)
             sub(/"\)+$/, "", module)
             if (rest !~ /^module="[A-Za-z_][A-Za-z0-9_]*"\)+$/ || !(module in importable)) {
-                printf "%s:%d: error: a typed domain imports SwiftOS and the protocols, and nothing else\n", \
+                printf "%s:%d: error: a typed domain imports SwiftOS, the protocols and the libraries, and nothing else\n", \
                     source, where
             }
         }

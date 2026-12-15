@@ -1,7 +1,7 @@
 # SwiftOS Code Style
 
 How code in this repository is laid out, named, documented and tested, so that it stays readable as
-it grows. Last updated: 2026-12-11.
+it grows. Last updated: 2026-12-15.
 
 The "Formatting" section restates the owner's rules from their global `CLAUDE.md`, so the repository
 stands alone; if the two differ, the owner's file wins and this section is updated. Everything else
@@ -151,7 +151,8 @@ with fixes for what does not, and not yet confirmed by the owner.
 Code in `Domains/` is a typed domain's, and follows the rest of this guide; what the kernel may do
 by hand, it may not:
 
-- it imports `SwiftOS` and the protocols of `Protocols/`, and nothing else;
+- it imports `SwiftOS`, the protocols of `Protocols/` and the libraries of `Libraries/`, and nothing
+  else;
 - it never says `unsafe`, in any form, and uses no attribute but `@discardableResult`,
   `@inlinable`, `@inline`, `@frozen`, `@Sendable`, `@escaping`, `@autoclosure` and `@available`;
 - a global or static constant has a literal value; shared state is an actor's, never a global
@@ -163,6 +164,11 @@ by hand, it may not:
 
 `Tools/check-domain.sh` refuses the first three before the compiler runs; the compiler refuses the
 rest. A new rule lands with a source in `Tests/Build/Rejected/Domain/` that it refuses.
+
+A library in `Libraries/` is pure logic that a service and its clients share, such as a format on
+the disk. It follows the same rules, but imports `_Concurrency` alone, so it holds no capability;
+what it needs done it asks of a protocol it declares, such as `StoreMedium`. It has host tests in
+`Tests/LibraryTests/<Name>`. What only the kernel uses stays in `Support`.
 
 ## Assembly, linker scripts and Makefiles
 
@@ -201,7 +207,7 @@ A rule that can be checked by a program is checked by one, and the check lands w
   not appear outside the bottom layer;
 - layout tests, for every structure shared with assembly or hardware;
 - a size check, for files past the limit;
-- the domain rules (`Tools/check-domain.sh`), for code in `Domains/`.
+- the domain rules (`Tools/check-domain.sh`), for code in `Domains/`, `Protocols/` and `Libraries/`.
 
 ## Commits
 
