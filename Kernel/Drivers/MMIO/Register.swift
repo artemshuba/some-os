@@ -4,11 +4,9 @@ import _Volatile
 /// One 32-bit device register. Loading and storing it are the only things it can do, and the
 /// compiler neither drops nor reorders them.
 ///
-/// This is the drivers' fence around memory-mapped I/O: `load()` and `store(_:)` are the only code in
-/// the drivers that turns a number into a memory access; `DeviceRegisters`, in someOS, is the
-/// other, for a driver domain. Only ``MMIORegion`` makes registers, and only at addresses inside its
-/// own range and aligned to 32 bits, which it checks, so the address a register holds always lies
-/// in a device's register window and suits a 32-bit access.
+/// This file also provides byte access for packed device configuration fields.
+/// `DeviceRegisters` in someOS handles register accesses for driver domains. Only
+/// ``MMIORegion`` makes a word register, after checking the address and its alignment.
 ///
 /// - Context: Any. A load or a store is one 32-bit access with no lock; the driver that owns the
 ///   region serializes its callers.
@@ -40,7 +38,23 @@ public struct Register<Value: RegisterValue> {
 
 // Keep the checked factory in the only file that can construct a register from an address.
 extension MMIORegion {
-    /// The size of every register in bytes, and the alignment each one needs.
+    /// Reads one packed configuration field. Any byte address is aligned for UInt8.
+    borrowing func loadByte(at offset: UInt64) -> UInt8 {
+        precondition(offset < byteCount, "a byte must lie inside its region")
+        let address = addresses.lowerBound.advanced(by: offset)
+        // Valid because the checked byte lies inside the mapped device window.
+        return unsafe VolatileMappedRegister<UInt8>(unsafeBitPattern: UInt(address.rawValue)).load()
+    }
+
+    /// Writes only the selected byte, preserving adjacent read-only fields.
+    borrowing func storeByte(_ value: UInt8, at offset: UInt64) {
+        precondition(offset < byteCount, "a byte must lie inside its region")
+        let address = addresses.lowerBound.advanced(by: offset)
+        // Valid for the same reason as loadByte(at:).
+        unsafe VolatileMappedRegister<UInt8>(unsafeBitPattern: UInt(address.rawValue)).store(value)
+    }
+
+    /// The size of a word register in bytes, and the alignment each one needs.
     private static let registerByteCount = UInt64(MemoryLayout<UInt32>.size)
 
     /// The register `byteOffset` bytes into the region.

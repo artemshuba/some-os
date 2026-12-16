@@ -29,7 +29,7 @@ them here when the owner or the code says otherwise.
    time.
 5. **Unsafe is fenced.** Raw pointers and volatile MMIO access live in small named types; the rest
    of the kernel uses their safe API. A volatile access is made from an address in three places
-   only: `Register`, in the drivers, and `DeviceRegisters`, the capability a driver domain holds,
+   only: `Register.swift` (word registers and byte fields), `DeviceRegisters` for a driver domain,
    each within a device's register window, and `SplitQueue`, within the page of RAM reserved for
    the queue, its rings and the memory entries it writes. `PageBuffer` makes a pointer to its own
    pages and lends their bytes only as a span inside a closure; `AttachedBuffer` lends a page

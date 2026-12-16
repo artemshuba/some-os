@@ -8,7 +8,10 @@ struct DiscoveredMachine: ~Copyable {
     /// The discovered console, which replaced the early one.
     var console: Console
 
-    #if !EFI_KERNEL
+    #if EFI_KERNEL
+        /// The first keyboard, when present. Serial-only machines need no input device.
+        let keyboard: VirtioDomainDevice?
+    #else
         /// The real-time clock, claimed for the clock domain, which drives it
         /// (``ClockDemonstration``).
         let clock: DomainDevice

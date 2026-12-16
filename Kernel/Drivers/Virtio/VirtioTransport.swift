@@ -136,6 +136,39 @@ public struct VirtioTransport: ~Copyable {
         return (queue, features)
     }
 
+    /// Recognizes an input device with Enter, A and Space before assigning it to the keyboard.
+    /// The caller has reset the transport. Leave it reset for the eventual queue owner.
+    /// - Context: Early boot. Virtio 1.3, 5.8.4–5.8.5 and Linux input-event-codes.h.
+    func isKeyboard() -> Bool {
+        let eventBits: UInt8 = 0x11
+        let keyEvents: UInt8 = 1
+        let base = Self.controlRegistersByteCount
+        let bitmapOffset: UInt64 = 8
+        let requiredBytes: UInt64 = 8  // KEY_SPACE is bit 57.
+        guard type == .input, configurationByteCount >= bitmapOffset + requiredBytes else { return false }
+
+        status.store(.acknowledge)
+        status.store([.acknowledge, .driver])
+        defer { reset() }
+        guard (try? negotiateFeatures()) != nil else { return false }
+
+        for _ in 0..<Self.configurationAttempts {
+            registers.storeByte(eventBits, at: base)
+            registers.storeByte(keyEvents, at: base + 1)
+            let before = configurationGeneration.load()
+            let size = registers.loadByte(at: base + 2)
+            let bitmap = base + bitmapOffset
+            let enterAndA: UInt8 = (1 << (28 % 8)) | (1 << (30 % 8))
+            let space: UInt8 = 1 << (57 % 8)
+            let matches =
+                UInt64(size) >= requiredBytes && size <= 128
+                && registers.loadByte(at: bitmap + 28 / 8) & enterAndA == enterAndA
+                && registers.loadByte(at: bitmap + 57 / 8) & space != 0
+            if configurationGeneration.load() == before { return matches }
+        }
+        return false
+    }
+
     /// Reads the configuration field of `wordCount` 32-bit words, 1 or 2, at `offset` bytes into
     /// the device's configuration, little-endian (virtio 1.3, 2.5); nil when the device changed it
     /// at every one of ``configurationAttempts`` reads.

@@ -273,7 +273,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := StoreFormat StoreTrace
+SWIFT_LIBRARIES := StoreFormat StoreTrace KeyboardLayout
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -281,7 +281,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds someOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
 	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer Inspector Replayer
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
@@ -1222,7 +1222,7 @@ export QEMU QEMU_MACHINE_FLAGS
 build: $(KERNEL)
 
 # Keep the firmware build independent of the direct kernel graph.
-.PHONY: image run-uefi test-uefi test-uefi-direct efi-kernel test-uefi-kernel
+.PHONY: image run-uefi run-keyboard test-keyboard test-uefi test-uefi-direct efi-kernel test-uefi-kernel
 
 # efi-kernel: build the real kernel that requires the firmware memory map.
 efi-kernel:
@@ -1234,6 +1234,14 @@ image: efi-kernel
 
 # run-uefi: boots a fresh disk to the interactive serial console. Type shutdown to exit.
 run-uefi: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# run-keyboard: sends keys from the QEMU window to the serial console through VirtIO.
+run-keyboard: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-keyboard: checks VirtIO keyboard input, pointer detection and the serial fallback.
+test-keyboard: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # test-uefi-kernel: checks the real EFI kernel, its memory ownership and its console.

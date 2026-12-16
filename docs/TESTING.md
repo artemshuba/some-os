@@ -14,7 +14,15 @@ of `make test` is for a stage that is done (`AGENTS.md`).
 
 ## EFI image and handoff
 
-Run `make test-uefi-kernel` separately for the real kernel. Both 128 and 256 MiB guests
+`make test-keyboard` runs four EFI boots. The first two send QEMU monitor key events
+to the guest, using a file for serial output so PL011 cannot supply input. They check
+Shift, Backspace, an ignored shortcut and all three commands across multiple queue
+refills. The third boot attaches a tablet alone and requires the serial command suite
+without a keyboard diagnostic. The fourth reverses the order of the two devices,
+corrects a serial typo from the keyboard and shuts down through serial. Host tests
+cover the printable US layout, modifiers, releases, repeats and malformed events.
+
+`make test-uefi-kernel` includes `test-keyboard`. Run it separately for the real kernel. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `help`, an unknown command,
 another `version` and `shutdown`. Each reply must end at a new prompt before the next request.

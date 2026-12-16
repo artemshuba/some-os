@@ -10,9 +10,12 @@
         private static let bytesPerTick = 64
 
         /// The boot console remains owned by this thread for the life of the system.
-        static func run(writingTo port: consuming Drivers.Console) -> Never {
+        static func run(writingTo port: consuming Drivers.Console, keyboard: KeyboardInput?) -> Never {
             var console = port
             console.writeDiagnostic("scheduler online\n")
+            if let keyboard {
+                console.writeDiagnostic(keyboard.waitUntilReady() ? "keyboard online\n" : "keyboard timeout\n")
+            }
             #if EFI_TEST
                 for beat in 1...3 {
                     Scheduler.sleep(ticks: BootTicks.ticksPerSecond)
@@ -25,9 +28,15 @@
             console.write("Type help for commands.\n")
             prompt(to: &console)
             var line = ConsoleLine()
+            // Alternate the preferred source so neither can monopolize a tick.
+            var preferKeyboard = true
             while true {
                 for _ in 0..<bytesPerTick {
-                    guard let byte = console.receive() else { break }
+                    let next =
+                        preferKeyboard
+                        ? keyboard?.receive() ?? console.receive() : console.receive() ?? keyboard?.receive()
+                    guard let byte = next else { break }
+                    preferKeyboard.toggle()
 
                     switch line.receive(byte) {
                     case .ignore: continue

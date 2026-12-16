@@ -69,8 +69,10 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 |---|---|
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
 | `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `version` or `shutdown`. |
+| `make run-keyboard` | Capture keys in the QEMU window via VirtIO. The prompt, echo and responses appear in the launching terminal. |
+| `make test-keyboard` | Exercise keyboard-only input, both input device orders, the serial fallback and switching sources while editing a line. |
 | `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
-| `make test-uefi-kernel` | Tests the real kernel on disposable writable disks, checking EFI memory ownership, both timers, console interaction and disk preservation. |
+| `make test-uefi-kernel` | Tests the real kernel on disposable writable disks, checking EFI memory ownership, both timers, serial and keyboard interaction, and disk preservation. |
 | `make test-uefi` | Runs the loader's Swift tests, disk checks and firmware boots, including refusals. Separate from the direct kernel suite. |
 | `make test-uefi-direct` | Builds the direct-boot kernel and verifies its refusal by the EFI loader on a temporary disk. |
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |

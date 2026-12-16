@@ -76,6 +76,9 @@ kernel that the code does not make obvious. Read the group your change touches b
   the EFI pool. Treat table exhaustion as a boot error.
 - Comparing Swift Strings for commands can pull in Unicode normalization symbols absent in
   the freestanding link. Compare ASCII command bytes with the literal's UTF-8 view.
+- VirtIO input device ID 18 also describes pointing devices. Verify the supported key
+  bitmap before binding the keyboard. Keep multiple receive buffers posted. A single
+  key transition and its synchronization event already need two buffers.
 - The EFI disk is a sparse GPT image with no store partition. Never run the storage
   demonstrations on it. Fixed offsets can hit the boot area, and a store that extends to the
   end of the disk would include the backup GPT.

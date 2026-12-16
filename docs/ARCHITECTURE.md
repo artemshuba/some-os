@@ -186,6 +186,35 @@ submit a line. Backspace and Delete edit it. A long line is discarded through th
 ending. `help` lists commands, `version` repeats the banner and `shutdown` powers off via PSCI.
 Unknown input leaves a fresh prompt. A graphical terminal and the store partition remain future work.
 
+### Keyboard input
+
+`make run-keyboard` adds `virtio-keyboard-device` and opens a QEMU window. Give that
+window focus to type. The serial terminal displays the prompt, echo and command results.
+`make run-uefi` keeps the headless serial configuration. Both use the same kernel.
+
+1. `VirtioInventory` scans the firmware device tree. Device ID 18 covers keyboards and
+   pointing devices. After reset and feature negotiation, `VirtioTransport.isKeyboard`
+   selects the `EV_KEY` bitmap and checks for Enter, A and Space before retaining the
+   first matching device. The probe leaves the transport reset (VirtIO 1.3, `5.8`).
+2. `KeyboardInput` starts a supervised `Keyboard` domain. Each lifetime receives a
+   fresh device capability, a 32-page allowance and a typed output channel. The driver
+   posts 32 writable buffers to queue zero before reporting readiness. Each exposes
+   eight bytes of one page. This costs 128 KiB for the buffers, but lets the existing
+   queue code transfer and reclaim each page independently. Key and synchronization
+   events require separate buffers.
+3. The domain waits for completions in QEMU submission order. Only complete records
+   reach `USKeyboard`. It decodes little-endian [evdev key events](https://docs.kernel.org/input/event-codes.html#ev-key),
+   tracks both Shift keys and Caps Lock, and maps US printable keys, Backspace and
+   Enter to ASCII. Control, Alt and Meta combinations have no bindings. The buffer
+   returns to the device before the driver waits for space on the console channel.
+4. `ProductBoot` alternates the preferred input source for each byte. Both sources
+   edit one `ConsoleLine` within the same 64-byte tick budget. A missing keyboard
+   adds no delay. If the driver fails to report readiness within one second, the
+   serial prompt proceeds. The keyboard may join later.
+
+There is no hotplug, LED feedback or software repeat timer. Device-supplied repeats
+are accepted. QEMU may drop events if all receive buffers are busy.
+
 ## The boot path
 
 The following sequence describes the direct profile.
@@ -1121,8 +1150,9 @@ the domains.
 - **`MMIORegion`** is the right to touch one device's registers: a range of physical addresses
   that cannot be copied. A driver consumes it, so two drivers cannot own one device.
 - **`Register<Value>`** is one 32-bit register that can only be loaded and stored. Its two
-  methods are the only code in the drivers that turns a number into a memory access;
-  `DeviceRegisters` is the other, for a driver domain (see "Driver domains"). Only an
+  methods and the byte accessors on `MMIORegion` in the same file handle device register
+  accesses in Drivers. Input configuration requires byte writes to `select` and `subsel`,
+  preserving the adjacent read-only size field. Each access checks its bounds. Only an
   `MMIORegion` makes a register, after checking that it lies inside the region and is aligned.
   Its factory shares `Register.swift` with the file-private initializer. Even a driver in the
   same module cannot call that initializer from another file.
@@ -1208,8 +1238,9 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
 1. **Found at boot, in one pass.** QEMU's `virt` describes 32 virtio MMIO slots alike, empty or
    not, so `VirtioInventory` (`Kernel/Drivers/Virtio/`) claims every one, maps each window and
    reads its `MagicValue`, `Version` and `DeviceID` (virtio 1.3, 4.2.3.1.1). It keeps the first
-   modern (version 2) device of each type the kernel drives, entropy, block and GPU, with that
-   slot's line, as a `VirtioDomainDevice`, and leaves the other slots claimed and driven by nobody.
+   modern (version 2) entropy, block and GPU devices with their interrupt lines.
+   The firmware profile also retains the first [keyboard](#keyboard-input).
+   Each retained device is a `VirtioDomainDevice`. Other slots remain claimed and idle.
    No search for one device can lose another's slot, whatever order QEMU's `-device` flags put
    them in. `VirtioDiscovery` (`Kernel/Core/Boot/`) writes the virtio line, where each sits.
    QEMU speaks the legacy transport unless the machine flags say
@@ -1924,7 +1955,8 @@ Planned **(default)**:
 | EFI loader and boot disk | `Loader/EFI`, `Loader/Support`, `Tools` | `Loader.swift`, `KernelFile.swift`, `uefi-image.py` |
 | EFI RAM adoption | `Kernel/Support/Memory`, `Kernel/Support/DeviceTree`, `Kernel/Arch/aarch64/Memory` | `FirmwareMemory.swift`, `DeviceTree+Reservations.swift`, `Machine+Memory.swift` |
 | Persistent console | `Kernel/Core/Boot`, `Kernel/Support/Formatting`, `Kernel/Drivers/Serial` | `ProductBoot.swift`, `ConsoleLine.swift`, `PL011.swift` |
-| EFI kernel tests and launcher | `Tests/UEFI`, `Tools` | `product.py`, `run-uefi.py` |
+| Keyboard | `Domains/Keyboard`, `Libraries/KeyboardLayout`, `Kernel/Core/Boot` | `Keyboard.swift`, `USKeyboard.swift`, `KeyboardInput.swift` |
+| EFI kernel tests and launcher | `Tests/UEFI`, `Tools` | `product.py`, `keyboard.py`, `run-uefi.py` |
 | EFI handoff fixture | `Tests/UEFI` | `kernel.S`, `boot.py` |
 | Memory map | `Kernel/Platforms/QEMUVirt`, `Kernel/Arch/aarch64/Boot`, `Machine` | `memory-map.ld`, `kernel.ld`, `MemoryMap.swift` |
 | Turning translation on, the boot tables | `Kernel/Arch/aarch64/Boot` | `boot.S` |
