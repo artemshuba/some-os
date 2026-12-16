@@ -1,7 +1,7 @@
 why: The kernel receives a nonzero reserved word in the v1 handoff page.
 file: Loader/EFI/Loader.swift
 build: -f Loader/Makefile uefi-files
-test: run-uefi
+test: -f Loader/Makefile test-uefi-fixture
 sign: fixture: bad handoff
 --- old
         header.set(20, 1)

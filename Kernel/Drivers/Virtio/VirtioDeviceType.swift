@@ -12,6 +12,9 @@ public struct VirtioDeviceType: Equatable, RegisterValue, Sendable {
     /// The GPU device, which shows a framebuffer on a display (virtio 1.3, 5.7.1).
     public static let gpu = VirtioDeviceType(rawValue: 16)
 
+    /// Keyboards and pointing devices share this ID (virtio 1.3, 5.8.1).
+    public static let input = VirtioDeviceType(rawValue: 18)
+
     public let rawValue: UInt32
 
     /// The features the kernel accepts from a device of this type, when the device offers them;
@@ -33,6 +36,7 @@ public struct VirtioDeviceType: Equatable, RegisterValue, Sendable {
         case .block: "block"
         case .entropy: "entropy"
         case .gpu: "gpu"
+        case .input: "input"
         default: "virtio"
         }
     }

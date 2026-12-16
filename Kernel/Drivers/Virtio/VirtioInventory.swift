@@ -28,6 +28,12 @@ public struct VirtioInventory: ~Copyable {
     /// The GPU device, until it is taken.
     private var gpu: VirtioDomainDevice?
 
+    /// The first input device that advertises keyboard keys.
+    private var keyboard: VirtioDomainDevice?
+
+    /// The keyboard's address, retained when the device is taken.
+    private var keyboardAddress: PhysicalAddress?
+
     /// Where the block device sits, once found; kept after it is taken.
     private var blockAddress: PhysicalAddress?
 
@@ -49,6 +55,8 @@ public struct VirtioInventory: ~Copyable {
         block = nil
         entropy = nil
         gpu = nil
+        keyboard = nil
+        keyboardAddress = nil
         blockAddress = nil
         entropyAddress = nil
         gpuAddress = nil
@@ -74,6 +82,11 @@ public struct VirtioInventory: ~Copyable {
             let device = VirtioDomainDevice(
                 transport: VirtioTransport(registers, of: type), line: try slot.takeInterrupt(Self.interruptEntry),
                 address: address)
+            #if EFI_KERNEL
+                // Firmware can leave a live queue. Wait for status zero before enabling interrupts.
+                device.transport.reset()
+                if type == .input && !device.transport.isKeyboard() { continue }
+            #endif
             keep(device, as: type)
         }
     }
@@ -84,6 +97,7 @@ public struct VirtioInventory: ~Copyable {
         case .block: blockAddress
         case .entropy: entropyAddress
         case .gpu: gpuAddress
+        case .input: keyboardAddress
         default: nil
         }
     }
@@ -98,6 +112,7 @@ public struct VirtioInventory: ~Copyable {
         case .block: device = block.take()
         case .entropy: device = entropy.take()
         case .gpu: device = gpu.take()
+        case .input: device = keyboard.take()
         default: device = nil
         }
 
@@ -126,6 +141,9 @@ public struct VirtioInventory: ~Copyable {
     /// Whether the kernel drives a device of `type` and has none of it yet.
     private func isWanted(_ type: VirtioDeviceType) -> Bool {
         switch type {
+        #if EFI_KERNEL
+            case .input: keyboardAddress == nil
+        #endif
         case .block, .entropy, .gpu: address(of: type) == nil
         default: false
         }
@@ -140,9 +158,14 @@ public struct VirtioInventory: ~Copyable {
         case .entropy:
             entropyAddress = device.address
             entropy = consume device
-        default:
+        case .input:
+            keyboardAddress = device.address
+            keyboard = consume device
+        case .gpu:
             gpuAddress = device.address
             gpu = consume device
+        default:
+            preconditionFailure("only supported devices enter the inventory")
         }
     }
 }

@@ -1,18 +1,14 @@
 # someOS Code Style
 
-How code in this repository is laid out, named, documented and tested, so that it stays readable as
-it grows. Last updated: 2026-12-15.
-
-The "Formatting" section restates the owner's rules from their global `CLAUDE.md`, so the repository
-stands alone; if the two differ, the owner's file wins and this section is updated. Everything else
-is **(default)**: taken from what keeps the owner's two large agent-written codebases readable,
-with fixes for what does not, and not yet confirmed by the owner.
+These conventions cover source layout, naming, documentation and tests.
+The formatting section mirrors the maintainer's global `CLAUDE.md`. If they
+diverge, apply the global formatting rules and update this guide. Other conventions
+are working defaults pending confirmation **(default)**.
 
 ## Formatting
 
 - **The formatter decides layout.** `.swift-format` in the repository root: four spaces, 120
-  columns, ordered imports, no force unwrap, no `try!`. Run it before committing; do not argue with
-  it by hand.
+  columns, ordered imports, no force unwrap, no `try!`. Run the pinned formatter before committing.
 - **Member order in a type.** Enum cases; type aliases; nested types; static properties; stored
   properties; computed properties; initializers and `deinit`; subscripts; methods. Within each
   group: `public`, `internal`, `fileprivate`, `private`; within one access level, static methods

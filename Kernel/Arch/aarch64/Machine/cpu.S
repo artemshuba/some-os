@@ -626,6 +626,12 @@ arch_device_tree_start:
     .quad   __device_tree_start
     .size   arch_device_tree_start, . - arch_device_tree_start
 
+    .global arch_efi_header_offset
+    .type   arch_efi_header_offset, %object
+arch_efi_header_offset:
+    .quad   HEADER_OFFSET
+    .size   arch_efi_header_offset, . - arch_efi_header_offset
+
     .global arch_device_tree_end
     .type   arch_device_tree_end, %object
 arch_device_tree_end:

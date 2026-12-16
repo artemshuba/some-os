@@ -38,6 +38,9 @@ DEVICE_TREE_MAX_SIZE = 0x100000;
  */
 DEVICE_TREE_RESERVE = 0x200000;
 
+/* EFI handoff v1 uses the final 256 KiB of this window. Direct boot uses the entire window. */
+HEADER_OFFSET = DEVICE_TREE_RESERVE - 0x40000;
+
 /* The kernel's first byte, and the ELF entry point `_start`. */
 KERNEL_BASE = RAM_BASE + DEVICE_TREE_RESERVE;
 

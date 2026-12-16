@@ -53,10 +53,9 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// authority's grant for it, checks that the machine started the kernel in a state it supports,
 /// and says where it runs. Then it reads the device tree and takes from it what the machine has,
 /// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), becomes the boot
-/// thread (`Scheduler.start`), waits for a few ticks (`BootTicks.wait`), shows the heap, threads,
-/// tasks and a box at work (`HeapDemonstration.run`, `ThreadDemonstration.run`,
-/// `TaskDemonstration.run`, `DomainDemonstration.run`), and ends the boot (`endBoot`): the normal
-/// kernel prints the boot test's pass marker and powers the machine off.
+/// thread (`Scheduler.start`), starts the executor and checks the timers on the other cores.
+/// EFI transfers the console to `ProductBoot`, which stays up. The direct profile runs the
+/// demonstrations, prints the boot test's pass marker and powers the machine off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
@@ -123,7 +122,9 @@ public func kernelMain() -> Never {
         BootTicks.wait(writingTo: &machine.console)
         let coreCount = CoreStartup.run(writingTo: &machine.console)
 
-        #if SELFTEST_DOMAIN_STOPS
+        #if EFI_KERNEL
+            ProductBoot.run(writingTo: machine.console, keyboard: KeyboardInput(machine.keyboard))
+        #elseif SELFTEST_DOMAIN_STOPS
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
         #else
@@ -192,9 +193,9 @@ private func writeBanner(to console: inout Console) {
 /// devices made with the authority's `grant`. The discovered console then takes the place of
 /// `earlyConsole`, and the memory and page lines say how much RAM the tree describes. The interrupt
 /// controller and the timer's line are taken from the inventory and the timer with `timerGrant`
-/// (`BootTicks.prepare`), and the real-time clock and the entropy device for the domains that drive
-/// them. Every device is then claimed, so the kernel heap starts, taking the memory with it; last, the three devices are
-/// handed to the interrupt handler (`BootTicks.start`), so the timer ticks.
+/// (`BootTicks.prepare`). The direct profile claims the clock and the devices for the driver
+/// demonstrations. The EFI profile resets the inherited queues and keeps only the console.
+/// Last, the heap takes the memory, then the timer begins to tick (`BootTicks.start`).
 ///
 /// - Context: Early boot; interrupts are unmasked when it returns.
 private func discoverMachine(
@@ -217,18 +218,39 @@ private func discoverMachine(
     #endif
 
     writeMemoryLine(tree.memory, to: &console)
+    #if EFI_TEST
+        console.writeDiagnostic("boot tables used: ")
+        console.write(decimal: memory.exerciseBootFrames())
+        console.write("\n")
+    #endif
     writePageLine(of: memory, to: &console)
     let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
-    let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
-    var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
-    let entropy = VirtioDiscovery.take(.entropy, from: &virtio)
-    let block = VirtioDiscovery.take(.block, from: &virtio)
-    let gpu = VirtioDiscovery.take(.gpu, from: &virtio)
+    #if EFI_KERNEL
+        // EDK II disables the PL031 in the tree. Product boot needs the architectural timer alone.
+        // Discover and quiesce inherited queues, without granting anyone access to the boot disk.
+        var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+        let keyboard: VirtioDomainDevice?
+        if virtio.address(of: .input) != nil {
+            keyboard = VirtioDiscovery.take(.input, from: &virtio)
+        } else {
+            keyboard = nil
+        }
+    #else
+        let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
+        var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+        let entropy = VirtioDiscovery.take(.entropy, from: &virtio)
+        let block = VirtioDiscovery.take(.block, from: &virtio)
+        let gpu = VirtioDiscovery.take(.gpu, from: &virtio)
+    #endif
 
     // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
-    return DiscoveredMachine(console: console, clock: clock, entropy: entropy, block: block, gpu: gpu)
+    #if EFI_KERNEL
+        return DiscoveredMachine(console: console, keyboard: keyboard)
+    #else
+        return DiscoveredMachine(console: console, clock: clock, entropy: entropy, block: block, gpu: gpu)
+    #endif
 }
 
 /// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The

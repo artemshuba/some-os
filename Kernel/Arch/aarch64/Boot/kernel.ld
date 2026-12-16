@@ -35,9 +35,11 @@ LEVEL2_TABLE_SPAN = 0x40000000;
 /*
  * The number of table pages `boot.S` and the early mappings may use before there is a frame
  * allocator: 4 for the image's walk, 2 for the early console, 1 for the interrupt controller's
- * 2 MiB, and room for RAM whose ends are not on block boundaries.
+ * 2 MiB, and room for RAM whose ends are not on block boundaries. EFI's fragmented map
+ * needed 13 in total at 256 MiB and 14 with a sentinel splitting another block.
+ * Leave two spare in that profile and keep reporting table exhaustion on more fragmented maps.
  */
-BOOT_TABLE_COUNT = 12;
+BOOT_TABLE_COUNT = DEFINED(arch_efi_contract) ? 16 : 12;
 
 /*
  * The unmapped page below each stack. An overflow reaches it before it reaches the memory below,
@@ -167,8 +169,10 @@ SECTIONS
      * Read-only data. The Swift object's allocated `.swift_modhash` must be placed here: left
      * unplaced, the linker can put it before `.text` and move the entry point.
      */
-    .rodata : ALIGN(PAGE_SIZE) {
-        __rodata_start = .;
+    __rodata_start = .;
+    /* Only the EFI profile has this input. LLD also emits a PT_NOTE for the loader. */
+    .note.someOS : { KEEP(*(.note.someOS)) }
+    .rodata : {
         *(.rodata .rodata.*)
         *(.swift_modhash)
         . = ALIGN(PAGE_SIZE);
@@ -275,7 +279,7 @@ SECTIONS
     /* One byte past the image. Exported to `cpu.S` as `arch_kernel_image_end`. */
     __kernel_end = .;
 
-    /* Metadata nothing at run time reads: no unwinder, no notes, no compiler banners. */
+    /* Metadata nothing at run time reads: no unwinder, no other notes, no compiler banners. */
     /DISCARD/ : {
         *(.comment)
         *(.note .note.*)

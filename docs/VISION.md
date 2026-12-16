@@ -1,23 +1,23 @@
 # someOS Vision
 
-The concept and the target architecture, approved by the owner on 2026-12-11. This file says where
-the system is going; `ARCHITECTURE.md` (once it exists) says what is built. Last updated:
-2026-12-15.
+This document describes the target architecture. See [Architecture](ARCHITECTURE.md)
+for the current implementation.
 
-## The idea
+## Design goals
 
-An operating system whose own software is isolated by Swift's type system instead of by the MMU,
-with hardware isolation kept for everything the type system cannot vouch for. What is written for
-the system in Swift runs fast and safe in one address space; foreign code runs in a hardware box
-with limited rights. Both live under one model of authority: capabilities.
+someOS uses Swift's type system to isolate native services within a shared address
+space. Code outside that model runs in hardware-isolated domains with limited rights.
+Both kinds of domain acquire access to resources through capabilities.
 
-**Related work** (owner, 2026-12-14). Isolating a system's own software by its language is an old
-idea: Microsoft Research's Singularity did it in C# with a garbage collector, and Theseus, RedLeaf
-and Tock do it in Rust. someOS takes single ideas from several systems (capabilities from Mach and
-seL4, restarting what fails from MINIX 3 and Erlang, one kernel for many products from Darwin) and
-follows none of them. What is its own: ownership without a garbage collector, the kernel as the
-executor of Swift's concurrency, typed domains and hardware boxes under one model of authority, and
-the same system on a machine and hosted in a Mac application.
+## Related work
+
+Singularity explored language-based isolation in C#. Theseus, RedLeaf and Tock use
+Rust. Other influences include capabilities in Mach and seL4, recovery through restart
+in MINIX 3 and Erlang, and Darwin's use of one kernel across multiple products.
+
+someOS combines Swift ownership without a garbage collector, a kernel executor for
+Swift concurrency and a shared authority model for typed and hardware-isolated domains.
+The design targets both standalone machines and a hosted macOS application.
 
 ## Principles
 
@@ -31,7 +31,7 @@ the same system on a machine and hosted in a Mac application.
 2. **Capabilities are the only authority.** A right is a value that cannot be forged or copied
    (`~Copyable`); holding it is having the right, and passing it is granting it. There is no ambient
    authority and no global namespace: a program starts with the capabilities it was handed.
-3. **Messages move, they are not copied.** Domains exchange typed values whose ownership transfers
+3. **Messages transfer ownership.** Domains exchange typed values whose ownership transfers
    (`consuming`); nothing mutable is shared (`Sendable`).
 4. **Asynchronous throughout.** No blocking system interface. The kernel's scheduler is the executor
    for Swift concurrency, and the tree of running programs is a tree of structured tasks: a child
@@ -54,8 +54,7 @@ the same system on a machine and hosted in a Mac application.
    - a product is a composition root: one Swift file that says which modules start and which
      capabilities each receives. A desktop, a small-screen single-app device and a headless server
      are three such files over one source tree.
-9. **Two ways to run the same system** (owner, 2026-12-11). This is about how the system is run and
-   tested in general, not about graphics.
+9. **Execution environments.** The same services should run in two environments.
    - *On a machine:* the real kernel boots in QEMU or on hardware. The layer that talks to hardware
      is developed and tested here: boot, exceptions, page tables, hardware domains, real drivers.
    - *Hosted:* the system runs inside a macOS application. A host layer stands in for `Arch` and the
@@ -69,7 +68,7 @@ the same system on a machine and hosted in a Mac application.
    - Code above the bottom layer cannot use macOS libraries, and the compiler enforces it: the same
      source must build for bare metal, where those libraries do not exist.
    - Graphics through Metal in the hosted application is a side benefit.
-10. **What is stored is typed, immutable objects** (owner, 2026-12-15). An object is named by the
+10. **Storage uses typed, immutable objects**. An object is named by the
     hash of its bytes, a change is a transaction that makes a new version and moves a root, and an
     old root is a snapshot. The hash is a name and never a right: access is a capability, as
     everywhere. Files and directories are a later view of the same objects, for the POSIX
@@ -88,16 +87,16 @@ Bottom layer    machine: Arch (boot, exceptions, MMU, context switch), device tr
                 hosted:  the macOS application, host Arch, host drivers (file, window, Metal)
 ```
 
-## Limits we accept
+## Constraints and open risks
 
 - **No ecosystem.** Nothing existing runs natively; ported software runs only through the POSIX
   personality and gets none of the system's safety inside its box.
-- **Drivers only for what we can test:** QEMU's virtual devices, perhaps one open board later.
+- **Driver scope.** Drivers target QEMU virtual devices. An open hardware platform may follow.
 - **The compiler is trusted.** A typed domain is as safe as the Swift compiler's checking; a
   compiler bug is a hole. Swift's strict memory-safety mode is not a proven security boundary.
 - **No stable binary interface.** Embedded Swift specializes generics at build time, so layers are
   built together from source, and the boundary between separately loaded domains uses concrete
-  types. Loading a typed domain at run time needs a loader we write ourselves.
+  types. Loading typed domains at runtime requires a dedicated loader.
 - **Killing a typed domain** without harming the rest needs a heap and resource accounting per
   domain. M5 builds it: each domain's objects, tasks and actors live in an arena of its own, which
   is freed whole when it ends (stage 1), and messages carry only data and capabilities (stage 2),
@@ -109,7 +108,7 @@ Bottom layer    machine: Arch (boot, exceptions, MMU, context switch), device tr
   whether Embedded Swift code can share a process with the regular Swift runtime (if not, the
   application shell is C, C++ or Objective-C++ behind a C interface).
 
-## What it should be able to show
+## Demonstration goals
 
 - A million "processes" of a few hundred bytes each, and a message benchmark between them beside the
   same test on Linux.

@@ -20,6 +20,10 @@ import Support
 /// - the PC is at the ELF entry point, `_start`;
 /// - the general-purpose registers carry nothing: `x0` is zero, not a pointer to the device tree
 ///   (observed with QEMU 11.1.4), which QEMU writes at the start of RAM instead (`memory-map.ld`).
+///
+/// In the disk profile the EFI application establishes the same CPU state and copies the tree
+/// to the same address. It also leaves a handoff page and the final memory map in the window.
+/// The kernel consumes no input registers in either profile.
 public enum Platform {
     /// How the kernel reaches the firmware: the instruction that carries a call to it.
     public enum FirmwareConduit: UInt8, Sendable {

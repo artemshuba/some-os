@@ -1,0 +1,172 @@
+"""Exercise the real kernel on a writable disposable GPT disk. Never boot with -kernel."""
+from pathlib import Path
+import re
+import runpy
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+fixture = runpy.run_path("Tests/UEFI/boot.py")
+check = fixture["check"]
+name = fixture["SYSTEM_NAME"]
+identity = Path("Kernel/someOS/SystemIdentity.swift").read_text()
+version = re.search(r'let version: StaticString = "([^"]+)"', identity)[1]
+prompt = f"{name}> "
+banner = f"{name} {version}"
+page = 4096
+
+
+def verify_memory(root, symbols, ram, output, guarded):
+    """Independently count page numbers in the actual map, after the guest ran."""
+    window = (root / "window").read_bytes()
+    base = symbols["DEVICE_TREE_BASE"]
+    header = symbols["HEADER_OFFSET"]
+    magic, abi, length, size, revision, stride, count = struct.unpack_from("<8s6I", window, header)
+    check((magic, abi, length, revision) == (b"SOMEBOOT", 1, page, 1), "handoff header")
+    check(size == struct.unpack_from(">I", window, 4)[0] <= header, "tree size")
+    check(stride >= 40 and stride % 8 == 0 and count and count % stride == 0, "descriptor layout")
+    bank = range(base // page, (base + (ram << 20)) // page)
+    free = set()
+    loader = set()
+    start = header + length
+    for at in range(start, start + count, stride):
+        kind, address, pages, attributes = struct.unpack_from("<I4xQ8xQQ", window, at)
+        first = address // page
+        extent = range(max(first, bank.start), min(first + pages, bank.stop))
+        if kind == 2:
+            loader.update(extent)
+        if kind == 7 and attributes & 8 and not attributes >> 63:
+            free.update(extent)
+
+    guard = symbols["SLOT_END"] // page
+    check(loader.issuperset(range(bank.start, guard)), "loader windows")
+    # This QEMU profile has no reserved-memory subtree. Also account for the FDT reserve map.
+    at = struct.unpack_from(">I", window, 16)[0]
+    while True:
+        address, size = struct.unpack_from(">QQ", window, at)
+        if not address and not size:
+            break
+        free.difference_update(range(address // page, (address + size + page - 1) // page))
+        at += 16
+
+    bitmap = (len(bank) + page * 8 - 1) // (page * 8)
+    expected = f"{name}: page frames: {len(bank)}, free {len(free) - bitmap}"
+    check(expected in output.splitlines(), "frame count disagrees with EFI: " + expected + "\n" + output[-1200:])
+    if guarded:
+        check(guard in loader and guard not in free, "missing loader sentinel")
+        check((root / "guard").read_bytes() == bytes([0x5a]) * page, "reserved page overwritten")
+        used = int(re.search(r"boot tables used: (\d+)", output)[1])
+        print(f"{ram} MiB: sentinel preserved under pressure, {used} boot table pages used", flush=True)
+    print(f"{ram} MiB: {expected}, verified against EFI", flush=True)
+
+
+def connect(vm, path):
+    deadline = time.monotonic() + 10
+    while not path.exists():
+        check(vm.poll() is None and time.monotonic() < deadline, "serial socket unavailable")
+        time.sleep(0.02)
+    port = socket.socket(socket.AF_UNIX)
+    port.settimeout(1)
+    port.connect(str(path))
+    return port
+
+
+def interact(port, guarded, broken):
+    """Require the exact response to each request before writing the next command."""
+    transcript = bytearray()
+
+    def until(marker, timeout=8):
+        before = len(transcript)
+        deadline = time.monotonic() + timeout
+        while marker.encode() not in transcript[before:]:
+            check(time.monotonic() < deadline, f"waiting for {marker!r}: {transcript[-1500:]!r}")
+            try:
+                chunk = port.recv(8192)
+            except socket.timeout:
+                continue
+            check(chunk, f"serial ended: {transcript[-1500:]!r}")
+            transcript.extend(chunk)
+            if not broken:
+                check(b"PANIC:" not in transcript, transcript[-1200:].decode(errors="replace"))
+        return transcript[before:].decode(errors="replace").replace("\r\n", "\n")
+
+    if broken:
+        log = until(f"{name}: PANIC: invalid EFI memory handoff", 40)
+        check(fixture["LOADED"] in log and "page frames:" not in log and prompt not in log, log[-1200:])
+        return log
+
+    log = until(prompt, 45)
+    markers = [fixture["APPLICATION"], fixture["LOADED"], f"{name}: running on aarch64 at EL1",
+               f"{name}: translation on:", f"{name}: page frames:", f"{name}: timer interrupt",
+               f"{name}: cpus: 2 started, each ticking on its own timer", f"{name}: scheduler online"]
+    if guarded:
+        markers.extend(f"{name}: heartbeat {i}\n" for i in range(1, 4))
+    markers.extend([banner + "\n", prompt])
+    cursor = 0
+    for marker in markers:
+        at = log.find(marker, cursor)
+        check(at >= cursor, f"expected {marker!r}: {log[-1500:]}")
+        cursor = at + len(marker)
+    check(("heartbeat " in log) == guarded, "unexpected heartbeat")
+    check(all(text not in log for text in ("BOOT PASS", "PANIC:", "fixture:", "domain author:", "box first:")),
+          log[-1200:])
+    for command, response in (("version", banner), ("version", banner),
+                              ("help", "help      List commands\nversion   Show system version\nshutdown  Power off"),
+                              ("missing", "Unknown command. Type help for commands."), ("version", banner)):
+        port.sendall((command + "\r").encode())
+        reply = until(prompt)
+        check(reply == f"{command}\n{response}\n{prompt}", repr(reply))
+
+    port.sendall(b"shutdown\r")
+    until("Powering off\r\n")
+    return log
+
+
+def boot(root, disk, symbols, ram, *, guarded=False, broken=False):
+    """Capture physical bytes from the stopped machine, before destroying its private RAM."""
+    cmd = fixture["machine"](root, disk, ram, serial="unix:serial,server=on,wait=on", monitor="stdio", writable=True)
+    with subprocess.Popen(cmd + ["-no-shutdown"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as vm:
+        try:
+            with connect(vm, root / "serial") as port:
+                log = interact(port, guarded, broken)
+            time.sleep(0.25)
+            command = "info status\n"
+            if not broken:
+                command += f"pmemsave {symbols['DEVICE_TREE_BASE']:#x} {symbols['DEVICE_TREE_RESERVE']:#x} window\n"
+                if guarded:
+                    command += f"pmemsave {symbols['SLOT_END']:#x} {page:#x} guard\n"
+            report = vm.communicate((command + "quit\n").encode(), timeout=6)[0].decode(errors="replace")
+            check(vm.returncode == 0 and "paused (shutdown)" in report, report[-1200:])
+        finally:
+            if vm.poll() is None:
+                vm.kill()
+                vm.wait()
+    if not broken:
+        verify_memory(root, symbols, ram, log, guarded)
+
+
+def main():
+    out, product, instrumented = map(Path, sys.argv[1:])
+    symbols = {key: int(value, 16) for value, _, key in
+               (line.split() for line in (out / "fixture.nm").read_text().splitlines() if len(line.split()) == 3)}
+    for variant, ram in (("normal", 128), ("normal", 256), ("GUARD", 128), ("GUARD", 256), ("BAD_HEADER", 128)):
+        print(f"EFI kernel: {variant}, {ram} MiB", flush=True)
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            disk = root / "boot.img"
+            loader = out / variant / "BOOTAA64.EFI"
+            kernel = instrumented if variant == "GUARD" else product
+            subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", loader, kernel, disk], check=True)
+            fixture["verify"](disk, loader, kernel)
+            before = fixture["digest"](disk)
+            boot(root, disk, symbols, ram, guarded=variant == "GUARD", broken=variant == "BAD_HEADER")
+            check(before == fixture["digest"](disk), "boot changed the disk")
+    print("EFI kernel: memory, timers, scheduler, serial commands and disk preservation passed")
+
+
+if __name__ == "__main__":
+    main()

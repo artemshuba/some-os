@@ -236,9 +236,8 @@ public struct GICv2: ~Copyable {
     ///   ``DiscoveryError/registers(_:)`` when a window is smaller than the driver needs. Nothing
     ///   was written then.
     /// - Important: Which interrupts are enabled at reset is implementation defined (Arm IHI
-    ///   0048B.b, Table 4-1, `GICD_ISENABLERn`), and this does not clear them. One that a loader
-    ///   left enabled reaches the kernel's handler, which panics on an interrupt it did not
-    ///   enable.
+    ///   0048B.b, Table 4-1, `GICD_ISENABLERn`). Direct boot assumes QEMU's reset state.
+    ///   EFI clears inherited private peripheral and shared lines before enabling the timer.
     /// - Context: Early boot, with interrupts masked.
     public init<Source: ByteSource, Mapper: DeviceMemoryMapper & ~Copyable>(
         discoveredIn inventory: inout DeviceInventory<Source>,
@@ -271,6 +270,9 @@ public struct GICv2: ~Copyable {
         self.distributor = distributor
         self.interface = interface
 
+        #if EFI_KERNEL
+            clearFirmwareLines()
+        #endif
         self.interface.register(at: Self.priorityMaskOffset).store(PriorityMask.lowest)
         self.distributor.register(at: Self.distributorControlOffset).store(DistributorControl.forwardsGroup0)
         self.interface.register(at: Self.interfaceControlOffset).store(InterfaceControl.signalsGroup0)

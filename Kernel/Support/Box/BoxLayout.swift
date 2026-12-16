@@ -5,8 +5,8 @@
 /// below it that neither reaches.
 ///
 /// A box has the second 512 GiB of the lower half: entry 1 of its level 0 table, where entry 0 is
-/// the kernel's (owner, 2026-12-13). Its addresses keep bit 63 clear, which an Embedded Swift program
-/// in a box will need, since Embedded Swift 6.4.3 treats an object above it as immortal.
+/// the kernel's. Its addresses keep bit 63 clear because Embedded Swift 6.4.3 treats objects
+/// with that bit set as immortal.
 public enum BoxLayout {
     /// The box's region, `[512 GiB, 1 TiB)`: what entry 1 of a level 0 table covers with the 4 KiB
     /// granule (Arm DDI 0487 M.d, D8.2, Table D8-16).

@@ -1,81 +1,79 @@
-# Read First: someOS Project Context
+# someOS project guide
 
-Read this before changing someOS. It is the map: what the project is, the commands, the layers,
-the rules in one line each and where each subject lives in full. It holds no history: git is the
-changelog. Last updated: 2026-12-16.
+Read this guide before changing someOS. Start with the [README](README.md) to run
+the system. Use this page to find the relevant interfaces, invariants and test targets.
 
-## How to use the documentation
+## Documentation map
 
-- The owner's current instruction always wins. Docs are written by agents and can be stale: when
-  they disagree with the owner or with the code, update the doc — never argue from it.
-- Each decision lives in one file; link to it elsewhere instead of restating it. Don't record
-  sprint narratives, test counts or line counts.
-- Everything marked **(default)** was proposed by Claude on 2026-12-11 and has not been confirmed
-  by the owner. Treat it as the working assumption, and say so when a task depends on it.
+- The current request takes precedence over stale documentation. Update any document that
+  conflicts with an explicit instruction or the implementation.
+- Keep each decision in one place and link to it elsewhere. Git records project history.
+- **(default)** marks a working assumption pending maintainer confirmation. Identify any
+  assumption the current task depends on.
 
-| File | Owns |
-|---|---|
-| `READ_FIRST_PROJECT_CONTEXT.md` | This map: the project, the commands, the layers, the rules and milestones in one line each |
-| `AGENTS.md` | How work is done in a session, by any agent; `CLAUDE.md` imports it |
-| `docs/VISION.md` | The concept and the target architecture |
-| `docs/INVARIANTS.md` | The rules every change keeps, in full |
-| `docs/ARCHITECTURE.md` | The design of what is built, the repository map and the "where is X" table |
-| `docs/TESTING.md` | What `make test` runs and what each step proves |
-| `docs/TRAPS.md` | Facts that bite: tools, debugging, the build, Swift under the kernel's flags, memory, threads, tests |
-| `docs/TOOLCHAIN.md` | The tools installed, the archives downloaded, the reference documents |
-| `docs/CODE_STYLE.md` | How code is laid out, named, documented and tested |
-| `docs/HOSTED_SEAM.md` | What `Core` asks of the machine, sorted by whether it carries to a Mac |
+| Guide | Purpose |
+| --- | --- |
+| [Project guide](READ_FIRST_PROJECT_CONTEXT.md) | Commands, layers, invariant summaries and milestones |
+| [Agent instructions](AGENTS.md) | Workflow, review and handover for coding agents. [Claude Code](CLAUDE.md) imports these rules. |
+| [Vision](docs/VISION.md) | Design objectives and target architecture |
+| [Architecture](docs/ARCHITECTURE.md) | Current implementation and source map |
+| [Invariants](docs/INVARIANTS.md) | Constraints every change must preserve |
+| [Testing](docs/TESTING.md) | Test targets, expected results and failure modes |
+| [Known pitfalls](docs/TRAPS.md) | Toolchain, debugging, memory, threading and testing issues |
+| [Toolchain](docs/TOOLCHAIN.md) | Required tools, source archives and hardware references |
+| [Code style](docs/CODE_STYLE.md) | Formatting, naming, documentation and tests |
+| [Hosted execution](docs/HOSTED_SEAM.md) | Machine interfaces and their equivalents on macOS |
 
-## What the project is
+## Project scope
 
-- **A hobby operating system written for interest and fun** (owner, 2026-12-11). Nothing ships to
-  users. A change is worth making when it teaches something or makes the system more interesting,
-  not when it adds a checkbox.
-- **Swift-first from the start** (owner, 2026-12-11): the kernel is Swift, and the system's own
-  interfaces are designed for Swift instead of imitating POSIX and the C ABI.
-- **The concept is in `docs/VISION.md`** (owner, 2026-12-11): the system's own software is isolated
-  by Swift's type system in one address space, foreign code runs in hardware-isolated domains, and
-  both live under one capability model; legacy software runs inside a POSIX personality; one kernel
-  serves many products; the same system runs on a machine and hosted inside a Mac application. Read
-  it before designing anything above the boot path.
-- **The owner should come away knowing how it works.** Every landed change is handed over with a
-  short explanation of the mechanism, not only a list of files **(default)**.
+someOS is an experimental operating system for AArch64. Its kernel and native APIs use
+Swift's ownership and concurrency features. The design prioritizes mechanisms that can
+be studied, tested in QEMU and explained from the hardware up.
+
+Native services share an address space and use Swift's type system for isolation.
+Hardware-isolated domains run foreign code. Both use capabilities to control access to
+resources. The [target architecture](docs/VISION.md) also covers POSIX compatibility,
+multiple products and hosted execution inside a macOS application. Read it before
+designing subsystems above the boot path.
+
+Include a short explanation of the mechanism with each completed change **(default)**.
 
 ## Working choices
 
-- **Language mode:** Embedded Swift (no runtime, no Foundation, no reflection) **(default)**.
-- **Architecture:** aarch64 **(default)**. It is the host's own architecture, and QEMU's `virt`
-  machine loads an ELF kernel directly with no bootloader.
-- **Hardware:** QEMU only; no physical board until the kernel does something worth porting
+- **Language** — Embedded Swift with a freestanding runtime, without Foundation or
+  reflection **(default)**.
+- **Architecture** — AArch64 **(default)**. QEMU's `virt` machine supports direct ELF boot.
+- **Hardware** — QEMU is the current test platform. Physical boards are out of scope
   **(default)**.
 
 ## Toolchain
 
-- **Swift 6.4.3, the swift.org release toolchain,** in
-  `~/Library/Developer/Toolchains/swift-6.4.3-RELEASE.xctoolchain`; the Makefile calls its tools by
-  full path, never through `PATH`. **QEMU 11.1.4** from Homebrew. `make tools` prints every tool in
-  use.
-- **Installing or upgrading anything downloads software onto the owner's Mac:** ask the owner
-  first, naming the package, its source and its size.
-- `docs/TOOLCHAIN.md` lists what is installed and downloaded, and the reference documents facts are
-  checked against; `docs/TRAPS.md` lists what bites.
+The build uses Swift 6.4.3 from swift.org and QEMU 11.1.4. Run `make tools` to
+check the selected binaries. See [Toolchain](docs/TOOLCHAIN.md) for paths, required
+archives and reference material, and [Known pitfalls](docs/TRAPS.md) for limitations.
+Agents must request approval before installing or upgrading software and specify
+the package, source and size.
 
 ## Build, run and test
 
-Everything goes through the Makefile in the repository root. `build`, `run`, `test`, `debug`,
-`lint` and `host` are the contract every agent uses **(default)**. `make help` lists every target.
+Run Make targets from the repository root. The standard interface includes `build`,
+`run`, `test`, `debug`, `lint` and `host` **(default)**. Run `make help` to list targets.
 
 | Command | What it does |
 |---|---|
-| `make image` | Creates a new `build/uefi/someOS.img` with the EFI loader and an independent handoff test kernel. Refuses an existing file. |
-| `make run-uefi` | Boots a disposable image of that pair with AArch64 EDK II and fresh firmware variables. The test kernel verifies the handoff and powers off. |
+| `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
+| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `version` or `shutdown`. |
+| `make run-keyboard` | Captures keys in the QEMU window via VirtIO. The prompt, echo and responses appear in the launching terminal. |
+| `make test-keyboard` | Exercises keyboard-only input, both input device orders, the serial fallback and switching sources while editing a line. |
+| `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
+| `make test-uefi-kernel` | Tests the real kernel on disposable writable disks, checking EFI memory ownership, both timers, serial and keyboard interaction, and disk preservation. |
 | `make test-uefi` | Runs the loader's Swift tests, disk checks and firmware boots, including refusals. Separate from the direct kernel suite. |
 | `make test-uefi-direct` | Builds the direct-boot kernel and verifies its refusal by the EFI loader on a temporary disk. |
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk the image the last run left in `build/disk.img`, so the store lives from run to run; `DISK_SIZE=64G` says how large a new one is, 1 GiB otherwise, in a sparse file; it powers off at the end, so the command returns. |
 | `make run-fresh` | As `make run`, with a new disk, which later runs then keep. What was on the old one is lost. |
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
-| `make test-quick` | The tests for every day: the host tests, the store images, the normal kernel's boot, and three boots on one disk. |
+| `make test-quick` | Development checks cover the host tests, the store images, the normal kernel's boot, and three boots on one disk. |
 | `make test` | The regular suite in `docs/TESTING.md`, stopping at the first failure. The build-system checks and the long storage traces and boot runs are separate. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |
 | `make lint` | The formatter, then the source tree's rules (`Tests/Lint/source-checks.sh`) and the boot strings' agreement (`Tests/Lint/boot-strings.sh`). |
@@ -106,7 +104,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 
 The independent `Loader/` build uses a separate makefile and the production board layout.
 See [the firmware path](docs/ARCHITECTURE.md#uefi-disk-boot) before changing either entry.
-The regular kernel and the storage test images still use direct boot.
+Storage tests use the direct boot profile and a separate data disk.
 
 ## Layers
 
@@ -119,7 +117,7 @@ search path. `docs/ARCHITECTURE.md`, "Repository map", says what each folder hol
 | `Platform` | `Kernel/Platforms/QEMUVirt` | `Support` | What is assumed about the board before the device tree is read |
 | `Arch` | `Kernel/Arch/aarch64` | `Support`, `Platform` | Everything that knows the CPU |
 | `Drivers` | `Kernel/Drivers` | `Support`, `Platform` | The only code that knows MMIO addresses and register layouts |
-| `someOS` | `Kernel/someOS` | `_Concurrency` | What a typed domain imports: its capabilities and channels |
+| `someOS` | `Kernel/someOS` | `_Concurrency`, `_Volatile` | What a typed domain imports: its capabilities and channels |
 | one per library | `Libraries/<Name>` | `_Concurrency` | Pure logic a service and its clients share, such as `StoreFormat`, tested on the host |
 | one per protocol | `Protocols/<Name>` | `someOS`, the libraries | The messages of one kind of service, such as `Block`, built in the kernel's package |
 | one per domain | `Domains/<Name>` | `someOS`, the protocols, the libraries | The typed domains, built under the domain rules |
@@ -133,12 +131,12 @@ the disk image filename lives in `Kernel/someOS/SystemIdentity.swift`.
 
 ## Stable invariants
 
-One line each; `docs/INVARIANTS.md` holds each rule in full and is the one to read before a change
-that touches it, and to change.
+Read the full [invariants](docs/INVARIANTS.md) before modifying the relevant subsystem.
+The following list summarizes each rule.
 
 1. **Dependencies point down:** a layer imports only the layers below it, and `Core` reaches the
    machine only through `Arch` and `Drivers` **(default)**.
-2. **Embedded Swift only:** no runtime, Foundation or reflection **(default)**.
+2. **Embedded Swift only:** no dependency on the hosted Swift runtime, Foundation or reflection **(default)**.
 3. **No heap before the heap:** code that runs before `KernelHeap.start` allocates nothing
    **(default)**.
 4. **Interrupt context is bounded:** a handler never allocates, blocks or touches a thread
@@ -188,74 +186,67 @@ that touches it, and to change.
 
 ## Milestones
 
-The order is **(default)**; it follows what each step needs from the one before. M0–M3 are done
-(owner, 2026-12-13). What each built is in `docs/ARCHITECTURE.md`; its history is in git.
+The sequence reflects implementation dependencies **(default)**.
+[Architecture](docs/ARCHITECTURE.md) describes the completed work.
 
-- **M0 Boot (done):** toolchain, build, QEMU launch, a boot stub that reaches Swift, a headless
-  boot test.
-- **M1 Exceptions (done):** vectors, faults and traps through `panic`, the device tree, the
-  interrupt controller, a timer tick.
-- **M2 Memory (done):** page frames, page tables and the MMU, a kernel heap.
-- **M3 Threads (done):** kernel threads, the switch, the scheduler as the executor of Swift's tasks.
-- **M4 Hardware domains (done):** boxes at EL0, the trap interface, the ELF loader, picolibc.
-- **M5 Typed domains (stages 1–4 built):** typed domains, channels and moving capabilities,
-  contained faults, preemption, stop, restart and supervision.
-- **M5.5 Cores (done; owner, 2026-12-14):** every core of the machine under one kernel
-  lock along the depth boundary, one run queue and one executor for every core, every boot test on
-  two cores. Stage 1: a second core starts and ticks on its own timer. Stage 2: the kernel lock,
-  a run queue for every core with an idle thread each, the wake-up and stop signals, typed
-  domains' own code on several cores at once. Stage 3: boxes on several cores at once, the whole
-  boot on four cores (`test-boot-smp4`).
-- **M5.6 Driver model (owner, 2026-12-14):** a device's driver as a typed domain, on capabilities
-  over its registers, its interrupt line and pages of memory. Stage D1 built: shared interrupts
-  delivered as wake-ups, `DeviceRegisters` and `DeviceInterrupt`, a clock domain over the PL031.
-  Stage D2 built: `PageBuffer` and `PageAllowance`, pages that move between domains uncopied.
-  Stage D3 built: the virtio MMIO transport and split rings in the kernel, `VirtioDevice`, an
-  entropy domain over virtio-rng; invariant 24, a device writes only what it was given.
-- **M6 Devices** (owner, 2026-12-14; `artifacts/design/m6-devices/spec.md`): drivers that restart
-  on a fresh grant, general virtio, a disk, a display and a compositor; the storage model gets its
-  own design. Stage E1 built: `Supervisor.start(_:grantingEachLife:)`, the entropy domain
-  supervised on fresh grants; invariant 25. Stage E2 built: every virtio device found in one pass,
-  features per device type, requests as chains of segments (`VirtioChain`, `ChainLayout`). Stage E3
-  built: the disk domain over virtio-blk, its `Block` protocol in the new `Protocols/` layer, the
-  scribe as its client, and the host's check of the disk image. Stage E4 built: the display domain
-  over virtio-gpu, buffers attached to a device (`AttachedBuffer`), whose memory entries the
-  kernel writes, and `make test-display`, which checks a screenshot pixel by pixel. Stage E5
-  built: the painter and the compositor over the `Screen` protocol, the display supervised on a
-  fresh grant for each life, whose first life faults halfway through 120 frames while the screen
-  goes on; a device's reset ends every attachment, and a domain's devices are reset before its
-  other slots close. The audit of M6 (2026-12-14) is fixed: a display that refuses its screen no
-  longer hangs the boot, the scribe's answers come on a channel per request, the drivers read only
-  what their devices say they wrote, and `check-virtio.sh` checks the block device's order; three
-  boot tests show it (`test-display-refused`, `test-disk-departures`, `test-short-replies`).
-- **Storage** (owner, 2026-12-15; `artifacts/design/storage/spec.md`): immutable typed objects named
-  by their hashes, snapshots and transactions, in a supervised domain over the disk. Stage S1
-  built: the store's format and log in the new `Libraries/` layer, tested on the host against a disk
-  that loses its power at every step. Stage S2 built: the storage domain over the disk, its `Store`
-  protocol, the author as its client, and the host's own reader of the store; a document outlives
-  the boot (`make test-store`). Stage S3 built: the storage domain is supervised, faults in a commit
-  in every boot, and its next life and the author settle what became of it (`test-storage-faults`).
-  Stage S4 built: a second client, the reader, gets what its right says and nothing else, and every
-  limit of the store is an error its client gets (`test-storage-limits`). Stage S5 built: any older
-  revision opens by its number, going back to one is a new revision, and `make run` keeps its disk.
-  Stage S6 makes the store fit any disk and free what nothing reaches
-  (`artifacts/design/storage-space/spec.md`). S6.1 built: the new format and its engine
-  (`make test-store-images`). S6.2 built: the storage domain runs it on the whole disk, whatever its
-  size, and leaves one that is not its own as it is (`test-large-disk`, `test-unfit-disks`). S6.3
-  built: which older revisions stay, and the walk that frees what nothing reaches, in the library
-  (`make test-host`). S6.4 built: the storage domain runs it beside its clients, open sessions keep what
-  they reach, a full store takes removals, and a client may wait for room (`test-storage-space`). S6.5
-  built: a value that finds no run of free blocks lies in pieces (`test-storage-pieces`). S6.6 built:
-  a value may be as large as there is room for, read and written by parts (`test-large-values`). S6.7
-  built: who has the right to it has the whole store read beside its clients, and a bad copy is written again from
-  its whole twin (`test-storage-recovery`); no tool on the host gets values out of a store that does not open.
-  S6.8 built: random traces of what clients and disks do, held against a model, long on the host
-  (`make test-storage-trace`) and short in the kernel (`test-storage-replay`).
-- **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
-  composed from the same tree.
-- **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler
-  in a Mac application with a console window, then every milestone above the bottom layer on both.
-  It can start now that M3 is done.
+### Kernel and device support
+
+| Milestone | Implemented behavior |
+| --- | --- |
+| M0 · Boot | The AArch64 entry stub reaches Swift. The headless boot test checks serial output. |
+| M1 · Exceptions | Exception vectors, `panic` diagnostics, device tree discovery, interrupt controller and timer ticks. |
+| M2 · Memory | Physical page allocation, translation tables, MMU and kernel heap. |
+| M3 · Threads | Context switching, kernel threads and a scheduler that executes Swift tasks. |
+| M4 · [Hardware domains](docs/ARCHITECTURE.md#hardware-domains) | EL0 isolation, trap interface, ELF loading and picolibc. |
+| M5 · [Typed domains](docs/ARCHITECTURE.md#typed-domains) | Stages 1–4 cover channels, capability transfers, fault containment, preemption, stop, restart and supervision. |
+| M5.5 · Multicore | Per-core timers, run queues, executors and idle threads. The kernel lock serializes kernel state. Typed domains and EL0 programs execute concurrently. Boot tests use two cores by default and four in `test-boot-smp4`. |
+| M5.6 · [Driver model](docs/ARCHITECTURE.md#driver-domains) | D1 gives the PL031 driver `DeviceRegisters` and `DeviceInterrupt` capabilities. Shared interrupts wake waiting tasks. D2 transfers `PageBuffer` values under a `PageAllowance`. D3 adds VirtIO MMIO, split rings and an entropy driver using `VirtioDevice`. |
+
+### M6 · Devices
+
+| Stage | Implemented behavior |
+| --- | --- |
+| E1 | `Supervisor.start(_:grantingEachLife:)` issues a fresh grant after the previous driver releases its device. The entropy driver exercises this path. |
+| E2 | One inventory pass discovers VirtIO devices. Each type negotiates its own features. `VirtioChain` and `ChainLayout` describe scatter/gather requests. |
+| E3 | The [disk driver](docs/ARCHITECTURE.md#the-disk) serves the `Block` protocol. A host reader checks the data its client writes. |
+| E4 | The [display driver](docs/ARCHITECTURE.md#the-display) attaches buffers through `AttachedBuffer`. The kernel supplies the memory entries. `make test-display` checks the resulting pixels. |
+| E5 | The painter and compositor use `Screen`. The display restarts during a 120-frame sequence. Reset ends all attachments before the remaining slots close. |
+
+Regression targets cover display refusal (`test-display-refused`), per-request disk replies
+(`test-disk-departures`) and reply lengths (`test-short-replies`). `check-virtio.sh` checks
+the order of operations on the block device.
+
+### Storage
+
+The [storage domain](docs/ARCHITECTURE.md#the-storage-domain) manages immutable typed
+objects addressed by digest, snapshots and transactions.
+
+| Stage | Behavior and verification |
+| --- | --- |
+| S1–S2 | Host tests exercise power loss at each step of the storage log. The `Store` protocol and an independent reader verify persistence across boots (`test-store`). |
+| S3–S4 | Recovery resolves a commit interrupted by a storage domain fault. A second client exercises read-only access and quota errors (`test-storage-faults`, `test-storage-limits`). |
+| S5 | Revisions open by number. Restoring an old revision creates a new one. `make run` preserves the disk. |
+| S6.1–S6.2 | The format scales to the available space. Tests verify independent decoding, large disks and refusal to overwrite unrecognized media (`test-store-images`, `test-large-disk`, `test-unfit-disks`). |
+| S6.3–S6.4 | Retention and reachability determine reclamation. Open sessions pin live data. Deletions can proceed on a full store and clients can wait for space (`test-host`, `test-storage-space`). |
+| S6.5–S6.6 | Fragmented and large values support incremental reads and writes (`test-storage-pieces`, `test-large-values`). |
+| S6.7 | A separate inspection capability permits concurrent verification and repair from a verified duplicate. The host reader refuses an invalid store (`test-storage-recovery`). |
+| S6.8 | Randomized client and disk operations are checked against a model on the host and in the guest (`test-storage-trace`, `test-storage-replay`). |
+
+### Firmware boot and input
+
+The [UEFI boot path](docs/ARCHITECTURE.md#uefi-disk-boot) loads the persistent
+kernel from a GPT disk and transfers the firmware memory map (stages 1–5).
+The serial console accepts commands from PL011 and an optional
+[VirtIO keyboard](docs/ARCHITECTURE.md#keyboard-input). The direct boot profile
+retains the demonstrations and storage tests.
+
+### Planned work
+
+- **M7 · Personalities and products.** POSIX processes, Linux binaries and a second product
+  composed from the same source tree.
+- **Hosted execution** (timing **(default)**). Start with a macOS application running the
+  system through the scheduler with a console window. Validate later subsystems in both
+  environments. M3 satisfies the initial dependency.
 
 ## Change checklist
 
@@ -269,6 +260,6 @@ logs and scratch files go under `artifacts/` or the system temp directory. Delet
 copies of the repository, builds and logs you made when your task ends; keep only what your report
 points to.
 
-Code, comments, symbols, file names and commits are English. Conversation with the owner may be
-Russian. `docs/CODE_STYLE.md` applies to all code here, with a section for assembly, linker scripts
+Code, comments, symbols, file names and commits are English. Use Russian for project discussions.
+[Code style](docs/CODE_STYLE.md) applies to all code here, with a section for assembly, linker scripts
 and Makefiles.

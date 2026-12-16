@@ -48,35 +48,13 @@ struct Pages: ByteSource {
     }
 
     /// Checks the FDT's structure and the board's single memory bank. DTSpec v0.4 §§5.2–5.4.
-    /// This board needs no reserved-memory subtrees. Refuse them until the kernel handles them.
     func acceptsTree(_ board: BootLayout) -> Bool {
         guard let tree = try? DeviceTree(self), let ram = tree.memory,
             ram.lowerBound.rawValue == board.tree, ram.upperBound.rawValue >= board.entry + board.slotBytes
         else { return false }
 
-        var children = tree.root.children
-        while let child = children.next() {
-            if child.name == "reserved-memory" { return false }
-        }
-
-        // The header passed the reader. Each reservation is a big-endian address/size pair.
-        let bytes = unsafe RawSpan(_unsafeStart: pointer, byteCount: byteCount)
-        var at = Int(bytes.littleEndian(fromByteOffset: 16, as: UInt32.self).bigEndian)
-        let structure = Int(bytes.littleEndian(fromByteOffset: 8, as: UInt32.self).bigEndian)
-        guard at >= 40, at % 8 == 0, structure <= byteCount else { return false }
-
-        while at <= structure - 16 {
-            let start = bytes.littleEndian(fromByteOffset: at, as: UInt.self).bigEndian
-            let length = bytes.littleEndian(fromByteOffset: at + 8, as: UInt.self).bigEndian
-            if start == 0 && length == 0 { return true }
-
-            guard length <= UInt.max - start,
-                start >= board.entry + board.slotBytes || start + length <= board.tree
-            else { return false }
-            at += 16
-        }
-
-        return false
+        let slots = UInt64(board.tree)..<UInt64(board.entry + board.slotBytes)
+        return tree.acceptsReservations { !$0.overlaps(slots) }
     }
 
     private var pointer: UnsafeMutableRawPointer {

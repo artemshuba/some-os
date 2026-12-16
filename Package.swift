@@ -41,6 +41,19 @@ let package = Package(
                 .treatWarning("StrictMemorySafety", as: .error),
             ]
         ),
+        .target(
+            name: "KeyboardLayout",
+            path: "Libraries/KeyboardLayout",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "KeyboardLayoutTests",
+            dependencies: ["KeyboardLayout"],
+            path: "Tests/LibraryTests/KeyboardLayout"
+        ),
         .testTarget(
             name: "StoreFormatTests",
             dependencies: ["StoreFormat", "StoreTrace"],

@@ -51,7 +51,7 @@ public struct DeviceTree<Source: ByteSource> {
     static var wordByteCount: Int { 4 }
 
     /// The size of the header in bytes: ten 32-bit fields (DTSpec v0.4, section 5.2).
-    private static var headerByteCount: Int { 40 }
+    static var headerByteCount: Int { 40 }
 
     /// The value of the header's `magic` field (DTSpec v0.4, section 5.2).
     private static var magic: UInt32 { 0xd00d_feed }

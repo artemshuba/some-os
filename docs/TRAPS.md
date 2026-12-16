@@ -1,17 +1,18 @@
-# Traps
+# Known pitfalls
 
-Things that cost someone an afternoon once. Each is a fact about the toolchain, the build or the
-kernel that the code does not make obvious. Read the group your change touches before you start.
+These notes cover behavior that is easy to miss when reading the source.
+Review the relevant sections before changing the build or the kernel.
 
 ## Tools and references
 
-- **A bare `swift-format` on this Mac is Homebrew's 601.0.0,** which cannot parse `unsafe`
-  expressions. Use `make lint`, or the toolchain's binary by its full path.
-- **A bare `swift test` uses Xcode's compiler.** It passes today; `make test` is the reference.
-- **QEMU's source is the hardware reference for the `virt` machine,** at tag `v11.1.4`: a comment
-  cites the file and function that was read. Architectural facts cite Arm's documents in
-  `artifacts/reference/`. The QEMU source is not on this Mac: a fact taken from it is checked
-  against the running machine where possible, for example by dumping its device tree.
+- **Formatter compatibility.** Homebrew's `swift-format` 601.0.0 cannot parse `unsafe`
+  expressions. Use `make lint` or invoke the pinned toolchain's binary by its full path.
+- **Compiler selection.** A bare `swift test` may use Xcode's compiler. Use `make test-host`
+  to reproduce the project's host test configuration.
+- **Hardware references.** For QEMU's `virt` machine, cite the source file and function
+  at tag `v11.1.4`. Check behavior against the running machine where possible, for example
+  by dumping its device tree. For architectural details, cite the Arm manuals listed in
+  [Toolchain](TOOLCHAIN.md).
 - **The toolchain ships an embedded standard library for macOS** (`arm64-apple-macos`, with
   `_Concurrency`, `Synchronization` and `_Volatile`), so `make test-hosted-seam` builds Embedded
   Swift for the host with nothing downloaded; the SDK is Xcode's, which `xcrun` names.
@@ -58,7 +59,7 @@ kernel that the code does not make obvious. Read the group your change touches b
 
 ## Firmware boot
 
-- Use the exact `virt,gic-version=2,acpi=off` configuration in `Tests/UEFI/boot.py`. The
+- Use the exact `virt,gic-version=2,acpi=off` configuration in `Tools/run-uefi.py`. The
   application requires entry at EL1 and an FDT. Direct QEMU boot and UEFI have different CPU
   state. The latter enables translation and caches, and the measured FDT totalsize is
   0x101000 bytes. Restricting it to the direct boot guarantee of 1 MiB refuses a valid tree.
@@ -69,7 +70,17 @@ kernel that the code does not make obvious. Read the group your change touches b
 - Two RW ELF segments in the same page can be valid. Reserve the entire slot and zero it
   once before copying exact byte ranges. Clearing each segment up to a page boundary would
   destroy neighboring data. Never load a direct kernel that expects all RAM to be available.
-- The fixture disk is a sparse GPT image with no store partition. Never run the storage
+- EDK II marks the PL031 node disabled. The direct clock demonstration requires it. The
+  persistent boot thread only needs the architectural timer, which the tree enables.
+- The direct boot pool of 12 tables runs out on the 256 MiB firmware map. Compare the
+  partial 2 MiB ranges in the captured map and the `EFI_TEST` table count before changing
+  the EFI pool. Treat table exhaustion as a boot error.
+- Comparing Swift Strings for commands can pull in Unicode normalization symbols absent in
+  the freestanding link. Compare ASCII command bytes with the literal's UTF-8 view.
+- VirtIO input device ID 18 also describes pointing devices. Verify the supported key
+  bitmap before binding the keyboard. Keep multiple receive buffers posted. A single
+  key transition and its synchronization event already need two buffers.
+- The EFI disk is a sparse GPT image with no store partition. Never run the storage
   demonstrations on it. Fixed offsets can hit the boot area, and a store that extends to the
   end of the disk would include the backup GPT.
 
@@ -181,7 +192,7 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **The kernel stays below bit 63.** Embedded Swift 6.4.3 treats an object whose address has bit
   63 set as immortal: retain and release do nothing and copy-on-write breaks. That is why the
   kernel runs in the lower half at virtual = physical, and why any Swift program's heap must lie
-  below bit 63 (owner, 2026-12-12).
+  below bit 63.
 - **No Swift runs with translation off.** `_start` turns on translation and both caches before
   `kernelMain`, so every `Atomic` operation works: exclusive pairs and atomic memory instructions
   are guaranteed on Normal, Write-Back, Shareable memory (Arm ARM B2.12.2), which all of the

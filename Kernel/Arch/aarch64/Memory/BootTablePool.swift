@@ -14,6 +14,11 @@ struct BootTablePool: TableFrameSource {
     /// once it is exhausted, which is harmless: every later request fails.
     private static let pagesTaken = Atomic<Int>(0)
 
+    #if EFI_TEST
+        /// Measured after adoption. A failed allocation already stopped the boot.
+        static var used: Int { MemoryMap.bootTablesUsedByStub + pagesTaken.load(ordering: .relaxed) }
+    #endif
+
     mutating func takeTableFrame() -> PhysicalAddress? {
         let pool = MemoryMap.bootTables
         let poolPageCount = Int((pool.upperBound.rawValue - pool.lowerBound.rawValue) >> PageGeometry.pageShift)

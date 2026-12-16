@@ -273,7 +273,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := StoreFormat StoreTrace
+SWIFT_LIBRARIES := StoreFormat StoreTrace KeyboardLayout
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -281,7 +281,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds someOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
+DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
 	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer Inspector Replayer
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
@@ -452,7 +452,7 @@ DOMAIN_SEARCH_PATHS := -I $(SOMEOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I
 # The assembler's flags: the same target, with debug line information for the debugger, the
 # directory of CPUState.h and BoxFrame.h, the constants the assembly files share, and the directory
 # of the programs' images, which the bundle includes.
-ASSEMBLY_FLAGS := -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR) -I $(PROGRAM_DIR)
+ASSEMBLY_FLAGS := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES)) -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR) -I $(PROGRAM_DIR)
 
 # The linker's flags: a static image with no C library, unused sections dropped, laid out by the
 # linker script. `-L` is where the script's `INCLUDE memory-map.ld` finds the platform's part. No
@@ -462,7 +462,7 @@ LINKER_FLAGS := -static -nostdlib --gc-sections -L $(PLATFORM_DIR) -T $(LINKER_S
 # MARK: - Tests
 
 # Seconds a boot that should pass or panic may take before it counts as a hang. It takes from
-# five to nine, and more while the Mac builds something else. A boot that ends does not wait for the rest.
+# five to nine, and more under concurrent builds. A boot that ends does not wait for the rest.
 BOOT_TIMEOUT_SECONDS := 30
 
 # How many seconds the sweeps of stops may take: they run their domains some thousands of times.
@@ -1222,14 +1222,31 @@ export QEMU QEMU_MACHINE_FLAGS
 build: $(KERNEL)
 
 # Keep the firmware build independent of the direct kernel graph.
-.PHONY: image run-uefi test-uefi test-uefi-direct
+.PHONY: image run-uefi run-keyboard test-keyboard test-uefi test-uefi-direct efi-kernel test-uefi-kernel
 
-# image: writes a new build/uefi/someOS.img containing the EFI loader and handoff fixture.
-image:
+# efi-kernel: build the real kernel that requires the firmware memory map.
+efi-kernel:
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-kernel VARIANT_DEFINES=-DEFI_KERNEL
+
+# image: writes a new build/uefi/someOS.img containing the loader and the persistent kernel.
+image: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
-# run-uefi: starts the EFI loader and handoff fixture in a fresh QEMU VM.
-run-uefi:
+# run-uefi: boots a fresh disk to the interactive serial console. Type shutdown to exit.
+run-uefi: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# run-keyboard: sends keys from the QEMU window to the serial console through VirtIO.
+run-keyboard: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-keyboard: checks VirtIO keyboard input, pointer detection and the serial fallback.
+test-keyboard: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-uefi-kernel: checks the real EFI kernel, its memory ownership and its console.
+test-uefi-kernel: efi-kernel
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-test VARIANT_DEFINES="-DEFI_KERNEL -DEFI_TEST"
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.
@@ -1298,8 +1315,8 @@ SELFTEST_KERNEL_DEFINES_large-values := -DSELFTEST_LARGE_VALUES
 SELFTEST_KERNEL_DEFINES_storage-recovery := -DSELFTEST_STORAGE_RECOVERY
 SELFTEST_KERNEL_DEFINES_storage-replay := -DSELFTEST_STORAGE_REPLAY
 
-# How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
-# Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
+# Default to eight concurrent self-test builds. Each build uses
+# `-j1` because whole-module compilation of Core already occupies a core.
 TEST_JOBS ?= 8
 
 # The targets that build one self-test kernel each.
@@ -1854,7 +1871,7 @@ test-storage-replay:
 STORAGE_BOOTS_DIR = $(BUILD_DIR)/boot-test/storage-boots
 STORAGE_BOOTS_IMAGE = $(STORAGE_BOOTS_DIR)/disk.img
 STORAGE_BOOT_COUNT := 300
-# Far more than a boot takes, as the Mac may be busy with something else for so long a time.
+# Far more than a boot takes, to allow for a heavily loaded host.
 STORAGE_BOOTS_TIMEOUT_SECONDS := 60
 test-storage-boots: $(KERNEL)
 	mkdir -p $(STORAGE_BOOTS_DIR)

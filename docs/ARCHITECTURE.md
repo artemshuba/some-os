@@ -1,15 +1,20 @@
 # someOS Architecture
 
-The design of what is built, and where to find it. `VISION.md` says where the system is going;
-this file follows the code and changes in the same commit as the code. Last updated: 2026-12-16.
+This guide describes the current implementation and maps its components to source
+files. Update it alongside the code. [Vision](VISION.md) covers the target architecture.
 
 Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the PL011 manual
 (Arm DDI 0183G), and the Arm ARM (DDI 0487 M.d) for the CPU. The code carries the same citation beside each constant.
 
 ## What exists
 
-The kernel boots on QEMU's `virt` machine, prints from Swift on the serial port, takes three
-timer interrupts and powers the machine off:
+`make run-uefi` boots the persistent system on QEMU's AArch64 `virt` machine. The serial
+terminal shows the [disk boot](#uefi-disk-boot), version and command prompt. Use
+`make run-keyboard` to add [VirtIO input](#keyboard-input) from a QEMU window.
+
+The direct profile (`make run`) initializes the kernel, starts secondary cores and
+exercises drivers, isolation and storage before powering off. The following transcript
+shows selected diagnostics from a successful direct boot.
 
 ```
 someOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
@@ -122,8 +127,9 @@ owner, and the storage format signatures are independent of the display name.
 
 ## UEFI disk boot
 
-The firmware path currently ends in an independent EL1 test kernel. The normal kernel still
-boots directly through the path below. The two disks have different layouts and purposes.
+`make image` builds the persistent kernel and packages it in `build/uefi/someOS.img`.
+`make run-uefi` uses the current build on a fresh disposable disk with private firmware
+variables. An existing image stays as it was. The direct profile uses a separate data disk.
 
 1. `Tools/uefi-image.py` creates a sparse, 1 GiB raw GPT disk with a 64 MiB FAT32 EFI System
    Partition at 1 MiB. The rest of the usable space is unassigned. On a fresh QEMU virt VM,
@@ -141,7 +147,8 @@ boots directly through the path below. The two disks have different layouts and 
    attempts. Only that call pair may run after the first attempt. On a permanent failure
    `exit_stop` preserves the reason in x0. On success `start.S` masks exceptions and stops the
    timers, cleans and invalidates caches, turns translation off, invalidates the TLB and branches
-   to the checked entry. The fixture prints through PL011 and issues PSCI SYSTEM_OFF.
+   to the checked entry. Both profiles enter the same `boot.S`. Only the EFI kernel has
+   the handoff note. The independent ASM recipient remains a fixture for loader tests.
 
 ### Firmware handoff v1
 
@@ -154,12 +161,69 @@ At offset 0x1C0000 a 4 KiB page begins with ASCII `SOMEBOOT`, then six little-en
 fields at offsets 8 through 28. They give version 1, header page size, FDT byte count,
 descriptor version 1, stride and map byte count. The remainder is zero. The following
 252 KiB hold the final descriptors at firmware stride. There are no input registers to
-preserve. The image begins at 0x40200000. An integrating kernel must check this contract
-and exclude firmware-owned pages before placing its frame bitmap or releasing any RAM.
+preserve. The image begins at 0x40200000.
+
+`Machine.adoptMemory` in the EFI profile requires `FirmwareMemory` to validate the header and
+every descriptor, including non-RAM descriptors. Both 2 MiB windows must belong to LoaderData.
+The bounded reader accepts at most 512 descriptors in arbitrary order, rejects overlaps and
+walks adjacent write-back conventional pages inside the board's RAM. It excludes runtime pages,
+the FDT reservation list and static `/reserved-memory` subtrees, rounding reservations outwards.
+Dynamic reservations and non-identity translations are refused. Firmware pages remain taken.
+
+The table pool has 16 pages for EFI. The 256 MiB QEMU map needed 13, or 14 with a reserved
+sentinel just above the image slot. Only the usable runs are mapped. The first run big enough
+holds a bitmap covering the full RAM bank. Every other page of those runs is released once.
+
+### Persistent boot
+
+After adopting the map the kernel discovers the console, interrupt controller and timer.
+The EFI path clears inherited peripheral interrupt lines and resets the discovered VirtIO
+transports before unmasking interrupts. EDK II disables the PL031 in the FDT. The scheduler
+uses the architectural timer on each core. The clock demonstration, disk clients and display
+demonstrations stay in the direct profile. No component receives a grant for the boot disk.
+
+`KernelMain` starts the heap, scheduler, executor and domain services and checks that every
+started CPU ticks. The boot thread hands the serial console to `ProductBoot`. It prints the
+version from `SystemIdentity`, reads at most 64 bytes per tick and sleeps through the scheduler
+between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
+submit a line. Backspace and Delete edit it. A long line is discarded through the next line
+ending. `help` lists commands, `version` repeats the banner and `shutdown` powers off via PSCI.
+Unknown input leaves a fresh prompt. A graphical terminal and the store partition remain future work.
+
+### Keyboard input
+
+`make run-keyboard` adds `virtio-keyboard-device` and opens a QEMU window. Give that
+window focus to type. The serial terminal displays the prompt, echo and command results.
+`make run-uefi` keeps the headless serial configuration. Both use the same kernel.
+
+1. `VirtioInventory` scans the firmware device tree. Device ID 18 covers keyboards and
+   pointing devices. After reset and feature negotiation, `VirtioTransport.isKeyboard`
+   selects the `EV_KEY` bitmap and checks for Enter, A and Space before retaining the
+   first matching device. The probe leaves the transport reset (VirtIO 1.3, section 5.8).
+2. `KeyboardInput` starts a supervised `Keyboard` domain. Each lifetime receives a
+   fresh device capability, a 32-page allowance and a typed output channel. The driver
+   posts 32 writable buffers to queue zero before reporting readiness. Each exposes
+   eight bytes of one page. This costs 128 KiB for the buffers, but lets the existing
+   queue code transfer and reclaim each page independently. Key and synchronization
+   events require separate buffers.
+3. The domain waits for completions in QEMU submission order. Only complete records
+   reach `USKeyboard`. It decodes little-endian [evdev key events](https://docs.kernel.org/input/event-codes.html#ev-key),
+   tracks both Shift keys and Caps Lock, and maps US printable keys, Backspace and
+   Enter to ASCII. Control, Alt and Meta combinations have no bindings. The buffer
+   returns to the device before the driver waits for space on the console channel.
+4. `ProductBoot` alternates the preferred input source for each byte. Both sources
+   edit one `ConsoleLine` within the same 64-byte tick budget. A missing keyboard
+   adds no delay. If the driver fails to report readiness within one second, the
+   serial prompt proceeds. The keyboard may join later.
+
+There is no hotplug, LED feedback or software repeat timer. Device-supplied repeats
+are accepted. QEMU may drop events if all receive buffers are busy.
 
 ## The boot path
 
-1. **QEMU is the bootloader.** `make run` gives QEMU the kernel as an ELF file. QEMU treats an
+The following sequence describes the direct profile.
+
+1. **QEMU is the bootloader.1. **QEMU is the bootloader.** `make run` gives QEMU the kernel as an ELF file. QEMU treats an
    ELF as a bare-metal image (`hw/arm/boot.c`, `arm_setup_direct_kernel_boot`): it copies each
    segment to its address, writes a device tree blob at the start of RAM, and sets the program
    counter to the ELF's entry point. It passes nothing in registers (`hw/arm/boot.c`,
@@ -465,7 +529,8 @@ and exclude firmware-owned pages before placing its frame bitmap or releasing an
 linked. Together they decide every address. `Machine/MemoryMap.swift` is the only
 Swift file that reads them, through the 64-bit words that `Machine/cpu.S` stores as data. The
 kernel maps everything at its own address, so every address below is both physical and virtual,
-and nothing is relocated.
+and nothing is relocated. This diagram shows direct boot. The [EFI profile](#firmware-handoff-v1)
+keeps the whole image slot and derives free ranges and bitmap placement from the firmware map.
 
 ```
 0x0000_0000  flash, unused; unmapped, so a null pointer faults QEMU docs/system/arm/virt.rst
@@ -525,7 +590,7 @@ and nothing is relocated.
   addresses, the 4 KiB granule) at virtual = physical, inside the first 512 GiB, the reach of
   level 0 entry 0. The upper half is closed (`TCR_EL1.EPD1`): any access there faults at level 0.
   The lower half was chosen because Embedded Swift 6.4.3 treats an object whose address has bit
-  63 set as immortal, so retain and release would do nothing (owner, 2026-12-12).
+  63 set as immortal, so retain and release would do nothing.
 - **Kinds of memory.** `MemoryUse` in `Kernel/Support/Translation` names four: code (read-only,
   executable), constants (read-only), data (read-write) and device (Device-nGnRE, read-write).
   Nothing is both writable and executable, and `SCTLR_EL1.WXN` enforces it even if a table bit
@@ -535,7 +600,7 @@ and nothing is relocated.
   level along the image's walk, one 2 MiB block for the device tree's window, and a level 3 page
   per page of the image, each mapped as what its section is. The pages below the stacks stay
   invalid.
-- **Free RAM** is mapped by `adoptMemory` in the largest blocks that fit: pages up to the next
+- **Direct-boot free RAM** is mapped by `adoptMemory` in the largest blocks that fit: pages up to the next
   2 MiB boundary in the image's own level 3 table, then 2 MiB blocks; with 128 MiB it needs no new
   table.
 - **Later mappings** go through `TranslationTables.map` in `Support`, over the live tables read in
@@ -812,7 +877,7 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   box's 512 GiB from `0x80_0000_0000`, mapped with the three box uses of `MemoryUse`: `AP[1]` set,
   so EL0 may reach them, `PXN`, so EL1 never runs them, and `nG`, so their TLB entries carry the
   box's address space identifier, 1 to 255, from `KernelMemory`. The region keeps bit 63 clear,
-  which an Embedded Swift program in a box will need (owner, 2026-12-13).
+  which an Embedded Swift program in a box will need.
 - **Its frames.** A box gets one run of 64 page frames when it is made, and its tables, program,
   stack and heap all come from that run (`BoxFrameBudget`); the whole run goes back when it ends.
   A box that asks for more than its budget is refused; the kernel does not run short.
@@ -1083,16 +1148,17 @@ the domains.
   channels that share one readiness event): it shows whole lines as they come from any of them, so a
   domain that waits for another never waits for its own console to be read. A line longer than a
   channel's buffer is shown in parts as they come; another channel's line may come between them,
-  after the reader ends the part's line. One reader rather than writes that never wait: owner,
-  2026-12-14, M5.
+  after the reader ends the part's line. A single reader drains the channels, allowing writers to wait
+  when their buffers fill.
 
 ## Device registers
 
 - **`MMIORegion`** is the right to touch one device's registers: a range of physical addresses
   that cannot be copied. A driver consumes it, so two drivers cannot own one device.
 - **`Register<Value>`** is one 32-bit register that can only be loaded and stored. Its two
-  methods are the only code in the drivers that turns a number into a memory access;
-  `DeviceRegisters` is the other, for a driver domain (see "Driver domains"). Only an
+  methods and the byte accessors on `MMIORegion` in the same file handle device register
+  accesses in Drivers. Input configuration requires byte writes to `select` and `subsel`,
+  preserving the adjacent read-only size field. Each access checks its bounds. Only an
   `MMIORegion` makes a register, after checking that it lies inside the region and is aligned.
   Its factory shares `Register.swift` with the file-private initializer. Even a driver in the
   same module cannot call that initializer from another file.
@@ -1178,8 +1244,9 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
 1. **Found at boot, in one pass.** QEMU's `virt` describes 32 virtio MMIO slots alike, empty or
    not, so `VirtioInventory` (`Kernel/Drivers/Virtio/`) claims every one, maps each window and
    reads its `MagicValue`, `Version` and `DeviceID` (virtio 1.3, 4.2.3.1.1). It keeps the first
-   modern (version 2) device of each type the kernel drives, entropy, block and GPU, with that
-   slot's line, as a `VirtioDomainDevice`, and leaves the other slots claimed and driven by nobody.
+   modern (version 2) entropy, block and GPU devices with their interrupt lines.
+   The firmware profile also retains the first [keyboard](#keyboard-input).
+   Each retained device is a `VirtioDomainDevice`. Other slots remain claimed and idle.
    No search for one device can lose another's slot, whatever order QEMU's `-device` flags put
    them in. `VirtioDiscovery` (`Kernel/Core/Boot/`) writes the virtio line, where each sits.
    QEMU speaks the legacy transport unless the machine flags say
@@ -1735,11 +1802,11 @@ apart.
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
 | Loss of both copies of the newest publication can look like an interrupted write. | Detecting that loss requires an independent record of the latest generation. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
-| The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
+| Direct boot relies on QEMU's interrupt reset state. EFI clears peripheral enables and pending bits. Both use Group 0. | Other interrupt controllers or firmware configurations. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
 | `panic` waits up to one tick for the other cores to halt, then warns if any failed to respond. | A machine that needs a different stop deadline or a way to halt an unresponsive core. |
-| The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence; the discovered port is not reprogrammed. | On a real UART: QEMU's model cannot tell a right sequence from a wrong one. |
-| Device tree: the root's children and the children of `/cpus`, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
+| The PL011 driver polls and leaves the baud rate alone. The console owns the port. | A real UART or a separate input service. |
+| Device tree: a single memory bank, fixed reservations, identity-only reserved ranges, no phandles, 128 children at most. | A device behind a bus, or a second board. |
 | All registers are 32 bits wide, and a register with no read or write side effect has both `load` and `store`. | The first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
 | `MMIORegion(identityMapped:)` trusts its caller to have mapped the addresses; two files may call it. | A driver whose registers are mapped elsewhere than at their own address. |
@@ -1817,11 +1884,13 @@ Built:
   as is `Inspector`, which has the store read and checked,
   `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
-  drives virtio-gpu.
+  drives virtio-gpu. The persistent boot profile starts `Keyboard` when it finds a
+  VirtIO keyboard.
 - `Libraries` — the libraries, one folder and one module each, which protocols and domains may
   import: today `StoreFormat`, the store's format and its hash, and in `Space`, `Trees`, `Engine`
   and `Reclaim` what keeps a store on a disk of any size and makes room in it; and `StoreTrace`, random steps for a
   store and the model of what it should then hold, for the tests on the host and the replayer.
+  `KeyboardLayout` translates input events to ASCII and holds the keyboard's modifier state.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
   `someOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
   collections, snapshots and transactions, and `Screen`, the screen's size, a
@@ -1892,6 +1961,10 @@ Planned **(default)**:
 | --- | --- | --- |
 | Build and every entry point | repository root | `Makefile` |
 | EFI loader and boot disk | `Loader/EFI`, `Loader/Support`, `Tools` | `Loader.swift`, `KernelFile.swift`, `uefi-image.py` |
+| EFI RAM adoption | `Kernel/Support/Memory`, `Kernel/Support/DeviceTree`, `Kernel/Arch/aarch64/Memory` | `FirmwareMemory.swift`, `DeviceTree+Reservations.swift`, `Machine+Memory.swift` |
+| Persistent console | `Kernel/Core/Boot`, `Kernel/Support/Formatting`, `Kernel/Drivers/Serial` | `ProductBoot.swift`, `ConsoleLine.swift`, `PL011.swift` |
+| Keyboard | `Domains/Keyboard`, `Libraries/KeyboardLayout`, `Kernel/Core/Boot` | `Keyboard.swift`, `USKeyboard.swift`, `KeyboardInput.swift` |
+| EFI kernel tests and launcher | `Tests/UEFI`, `Tools` | `product.py`, `keyboard.py`, `run-uefi.py` |
 | EFI handoff fixture | `Tests/UEFI` | `kernel.S`, `boot.py` |
 | Memory map | `Kernel/Platforms/QEMUVirt`, `Kernel/Arch/aarch64/Boot`, `Machine` | `memory-map.ld`, `kernel.ld`, `MemoryMap.swift` |
 | Turning translation on, the boot tables | `Kernel/Arch/aarch64/Boot` | `boot.S` |
