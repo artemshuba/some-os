@@ -89,7 +89,9 @@ Kernel/Drivers/Virtio/SplitQueue.swift"
 # the table entries, the page frames and their bitmap, the device tree's window, and the bytes of a
 # box's frames and of the bundled programs, each in RAM the kernel maps at its own address.
 POINTER_FROM_ADDRESS='Unsafe(Mutable)?(Raw)?Pointer(<[^>]*>)?[[:space:]]*\([[:space:]]*bitPattern:'
-POINTER_FROM_ADDRESS_FILES="Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
+# The separate EFI program reads identity-mapped firmware tables and explicitly allocated pages.
+POINTER_FROM_ADDRESS_FILES="Loader/EFI/Firmware.swift Loader/EFI/Pages.swift \
+Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Arch/aarch64/Memory/MappedBytes.swift Kernel/SwiftOS/PageBuffer.swift"
 
@@ -197,7 +199,9 @@ Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machin
 
 # The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
-UNSAFE_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/Drivers/Virtio/SplitQueue.swift Kernel/Support/Formatting/ByteSink.swift \
+# The firmware boundary calls the UEFI tables, reads the boot volume, lends buffers and decodes the map.
+UNSAFE_FILES="Loader/EFI/Firmware.swift Loader/EFI/Volume.swift Loader/EFI/Pages.swift Loader/EFI/MemoryMap.swift \
+Kernel/Drivers/MMIO/Register.swift Kernel/Drivers/Virtio/SplitQueue.swift Kernel/Support/Formatting/ByteSink.swift \
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
@@ -255,7 +259,7 @@ report() {
 # scripts, the Makefile and the package manifest. Build output is not source.
 source_files() {
     {
-        find Kernel Libraries Protocols Domains Tests Tools -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
+        find Kernel Libraries Protocols Domains Tests Tools Loader/EFI Loader/Support Loader/Tests -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
             -o -name '*.modulemap' -o -name '*.ld' -o -name '*.sh' \)
         echo Makefile
         echo Package.swift
@@ -388,6 +392,8 @@ check_confined() {
 # MARK: - Layers
 
 import_violations=$(
+    check_imports Loader/Support ""
+    check_imports Loader/EFI ""
     check_imports Kernel/Support "$SUPPORT_IMPORTS"
     check_imports Kernel/Platforms "$PLATFORM_IMPORTS"
     check_imports Kernel/Arch "$ARCH_IMPORTS"
@@ -444,7 +450,7 @@ check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" \
 check_confined "$VOLATILE_FROM_ADDRESS" "$VOLATILE_FROM_ADDRESS_FILES" \
     "only a register, a driver domain's device registers and a virtio queue's rings make a volatile access from an address"
 check_confined "$POINTER_FROM_ADDRESS" "$POINTER_FROM_ADDRESS_FILES" \
-    "only the table memory, the kernel's memory, the device tree's window and a page buffer make a pointer from an address"
+    "only the listed kernel memory views, page buffers and EFI memory adapters make pointers from addresses"
 check_confined 'stealForPanic' "$STEAL_FOR_PANIC_FILES" "stealForPanic is used only by panic"
 
 # MARK: - The boot authority
@@ -472,7 +478,7 @@ check_confined "$PLATFORM_MEMBER" "$PLATFORM_MEMBER_FILES" \
 
 # MARK: - Unsafe code
 
-for file in $(swift_files_in Kernel); do
+for file in $(swift_files_in Kernel) $(swift_files_in Loader/EFI) $(swift_files_in Loader/Support); do
     if ! is_listed "$file" "$UNSAFE_FILES"; then
         for line in $(sed 's|//.*||' "$file" | grep -nw 'unsafe' | cut -d: -f1); do
             report "$file:$line" "unsafe code outside the files listed in UNSAFE_FILES of $THIS_FILE"

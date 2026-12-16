@@ -48,4 +48,20 @@ owner first, naming the package, its source and its size.
   version 1.3, csd01 (1.3 MB, `docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.pdf`, in
   `artifacts/reference/virtio/`).
 
-`make tools` prints the path and version of every tool in use.
+## UEFI disk build
+
+`Loader/Makefile` uses the pinned Swift toolchain's `lld-link`, Clang ARM64 COFF assembler and
+LLVM ELF tools. The Embedded Swift target is still `aarch64-none-none-elf`. A linked
+position-independent payload is placed in a PE32+ wrapper. `Tools/check-payload.py` checks
+the extracted span, PE entry and relocation directory. The host image writer and VM harness
+use Python 3's standard library. The post-shutdown tree check uses `fdtget` from the installed
+device tree tools.
+
+The VM uses QEMU's `/opt/homebrew/share/qemu/edk2-aarch64-code.fd` and a private copy of
+`edk2-arm-vars.fd` for every run. The tested firmware identifies itself as
+`edk2-stable202408-prebuilt.qemu.org`. The table layouts follow
+[UEFI 2.11](https://uefi.org/specs/UEFI/2.11/), especially chapters 4, 7, 9 and 13.
+The corresponding EDK II declarations are in
+[UefiSpec.h](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Uefi/UefiSpec.h),
+[LoadedImage.h](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/LoadedImage.h)
+and [SimpleFileSystem.h](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/SimpleFileSystem.h).

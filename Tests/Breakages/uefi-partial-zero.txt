@@ -1,0 +1,10 @@
+why: Clearing only the first three pages leaves stale bytes after the fixture's last segment.
+file: Loader/EFI/Loader.swift
+build: -f Loader/Makefile uefi-files
+test: run-uefi
+sign: fixture: bad image
+--- old
+            image.fill(0)
+--- new
+            image.fill(0xa5)
+            Pages(base: kernel, byteCount: 3 * Int(BootLayout.pageBytes)).fill(0)

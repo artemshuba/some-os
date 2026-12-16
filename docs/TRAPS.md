@@ -56,6 +56,23 @@ kernel that the code does not make obvious. Read the group your change touches b
   the build fails, unless old ones lie in `.build`, which hide it. `make test-host` builds in the release
   configuration with `-enable-testing` instead.
 
+## Firmware boot
+
+- Use the exact `virt,gic-version=2,acpi=off` configuration in `Tests/UEFI/boot.py`. The
+  application requires entry at EL1 and an FDT. Direct QEMU boot and UEFI have different CPU
+  state. The latter enables translation and caches, and the measured FDT totalsize is
+  0x101000 bytes. Restricting it to the direct boot guarantee of 1 MiB refuses a valid tree.
+- The PE preferred address is outside guest RAM. A firmware `ConvertPages` warning for
+  0x140000000 can precede a successful relocated entry. Use the actual loader and fixture
+  markers to judge boot. The PE relocation cannot fix an absolute pointer inside the
+  embedded ELF payload. Keep writable state off that payload.
+- Two RW ELF segments in the same page can be valid. Reserve the entire slot and zero it
+  once before copying exact byte ranges. Clearing each segment up to a page boundary would
+  destroy neighboring data. Never load a direct kernel that expects all RAM to be available.
+- The fixture disk is a sparse GPT image with no store partition. Never run the storage
+  demonstrations on it. Fixed offsets can hit the boot area, and a store that extends to the
+  end of the disk would include the backup GPT.
+
 ## Debugging
 
 - **A fault prints an address, not a source line.** A CPU fault or a Swift trap (a failed

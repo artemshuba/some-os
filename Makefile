@@ -1192,6 +1192,25 @@ export QEMU QEMU_MACHINE_FLAGS
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
 
+# Keep the firmware build independent of the direct kernel graph.
+.PHONY: image run-uefi test-uefi test-uefi-direct
+
+# image: writes a new build/uefi/someOS.img containing the EFI loader and handoff fixture.
+image:
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# run-uefi: starts the EFI loader and handoff fixture in a fresh QEMU VM.
+run-uefi:
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.
+test-uefi:
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-uefi-direct: verifies that the firmware loader refuses the actual direct-boot kernel.
+test-uefi-direct: $(KERNEL) | check-tools
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" DIRECT_KERNEL="$(KERNEL)" $@
+
 # run: boots the kernel in QEMU with its serial port on this terminal, its disk the image the last run
 # left in $(RUN_DISK_IMAGE). The first run makes it, of DISK_SIZE; `run-fresh` and `clean` start over.
 # The store on it frees nothing, and grows by about 130 KiB a run.
@@ -1344,7 +1363,7 @@ debug: $(KERNEL)
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests \
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader \
 		Package.swift
 	sh $(SOURCE_CHECKS)
 	sh $(BOOT_STRINGS_CHECK)
