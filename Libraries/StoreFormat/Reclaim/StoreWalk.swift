@@ -11,6 +11,9 @@ import _Concurrency
 ///
 /// Each step reads one object at most and the list of the pieces of another, or searches one zone's marks,
 /// so that clients get their turn between two.
+///
+/// A scrub's walk also reads what has no links, and both copies of what has two. It notes what it finds damaged,
+/// and goes on past it.
 struct StoreWalk: Sendable {
     /// How much memory a walk may take.
     struct Limits: Sendable {
@@ -38,6 +41,12 @@ struct StoreWalk: Sendable {
 
         /// Which of them is next.
         var next = 0
+
+        /// Whether a scrub may write a copy of it again.
+        var mayRepair = false
+
+        /// Whether it was read before.
+        var wasRead = false
     }
 
     /// The most links one step looks at.
@@ -48,6 +57,9 @@ struct StoreWalk: Sendable {
 
     /// How many blocks the objects take that were found.
     private(set) var foundBlockCount = 0
+
+    /// What a scrub found so far; nil for a walk that only looks for what is reached, and ends at damage.
+    private(set) var report: ScrubReport?
 
     /// What an object's blocks are marked once it needs nothing more.
     private let mark: BlockMark
@@ -81,11 +93,17 @@ struct StoreWalk: Sendable {
         skipsOlderRevisions = skippingOlderRevisions
     }
 
+    /// A scrub's walk, which adds what it finds to `report`.
+    init(adding report: ScrubReport, limits: Limits) {
+        self.init(marking: .protected, limits: limits)
+        self.report = report
+    }
+
     /// Has the walk follow `root` next, which is of `kind`, or of any when that is nil.
     ///
     /// - Precondition: ``isDone``.
     /// - Throws: ``StoreFailure/damaged(block:)`` and ``StoreFailure/medium``, as ``step(in:)`` does. The
-    ///   marks are then of no use.
+    ///   marks are then of no use. A scrub's walk throws the first only for the marks themselves.
     mutating func begin<Medium: StoreMedium & ~Copyable>(
         at root: StoredLink,
         as kind: ObjectKind?,
@@ -104,11 +122,11 @@ struct StoreWalk: Sendable {
         }
 
         if queue[last].links == nil {
-            let object = try await space.walkedObject(of: queue[last].link)
-            readCount += 1
+            let waiting = queue[last]
+            queue[last].wasRead = true
 
-            guard queue[last].kind.map({ $0 == object.kind }) ?? true else {
-                throw .damaged(block: object.link.places.primary.block)
+            guard let object = try await read(waiting, in: &space) else {
+                return try await finishLast(in: &space)
             }
 
             keepLinks(of: object, at: last)
@@ -128,9 +146,7 @@ struct StoreWalk: Sendable {
         }
 
         if end == links.count {
-            let primary = queue.removeLast().link.places.primary.block
-            pendingCount -= 1
-            try await Self.set(mark, for: primary..<primary + 1, in: &space)
+            try await finishLast(in: &space)
         }
     }
 
@@ -152,7 +168,8 @@ struct StoreWalk: Sendable {
         let primary = link.places.primary
 
         guard space.layout.holds(link.places) else {
-            throw .damaged(block: primary.block)
+            try await noteLoss(at: primary.block, after: .damaged(block: primary.block), in: space)
+            return false
         }
 
         guard let known = try await space.marks?.mark(of: primary.block, on: space.medium) else {
@@ -163,16 +180,28 @@ struct StoreWalk: Sendable {
             return false
         }
 
-        let pieces = primary.isFragmented ? try await space.runs(of: link) : []
+        let mayRepair = try await mayRepair(link, in: &space)
+        let pieces = try await pieces(of: link, repairing: mayRepair, in: &space)
 
-        for blocks in link.places.copies.map({ $0.blocks }) + pieces {
+        for blocks in link.places.copies.map({ $0.blocks }) + (pieces ?? []) {
             foundBlockCount += blocks.count
             try await Self.set(mark, for: blocks, in: &space)
         }
 
-        // What says where it lies says that it leads nowhere, too, so there is nothing to read it for.
+        // Where the pieces of a scrub's object lie is lost, and the object with it.
+        guard pieces != nil else {
+            return true
+        }
+
+        let waiting = Waiting(link: link, kind: kind, mayRepair: mayRepair)
+
+        // What says where it lies says that it leads nowhere, too, so only a scrub reads it.
         guard primary.hasLinks else {
-            return primary.isFragmented
+            if report != nil {
+                _ = try await read(waiting, in: &space)
+            }
+
+            return report != nil || primary.isFragmented
         }
 
         try await Self.set(.pending, for: primary.block..<primary.block + 1, in: &space)
@@ -183,8 +212,95 @@ struct StoreWalk: Sendable {
             queue.remove(at: queue.firstIndex { $0.link.places.mirror == nil } ?? 0)
         }
 
-        queue.append(Waiting(link: link, kind: kind))
+        queue.append(waiting)
         return true
+    }
+
+    /// Takes the last object out of the queue, which needs nothing more.
+    private mutating func finishLast<Medium: StoreMedium & ~Copyable>(
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) {
+        let primary = queue.removeLast().link.places.primary.block
+        pendingCount -= 1
+        try await Self.set(mark, for: primary..<primary + 1, in: &space)
+    }
+
+    /// Whether a scrub may write a copy of the object of `link` again, which is about to be marked: not when
+    /// something else that was found, or stored since, lies where its second copy should.
+    private func mayRepair<Medium: StoreMedium & ~Copyable>(
+        _ link: StoredLink,
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) -> Bool {
+        guard report != nil, let mirror = link.places.mirror else {
+            return false
+        }
+
+        return try await space.marks?.mark(of: mirror.block, on: space.medium) == .unseen
+    }
+
+    /// The pieces of the object of `link`, none when it lies in one; nil when a scrub found no whole list of them.
+    private mutating func pieces<Medium: StoreMedium & ~Copyable>(
+        of link: StoredLink,
+        repairing mayRepair: Bool,
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) -> [Range<Int>]? {
+        guard link.places.primary.isFragmented else {
+            return []
+        }
+
+        guard var found = report else {
+            return try await space.runs(of: link)
+        }
+
+        let pieces = try await space.examinePieces(of: link, repairing: mayRepair, &found)
+        report = found
+        return pieces
+    }
+
+    /// Reads the object of `waiting`, all its copies when it is a scrub's and was not read before; nil when it is
+    /// lost to a scrub.
+    private mutating func read<Medium: StoreMedium & ~Copyable>(
+        _ waiting: Waiting,
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) -> WalkedObject? {
+        let primary = waiting.link.places.primary.block
+        let object: WalkedObject?
+        readCount += 1
+
+        if var found = report, !waiting.wasRead {
+            object = try await space.examine(waiting.link, repairing: waiting.mayRepair, &found)
+            report = found
+        } else {
+            do throws(StoreFailure) {
+                object = try await space.walkedObject(of: waiting.link)
+            } catch {
+                try await noteLoss(at: primary, after: error, in: space)
+                return nil
+            }
+        }
+
+        guard let object, let kind = waiting.kind, kind != object.kind else {
+            return object
+        }
+
+        try await noteLoss(at: primary, after: .damaged(block: primary), in: space)
+        return nil
+    }
+
+    /// Notes for a scrub that what lies from `block` on is lost, after `failure`.
+    ///
+    /// - Throws: `failure` when the walk is no scrub's, or the medium does nothing any more.
+    private mutating func noteLoss<Medium: StoreMedium & ~Copyable>(
+        at block: Int,
+        after failure: StoreFailure,
+        in space: borrowing ObjectSpace<Medium>
+    ) async throws(StoreFailure) {
+        guard report != nil else {
+            throw failure
+        }
+
+        try await space.checkMedium(after: failure)
+        report?.noteLoss(at: block)
     }
 
     /// Keeps the links of `object`, which is the one at `index` in the queue, and lets those of the oldest
@@ -232,12 +348,20 @@ struct StoreWalk: Sendable {
             return
         }
 
-        let object = try await space.walkedObject(at: block)
-        readCount += 1
-        queue.append(Waiting(link: object.link, kind: object.kind))
-        keepLinks(of: object, at: 0)
         searchBlock = block + 1
         hasSearchedToTheEnd = false
+        readCount += 1
+
+        do throws(StoreFailure) {
+            let object = try await space.walkedObject(at: block)
+            queue.append(Waiting(link: object.link, kind: object.kind, wasRead: true))
+            keepLinks(of: object, at: 0)
+        } catch {
+            // It was whole when the scrub came to it first.
+            try await noteLoss(at: block, after: error, in: space)
+            pendingCount -= 1
+            try await Self.set(mark, for: block..<block + 1, in: &space)
+        }
     }
 
     /// Marks `blocks` `mark`.

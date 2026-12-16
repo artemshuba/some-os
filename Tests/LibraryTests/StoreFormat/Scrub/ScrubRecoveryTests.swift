@@ -1,0 +1,187 @@
+import Testing
+
+@testable import StoreFormat
+
+/// What is left of a store when clients, the collector, the power or the disk come between a scrub's steps.
+struct ScrubRecoveryTests {
+    /// The power goes at any moment while a copy of everything is written again. The store opens, everything in it
+    /// has a whole copy, and the next scrub finishes the work.
+    @Test func aLossOfPowerDuringRepairsLosesNothing() async throws {
+        let store = try await ScrubbedStore()
+        let disk = store.copy()
+        var engine = try await disk.openEngine()
+
+        for (index, pair) in store.copies.enumerated() {
+            disk.damage(index.isMultiple(of: 2) ? pair.primary : pair.mirror)
+        }
+
+        let damaged = disk.blocks
+        #expect(try await engine.scrubAll().isStoreWhole)
+        var random = SeededGenerator(seed: 1)
+
+        for count in 0...disk.events.count {
+            let loss = PowerLoss(after: disk.events.prefix(count), on: damaged)
+
+            for fates in loss.fates(count: 4, using: &random).shuffled(using: &random).prefix(6) {
+                let left = SimulatedDisk(loss.disk(after: fates))
+                var engine = try await left.openEngine()
+                #expect(try await engine.scrubAll().isStoreWhole, "after \(count) events")
+                #expect(left.blocks == store.disk.blocks, "after \(count) events")
+            }
+        }
+    }
+
+    /// Sessions, commits and cycles go on between a scrub's steps, as in the interleaving tests, while copies go
+    /// bad. Nothing that is reached is ever lost or free, and a cycle ends the scrub.
+    @Test(arguments: 0..<16 as Range<UInt64>)
+    func aScrubBesideClientsFindsTheStoreWhole(seed: UInt64) async throws {
+        let isSmall = seed.isMultiple(of: 2)
+        let limits = isSmall ? StoreEngine<SimulatedMedium>.smallLimits : ReclaimLimits()
+        var trace = try await ReclaimTrace(blockCount: isSmall ? 70_000 : 768, seed: seed + 500, limits: limits)
+        var random = SeededGenerator(seed: seed)
+        var finishedCount = 0
+        var endedCount = 0
+        var repairedCount = 0
+        var damaged: Set<Int> = []
+
+        for _ in 0..<400 {
+            try await trace.goOn()
+            let wasReclaiming = trace.engine.isReclaiming
+
+            guard trace.engine.isScrubbing || trace.engine.startScrubbing(limits) else {
+                #expect(wasReclaiming)
+                endedCount += trace.engine.scrubReport.isComplete ? 0 : 1
+                trace.engine.stopReclaiming()
+                continue
+            }
+
+            // The second copy: the check after each thing that happens reads the first alone.
+            if Int.random(in: 0..<8, using: &random) == 0 {
+                let roots = trace.engine.publications.compactMap { $0.state.heads.places.mirror?.block }
+                let block = roots[Int.random(in: 0..<roots.count, using: &random)]
+
+                if damaged.insert(block).inserted {
+                    trace.disk.damage(block)
+                }
+            }
+
+            for _ in 0..<Int.random(in: 1...30, using: &random) where trace.engine.isScrubbing {
+                if try await !trace.engine.goOnScrubbing() {
+                    let report = trace.engine.scrubReport
+                    #expect(report.isStoreWhole, "\(report)")
+                    finishedCount += 1
+                    damaged = []
+                    repairedCount += report.repairedCopyCount
+                }
+            }
+        }
+
+        trace.engine.stopScrubbing()
+        #expect(try await trace.engine.scrubAll(limits).isStoreWhole)
+        try await trace.finish(holdsOn: seed.isMultiple(of: 3))
+        #expect(finishedCount > 5 && endedCount > 5 && repairedCount > 0, "\(finishedCount), \(endedCount)")
+    }
+
+    /// A cycle that begins ends the scrub, whose report says that it is not complete; none begins beside a cycle.
+    @Test func aCycleComesBeforeAScrub() async throws {
+        let store = try await ScrubbedStore()
+        var engine = try await store.disk.openEngine()
+        #expect(engine.startScrubbing() == true)
+
+        while engine.scrub?.walk == nil {
+            _ = try await engine.goOnScrubbing()
+        }
+
+        engine.startReclaiming()
+        #expect(engine.isScrubbing == false && engine.scrubReport.isComplete == false)
+        #expect(engine.scrubReport.objectCount > 0)
+        #expect(try await engine.goOnScrubbing() == false)
+        #expect(engine.startScrubbing() == false)
+        _ = try await engine.reclaimAll()
+        try await engine.checkNothingElseIsTaken(on: store.disk, "after a scrub that was ended")
+        #expect(try await engine.scrubAll().isStoreWhole)
+    }
+
+    /// A block that the maps said is free, though a node's second copy lies there, was given to a client while the
+    /// scrub went on. What the client stored is not written over.
+    @Test func aBlockThatSomebodyElseHasIsNotWrittenOver() async throws {
+        let store = try await ScrubbedStore()
+        let disk = store.copy()
+        var engine = try await disk.openEngine()
+        let mirror = try #require(engine.current.state.heads.places.mirror).block
+        try await engine.free(mirror)
+        #expect(engine.startScrubbing() == true)
+
+        while engine.scrub?.walk == nil {
+            _ = try await engine.goOnScrubbing()
+        }
+
+        var stored: [StoredLink] = []
+
+        while try await !engine.space.blocks.isTaken(mirror, on: engine.space.medium) {
+            stored.append(try await engine.put(SampleDocument(title: "\(stored.count)")))
+        }
+
+        let last = try #require(stored.last)
+        #expect(last.places.primary.block == mirror)
+
+        while try await engine.goOnScrubbing() {}
+
+        #expect(engine.scrubReport.badCopyCount == 1 && engine.scrubReport.repairedCopyCount == 0)
+        #expect(engine.scrubReport.firstBadBlock == mirror && !engine.scrubReport.isStoreWhole)
+        #expect(try await engine.document(of: last).title == "\(stored.count - 1)")
+    }
+
+    /// The disk refuses to write or to read some blocks: what lies there counts as bad, and the scrub goes on.
+    @Test func aPlaceTheDiskRefusesIsCountedAndPassedOver() async throws {
+        let store = try await ScrubbedStore()
+        let heads = try #require(store.copies.first { $0.primary >= 64 })
+
+        for manner in [
+            SimulatedDisk.Manner.refusesToWrite(heads.primary..<heads.primary + 1),
+            .refusesToRead(heads.primary..<heads.primary + 1),
+        ] {
+            let disk = store.copy()
+            var engine = try await disk.openEngine()
+            disk.damage(heads.primary)
+            disk.setManner(manner)
+            let report = try await engine.scrubAll()
+            #expect(report.isComplete && report.badCopyCount == 1 && report.repairedCopyCount == 0)
+            #expect(report.firstBadBlock == heads.primary && report.lostCount == 0)
+        }
+
+        let disk = store.copy()
+        var engine = try await disk.openEngine()
+        let value = store.singleBlocks[0]
+        disk.setManner(.refusesToRead(value..<value + 1))
+        let report = try await engine.scrubAll()
+        #expect(report.isComplete && report.lostCount == 1 && report.firstLostBlock == value)
+    }
+
+    /// A disk that answers nothing any more is no damage: the scrub ends, and counts nothing as lost.
+    @Test func aDiskThatIsGoneEndsTheScrub() async throws {
+        let store = try await ScrubbedStore()
+
+        for stepCount in 0..<60 {
+            let disk = store.copy()
+            var engine = try await disk.openEngine()
+            #expect(engine.startScrubbing() == true)
+
+            for _ in 0..<stepCount {
+                _ = try await engine.goOnScrubbing()
+            }
+
+            disk.setManner(.refusesToRead(0..<disk.blockCount))
+
+            do throws(StoreFailure) {
+                while try await engine.goOnScrubbing() {}
+                Issue.record("a scrub came to its end without a disk")
+            } catch {
+                #expect(error == .medium)
+            }
+
+            #expect(engine.isScrubbing == false && engine.scrubReport.isComplete == false)
+            #expect(engine.scrubReport.lostCount == 0 && engine.scrubReport.badCopyCount == 0)
+        }
+    }
+}

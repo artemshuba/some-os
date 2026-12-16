@@ -47,13 +47,14 @@ final class StorageRound {
     }
 
     /// Starts the disk domain over `port` and the storage domain, which keeps its store from the disk's
-    /// block `firstBlock` on, or makes it there when `mayMakeStore` is true, and serves `rights`, and whose
-    /// first life faults at `fault`, when that is given.
+    /// block `firstBlock` on, or makes it there when `mayMakeStore` is true, and serves `rights` and `inspection`,
+    /// and whose first life faults at `fault`, when that is given.
     init(
         over port: VirtioPort,
         from firstBlock: Int,
         mayMakeStore: Bool,
         serving rights: [StoreRight],
+        inspectedBy inspection: InspectionRight? = nil,
         faultingAt fault: StorageFault?
     ) {
         self.port = port
@@ -65,7 +66,7 @@ final class StorageRound {
             receiverHeldBy: disk.holder)
         let lives = StorageLives(
             on: blockRequests.first, from: firstBlock, mayMakeStore: mayMakeStore, serving: rights,
-            faultingAt: fault, drainedWith: diskConsole)
+            inspectedBy: inspection, faultingAt: fault, drainedWith: diskConsole)
         self.lives = lives
         supervisor.whenLetGo = { lives.end() }
 

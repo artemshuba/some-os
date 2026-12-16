@@ -273,7 +273,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # only Core sees: a domain's own search path holds SwiftOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
-	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer
+	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer Inspector
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -901,6 +901,12 @@ LARGE_ROOM_FAULT_LINE := SwiftOS: storage: its first life faulted at step 20 of 
 LARGE_QUEUED_FAULT_LINE := SwiftOS: storage: its first life faulted in a commit, with its superblock on its way
 LARGE_UNDONE_FAULT_LINE := SwiftOS: storage: its first life faulted in a commit, before its superblock
 
+# The inspector's line after its second scrub (test-storage-recovery, Domains/Inspector). What it says of its first
+# one depends on the damage: `Tests/Boot/damage-store.py` writes those lines down. The second line is for a scrub that
+# gave way to making room (test-storage-space).
+RECOVERY_SETTLED_LINE := SwiftOS: domain inspector: gave a scrub up, asked again, and found no copy bad any more
+RECOVERY_ANEW_LINE := SwiftOS: domain inspector: asked anew after a scrub gave way to making room
+
 # The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
 # and Domains/Display): the screen the GPU reports and the frame each life of the display attaches,
 # the first life's fault after frame 40, the frames each life showed, the painter's frames back in
@@ -1147,7 +1153,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
 	test-unfit-disks test-storage-faults test-storage-limits test-storage-space test-storage-boots
-.PHONY: test-storage-pieces test-large-values
+.PHONY: test-storage-pieces test-large-values test-storage-recovery
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1189,7 +1195,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1212,6 +1218,7 @@ SELFTEST_KERNEL_DEFINES_storage-faults := -DSELFTEST_STORAGE_FAULTS
 SELFTEST_KERNEL_DEFINES_storage-limits := -DSELFTEST_STORAGE_LIMITS
 SELFTEST_KERNEL_DEFINES_storage-space := -DSELFTEST_STORAGE_SPACE
 SELFTEST_KERNEL_DEFINES_large-values := -DSELFTEST_LARGE_VALUES
+SELFTEST_KERNEL_DEFINES_storage-recovery := -DSELFTEST_STORAGE_RECOVERY
 
 # How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
 # Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
@@ -1262,6 +1269,7 @@ test:
 	@$(MAKE) --no-print-directory test-storage-space
 	@$(MAKE) --no-print-directory test-storage-pieces
 	@$(MAKE) --no-print-directory test-large-values
+	@$(MAKE) --no-print-directory test-storage-recovery
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1603,7 +1611,8 @@ test-storage-limits:
 
 # test-storage-space: boots a kernel that gives the churner a store of its own over a small disk, and has it
 # commit many times what that holds, in four rounds. In three the storage domain's first life faults while it
-# makes room. Every round must end with no commit lost and none done twice, and the host must find the same.
+# makes room. Every round must end with no commit lost and none done twice, and the host must find the same. The
+# inspector has the store read meanwhile, and must find it whole in each round, though its scrubs give way.
 STORAGE_SPACE_DIR = $(BUILD_DIR)/boot-test/storage-space
 STORAGE_SPACE_IMAGE = $(STORAGE_SPACE_DIR)/disk.img
 STORAGE_SPACE_TIMEOUT_SECONDS := 180
@@ -1621,12 +1630,13 @@ test-storage-space:
 		--expect-line-start '$(SPACE_FREED_LINE)' --expect-line-start '$(SPACE_FIRST_FAULT_LINE)' \
 		--expect-line-start '$(SPACE_LATER_FAULT_LINE)' --expect-line-start '$(SPACE_AWAITED_FAULT_LINE)' \
 		--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
-		--reject-line-start '$(SPACE_LOSS_LINE)' \
+		--expect-line-start '$(RECOVERY_ANEW_LINE)' --reject-line-start '$(SPACE_LOSS_LINE)' \
 		$(BUILD_DIR)/selftest-storage-space/kernel.elf $(STORAGE_SPACE_DIR)
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-space/kernel.elf,$(STORAGE_SPACE_DOMAIN_CPU_FAULTS)) \
 		$(STORAGE_SPACE_DIR)/qemu.log
 	test "$$(grep -c '^$(SPACE_DONE_LINE)' $(STORAGE_SPACE_DIR)/serial.log)" = $(STORAGE_SPACE_ROUNDS)
+	test "$$(grep -c '^$(RECOVERY_SETTLED_LINE)' $(STORAGE_SPACE_DIR)/serial.log)" = $(STORAGE_SPACE_ROUNDS)
 	python3 -I $(STORE_CHECK) churner $(STORAGE_SPACE_IMAGE) $(STORAGE_SPACE_ROUNDS)
 
 # test-large-values: boots a kernel that gives the streamer a store of its own over a disk that holds two of its
@@ -1677,6 +1687,31 @@ test-storage-pieces: $(KERNEL)
 	grep '^$(SPACE_FREED_LINE)' $(STORAGE_PIECES_DIR)/*/serial.log
 	python3 -I $(DISK_IMAGE_TOOL) check $(STORAGE_PIECES_IMAGE)
 	python3 -I $(STORE_CHECK) holed-author $(STORAGE_PIECES_IMAGE) $(STORAGE_PIECES_BOOT_COUNT)
+
+# test-storage-recovery: damages one copy of everything that an image of the library's tests has twice, and one value,
+# and boots a kernel whose inspector has the store read: alone with the storage domain first, and then beside the author
+# and the reader. It must find exactly what was damaged, each time, and the host every copy as it was before.
+STORAGE_RECOVERY_DIR = $(BUILD_DIR)/boot-test/storage-recovery
+STORAGE_RECOVERY_IMAGE = $(STORAGE_RECOVERY_DIR)/disk.img
+STORAGE_RECOVERY_LINES = $(STORAGE_RECOVERY_DIR)/expected.txt
+STORAGE_DAMAGE := Tests/Boot/damage-store.py
+test-storage-recovery:
+	@$(MAKE) --no-print-directory selftest-kernel-storage-recovery
+	mkdir -p $(STORAGE_RECOVERY_DIR)
+	SWIFTOS_STORE_IMAGES=$(abspath $(STORAGE_RECOVERY_DIR)) $(SWIFT) test --filter StoreImageTests.anObjectInPieces
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_RECOVERY_IMAGE) $(TEST_DISK_SIZE)
+	dd if=$(STORAGE_RECOVERY_DIR)/pieces.img of=$(STORAGE_RECOVERY_IMAGE) bs=1m skip=1 seek=1 conv=notrunc
+	python3 -I $(STORAGE_DAMAGE) damage $(STORAGE_RECOVERY_IMAGE) $(STORAGE_RECOVERY_LINES)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_RECOVERY_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(RECOVERY_SETTLED_LINE)' --expect-line-start '$(STORE_SERVED_LINE)' \
+		--expect-line-start '$(STORE_NO_DOCUMENT_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(BUILD_DIR)/selftest-storage-recovery/kernel.elf $(STORAGE_RECOVERY_DIR)
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-recovery/kernel.elf,$(STORE_DOMAIN_CPU_FAULTS)) \
+		$(STORAGE_RECOVERY_DIR)/qemu.log
+	python3 -I $(STORAGE_DAMAGE) check $(STORAGE_RECOVERY_DIR)/pieces.img $(STORAGE_RECOVERY_IMAGE) \
+		$(STORAGE_RECOVERY_LINES) $(STORAGE_RECOVERY_DIR)/serial.log
 
 # test-storage-boots: boots the normal kernel $(STORAGE_BOOT_COUNT) times on one small image, as `make run`
 # would over a long time: many times the commits it has room for. `make test` leaves it out, as it takes half an

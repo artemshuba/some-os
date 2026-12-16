@@ -9,20 +9,23 @@ import SwiftOS
 /// and the others wait meanwhile. Making room takes it for one short step at a time, and a session that
 /// waits then comes before the next step.
 actor SharedStore {
+    /// The tasks waiting for their turn, or for a cycle or a scrub to end.
+    var turnstile = Turnstile()
+
+    /// When room is made, and who waits for it.
+    private(set) var housekeeping: Housekeeping
+
+    /// Whether a scrub is under way, or about to begin.
+    var isScrubbing = false
+
     /// The engine; nil while a task uses it.
     private var engine: StoreEngine<DiskMedium>?
 
     /// What is told when a commit begins and ends.
     private let watch: CommitWatch
 
-    /// The tasks waiting for their turn.
-    private var turnstile = Turnstile()
-
     /// The task that makes room, while there is none to make.
     private var bell = Turnstile()
-
-    /// When room is made, and who waits for it.
-    private var housekeeping: Housekeeping
 
     /// How many sessions' tasks wait for their turn.
     private var waitingCount = 0
@@ -225,7 +228,9 @@ actor SharedStore {
                 }
             }
         } catch {
-            await answer(housekeeping.stop(error))
+            let settled = housekeeping.stop(error)
+            turnstile.wakeAll()
+            await answer(settled)
             throw error
         }
     }
@@ -262,7 +267,9 @@ actor SharedStore {
             throw .ended
         }
 
-        await answer(housekeeping.end(outcome, failure: failure))
+        let settled = housekeeping.end(outcome, failure: failure)
+        turnstile.wakeAll()
+        await answer(settled)
     }
 
     /// Tells each of `settled`, who waited, what came of it.
@@ -299,6 +306,32 @@ actor SharedStore {
         }
     }
 
+    /// The engine, for one step of making room or of a scrub: after a step, a session that waits comes first.
+    func takeForHousekeeping() async throws(StoreFailure) -> StoreEngine<DiskMedium> {
+        while true {
+            if !isSessionsTurn || waitingCount == 0, let taken = engine.take() {
+                return taken
+            }
+
+            try await wait(for: try? turnstile.join())
+        }
+    }
+
+    /// Gives back the engine that ``takeForHousekeeping()`` gave.
+    func giveBackFromHousekeeping(_ engine: consuming StoreEngine<DiskMedium>) {
+        isSessionsTurn = waitingCount > 0
+        put(back: engine)
+    }
+
+    /// Waits until `barrier` closes.
+    ///
+    /// - Throws: ``StoreFailure/medium`` as ``take()``; `barrier` is nil when there was no capability for it.
+    func wait(for barrier: consuming Receiver<Bool>?) async throws(StoreFailure) {
+        guard let barrier = barrier.take(), await Turnstile.wait(for: barrier) else {
+            throw .medium
+        }
+    }
+
     /// The engine, once nobody else uses it, for a session. The caller gives it back with ``giveBack(_:)``.
     ///
     /// - Throws: ``StoreFailure/medium`` when the task was cancelled while it waited, or the domain has
@@ -323,26 +356,6 @@ actor SharedStore {
         }
     }
 
-    /// The engine, for one step of making room: after a step, a session that waits comes first.
-    private func takeForHousekeeping() async throws(StoreFailure) -> StoreEngine<DiskMedium> {
-        while true {
-            if !isSessionsTurn || waitingCount == 0, let taken = engine.take() {
-                return taken
-            }
-
-            try await wait(for: try? turnstile.join())
-        }
-    }
-
-    /// Waits until `barrier` closes.
-    ///
-    /// - Throws: ``StoreFailure/medium`` as ``take()``; `barrier` is nil when there was no capability for it.
-    private func wait(for barrier: consuming Receiver<Bool>?) async throws(StoreFailure) {
-        guard let barrier = barrier.take(), await Turnstile.wait(for: barrier) else {
-            throw .medium
-        }
-    }
-
     /// Gives back the engine ``take()`` gave, for the next to use, and has a cycle begin when it is time to.
     private func giveBack(_ engine: consuming StoreEngine<DiskMedium>) {
         if engine.needsReclaiming && !engine.hasEnded && !isClosing && housekeeping.begin() {
@@ -357,12 +370,6 @@ actor SharedStore {
         let hasEnded = engine.hasEnded
         giveBack(engine)
         return hasEnded ? .ended : failure
-    }
-
-    /// Gives back the engine that a step of making room had.
-    private func giveBackFromHousekeeping(_ engine: consuming StoreEngine<DiskMedium>) {
-        isSessionsTurn = waitingCount > 0
-        put(back: engine)
     }
 
     /// Puts `engine` where the next finds it, without what ended sessions kept meanwhile, and wakes everybody.

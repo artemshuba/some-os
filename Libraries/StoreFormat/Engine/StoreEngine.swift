@@ -20,6 +20,9 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
     /// How many copies a node has.
     static var copyCount: Int { 2 }
 
+    /// What the scrub under way found so far, or the last one when there is none.
+    public internal(set) var scrubReport = ScrubReport()
+
     /// Whether a publication failed half way, so that the medium may hold it or the one before: this
     /// engine takes nothing more, and opening the store again tells which.
     public private(set) var hasEnded = false
@@ -38,6 +41,9 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
 
     /// The cycle under way that makes room; nil when there is none.
     var cycle: ReclaimCycle?
+
+    /// The scrub under way; nil when there is none.
+    var scrub: StoreScrub?
 
     /// How many walks began since the store was opened.
     var walkCount: UInt64 = 0

@@ -1459,6 +1459,26 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
     renames it, in one commit, while a snapshot keeps the film as it was. In three of four rounds the storage
     domain faults, in one as it makes room under an open transaction, in two in the commit that renames. The host
     then finds every byte.
+19. **Reading all of it.** The disk may spoil what nobody reads, and a reader takes the second copy when the
+    first is bad and tells nobody. A scrub (`StoreEngine.startScrubbing`, `goOnScrubbing`) reads everything
+    both publications and the open sessions lead to, with both copies of what has two: the superblocks, the
+    allocation maps from the top one down, then every object by the walk that making room uses
+    (`StoreWalk`), which for a scrub reads values and pieces as well, notes damage and goes on past it. At the end
+    it holds the maps against what it found: no block in use may be free. One bad copy is written again from
+    the whole one, flushed and read back. A value has one copy: when that is bad, it is counted as lost, and
+    so is anything with two bad ones, and what only that leads to is not read.
+20. **Who asks for it.** An inspector, over a right of its own (`StoreInspector`, `InspectionRight`), which leads
+    to no collection. It hears a `ScrubReport`: how much was read, how many copies were bad and are whole
+    again, how many objects are lost, and the first block of each. The scrub takes the engine for a step
+    as making room does, so sessions go on meanwhile (`SharedStore.scrub`). There is one set of marks: a scrub
+    waits for a cycle that is under way, and a cycle that begins ends the scrub, as clients may wait for
+    the room. Its report is then not complete, and asking again starts from the beginning. An inspector that waits no more has
+    dropped its end of the request's `wish`, which ends the scrub at its next step. Nothing asks by itself yet.
+21. **The proof of that.** `make test-storage-recovery` damages one copy of each thing that a store has twice
+    and one piece of a value (`Tests/Boot/damage-store.py`), and boots a kernel with the inspector
+    (`Domains/Inspector`): alone with the storage domain, and then beside the author and the reader, while the
+    storage domain faults. It must find exactly that damage, and the host every copy as it was before. The inspector
+    asks beside the churner as well, where scrubs give way to making room.
 
 What files need beside this is not there: an identity that a rename keeps, directories, several names for one
 file, one that is open when its name goes, holes that take no room, and a write made durable without a commit.
@@ -1716,6 +1736,7 @@ Built:
   real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
   virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Storage`, which keeps a store
   on the disk, its clients `Author`, `Reader`, `Hoarder`, `Churner` and `Streamer`, the last three for self-test kernels alone,
+  as is `Inspector`, which has the store read and checked,
   `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
@@ -1805,6 +1826,7 @@ Planned **(default)**:
 | The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `FragmentDescriptor.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
 | Values larger than an object: pieces, drafts | `Libraries/StoreFormat/LargeValues`, `Protocols/Store`, `Domains/Storage`, `Domains/Streamer`, `Tests/LibraryTests/StoreFormat/LargeValues` | `LargeValue.swift`, `LargeDraft.swift`, `ChunkPart.swift`, `StoreEngine+LargeValues.swift`, `ObjectSpace+Chunks.swift`, `LargeKey.swift`, `LargeBytes.swift`, `SessionEntries.swift`, `SharedStore+LargeValues.swift`, `Streamer.swift`, `Reel.swift`, `Film.swift`, `LargeValuesDemonstration.swift`, `GibibyteTests.swift`, `LargeValueRecoveryTests.swift`, `LargeValueReclaimTests.swift` |
 | Making room in the store: which revisions stay, the walk, pins, freeing | `Libraries/StoreFormat/Reclaim`, `Tests/LibraryTests/StoreFormat/Reclaim` | `StoreEngine+Reclaiming.swift`, `AgeRule.swift`, `HistorySelection.swift`, `HistoryPruning.swift`, `RootWalk.swift`, `StoreWalk.swift`, `BlockMarks.swift`, `Pins.swift`, `ReclaimInterleavingTests.swift`, `ReclaimRecoveryTests.swift` |
+| Reading all of the store: the scrub, its right, its repairs | `Libraries/StoreFormat/Scrub`, `Protocols/Store`, `Domains/Storage`, `Domains/Inspector`, `Kernel/Core/Boot`, `Tests/LibraryTests/StoreFormat/Scrub`, `Tests/Boot` | `StoreEngine+Scrubbing.swift`, `StoreScrub.swift`, `MapScrub.swift`, `ObjectSpace+Examining.swift`, `BlockMap+Scrubbing.swift`, `ScrubReport.swift`, `StoreInspector.swift`, `InspectionRequest.swift`, `SharedStore+Scrubbing.swift`, `InspectionRight.swift`, `StoreInspection.swift`, `Inspector.swift`, `Inspection.swift`, `ScrubTests.swift`, `ScrubRecoveryTests.swift`, `damage-store.py` |
 | The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Domains/Churner`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `SessionHold.swift`, `Housekeeping.swift`, `SpaceTicket.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `Churner.swift`, `Shelf.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `StorageSpaceDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
 | Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |

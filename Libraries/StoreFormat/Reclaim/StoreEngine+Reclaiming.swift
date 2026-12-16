@@ -59,12 +59,14 @@ extension StoreEngine where Medium: ~Copyable {
 
     // MARK: - The cycle
 
-    /// Begins a cycle that makes room, unless one is under way. ``reclaim()`` then takes it on.
+    /// Begins a cycle that makes room, unless one is under way. ``reclaim()`` then takes it on. A scrub that is
+    /// under way ends: clients may wait for the room.
     public mutating func startReclaiming(_ limits: ReclaimLimits = ReclaimLimits()) {
         guard cycle == nil, !hasEnded else {
             return
         }
 
+        stopScrubbing()
         var next = ReclaimCycle(limits: limits)
         next.selection = HistorySelection(of: current, limits: limits.walk)
         cycle = next
@@ -107,6 +109,12 @@ extension StoreEngine where Medium: ~Copyable {
         return nil
     }
 
+    /// Starts marks with no block marked.
+    mutating func startMarks(_ limits: ReclaimLimits) {
+        walkCount += 1
+        space.marks = BlockMarks(layout: space.layout, pass: walkCount, pageLimit: limits.markPageCount)
+    }
+
     /// Takes `cycle` on by one step, and returns whether there is more to do.
     private mutating func goOn(with cycle: inout ReclaimCycle) async throws(StoreFailure) -> Bool {
         if cycle.selection != nil {
@@ -129,12 +137,6 @@ extension StoreEngine where Medium: ~Copyable {
         }
 
         return true
-    }
-
-    /// Starts marks with no block marked.
-    private mutating func startMarks(_ limits: ReclaimLimits) {
-        walkCount += 1
-        space.marks = BlockMarks(layout: space.layout, pass: walkCount, pageLimit: limits.markPageCount)
     }
 
     /// Lets the next revisions go that were not chosen.

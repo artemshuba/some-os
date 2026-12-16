@@ -46,6 +46,9 @@ final class SimulatedDisk: Sendable {
 
         /// It refuses to write these blocks, and does all else.
         case refusesToWrite(Range<Int>)
+
+        /// It refuses to read these blocks, and does all else.
+        case refusesToRead(Range<Int>)
     }
 
     /// What changes as the disk works.
@@ -75,6 +78,9 @@ final class SimulatedDisk: Sendable {
     /// Everything the disk was asked that changes it, in order.
     var events: [Event] { state.withLock { $0.events } }
 
+    /// How many blocks were written.
+    var writeCount: Int { events.reduce(0) { if case .write = $1 { $0 + 1 } else { $0 } } }
+
     /// How many requests came.
     var requestCount: Int { state.withLock { $0.requestCount } }
 
@@ -100,7 +106,11 @@ final class SimulatedDisk: Sendable {
 
     /// The bytes of the `count` blocks from `block`.
     func read(_ block: Int, count: Int) throws(StoreFailure) -> [UInt8] {
-        try request { state in
+        if case .refusesToRead(let blocks) = state.withLock({ $0.manner }), blocks.overlaps(block..<block + count) {
+            throw .medium
+        }
+
+        return try request { state in
             // Not `joined()`, which goes byte by byte through code the tests' build does not optimize.
             var bytes: [UInt8] = []
 
@@ -131,6 +141,11 @@ final class SimulatedDisk: Sendable {
                 state.events.append(.write(block: block + index, bytes: one))
             }
         }
+    }
+
+    /// Changes one bit of the block `block` behind the store's back: no event says so.
+    func damage(_ block: Int) {
+        state.withLock { $0.blocks[block][(block * 37) % StoreGeometry.blockByteCount] ^= 0x10 }
     }
 
     /// Makes everything written before durable.

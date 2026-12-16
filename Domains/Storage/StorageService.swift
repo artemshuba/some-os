@@ -74,6 +74,21 @@ actor StorageService {
         try? await endings.send(.clientLeft)
     }
 
+    /// Has the store scrubbed whenever `inspector` asks, one scrub after another, until it lets its right go. When
+    /// the store ended, the inspector finds its answer missing, as a session's client does.
+    func serve(_ inspector: ServedInspector) async {
+        while let request = try? await inspector.requests.receive() {
+            guard let reply = await store.scrub(while: request.wish) else {
+                try? await endings.send(.storeEnded)
+                return
+            }
+
+            try? await request.reply.send(reply)
+        }
+
+        try? await endings.send(.clientLeft)
+    }
+
     /// Answers `request` of `client`, and returns the session it opened; nil when it opened none.
     private func open(_ request: borrowing StoreRequest, for client: borrowing StoreClient) async -> ServedSession? {
         guard request.access != .revisionBefore else {

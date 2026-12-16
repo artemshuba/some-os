@@ -18,7 +18,7 @@ struct WalkedObject: Sendable {
     /// to be the ones `link` says; nil when they are not, or no store has such an object.
     init?(_ link: StoredLink, in bytes: Span<UInt8>) {
         guard let header = ObjectSeal.header(of: link, in: bytes), let kind = ObjectKind(of: header.schema),
-            let links = try? ObjectSeal.links(of: header, in: bytes)
+            let links = try? ObjectSeal.links(of: header, in: bytes), kind != .chunk || links.isEmpty
         else {
             return nil
         }

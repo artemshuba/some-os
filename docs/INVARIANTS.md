@@ -194,3 +194,8 @@ them here when the owner or the code says otherwise.
     newer tree does, leaves that pinned for a walk that began before. Any error on the way frees nothing that was not walked, as when
     neither list of an object's pieces is whole
     **(default)** (`StoreEngine.reclaim`, `ObjectSpace.marks`, `Pins`, `SessionHold`).
+31. **A block in use is written again only with what has to be there.** A scrub writes one copy of something
+    again only from its other copy, whose bytes are the ones their parent names, and only where nothing else
+    that it found lies. It frees nothing, and what has no whole copy stays as it is (owner, 2026-12-16;
+    `ObjectSpace.examineCopies`). The right to ask for one is apart from any collection's, and gives no
+    value, no name and no digest (`StoreInspector`).

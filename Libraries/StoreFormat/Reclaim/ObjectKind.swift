@@ -18,8 +18,11 @@ enum ObjectKind: Equatable, Sendable {
     /// A large value: ``LargeValue``.
     case large
 
-    /// A node of the tree of a large value's pieces. These have no links, so a walk reads none of them.
+    /// A node of the tree of a large value's pieces.
     case chunks
+
+    /// A piece of a large value. It has no links, so only a scrub reads it.
+    case chunk
 
     /// A client's object.
     case value
@@ -34,6 +37,7 @@ enum ObjectKind: Equatable, Sendable {
         case EntryRow.schema: self = .entries
         case LargeValue.schema: self = .large
         case ChunkRow.schema: self = .chunks
+        case LargeValue.chunkSchema: self = .chunk
         default:
             guard !schema.name.belongsToTheStore else {
                 return nil
@@ -44,10 +48,9 @@ enum ObjectKind: Equatable, Sendable {
     }
 
     /// Whether it is a node of a tree.
-    var isNode: Bool { self != .heads && self != .large && self != .value }
+    var isNode: Bool { self != .heads && self != .large && self != .chunk && self != .value }
 
-    /// What `link` of an object of this kind leads to; `isLeaf` says which of a tree's nodes it is. A piece of a
-    /// large value is none of these: no walk reads what has no links, and one that says otherwise is damage.
+    /// What `link` of an object of this kind leads to; `isLeaf` says which of a tree's nodes it is.
     func linked(by link: StoredLink, isLeaf: Bool) -> ObjectKind {
         switch self {
         case .heads: return .collections
@@ -55,7 +58,9 @@ enum ObjectKind: Equatable, Sendable {
         case .histories: return isLeaf ? .revisions : .histories
         case .revisions: return isLeaf ? .entries : .revisions
         case .entries: return isLeaf ? (link.isLargeValue ? .large : .value) : .entries
-        case .large, .chunks: return .chunks
+        case .large: return .chunks
+        case .chunks: return isLeaf ? .chunk : .chunks
+        case .chunk: return .chunk
         case .value: return .value
         }
     }

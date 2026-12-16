@@ -285,7 +285,7 @@ struct BlockMap: Sendable {
     // MARK: - Maps in memory
 
     /// The map `place`, read when it is not in memory.
-    private mutating func map<Medium: StoreMedium & ~Copyable>(
+    mutating func map<Medium: StoreMedium & ~Copyable>(
         _ place: MapPlace,
         on medium: borrowing Medium
     ) async throws(StoreFailure) -> LoadedMap {
@@ -334,7 +334,7 @@ struct BlockMap: Sendable {
     }
 
     /// Lets the maps go that nothing was taken from, once there are many.
-    private mutating func forgetUnchangedMaps() {
+    mutating func forgetUnchangedMaps() {
         if loaded.count > Self.keptMapCount {
             loaded = loaded.filter { $0.value.isChanged }
         }

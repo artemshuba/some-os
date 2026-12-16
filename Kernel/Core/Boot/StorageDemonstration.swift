@@ -46,9 +46,16 @@ enum StorageDemonstration {
     #endif
 
     /// Runs a round over `port` whose storage domain faults before its new superblock; a kernel built
-    /// with `SELFTEST_STORAGE_FAULTS` then runs one for each of ``laterFaults``. Returns whether the
-    /// device is quiet and every page of theirs came back.
+    /// with `SELFTEST_STORAGE_FAULTS` then runs one for each of ``laterFaults``, and one built with
+    /// `SELFTEST_STORAGE_RECOVERY` has the store inspected before and meanwhile (``StoreInspection``). Returns
+    /// whether the device is quiet and every page of theirs came back.
     static func run(over port: VirtioPort, writingTo console: inout Drivers.Console) -> Bool {
+        #if SELFTEST_STORAGE_RECOVERY
+            let inspectionGaveBack = StoreInspection.runAlone(over: port, from: firstBlock, writingTo: &console)
+        #else
+            let inspectionGaveBack = true
+        #endif
+
         var everyGaveBack = runRound(over: port, faultingAt: .beforeSuperblock, writingTo: &console)
 
         #if SELFTEST_STORAGE_FAULTS
@@ -58,7 +65,7 @@ enum StorageDemonstration {
             }
         #endif
 
-        return everyGaveBack
+        return everyGaveBack && inspectionGaveBack
     }
 
     /// Runs a ``StorageRound`` over `port`, whose storage domain faults at `fault`, with the author and
@@ -73,9 +80,16 @@ enum StorageDemonstration {
         let writeDiary = StoreRight(to: diary, canWrite: true, keepsHistory: false, heldBy: author.holder)
         let readDocuments = StoreRight(to: documents, canWrite: false, heldBy: reader.holder)
 
+        #if SELFTEST_STORAGE_RECOVERY
+            let inspection = StoreInspection()
+            let inspectionRight: InspectionRight? = inspection.right
+        #else
+            let inspectionRight: InspectionRight? = nil
+        #endif
+
         let round = StorageRound(
             over: port, from: firstBlock, mayMakeStore: true, serving: [writeDocuments, writeDiary, readDocuments],
-            faultingAt: fault)
+            inspectedBy: inspectionRight, faultingAt: fault)
         let authorConsole = round.makeConsole(name: Author.name)
         let readerConsole = round.makeConsole(name: Reader.name)
         let authorAccount = PageAccount(pageLimit: Author.allowancePages)
@@ -105,7 +119,13 @@ enum StorageDemonstration {
                 readings: readings.first,
                 allowance: DomainServices.mintAllowance(over: readerAccount, heldBy: reader.holder)))
 
-        round.drain(with: [authorConsole, readerConsole], into: &console)
+        #if SELFTEST_STORAGE_RECOVERY
+            round.drain(with: [authorConsole, readerConsole, inspection.start(in: round)], into: &console)
+            inspection.writeEnding(to: &console)
+        #else
+            round.drain(with: [authorConsole, readerConsole], into: &console)
+        #endif
+
         TypedDomainDemonstration.writeEnding(of: author, to: &console)
         TypedDomainDemonstration.writeEnding(of: reader, to: &console)
         round.writeEndings(to: &console)

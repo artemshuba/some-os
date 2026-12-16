@@ -44,6 +44,9 @@ final class StorageLives {
     /// The rights each life serves.
     private let rights: [StoreRight]
 
+    /// The right to inspect the store that each life serves; nil when nobody has it.
+    private let inspection: InspectionRight?
+
     /// Where the first life faults on purpose; nil when it does not.
     private let fault: StorageFault?
 
@@ -51,13 +54,15 @@ final class StorageLives {
     private var disk: Sender<BlockRequest>?
 
     /// The lives of a storage domain that keeps its store from block `firstBlock` on of the disk it asks on
-    /// `disk`, or makes it there when `mayMakeStore` is true, each serving `rights`, the first of which
-    /// faults at `fault`, when that is given; their console channels are drained together with `console`.
+    /// `disk`, or makes it there when `mayMakeStore` is true, each serving `rights` and `inspection`, the
+    /// first of which faults at `fault`, when that is given; their console channels are drained together with
+    /// `console`.
     init(
         on disk: consuming Sender<BlockRequest>,
         from firstBlock: Int,
         mayMakeStore: Bool,
         serving rights: [StoreRight],
+        inspectedBy inspection: InspectionRight?,
         faultingAt fault: StorageFault?,
         drainedWith console: ConsoleChannel
     ) {
@@ -67,6 +72,7 @@ final class StorageLives {
         self.firstBlock = firstBlock
         self.mayMakeStore = mayMakeStore
         self.rights = rights
+        self.inspection = inspection
         self.fault = fault
         self.disk = consume disk
     }
@@ -85,6 +91,7 @@ final class StorageLives {
             mayMakeStore: mayMakeStore,
             allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
             clients: clients(for: domain.holder),
+            inspectors: inspectors(for: domain.holder),
             fault: life == 1 ? fault : nil)
     }
 
@@ -98,6 +105,8 @@ final class StorageLives {
         for right in rights {
             right.end()
         }
+
+        inspection?.end()
 
         for channel in consoles {
             channel.closeUnused()
@@ -122,6 +131,21 @@ final class StorageLives {
 
         for right in rights {
             guard sender.sendWithoutWaiting(right.give()) else {
+                panic(Self.handOffFailedReason)
+            }
+        }
+
+        return channel.second
+    }
+
+    /// A channel `holder` receives on, with what the inspector asks on in it, if there is one, and closed behind.
+    private func inspectors(for holder: SlotHolder) -> Receiver<Receiver<InspectionRequest>> {
+        let channel = DomainServices.makeChannel(
+            of: Receiver<InspectionRequest>.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: holder)
+        let sender = channel.first
+
+        if let inspection {
+            guard sender.sendWithoutWaiting(inspection.give()) else {
                 panic(Self.handOffFailedReason)
             }
         }

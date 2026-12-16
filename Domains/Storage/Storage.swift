@@ -12,8 +12,9 @@ import SwiftOS
 /// library's; who may see what is decided here (``StorageService``, ``SessionState``).
 ///
 /// It keeps nothing a next life needs: whatever ends it, the next opens the store as the disk holds it.
-/// Beside its clients it makes room in the store (``SharedStore/makeRoom()``). A life the kernel asks to fault
-/// does so in its first commit or while it makes room (``StorageFault``).
+/// Beside its clients it makes room in the store (``SharedStore/makeRoom()``), and reads all of it when an
+/// inspector asks (``SharedStore/scrub(while:)``). A life the kernel asks to fault does so in its first commit
+/// or while it makes room (``StorageFault``).
 public enum Storage: DomainProgram {
     public static let name: StaticString = "storage"
 
@@ -57,7 +58,7 @@ public enum Storage: DomainProgram {
             let endings = try makeChannel(of: StorageEnding.self, capacity: endingCapacity)
             let store = SharedStore(engine, watchedBy: watch)
             let service = StorageService(of: store, endings: endings.first)
-            let finished = await serve(grant.clients, with: service, endings: endings.second)
+            let finished = await serve(grant, with: service, endings: endings.second)
 
             if let line = await store.report.line {
                 await grant.console.write(line)
@@ -109,10 +110,10 @@ public enum Storage: DomainProgram {
         throw .noDisk
     }
 
-    /// Serves every client of `clients` with `service` until the last has left; returns false when the
-    /// store ended before, which ends every client's service with it.
+    /// Serves every client and inspector of `grant` with `service` until the last has left; returns false when
+    /// the store ended before, which ends every client's service with it.
     private static func serve(
-        _ clients: borrowing Receiver<StoreClient>,
+        _ grant: borrowing StorageGrant,
         with service: StorageService,
         endings: borrowing Receiver<StorageEnding>
     ) async -> Bool {
@@ -120,7 +121,13 @@ public enum Storage: DomainProgram {
             var clientCount = 0
             group.addTask { await service.makeRoom() }
 
-            while let client = try? await clients.receive() {
+            while let requests = try? await grant.inspectors.receive() {
+                let served = ServedInspector(requests)
+                clientCount += 1
+                group.addTask { await service.serve(served) }
+            }
+
+            while let client = try? await grant.clients.receive() {
                 let served = ServedClient(client)
                 clientCount += 1
                 group.addTask { await service.serve(served) }

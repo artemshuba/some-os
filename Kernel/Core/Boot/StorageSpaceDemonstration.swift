@@ -8,7 +8,8 @@
     import SwiftOS
 
     /// The proof that a small store goes on for as long as its clients remove or replace what they keep: the
-    /// churner commits many times what it holds, round after round, while the storage domain makes room.
+    /// churner commits many times what it holds, round after round, while the storage domain makes room, and an
+    /// inspector has all of the store read meanwhile.
     ///
     /// In each round but the last the storage domain's first life faults while it makes room, each time at
     /// another step, and the next goes on. The store takes the whole disk: no scribe writes to it before.
@@ -43,16 +44,18 @@
         }
 
         /// Runs a ``StorageRound`` over `port`, whose first life faults at `fault`, with the churner as its
-        /// client, and writes their lines and their endings. Returns whether the device is quiet and every page
-        /// of theirs came back.
+        /// client and the inspector beside it, and writes their lines and their endings. Returns whether the
+        /// device is quiet and every page of theirs came back.
         private static func runRound(
             over port: VirtioPort, faultingAt fault: StorageFault?, writingTo console: inout Drivers.Console
         ) -> Bool {
             let churner = TypedDomain(name: Churner.name)
             let ledgers = StoreRight(to: ledger, canWrite: true, heldBy: churner.holder)
             let scratches = StoreRight(to: scratch, canWrite: true, keepsHistory: false, heldBy: churner.holder)
+            let inspection = StoreInspection()
             let round = StorageRound(
-                over: port, from: firstBlock, mayMakeStore: true, serving: [ledgers, scratches], faultingAt: fault)
+                over: port, from: firstBlock, mayMakeStore: true, serving: [ledgers, scratches],
+                inspectedBy: inspection.right, faultingAt: fault)
             let churnerConsole = round.makeConsole(name: Churner.name)
             let account = PageAccount(pageLimit: Churner.allowancePages)
 
@@ -64,7 +67,8 @@
                     scratches: scratches.takeGranted(),
                     allowance: DomainServices.mintAllowance(over: account, heldBy: churner.holder)))
 
-            round.drain(with: [churnerConsole], into: &console)
+            round.drain(with: [churnerConsole, inspection.start(in: round)], into: &console)
+            inspection.writeEnding(to: &console)
             TypedDomainDemonstration.writeEnding(of: churner, to: &console)
             round.writeEndings(to: &console)
             return round.gaveBack && account.pagesInUse == 0

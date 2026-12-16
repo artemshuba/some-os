@@ -39,4 +39,23 @@ extension AllocationMap {
             throw .damaged(block: layout.mapBlocks(self.place, slot: 0).primary)
         }
     }
+
+    /// How many blocks are free under this map, as its own bits or entries say; nil when an entry is none.
+    func freeBlockCount(in layout: StoreLayout) -> Int? {
+        guard place.level > 0 else {
+            return zoneFreeBlockCount
+        }
+
+        var count = 0
+
+        for position in 0..<childCount {
+            guard let entry = try? entry(position) else {
+                return nil
+            }
+
+            count += entry.freeBlockCount(of: place.child(position), in: layout)
+        }
+
+        return count
+    }
 }

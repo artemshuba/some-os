@@ -11,6 +11,10 @@ struct StoreAudit {
     /// The blocks of the pool among them.
     private(set) var poolBlocks: Set<Int> = []
 
+    /// Where everything lies that is stored twice: the publication, its maps, the store's own objects, and the
+    /// lists of the pieces of others.
+    private(set) var copies: [BlockPair] = []
+
     /// Where the store's own objects among what it reaches lie, which have two copies.
     private(set) var mirroredLinks: [LocationPair] = []
 
@@ -115,6 +119,7 @@ struct StoreAudit {
 
     /// Adds both blocks of `copies`.
     private mutating func add(_ copies: BlockPair) {
+        self.copies.append(copies)
         blocks.formUnion([copies.primary, copies.mirror])
     }
 
@@ -122,8 +127,12 @@ struct StoreAudit {
     private mutating func add(_ link: StoredLink, in space: borrowing ObjectSpace<SimulatedMedium>) async throws {
         let isFragmented = link.places.primary.isFragmented
 
-        if link.places.mirror != nil && !isFragmented && !blocks.contains(link.places.primary.block) {
-            mirroredLinks.append(link.places)
+        if let mirror = link.places.mirror, !blocks.contains(link.places.primary.block) {
+            copies.append(BlockPair(primary: link.places.primary.block, mirror: mirror.block))
+
+            if !isFragmented {
+                mirroredLinks.append(link.places)
+            }
         }
 
         for run in link.places.copies.map({ $0.blocks }) + (isFragmented ? try await space.runs(of: link) : []) {
