@@ -21,6 +21,21 @@ public enum SessionOperation: UInt8, Transferable, BitwiseCopyable {
     /// Remove the entry of a name.
     case remove
 
+    /// Have another name stand for what the entry of a name does, and remove that one.
+    case rename
+
+    /// How many bytes the large value of a name has. An answer without a number says there is none.
+    case length
+
+    /// Read a run of a large value's bytes into the request's buffer.
+    case readRun
+
+    /// Put the bytes in the request's buffer into a large value.
+    case writeRun
+
+    /// Leave a large value its first bytes alone, as many as the run's offset says.
+    case truncate
+
     /// Have the entries be those of an earlier revision.
     case restore
 

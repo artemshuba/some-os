@@ -83,8 +83,17 @@ extension StoreEngine where Medium == SimulatedMedium {
         var seen: Set<Int> = []
 
         while let link = left.popLast() {
-            if seen.insert(link.places.primary.block).inserted {
+            guard seen.insert(link.places.primary.block).inserted else {
+                continue
+            }
+
+            // A walk reads nothing without links, and a piece of a large value is nothing to it.
+            if link.places.primary.hasLinks {
                 left += try await space.walkedObject(of: link).links
+            } else if link.isLargeValue {
+                _ = try await space.object(of: link)
+            } else {
+                _ = try await space.read(link, into: try space.medium.makeBuffer(blockCount: link.blockCount))
             }
         }
     }

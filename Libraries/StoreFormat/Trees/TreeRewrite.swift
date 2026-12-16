@@ -26,9 +26,32 @@ enum TreeRewrite<Row: TreeRow> {
     ) async throws(StoreFailure) -> StoredLink? {
         let old = try await old(root, in: space)
 
-        guard var top = try await changed(old, at: .root, by: edits[...], in: &space) else {
+        guard let top = try await changed(old, at: .root, by: edits[...], in: &space) else {
             return root
         }
+
+        return try await placeRoot(top, in: &space)
+    }
+
+    /// The root of the tree under `root` with `last` in place of the row of its key and of all after it.
+    ///
+    /// - Throws: What ``root(after:of:in:)`` throws.
+    static func root<Medium: StoreMedium & ~Copyable>(
+        endingWith last: Row,
+        of root: StoredLink?,
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) -> StoredLink? {
+        let old = try await old(root, in: space)
+        return try await placeRoot(try await cut(old, at: .root, endingWith: last, in: &space), in: &space)
+    }
+
+    /// Writes `node` as the root of a tree, with as many levels above it as it takes, and returns the root;
+    /// nil when no row is left.
+    private static func placeRoot<Medium: StoreMedium & ~Copyable>(
+        _ node: TreeNode<Row>,
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) -> StoredLink? {
+        var top = node
 
         while top.count > top.capacity {
             guard top.height < TreeNode<Row>.maximumHeight else {
@@ -118,6 +141,50 @@ enum TreeRewrite<Row: TreeRow> {
 
         try await place(held, into: &rows, in: &space)
         return .branch(height: height, rows)
+    }
+
+    /// `node`, which stands at `position`, with `last` in place of the row of its key and of all after it.
+    ///
+    /// What comes back may be short, or of a lower level, as from ``changed(_:at:by:in:)``.
+    private static func cut<Medium: StoreMedium & ~Copyable>(
+        _ node: TreeNode<Row>,
+        at position: TreePosition<Row.Key>,
+        endingWith last: Row,
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) -> TreeNode<Row> {
+        guard case .branch(let height, let children) = node else {
+            return changedLeaf(node, endingWith: last)
+        }
+
+        let index = children.lastIndex { $0.key <= last.key } ?? 0
+        let place = position.child(index, of: children, height: height)
+        let old = try await StoredTree<Row>.node(children[index].child, at: place, in: space)
+        let new = try await cut(old, at: place, endingWith: last, in: &space)
+
+        // The only child left, and no neighbor here to fill it up: the caller has some.
+        if index == 0 && !isWhole(.made(new), height: height - 1) {
+            return new
+        }
+
+        var rows = Array(children[..<max(0, index - 1)])
+        var held = Child.made(new)
+
+        if index > 0 {
+            let before = Child.kept(children[index - 1], end: children[index].key)
+            held = try await follow(before, with: held, height: height - 1, into: &rows, in: &space)
+        }
+
+        try await self.place(held, into: &rows, in: &space)
+        return .branch(height: height, rows)
+    }
+
+    /// The leaf `node` with `last` in place of the row of its key and of all after it.
+    private static func changedLeaf(_ node: TreeNode<Row>, endingWith last: Row) -> TreeNode<Row> {
+        guard case .leaf(let rows) = node else {
+            return node
+        }
+
+        return .leaf(rows.prefix { $0.key < last.key } + [last])
     }
 
     /// The leaf `node` after `edits`; nil when they change nothing.

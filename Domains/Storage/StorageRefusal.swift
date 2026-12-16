@@ -34,7 +34,7 @@ enum StorageRefusal: Error {
         case .notProvisioned: "it holds no store and is not marked as new, and is left as it is"
         case .otherExtent(let count): "its store was made for \(count) blocks, and is left as it is"
         case .tooSmall: "it was given too few blocks"
-        case .medium, .full, .absent, .noSuchRevision, .otherPolicy, .refused, .ended:
+        case .medium, .full, .outOfRange, .absent, .noSuchRevision, .otherPolicy, .refused, .ended:
             "the disk did not read or write its blocks"
         }
     }

@@ -12,6 +12,8 @@ extension StoreResult {
             self = .notReached
         case .noSuchRevision:
             self = .noSuchRevision
+        case .outOfRange:
+            self = .outOfRange
         case .damaged:
             self = .damaged
         case .refused(.tooLarge), .refused(.tooManyLinks):

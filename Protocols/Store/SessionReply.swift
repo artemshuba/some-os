@@ -16,6 +16,10 @@ public struct SessionReply: ~Copyable, Transferable {
     /// The revision a commit made; 0 for the others.
     public let revision: UInt64
 
+    /// How many bytes the large value has, or how many of them were read; nil when the request was about none, or
+    /// there is none.
+    public let byteCount: UInt64?
+
     /// What to wait for room with; nil unless the result is ``StoreResult/reclaiming``.
     public let ticket: SpaceTicket?
 
@@ -29,12 +33,14 @@ public struct SessionReply: ~Copyable, Transferable {
         digest: Digest? = nil,
         blockCount: Int = 0,
         revision: UInt64 = 0,
+        byteCount: UInt64? = nil,
         giving buffer: consuming PageBuffer? = nil
     ) {
         self.result = result
         self.digest = digest
         self.blockCount = blockCount
         self.revision = revision
+        self.byteCount = byteCount
         ticket = nil
         self.buffer = buffer
     }
@@ -45,6 +51,7 @@ public struct SessionReply: ~Copyable, Transferable {
         digest = nil
         blockCount = 0
         revision = 0
+        byteCount = nil
         self.ticket = ticket
         buffer = nil
     }

@@ -140,11 +140,28 @@ struct StoredTree<Row: TreeRow>: Equatable, Sendable {
         return StoredTree(root: try await TreeRewrite<Row>.root(after: edits, of: root, in: &space))
     }
 
-    /// The most nodes that ``applying(_:in:)`` writes for `edits`.
+    /// The tree with `last` in place of the row of its key and of all after it. It reads and writes the nodes
+    /// above that row and beside them alone, however many rows go.
+    ///
+    /// - Precondition: The tree has a row of that key.
+    /// - Throws: What ``applying(_:in:)`` throws.
+    func ending<Medium: StoreMedium & ~Copyable>(
+        with last: Row,
+        in space: inout ObjectSpace<Medium>
+    ) async throws(StoreFailure) -> StoredTree {
+        StoredTree(root: try await TreeRewrite<Row>.root(endingWith: last, of: root, in: &space))
+    }
+
+    /// The most nodes that ``applying(_:in:)`` writes for `edits`, and ``ending(with:in:)`` for the one of its
+    /// row's key.
+    ///
+    /// `putCount` says how many of them may add a row, when it is known before the rows are: each edit then
+    /// stands for its key alone.
     ///
     /// - Throws: What reading objects throws.
     func nodeCount<Medium: StoreMedium & ~Copyable>(
         toApply edits: [TreeEdit<Row>],
+        puttingAtMost putCount: Int? = nil,
         in space: borrowing ObjectSpace<Medium>
     ) async throws(StoreFailure) -> Int {
         guard !edits.isEmpty else {
@@ -157,6 +174,6 @@ struct StoredTree<Row: TreeRow>: Equatable, Sendable {
             try await plan.touch(root, at: .root, by: edits[...], in: space)
         }
 
-        return plan.nodeCount(puts: edits.reduce(0) { $0 + ($1.isPut ? 1 : 0) })
+        return plan.nodeCount(puts: putCount ?? edits.reduce(0) { $0 + ($1.isPut ? 1 : 0) })
     }
 }

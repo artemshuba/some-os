@@ -190,6 +190,7 @@ them here when the owner or the code says otherwise.
     both publications that may be opened and everything an open session pins, and did not come to it.
     A block taken after that walk began is marked before anything is written to it, and one freed is
     taken again only once the publication that says so is durable. A session pins what it is given
-    before anybody else uses the engine. Any error on the way frees nothing that was not walked, as when
+    before anybody else uses the engine. What takes the place of something pinned, as a large value's
+    newer tree does, leaves that pinned for a walk that began before. Any error on the way frees nothing that was not walked, as when
     neither list of an object's pieces is whole
     **(default)** (`StoreEngine.reclaim`, `ObjectSpace.marks`, `Pins`, `SessionHold`).

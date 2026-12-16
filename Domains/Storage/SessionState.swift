@@ -11,9 +11,6 @@ struct SessionState: Sendable {
     /// The most objects a session may be shown: what it costs the storage domain is bounded.
     private static let maximumKnownCount = 256
 
-    /// The most names one transaction changes, for the same reason. A collection may have many more.
-    private static let maximumChangedNameCount = 512
-
     /// The collection.
     let collection: StoreName
 
@@ -23,30 +20,30 @@ struct SessionState: Sendable {
     /// Whether the collection keeps its older revisions, as the client's right says.
     private let keepsHistory: Bool
 
-    /// The entries of the revision the session is on.
-    private var entries: StoredLink?
+    /// The entries of the revision the session is on, with the transaction's changes.
+    private var entries: SessionEntries
 
-    /// What keeps those, and all the session was shown, from being freed.
+    /// What keeps them, and all the session was shown, from being freed.
     private(set) var hold: SessionHold
 
     /// How many objects it was shown before it came to ``entries``.
     private var earlierKnownCount = 0
 
     /// How many blocks the transaction stored objects in.
-    private(set) var storedBlockCount = 0
-
-    /// What the transaction changed in the entries.
-    private var edits = EntryEdits(limit: maximumChangedNameCount)
+    private var objectBlockCount = 0
 
     /// The objects the session was shown.
     private var known = KnownObjects(limit: maximumKnownCount)
+
+    /// How many blocks the transaction has to store again when it starts anew.
+    var storedBlockCount: Int { objectBlockCount + entries.edits.draftBlockCount }
 
     /// A session on `opened`, a revision of the collection that `client` has the right to; a transaction
     /// when `isWriting` is true.
     init(on opened: OpenedRevision, for client: borrowing StoreClient, isWriting: Bool) {
         collection = client.collection
         keepsHistory = client.keepsHistory
-        entries = opened.entries
+        entries = SessionEntries(on: opened.entries)
         hold = opened.hold
         self.isWriting = isWriting
     }
@@ -57,11 +54,11 @@ struct SessionState: Sendable {
         _ request: inout SessionRequest, from store: SharedStore
     ) async throws(StoreFailure) -> SessionReply {
         switch request.operation {
-        case .put, .set, .remove, .restore, .commit:
+        case .put, .set, .remove, .rename, .writeRun, .truncate, .restore, .commit:
             guard isWriting else {
                 return SessionReply(.readOnly)
             }
-        case .find, .measure, .read:
+        case .find, .measure, .read, .length, .readRun:
             break
         }
 
@@ -75,9 +72,19 @@ struct SessionState: Sendable {
         case .put:
             return try await put(request.buffer.take(), to: store)
         case .set:
-            return set(request.name, to: request.digest)
+            return try await set(request.name, to: request.digest, in: store)
         case .remove:
-            return remove(request.name)
+            return try await remove(request.name, in: store)
+        case .rename:
+            return try await rename(request.name, to: request.newName, in: store)
+        case .length:
+            return try await length(of: request.name, in: store)
+        case .readRun:
+            return try await read(request.run, of: request.name, into: request.buffer.take(), from: store)
+        case .writeRun:
+            return try await write(request.buffer.take(), at: request.run, to: request.name, in: store)
+        case .truncate:
+            return try await truncate(request.name, to: request.run?.offset, in: store)
         case .restore:
             return try await restore(request.revision, from: store)
         case .commit:
@@ -94,19 +101,20 @@ struct SessionState: Sendable {
             return SessionReply(.refused)
         }
 
-        let found: StoredLink?
+        let found: StoredLink
 
-        switch edits.change(of: name) {
+        switch try await entries.change(of: name, in: store) {
         case .set(let link):
             found = link
+        case .draft:
+            return SessionReply(.wrongSchema)
         case .removed:
-            found = nil
-        case nil:
-            found = try await store.value(of: name, in: entries)
+            return SessionReply(.done)
         }
 
-        guard let found else {
-            return SessionReply(.done)
+        // The object of a large value is the store's own: no client is shown it, or a link in it.
+        guard !found.isLargeValue else {
+            return SessionReply(.wrongSchema)
         }
 
         guard known.admit([found]) else {
@@ -181,7 +189,7 @@ struct SessionState: Sendable {
         let digest = stored.link.digest
 
         if known[digest] == nil {
-            storedBlockCount += stored.link.blockCount
+            objectBlockCount += stored.link.blockCount
         }
 
         guard known.admit([stored.link]) else {
@@ -192,7 +200,9 @@ struct SessionState: Sendable {
     }
 
     /// Has the entry `name` stand for the object of `digest`, if the transaction was shown it.
-    private mutating func set(_ name: StoreName?, to digest: Digest?) -> SessionReply {
+    private mutating func set(
+        _ name: StoreName?, to digest: Digest?, in store: SharedStore
+    ) async throws(StoreFailure) -> SessionReply {
         guard let name, let digest else {
             return SessionReply(.refused)
         }
@@ -201,17 +211,125 @@ struct SessionState: Sendable {
             return SessionReply(.notReached)
         }
 
-        return SessionReply(edits.set(name, to: link) ? .done : .tooMany)
+        return SessionReply(try await entries.set(name, to: .set(link), in: store, for: hold))
     }
 
     /// Removes the entry `name`.
-    private mutating func remove(_ name: StoreName?) -> SessionReply {
+    private mutating func remove(
+        _ name: StoreName?, in store: SharedStore
+    ) async throws(StoreFailure) -> SessionReply {
         guard let name else {
             return SessionReply(.refused)
         }
 
-        return SessionReply(edits.remove(name) ? .done : .tooMany)
+        return SessionReply(try await entries.set(name, to: .removed, in: store, for: hold))
     }
+
+    /// Has the entry `newName` stand for what the entry `name` does, and removes that one.
+    private mutating func rename(
+        _ name: StoreName?, to newName: StoreName?, in store: SharedStore
+    ) async throws(StoreFailure) -> SessionReply {
+        guard let name, let newName else {
+            return SessionReply(.refused)
+        }
+
+        return SessionReply(try await entries.rename(name, to: newName, in: store, for: hold))
+    }
+
+    // MARK: - Large values
+
+    /// How many bytes the large value `name` has.
+    private func length(of name: StoreName?, in store: SharedStore) async throws(StoreFailure) -> SessionReply {
+        guard let name else {
+            return SessionReply(.refused)
+        }
+
+        switch try await entries.largeValue(of: name, in: store) {
+        case .found(let draft):
+            return SessionReply(.done, byteCount: draft.value.byteCount)
+        case .absent:
+            return SessionReply(.done)
+        case .other:
+            return SessionReply(.wrongSchema)
+        }
+    }
+
+    /// Reads the bytes `run` of the large value `name` into `pages`. The session is shown no object by that, so
+    /// it may read as many bytes as there are.
+    private func read(
+        _ run: ByteRun?, of name: StoreName?, into pages: consuming PageBuffer?, from store: SharedStore
+    ) async throws(StoreFailure) -> SessionReply {
+        guard let run, let name, let pages = pages.take() else {
+            return SessionReply(.refused)
+        }
+
+        switch try await entries.largeValue(of: name, in: store) {
+        case .found(let draft):
+            let filled = try await store.read(run, of: draft.value, into: DiskBuffer(pages))
+            let count = draft.value.readableByteCount(run.count, at: run.offset)
+            return SessionReply(.done, byteCount: UInt64(count), giving: filled.takePages())
+        case .absent:
+            return SessionReply(.noSuchValue)
+        case .other:
+            return SessionReply(.wrongSchema)
+        }
+    }
+
+    /// Puts the first bytes of `pages` into the large value `name` where `run` says, or into a new one.
+    private mutating func write(
+        _ pages: consuming PageBuffer?, at run: ByteRun?, to name: StoreName?, in store: SharedStore
+    ) async throws(StoreFailure) -> SessionReply {
+        guard let run, let name, let pages = pages.take() else {
+            return SessionReply(.refused)
+        }
+
+        let draft: LargeDraft
+
+        switch try await entries.largeValue(of: name, in: store) {
+        case .found(let found):
+            draft = found
+        case .absent:
+            draft = LargeDraft(of: .empty)
+        case .other:
+            return SessionReply(.wrongSchema)
+        }
+
+        // Before anything is written: what no name stands for afterwards would be lost room.
+        guard entries.edits.admits([name]) else {
+            return SessionReply(.tooMany)
+        }
+
+        let buffer = DiskBuffer(pages)
+        let written = try await store.write(buffer, at: run, to: draft, in: hold)
+        entries.note(written, as: name)
+        return SessionReply(.done, byteCount: written.value.byteCount, giving: buffer.takePages())
+    }
+
+    /// Leaves the large value `name` its first `byteCount` bytes alone.
+    private mutating func truncate(
+        _ name: StoreName?, to byteCount: UInt64?, in store: SharedStore
+    ) async throws(StoreFailure) -> SessionReply {
+        guard let name, let byteCount else {
+            return SessionReply(.refused)
+        }
+
+        switch try await entries.largeValue(of: name, in: store) {
+        case .found(let draft):
+            guard entries.edits.admits([name]) else {
+                return SessionReply(.tooMany)
+            }
+
+            let cut = try await store.truncate(draft, to: byteCount, in: hold)
+            entries.note(cut, as: name)
+            return SessionReply(.done, byteCount: byteCount)
+        case .absent:
+            return SessionReply(.noSuchValue)
+        case .other:
+            return SessionReply(.wrongSchema)
+        }
+    }
+
+    // MARK: - Revisions
 
     /// Has the transaction's entries be those of `revision`, without the changes so far. It is shown none of
     /// their objects by that, and keeps the ones it was shown before.
@@ -231,7 +349,8 @@ struct SessionState: Sendable {
     /// - Throws: ``StoreFailure/ended`` when nobody knows whether it was done.
     private mutating func commit(to store: SharedStore) async throws(StoreFailure) -> SessionReply {
         let committed = try await store.commit(
-            edits, onto: entries, of: collection, keepsHistory: keepsHistory, in: hold, keeping: shownEntries)
+            entries.edits, onto: entries.base, of: collection, keepsHistory: keepsHistory, in: hold,
+            keeping: shownEntries)
         go(to: committed)
         isWriting = false
         return SessionReply(.done, revision: committed.number)
@@ -239,13 +358,12 @@ struct SessionState: Sendable {
 
     /// The entries the session is on, when it was shown something since it came to them: it may still read
     /// that when it is on others.
-    private var shownEntries: StoredLink? { known.count > earlierKnownCount ? entries : nil }
+    private var shownEntries: StoredLink? { known.count > earlierKnownCount ? entries.base : nil }
 
     /// Has the session be on `opened`, with no changes.
     private mutating func go(to opened: OpenedRevision) {
-        entries = opened.entries
+        entries = SessionEntries(on: opened.entries)
         hold = opened.hold
-        edits = EntryEdits(limit: Self.maximumChangedNameCount)
         earlierKnownCount = known.count
     }
 }

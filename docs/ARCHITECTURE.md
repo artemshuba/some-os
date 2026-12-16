@@ -1272,6 +1272,11 @@ header names the payload's type and version (`Schema`), and a type writes and re
 4. **Entries, collections and histories** are B+ trees of one-block nodes (`StoredTree`). A change
    writes a path of new nodes and shares the rest with the tree before. Replacing one entry writes
    15 blocks in a store of 3 MiB and 35 in one of 1 TiB with trees of four levels.
+   A value larger than an object (`LargeValue`) is a length and such a tree of its pieces, each an object of
+   65,424 bytes but the last. Writing a run of bytes writes the one or two pieces it lies in, a path of the
+   tree and, once, at the commit, the object that names the tree. In a value of 1 GiB that is 24 blocks,
+   beside the commit's own. The value before is left whole, so a write that fails changes nothing. Cutting off
+   the end costs one path, however much goes (`StoredTree.ending`).
 5. **A publication** (`Publication`) is what a commit ends in: its objects and maps are written where
    nothing refers to them, then a flush, both copies of the superblock, and a flush. A loss of power
    leaves the store before or the one after, each with everything it reaches. A superblock names the current state and the one before the last commit, and the
@@ -1300,7 +1305,8 @@ time to ("Making room" below). A cycle has four parts:
    memory when they fit, or in the two bitmaps after the superblocks. At most 64 objects wait on the way
    down; one that has to leave is found again by its mark, so a chain of any length takes a few reads an
    object. Of an object in pieces both lists and every piece are marked, from the list; when neither copy of
-   that is whole, the cycle ends and frees nothing. A block taken meanwhile is marked as it is taken, before anything is written there.
+   that is whole, the cycle ends and frees nothing. The pieces of a large value are marked from their tree, and
+   none is read. A block taken meanwhile is marked as it is taken, before anything is written there.
 4. **Sweeping** (`BlockMap.free`). What has no mark becomes free, up to 16 zones in one publication. It
    takes no block of the pool, so a full store can do it. An error before this frees nothing.
 
@@ -1319,7 +1325,7 @@ reader (`Domains/Reader`) may read the first; the storage domain (`Domains/Stora
 in its part of the disk and has no device; the disk domain drives the device and knows no store.
 `Protocols/Store` is what a client imports. `StorageDemonstration` starts the two clients, after the
 scribe's round, over the same port, on a `StorageRound`: the disk domain and the supervised storage
-domain, which `StorageLimitsDemonstration` and `StorageSpaceDemonstration` use too.
+domain, which `StorageLimitsDemonstration`, `StorageSpaceDemonstration` and `LargeValuesDemonstration` use too.
 
 The storage domain is told where on the disk its store starts, and takes everything from there to the
 disk's end: the disk domain says how much that is, whether it can be written, and whether a write can be
@@ -1396,8 +1402,10 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
     its client gets, and never the storage domain's end. `make test-storage-limits` gives the hoarder
     (`Domains/Hoarder`) a store over the whole disk: it reaches each limit, fills four transactions on
     four collections at once, and commits them. That takes about 480 KiB of the storage domain's heap, and
-    some 650 while it makes room on a disk that is short of it. A large disk adds the maps it keeps in
-    memory, some 30 of 4 KiB at most, so the domain asks for 1 MiB.
+    some 650 while it makes room on a disk that is short of it. At the end each of the 2,048 names stands for a
+    large value that its transaction changed, whose pieces' tree the domain keeps from being freed: about 1
+    MiB, while it makes room. A large disk adds the maps it keeps in memory, some 30 of 4 KiB at most, so the
+    domain may take 2 MiB.
 12. **History.** A collection keeps its older revisions or does not, as its client's right says
     (`StoreClient.keepsHistory`), and its first commit settles it: a right that says otherwise later may
     read it, and begins no transaction. The right to a collection is the right to all the revisions it
@@ -1436,6 +1444,24 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
     makes room: at the first step, at the 333rd, and while a client waits. The host then finds every commit
     once. `make test-storage-boots` boots the normal kernel 300 times on one image, and
     `make test-storage-pieces` five times on one with no two free blocks side by side.
+17. **Values larger than an object.** A `LargeKey` names an entry that holds bytes. A client reads and writes
+    them at any offset, at most 65,424 in one call (`LargeBytes`, `Transaction.write(_:at:count:from:)`), cuts
+    off the end and renames the entry; a `Key<Value>` of the same name is refused, `.wrongSchema`. So nobody
+    ever holds all of such a value in memory, the storage domain at most two of its pieces. What a transaction writes is
+    in the store at once and in no revision: its edits keep a `LargeDraft` for the name (`SessionEntries`), and
+    the commit writes the object that names the pieces' tree. A draft's tree is pinned, and the next one takes
+    its place, so what a transaction writes over makes room for what it writes next. When a walk began
+    in between, the older tree stays pinned beside the newer until the walk ends: the walk does not look under what is newer than itself
+    (`Pins.replace`). A session is never shown the store's own objects of such a value.
+18. **The proof of that.** `make test-large-values` gives the streamer (`Domains/Streamer`) a store of 40 MiB. It
+    writes a run of pieces over and over in one transaction, more than the disk holds, and drops it; commits a
+    film of 261 pieces; then changes that across the seam of two pieces, cuts it, writes another end and
+    renames it, in one commit, while a snapshot keeps the film as it was. In three of four rounds the storage
+    domain faults, in one as it makes room under an open transaction, in two in the commit that renames. The host
+    then finds every byte.
+
+What files need beside this is not there: an identity that a rename keeps, directories, several names for one
+file, one that is open when its name goes, holes that take no room, and a write made durable without a commit.
 
 ## The display
 
@@ -1689,7 +1715,7 @@ Built:
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
   real-time clock, `Filler` and `Checker`, which pass a page buffer, `Entropy`, which drives
   virtio-rng, `Disk`, which drives virtio-blk, `Scribe`, its client, `Storage`, which keeps a store
-  on the disk, its clients `Author`, `Reader`, `Hoarder` and `Churner`, the last two for self-test kernels alone,
+  on the disk, its clients `Author`, `Reader`, `Hoarder`, `Churner` and `Streamer`, the last three for self-test kernels alone,
   `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
   drives virtio-gpu.
@@ -1777,6 +1803,7 @@ Planned **(default)**:
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `BlockGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, schemas, values | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift` |
 | The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `FragmentDescriptor.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
+| Values larger than an object: pieces, drafts | `Libraries/StoreFormat/LargeValues`, `Protocols/Store`, `Domains/Storage`, `Domains/Streamer`, `Tests/LibraryTests/StoreFormat/LargeValues` | `LargeValue.swift`, `LargeDraft.swift`, `ChunkPart.swift`, `StoreEngine+LargeValues.swift`, `ObjectSpace+Chunks.swift`, `LargeKey.swift`, `LargeBytes.swift`, `SessionEntries.swift`, `SharedStore+LargeValues.swift`, `Streamer.swift`, `Reel.swift`, `Film.swift`, `LargeValuesDemonstration.swift`, `GibibyteTests.swift`, `LargeValueRecoveryTests.swift`, `LargeValueReclaimTests.swift` |
 | Making room in the store: which revisions stay, the walk, pins, freeing | `Libraries/StoreFormat/Reclaim`, `Tests/LibraryTests/StoreFormat/Reclaim` | `StoreEngine+Reclaiming.swift`, `AgeRule.swift`, `HistorySelection.swift`, `HistoryPruning.swift`, `RootWalk.swift`, `StoreWalk.swift`, `BlockMarks.swift`, `Pins.swift`, `ReclaimInterleavingTests.swift`, `ReclaimRecoveryTests.swift` |
 | The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Domains/Churner`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `SessionHold.swift`, `Housekeeping.swift`, `SpaceTicket.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `Churner.swift`, `Shelf.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `StorageSpaceDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
 | The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |

@@ -78,6 +78,13 @@ struct Housekeeping {
         changeCount += 1
     }
 
+    /// Notes that a transaction wrote over something it had stored, dropped it or went to other entries: nothing
+    /// may lead to that any more.
+    mutating func noteReplacing() {
+        changeCount += 1
+        hasChanged = true
+    }
+
     /// Notes that the session with `hold` ended. One that only looked, while nothing else happened, kept
     /// nothing that others do not.
     mutating func noteEnd(of hold: SessionHold) {

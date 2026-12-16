@@ -421,19 +421,26 @@ class Store:
 
     def describe_large(self, stored, reached):
         """What a value of many pieces is."""
+        checksum = hashlib.sha256()
+
+        for piece in self.pieces_of(stored, reached):
+            checksum.update(piece)
+
+        (size,) = struct.unpack("<Q", stored.payload)
+        return f"large, {size} bytes, {checksum.hexdigest()}"
+
+    def pieces_of(self, stored, reached):
+        """The bytes of the large value whose object is `stored`, a piece at a time."""
         (size,) = struct.unpack("<Q", stored.payload)
         require(len(stored.links) == (size > 0), "a large value has other links than its tree")
         rows = self.rows("chunks", stored.links[0] if size else None, reached)
         require([key for key, _, _ in rows] == list(range(-(-size // CHUNK_BYTES))), "a large value has holes")
-        checksum = hashlib.sha256()
 
         for key, _, link in rows:
             chunk = self.object_at(link, reached)
             require((chunk.schema, chunk.links) == ("store.chunk", []), "a large value's piece is something else")
             require(len(chunk.payload) == min(CHUNK_BYTES, size - key * CHUNK_BYTES), "a piece has another size")
-            checksum.update(chunk.payload)
-
-        return f"large, {size} bytes, {checksum.hexdigest()}"
+            yield chunk.payload
 
     def collections(self, root, generation, reached):
         """The collections of the state of `generation` whose heads are `root`."""

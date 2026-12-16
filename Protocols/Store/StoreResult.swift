@@ -18,6 +18,15 @@ public enum StoreResult: UInt8, Transferable, BitwiseCopyable {
     /// The collection has no such revision.
     case noSuchRevision
 
+    /// The session's entries have no such name.
+    case noSuchValue
+
+    /// The entry holds bytes and was asked for as a typed value, or the other way round.
+    case wrongSchema
+
+    /// The bytes asked for are not the large value's, or more than one request moves.
+    case outOfRange
+
     /// The store has no room left, and making room would give none.
     case full
 

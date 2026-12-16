@@ -87,6 +87,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make test-storage-limits` | Boots a kernel whose one client of the store reaches every limit of it, and all at once, and checks that each is an error it gets. Part of `make test`. |
 | `make test-storage-space` | Boots a kernel whose client commits many times what a small store holds, while the storage domain makes room and faults doing it. Part of `make test`. |
 | `make test-storage-pieces` | Boots the normal kernel five times on a store with no two free blocks side by side, where values lie in pieces, and reads it from the host after. Part of `make test`. |
+| `make test-large-values` | Boots a kernel whose client writes, changes, cuts and renames values of 17 MB on a small disk, while the storage domain faults, and reads every byte from the host after. Part of `make test`. |
 | `make test-storage-boots` | Boots the normal kernel 300 times on one small image, in about half an hour. Not part of `make test`. |
 | `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the painter's last frame is on the screen, shown through the display's second life, and checks every pixel. Part of `make test`. |
 | `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
@@ -226,7 +227,8 @@ The order is **(default)**; it follows what each step needs from the one before.
   built: which older revisions stay, and the walk that frees what nothing reaches, in the library
   (`make test-host`). S6.4 built: the storage domain runs it beside its clients, open sessions keep what
   they reach, a full store takes removals, and a client may wait for room (`test-storage-space`). S6.5
-  built: a value that finds no run of free blocks lies in pieces (`test-storage-pieces`).
+  built: a value that finds no run of free blocks lies in pieces (`test-storage-pieces`). S6.6 built:
+  a value may be as large as there is room for, read and written by parts (`test-large-values`).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

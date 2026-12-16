@@ -121,11 +121,13 @@ RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 DISK_SIZE :=
 
 # The size of the tests' disks, which QEMU_MACHINE_FLAGS' null disk has too, of the one that is as large as
-# a real disk, of the one that has room for all the hoarder does, and of the one that the churner fills.
+# a real disk, of the one that has room for all the hoarder keeps and not for all it writes, of the one that the
+# churner fills, and of the one that holds the streamer's newest two films and little more.
 TEST_DISK_SIZE := 4M
 LARGE_DISK_SIZE := 1T
-STORAGE_LIMITS_DISK_SIZE := 12M
+STORAGE_LIMITS_DISK_SIZE := 52M
 STORAGE_SPACE_DISK_SIZE := 4M
+LARGE_VALUES_DISK_SIZE := 40M
 with-disk-image = $(subst $(NULL_DISK),driver=file$(comma)node-name=disk$(comma)filename=$(2),$(1))
 
 # with-screen-800x600: the machine flags $(1) with a GPU whose screen is 800x600, which the display
@@ -271,7 +273,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # only Core sees: a domain's own search path holds SwiftOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
-	Painter Compositor Display Storage Author Reader Hoarder Churner
+	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -848,7 +850,7 @@ STORE_UNSENT_LINE := SwiftOS: domain reader: was sent no snapshot: the author is
 # once, and of all of them together; and that of the storage domain before it, which may make no store.
 LIMITS_UNTRUSTED_LINE := SwiftOS: domain storage: opened no store: it holds no store and is not marked as new, and \
 	is left as it is
-LIMITS_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 12 MiB
+LIMITS_EMPTY_LINE := SwiftOS: domain storage: opened an empty store of 52 MiB
 LIMITS_OBJECT_LINE := SwiftOS: domain hoarder: stored an object of 65488 bytes and one of 512 links, and was \
 	refused one more of each
 LIMITS_TRANSACTION_LINE := SwiftOS: domain hoarder: committed 512 entries for the 256 objects one session is shown, \
@@ -859,8 +861,8 @@ LIMITS_POLICY_LINE := SwiftOS: domain hoarder: was refused a transaction by a ri
 	no history, and read it by that
 LIMITS_SESSIONS_LINE := SwiftOS: domain hoarder: opened 4 sessions and was refused one more, and 64 times dropped \
 	one and opened the next at once
-LIMITS_TOGETHER_LINE := SwiftOS: domain hoarder: filled 4 transactions on as many collections at once, was refused \
-	a session more, and committed them all
+LIMITS_TOGETHER_LINE := SwiftOS: domain hoarder: filled 4 transactions on as many collections at once, with large \
+	values too, was refused a session more, and committed them all
 LIMITS_END_LINE := SwiftOS: domain hoarder: finished
 
 # The lines of a client that has the storage domain make room (test-storage-space, Domains/Churner): that it
@@ -881,6 +883,23 @@ SPACE_FIRST_FAULT_LINE := SwiftOS: storage: its first life faulted at step 1 of 
 SPACE_LATER_FAULT_LINE := SwiftOS: storage: its first life faulted at step 333 of making room, and the next opened
 SPACE_AWAITED_FAULT_LINE := SwiftOS: storage: its first life faulted making room that a client waited for, and the \
 	next opened
+
+# The lines of a client with values larger than any object (test-large-values, Domains/Streamer): that it wrote
+# over its own, unseen by others, more than the disk holds; that it wrote a film of 261 pieces, and changed, cut
+# and renamed it, all or nothing; that it was refused what it may not ask; that it went back from changes; that a
+# call it gave up was done whole or not at all; and that each commit is there once. Then the kernel's, which say
+# where the storage domain faulted.
+LARGE_REWRITE_LINE := SwiftOS: domain streamer: wrote over what it had not committed, more than the disk holds
+LARGE_FILM_LINE := SwiftOS: domain streamer: committed a film of 17011474 bytes, written through one session
+LARGE_REFUSED_LINE := SwiftOS: domain streamer: was refused what a large value has not
+LARGE_BACK_LINE := SwiftOS: domain streamer: changed the film, went back, and found it as it was
+LARGE_CANCELLED_LINE := SwiftOS: domain streamer: gave a write up, which was done whole or not at all
+LARGE_CUT_LINE := SwiftOS: domain streamer: changed, cut and renamed the film in one commit, and a snapshot kept it
+LARGE_LOST_LINE := SwiftOS: domain streamer: lost the storage domain, and goes on with the next
+LARGE_DONE_LINE := SwiftOS: domain streamer: found its commit once, and every byte of it
+LARGE_ROOM_FAULT_LINE := SwiftOS: storage: its first life faulted at step 20 of making room, and the next opened
+LARGE_QUEUED_FAULT_LINE := SwiftOS: storage: its first life faulted in a commit, with its superblock on its way
+LARGE_UNDONE_FAULT_LINE := SwiftOS: storage: its first life faulted in a commit, before its superblock
 
 # The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
 # and Domains/Display): the screen the GPU reports and the frame each life of the display attaches,
@@ -965,6 +984,9 @@ STORAGE_FAULTS_DOMAIN_CPU_FAULTS := 181
 
 # The faults of the kernel of test-storage-space, whose storage domain faults in three rounds.
 STORAGE_SPACE_DOMAIN_CPU_FAULTS := 180
+
+# The faults of the kernel of test-large-values, whose storage domain faults in three rounds, too.
+LARGE_VALUES_DOMAIN_CPU_FAULTS := 180
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -1125,7 +1147,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
 	test-unfit-disks test-storage-faults test-storage-limits test-storage-space test-storage-boots
-.PHONY: test-storage-pieces
+.PHONY: test-storage-pieces test-large-values
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1167,7 +1189,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1189,6 +1211,7 @@ SELFTEST_KERNEL_DEFINES_short-replies := -DSELFTEST_SHORT_REPLIES
 SELFTEST_KERNEL_DEFINES_storage-faults := -DSELFTEST_STORAGE_FAULTS
 SELFTEST_KERNEL_DEFINES_storage-limits := -DSELFTEST_STORAGE_LIMITS
 SELFTEST_KERNEL_DEFINES_storage-space := -DSELFTEST_STORAGE_SPACE
+SELFTEST_KERNEL_DEFINES_large-values := -DSELFTEST_LARGE_VALUES
 
 # How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
 # Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
@@ -1238,6 +1261,7 @@ test:
 	@$(MAKE) --no-print-directory test-storage-limits
 	@$(MAKE) --no-print-directory test-storage-space
 	@$(MAKE) --no-print-directory test-storage-pieces
+	@$(MAKE) --no-print-directory test-large-values
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1557,7 +1581,7 @@ test-storage-faults:
 # boot, and the host must find the hoarder's commits.
 STORAGE_LIMITS_DIR = $(BUILD_DIR)/boot-test/storage-limits
 STORAGE_LIMITS_IMAGE = $(STORAGE_LIMITS_DIR)/disk.img
-STORAGE_LIMITS_TIMEOUT_SECONDS := 30
+STORAGE_LIMITS_TIMEOUT_SECONDS := 60
 test-storage-limits:
 	@$(MAKE) --no-print-directory selftest-kernel-storage-limits
 	mkdir -p $(STORAGE_LIMITS_DIR)
@@ -1604,6 +1628,34 @@ test-storage-space:
 		$(STORAGE_SPACE_DIR)/qemu.log
 	test "$$(grep -c '^$(SPACE_DONE_LINE)' $(STORAGE_SPACE_DIR)/serial.log)" = $(STORAGE_SPACE_ROUNDS)
 	python3 -I $(STORE_CHECK) churner $(STORAGE_SPACE_IMAGE) $(STORAGE_SPACE_ROUNDS)
+
+# test-large-values: boots a kernel that gives the streamer a store of its own over a disk that holds two of its
+# films, and has it make one commit in each of four rounds. In three the storage domain's first life faults, while
+# it makes room for what is written or in the commit that renames a film. Each commit must be there once, with every byte, and the host
+# must find the same.
+LARGE_VALUES_DIR = $(BUILD_DIR)/boot-test/large-values
+LARGE_VALUES_IMAGE = $(LARGE_VALUES_DIR)/disk.img
+LARGE_VALUES_TIMEOUT_SECONDS := 180
+LARGE_VALUES_ROUNDS := 4
+test-large-values:
+	@$(MAKE) --no-print-directory selftest-kernel-large-values
+	mkdir -p $(LARGE_VALUES_DIR)
+	python3 -I $(DISK_IMAGE_TOOL) whole $(LARGE_VALUES_IMAGE) $(LARGE_VALUES_DISK_SIZE)
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(LARGE_VALUES_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(LARGE_VALUES_TIMEOUT_SECONDS) \
+		--expect-line-start '$(LARGE_REWRITE_LINE)' --expect-line-start '$(LARGE_FILM_LINE)' \
+		--expect-line-start '$(LARGE_REFUSED_LINE)' --expect-line-start '$(LARGE_CANCELLED_LINE)' \
+		--expect-line-start '$(LARGE_BACK_LINE)' --expect-line-start '$(LARGE_CUT_LINE)' --expect-line-start '$(LARGE_LOST_LINE)' \
+		--expect-line-start '$(LARGE_DONE_LINE)' --expect-line-start '$(SPACE_FREED_LINE)' \
+		--expect-line-start '$(LARGE_ROOM_FAULT_LINE)' --expect-line-start '$(LARGE_QUEUED_FAULT_LINE)' \
+		--expect-line-start '$(LARGE_UNDONE_FAULT_LINE)' \
+		--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(BUILD_DIR)/selftest-large-values/kernel.elf $(LARGE_VALUES_DIR)
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-large-values/kernel.elf,$(LARGE_VALUES_DOMAIN_CPU_FAULTS)) \
+		$(LARGE_VALUES_DIR)/qemu.log
+	test "$$(grep -c '^$(LARGE_DONE_LINE)' $(LARGE_VALUES_DIR)/serial.log)" = $(LARGE_VALUES_ROUNDS)
+	python3 -I $(STORE_CHECK) streamer $(LARGE_VALUES_IMAGE) $(LARGE_VALUES_ROUNDS)
 
 # test-storage-pieces: boots the normal kernel $(STORAGE_PIECES_BOOT_COUNT) times on an image that the library's
 # tests made, of a store with no two free blocks side by side. What the author stores then lies in pieces, and

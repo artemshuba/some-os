@@ -7,6 +7,7 @@ Usage:
     python3 -I Tests/Boot/check-store.py holed-author <image> <boots>
     python3 -I Tests/Boot/check-store.py hoarder <image>
     python3 -I Tests/Boot/check-store.py churner <image> <rounds>
+    python3 -I Tests/Boot/check-store.py streamer <image> <rounds>
 
 `author` requires what `Domains/Author` leaves after as many boots, or rounds of its storage domain, on one
 image: every revision of each, with its edition. A commit that was lost shows as a revision missing, one
@@ -17,7 +18,8 @@ image which held a store with no two free blocks side by side before the first b
 
 `hoarder` requires what `Domains/Hoarder` leaves on a disk that is all the store's. `churner` requires what
 `Domains/Churner` leaves there after as many rounds in which the storage domain made room: every commit once,
-each revision that is kept with its own page, and no leaf left.
+each revision that is kept with its own page, and no leaf left. `streamer` requires what `Domains/Streamer` leaves
+there after as many commits: in each revision that is kept, every byte of its films.
 
 The store is read by `Tools/read-store.py`, which shares no code with the one that wrote it. Prints
 "STORE: ..." and exits 0, or 1 with what is wrong.
@@ -62,6 +64,17 @@ PAPER_SIZES = {"follower": 6_000, "large": 62_000}
 LEDGER, SCRATCH = "ledger", "scratch"
 COMMITS_PER_ROUND = 60
 PAGE_SIZE = 9_000
+
+# The streamer's collection, and its films (`Domains/Streamer/Film.swift`): the bytes of a piece, of a film as it was
+# shot and of what a cut keeps of it, changes in it and puts at its end; and how its bytes are made.
+FILMS = "films"
+PIECE = 65_424
+FILM_SIZE = 260 * PIECE + 1_234
+KEPT_SIZE = 258 * PIECE + 77
+CHANGED = range(100 * PIECE - 1_000, 100 * PIECE + 2_000)
+ENDING_SIZE = 5_000
+TAKES_PER_FILM = 4
+WORD_FACTOR = 0x9E3779B97F4A7C15
 
 
 class Collection:
@@ -209,19 +222,25 @@ def check_holed_author(store, boots):
 def check_hoarder(store):
     """Requires what the hoarder leaves."""
     found = collections(store)
-    require(store.current.generation == HOARDERS_PUBLICATION_COUNT,
-            f"the store was published {store.current.generation} times, not {HOARDERS_PUBLICATION_COUNT}")
+    require(store.current.generation >= HOARDERS_PUBLICATION_COUNT,
+            f"the store was published {store.current.generation} times, not {HOARDERS_PUBLICATION_COUNT} and to make room")
     require(sorted(found) == [HOARD] + OTHER_HOARDS, "the collections are not the hoarder's")
     counts = [len(entries) for _, entries in sorted(found[HOARD].revisions.items())]
     require(counts == HOARD_ENTRY_COUNTS, f"the revisions of its collection have {counts} entries")
 
-    # The first transaction's entries, as every full one leaves them; the second's, which share one note; and
-    # the fourth revision's first, changed after the way back.
+    # The first transaction's entries; the second's, which share one note; the fourth revision's first, changed
+    # after the way back; and those of the last transaction of each collection, large values of a byte.
+    for number in range(CHANGE_COUNT):
+        require(note(store, found[HOARD].revisions[1][f"entry {number}"]) == number % NOTE_COUNT,
+                "the first entries have other notes")
+
     for name in [HOARD] + OTHER_HOARDS:
         entries = found[name].revisions[found[name].revision]
 
         for number in range(CHANGE_COUNT):
-            require(note(store, entries[f"entry {number}"]) == number % NOTE_COUNT, f"{name} has other notes")
+            value = store.object_at(entries[f"entry {number}"], set())
+            require(value.schema == "store.large", f"an entry of {name} is no large value")
+            require(b"".join(store.pieces_of(value, set())) == bytes([number % 256]), f"{name} has other bytes")
 
     require(all(list(found[name].revisions) == [1] for name in OTHER_HOARDS), "a collection has more revisions")
     require(all(note(store, found[HOARD].revisions[2][f"entry {number}"]) == 0
@@ -256,17 +275,61 @@ def check_churner(store, rounds):
     page(store, scratch.revisions[scratch.revision]["page"])
 
 
+def take(number, start, stop):
+    """The bytes `start` to `stop` of the streamer's take `number`."""
+    words = range(start // 8, (stop + 7) // 8)
+    made = struct.pack(f"<{len(words)}Q", *((word * WORD_FACTOR + number) % 2**64 for word in words))
+    return made[start - start // 8 * 8:][:stop - start]
+
+
+def film(number, is_cut):
+    """The bytes of the streamer's film `number`."""
+    first = number * TAKES_PER_FILM
+
+    if not is_cut:
+        return take(first, 0, FILM_SIZE)
+
+    return (take(first, 0, CHANGED.start) + take(first + 1, CHANGED.start, CHANGED.stop)
+            + take(first, CHANGED.stop, KEPT_SIZE) + take(first + 2, KEPT_SIZE, KEPT_SIZE + ENDING_SIZE))
+
+
+def check_streamer(store, rounds):
+    """Requires what the streamer leaves after `rounds` rounds, one commit in each."""
+    found = collections(store)
+    require(list(found) == [FILMS] and found[FILMS].revision == rounds,
+            f"the collections are not the streamer's, at revision {rounds}")
+
+    for revision, entries in found[FILMS].revisions.items():
+        number = (revision + 1) // 2
+        is_cut = revision % 2 == 0
+        expected = {} if is_cut else {"film": (number, False), "title": number}
+        last_cut = number if is_cut else number - 1
+        expected |= {"cut": (last_cut, True), "cut title": last_cut} if last_cut else {}
+        require(set(entries) == set(expected), f"revision {revision} has other entries")
+
+        for name, value in expected.items():
+            stored = store.object_at(entries[name], set())
+
+            if name.endswith("title"):
+                require((stored.schema, stored.version) == ("streamer.title", 1)
+                        and struct.unpack("<Q", stored.payload) == (value,), f"revision {revision}'s {name} differs")
+            else:
+                require(b"".join(store.pieces_of(stored, set())) == film(*value),
+                        f"revision {revision}'s {name} has other bytes")
+
+
 def main(arguments):
     """Checks the store the arguments say, and returns the exit status."""
-    if not (len(arguments) == 3 and arguments[0] in ("author", "old-author", "holed-author", "churner") and arguments[2].isdecimal()
+    if not (len(arguments) == 3 and arguments[0] in ("author", "old-author", "holed-author", "churner", "streamer")
+            and arguments[2].isdecimal()
             or len(arguments) == 2 and arguments[0] == "hoarder"):
         print("usage: check-store.py author|old-author|holed-author <image> <boots> | hoarder <image> | "
-              "churner <image> <rounds>",
+              "churner|streamer <image> <rounds>",
               file=sys.stderr)
         return 2
 
     # The stores of the self-test kernels take the whole disk (`StorageLimitsDemonstration.firstBlock`).
-    first = 0 if arguments[0] in ("hoarder", "churner") else READER["FIRST_BLOCK"]
+    first = 0 if arguments[0] in ("hoarder", "churner", "streamer") else READER["FIRST_BLOCK"]
 
     try:
         with open(arguments[1], "rb") as file:
@@ -281,6 +344,8 @@ def main(arguments):
                 check_holed_author(store, int(arguments[2]))
             elif arguments[0] == "churner":
                 check_churner(store, int(arguments[2]))
+            elif arguments[0] == "streamer":
+                check_streamer(store, int(arguments[2]))
             else:
                 check_hoarder(store)
     except (READER["StoreError"], struct.error, KeyError, ValueError) as error:

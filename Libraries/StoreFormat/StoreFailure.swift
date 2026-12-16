@@ -28,6 +28,9 @@ public enum StoreFailure: Error, Equatable, Sendable {
     /// The store has no room for it, and would have with `needing` blocks free in all. Nothing was changed.
     case full(needing: Int)
 
+    /// The bytes asked for are not a large value's, or more than one call reads or writes. Nothing was changed.
+    case outOfRange
+
     /// The store holds no object of that digest.
     case absent
 

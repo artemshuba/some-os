@@ -1,8 +1,8 @@
 import StoreFormat
 import SwiftOS
 
-/// One request on an open session: what to do, the name, the digest, the revision and the buffer it needs, and the
-/// sender to answer on.
+/// One request on an open session: what to do, the names, the digest, the revision, the run of bytes and the
+/// buffer it needs, and the sender to answer on.
 ///
 /// The buffer travels with the request and comes back in the answer (``SessionReply``): the storage
 /// domain sends the same pages to the disk, and no byte is copied on the way.
@@ -13,14 +13,20 @@ public struct SessionRequest: ~Copyable, Transferable {
     /// The entry it is about; nil when it is about none.
     public let name: StoreName?
 
+    /// The name the entry is to have; nil when it keeps its own.
+    public let newName: StoreName?
+
     /// The object it is about; nil when it is about none.
     public let digest: Digest?
 
     /// The revision it is about; nil when it is about none.
     public let revision: UInt64?
 
-    /// The pages of the object to read or to store; nil for the others. The storage domain takes it
-    /// out.
+    /// The bytes of a large value it is about; nil when it is about none.
+    public let run: ByteRun?
+
+    /// The pages of the object or of the run to read or to store; nil for the others. The storage domain takes
+    /// it out.
     public var buffer: PageBuffer?
 
     /// Where the storage domain answers.
@@ -30,15 +36,19 @@ public struct SessionRequest: ~Copyable, Transferable {
     public init(
         _ operation: SessionOperation,
         name: StoreName? = nil,
+        newName: StoreName? = nil,
         digest: Digest? = nil,
         revision: UInt64? = nil,
+        run: ByteRun? = nil,
         buffer: consuming PageBuffer? = nil,
         replyingOn reply: consuming Sender<SessionReply>
     ) {
         self.operation = operation
         self.name = name
+        self.newName = newName
         self.digest = digest
         self.revision = revision
+        self.run = run
         self.buffer = buffer
         self.reply = reply
     }

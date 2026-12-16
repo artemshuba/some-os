@@ -21,9 +21,10 @@ public enum Storage: DomainProgram {
     /// way there, of 15 at most, and the block it was found by. Its clients' buffers are theirs.
     public static let allowancePages = 32
 
-    /// 1 MiB: at every limit of its sessions at once, with a commit and while it makes room, it takes about 660
-    /// KiB on a small disk, and on a large one it holds some 30 more maps of 4 KiB.
-    public static let heapPageCount = 256
+    /// 2 MiB: at every limit of its sessions at once, with 2,048 large values that they change, a commit and
+    /// while it makes room, it takes about 1 MiB on a small disk, and on a large one it holds some 30 more maps
+    /// of 4 KiB. Memory is taken as it is needed, not at the start.
+    public static let heapPageCount = 512
 
     /// How many endings wait for the main task: the service sends one for each client, and one more.
     private static let endingCapacity = 8

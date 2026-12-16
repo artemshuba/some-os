@@ -20,7 +20,7 @@ public enum Hoarder: DomainProgram {
     /// How many objects it shows one session (`SessionState.maximumKnownCount`).
     private static let shownLimit = 256
 
-    /// How many names one transaction changes (`SessionState.maximumChangedNameCount`).
+    /// How many names one transaction changes (`SessionEntries.maximumChangedNameCount`).
     private static let changeLimit = 512
 
     /// How many times it drops a session and opens another at once.
@@ -287,8 +287,9 @@ public enum Hoarder: DomainProgram {
 
     // MARK: - Everything
 
-    /// Fills a transaction on each of the four collections, as many as there may be sessions, and commits
-    /// them: the first while the others are still full, the most memory the storage domain is asked for.
+    /// Fills a transaction on each of the four collections, as many as there may be sessions, has every name they
+    /// change stand for a large value, and commits them: the first while the others are still full, the most
+    /// memory the storage domain is asked for.
     private static func fillEveryTransaction(
         of store: borrowing Store, _ second: borrowing Store, _ third: borrowing Store, _ fourth: borrowing Store,
         _ grant: borrowing HoarderGrant
@@ -302,6 +303,10 @@ public enum Hoarder: DomainProgram {
         areFull = try await fill(&secondTransaction, grant) && areFull
         areFull = try await fill(&thirdTransaction, grant) && areFull
         areFull = try await fill(&fourthTransaction, grant) && areFull
+        try await enlarge(&transaction, of: store, grant)
+        try await enlarge(&secondTransaction, of: second, grant)
+        try await enlarge(&thirdTransaction, of: third, grant)
+        try await enlarge(&fourthTransaction, of: fourth, grant)
         let isRefused = await isRefusedSession(of: store)
 
         let committed = try await transaction.commit()
@@ -312,7 +317,48 @@ public enum Hoarder: DomainProgram {
 
         await report(
             areFull && isRefused && committed.revision == base + 1 && revisions == [1, 1, 1],
-            "filled \(sessionLimit) transactions on as many collections at once, was refused a session more, and committed them all",
+            "filled \(sessionLimit) transactions on as many collections at once, with large values too, was refused a session more, and committed them all",
             else: "everything at once", grant)
+    }
+
+    /// Has each name that `transaction` changes stand for a large value of one byte, written twice, in place of
+    /// its note: the storage domain keeps the pieces' tree of each for it. What the first write stored goes while
+    /// it keeps them all, as the disk has no room for both; it waits for that.
+    private static func enlarge(
+        _ transaction: inout Transaction, of store: borrowing Store, _ grant: borrowing HoarderGrant
+    ) async throws(StoreError) {
+        for _ in 0..<2 {
+            for number in 0..<changeLimit {
+                try await write(number, in: &transaction, of: store, grant)
+            }
+        }
+    }
+
+    /// Has the entry `number` stand for a large value of one byte, its number's lowest, in `transaction`, and
+    /// waits for room where that is refused.
+    private static func write(
+        _ number: Int, in transaction: inout Transaction, of store: borrowing Store,
+        _ grant: borrowing HoarderGrant
+    ) async throws(StoreError) {
+        let key = LargeKey(try entry(number).name)
+
+        while true {
+            guard var pages = try? grant.allowance.take(pages: 1) else {
+                throw .outOfResources
+            }
+
+            pages.withMutableBytes { $0[0] = UInt8(truncatingIfNeeded: number) }
+
+            do throws(StoreError) {
+                try await transaction.write(key, at: 0, count: 1, from: pages)
+                return
+            } catch {
+                switch error {
+                case .wrongSchema: try await transaction.remove(key)
+                case .reclaiming(let ticket): try await store.waitForSpace(ticket)
+                default: throw error
+                }
+            }
+        }
     }
 }

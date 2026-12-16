@@ -31,6 +31,13 @@ public enum StoreError: Error, Equatable, Sendable {
     /// The collection has no such revision: it did not come to it yet, or keeps no history.
     case noSuchRevision
 
+    /// There is no value of that key to read a part of, to cut off or to rename.
+    case noSuchValue
+
+    /// The bytes asked for are not the large value's: a write starts past its end, or it would be cut off there.
+    /// Or they are more than one call moves, or than the pages given hold.
+    case outOfRange
+
     /// The store has no room left, and making room would give none, unless something is removed or a
     /// snapshot is let go.
     case full
@@ -47,7 +54,7 @@ public enum StoreError: Error, Equatable, Sendable {
     /// The value's object would be larger than an object may be, or have more links.
     case tooLarge
 
-    /// The object holds a value of another type.
+    /// The object holds a value of another type, or the entry bytes in place of a value, or the other way round.
     case wrongSchema
 
     /// The object's type is the one asked for, in a version the program does not read.
@@ -76,6 +83,9 @@ public enum StoreError: Error, Equatable, Sendable {
         case .readOnly: self = .readOnly
         case .notReached: self = .notReached
         case .noSuchRevision: self = .noSuchRevision
+        case .noSuchValue: self = .noSuchValue
+        case .wrongSchema: self = .wrongSchema
+        case .outOfRange: self = .outOfRange
         case .full: self = .full
         case .reclaiming: self = ticket.map { .reclaiming($0) } ?? .full
         case .tooMany: self = .tooMany

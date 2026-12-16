@@ -108,6 +108,28 @@ struct StoredTreeTests {
         }
     }
 
+    /// Cutting a tree off after a row leaves what removing every row after it would, for the price of a path.
+    @Test(arguments: [1, 40, 71, 72, 150, 2600, 5041, 6000] as [UInt64])
+    func aTreeEndsWithAnyOfItsRows(count: UInt64) async throws {
+        var space = try TreeSpace.make(blockCount: Self.blockCount)
+        var random = SeededGenerator(seed: count)
+        let tree = try await StoredTree<ChunkRow>(root: nil).applying(
+            (0..<count).map { .put(Self.row($0)) }, in: &space)
+        let keys = [0, count / 2, count - 1] + (0..<40).map { _ in UInt64.random(in: 0..<count, using: &random) }
+
+        for key in keys {
+            let most = try await tree.nodeCount(toApply: [.remove(key)], in: space)
+            let free = space.blocks.freeBlockCount
+            let cut = try await tree.ending(with: Self.row(key, version: 9), in: &space)
+            #expect((free - space.blocks.freeBlockCount) / 2 <= most, "ending with \(key)")
+            #expect(
+                try await cut.allRows(in: space) == (0..<key).map { Self.row($0) } + [Self.row(key, version: 9)])
+            _ = try await cut.levelCounts(in: space)
+        }
+
+        #expect(try await tree.allRows(in: space).count == Int(count))
+    }
+
     /// The bound the emergency reserve is made from: a path, and one neighbor for each node of it.
     @Test func removingOneRowWritesItsPathAndAtMostANeighborForEachNode() async throws {
         var space = try TreeSpace.make(blockCount: Self.blockCount)

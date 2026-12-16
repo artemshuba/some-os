@@ -18,7 +18,7 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
     private static var maximumChangedZoneCount: Int { 8 }
 
     /// How many copies a node has.
-    private static var copyCount: Int { 2 }
+    static var copyCount: Int { 2 }
 
     /// Whether a publication failed half way, so that the medium may hold it or the one before: this
     /// engine takes nothing more, and opening the store again tells which.
@@ -61,7 +61,7 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
     }
 
     /// The histories of all collections that keep one.
-    private var histories: StoredTree<CollectionHistoryRow> { StoredTree(root: current.histories) }
+    var histories: StoredTree<CollectionHistoryRow> { StoredTree(root: current.histories) }
 
     /// The store that was `opened`.
     private init(_ opened: consuming StoreOpening<Medium>.Opened) {
@@ -188,19 +188,32 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
             links.append(link.places)
         }
 
+        let reserve = try await prepareToStore(blockCount: header.blockCount)
+        let digest = object.digest
+        return try await space.write(
+            object.takeBuffer(), header: header, digest: digest, links: links, leaving: reserve)
+    }
+
+    /// Makes sure that a client's value may take `blockCount` blocks, and returns how many have to stay free
+    /// beside them.
+    ///
+    /// - Throws: ``StoreFailure/full(needing:)``, ``StoreFailure/medium`` and ``StoreFailure/ended``.
+    mutating func prepareToStore(blockCount: Int) async throws(StoreFailure) -> Int {
+        guard !hasEnded else {
+            throw .ended
+        }
+
         let reserve = space.layout.workingReserve + StoreLayout.emergencyReserve
 
-        guard header.blockCount + reserve <= freeBlockCount else {
-            throw .full(needing: header.blockCount + reserve)
+        guard blockCount + reserve <= freeBlockCount else {
+            throw .full(needing: blockCount + reserve)
         }
 
         if space.blocks.changedZoneCount >= Self.maximumChangedZoneCount {
             try await checkpoint()
         }
 
-        let digest = object.digest
-        return try await space.write(
-            object.takeBuffer(), header: header, digest: digest, links: links, leaving: reserve)
+        return reserve
     }
 
     /// Makes `entries` with `edits` the next revision of the collection `name`, durably, and returns it.
@@ -234,15 +247,17 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
             throw .refused(.tooManyLinks)
         }
 
-        let edits = edits.rows
+        let drafts = edits.drafts
         let tree = StoredTree<EntryRow>(root: entries)
         let older = keepsHistory ? try await history(of: name) : StoredTree(root: nil)
         let aging: [TreeEdit<HistoryRow>] = keepsHistory ? before.map { [.put($0.asHistory)] } ?? [] : []
 
-        // The rows' keys alone decide how many nodes change, so they need no links yet.
+        // The rows' keys alone decide how many nodes change, so they need no links yet. The root is one more,
+        // and so is the object of each large value.
         let nodeCount =
-            try await tree.nodeCount(toApply: edits, in: space)
+            try await tree.nodeCount(toApply: edits.keys, puttingAtMost: edits.putCount, in: space)
             + root.collections.nodeCount(toApply: [.put(row(name, after: before, keepsHistory, nil))], in: space) + 1
+            + drafts.count
         let historyNodeCount =
             try await older.nodeCount(toApply: aging, in: space)
             + histories.nodeCount(toApply: historyEdits(name, keepsHistory, older), in: space)
@@ -251,7 +266,14 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
             historyBlockCount: historyNodeCount * StoreEngine.copyCount)
         let keepsBefore = try room.keepsRevisionBefore(with: freeBlockCount, in: space.layout)
 
-        let committed = row(name, after: before, keepsHistory, try await tree.applying(edits, in: &space).root)
+        var links: [StoredLink] = []
+
+        for value in drafts {
+            links.append(try await space.place(value.encoded()))
+        }
+
+        let entries = try await tree.applying(edits.treeEdits(placing: links), in: &space).root
+        let committed = row(name, after: before, keepsHistory, entries)
         let collections = try await root.collections.applying([.put(committed)], in: &space)
         var histories = histories
 
@@ -265,38 +287,6 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
 
         try await publish(heads: try await space.place(heads.encoded()), histories: histories.root)
         return committed
-    }
-
-    /// Lets revisions `revisions` of the collection `name`, in their order, go from its history. What
-    /// still has one open keeps it.
-    ///
-    /// - Throws: What ``commit(_:onto:of:keepsHistory:)`` throws.
-    mutating func removeRevisions(_ revisions: [UInt64], of name: StoreName) async throws(StoreFailure) {
-        guard !hasEnded else {
-            throw .ended
-        }
-
-        let older = try await history(of: name)
-        let edits = revisions.map { TreeEdit<HistoryRow>.remove($0) }
-        let nodeCount =
-            try await older.nodeCount(toApply: edits, in: space)
-            + histories.nodeCount(toApply: historyEdits(name, true, older), in: space)
-
-        // Making room may use the working reserve.
-        let neededBlockCount = nodeCount * StoreEngine.copyCount + StoreLayout.emergencyReserve
-
-        guard neededBlockCount <= freeBlockCount else {
-            throw .full(needing: neededBlockCount)
-        }
-
-        let left = try await older.applying(edits, in: &space)
-
-        guard left != older else {
-            return
-        }
-
-        let histories = try await histories.applying(historyEdits(name, true, left), in: &space)
-        try await publish(heads: nil, histories: histories.root)
     }
 
     /// Publishes the same state again with the blocks taken since, durably: the current publication and
@@ -362,16 +352,17 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
 
     /// What a commit of `edits` to the entries `tree` does, when the collection's newest revision is `before`.
     private func kind(
-        of edits: [TreeEdit<EntryRow>],
+        of edits: EntryEdits,
         in tree: StoredTree<EntryRow>,
         after before: CollectionRow?
     ) async throws(StoreFailure) -> CommitRoom.Kind {
-        guard let before, let first = edits.first, tree.root == before.entries, !edits.contains(where: { $0.isPut })
-        else {
+        let keys = edits.keys
+
+        guard let before, let first = keys.first, tree.root == before.entries, edits.putCount == 0 else {
             return .ordinary
         }
 
-        guard edits.count == 1, try await tree.row(first.key, in: space) != nil else {
+        guard keys.count == 1, try await tree.row(first.key, in: space) != nil else {
             return .removal
         }
 
@@ -379,7 +370,7 @@ public struct StoreEngine<Medium: StoreMedium & ~Copyable>: ~Copyable, Sendable 
     }
 
     /// What makes `older` the history of the collection `name`; nothing when it keeps none.
-    private func historyEdits(
+    func historyEdits(
         _ name: StoreName,
         _ keepsHistory: Bool,
         _ older: StoredTree<HistoryRow>

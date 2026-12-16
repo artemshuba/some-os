@@ -12,6 +12,9 @@ struct SessionHold: Sendable {
     /// Who pins the entries it reads now.
     private var entries: PinHolder
 
+    /// Who pins the large values that its transaction changed.
+    private var drafts: PinHolder
+
     /// Who pins the rest.
     private let others: PinHolder
 
@@ -21,6 +24,7 @@ struct SessionHold: Sendable {
     ) {
         openedAfter = changeCount
         others = engine.makePinHolder()
+        drafts = engine.makePinHolder()
         self.entries = engine.makePinHolder()
 
         if let entries {
@@ -33,8 +37,14 @@ struct SessionHold: Sendable {
         engine.pin(link, for: others)
     }
 
-    /// Has the session read `entries` from now on. It keeps `before`, which it read until now, when it was
-    /// shown something in them; nil says that it was not.
+    /// Keeps the large value `new`, which the session made of `old`, in place of that one; only lets `old` go
+    /// when `new` is nil.
+    func replace(_ old: LargeValue, with new: LargeValue?, in engine: inout StoreEngine<DiskMedium>) {
+        engine.replacePin(of: old, with: new, for: drafts)
+    }
+
+    /// Has the session read `entries` from now on, with no changes to them. It keeps `before`, which it read
+    /// until now, when it was shown something in them; nil says that it was not.
     mutating func move(
         to entries: StoredLink?, keeping before: StoredLink?, in engine: inout StoreEngine<DiskMedium>
     ) {
@@ -49,12 +59,15 @@ struct SessionHold: Sendable {
         }
 
         engine.release(self.entries)
+        engine.release(drafts)
         self.entries = next
+        drafts = engine.makePinHolder()
     }
 
     /// Lets everything go.
     func end(in engine: inout StoreEngine<DiskMedium>) {
         engine.release(entries)
+        engine.release(drafts)
         engine.release(others)
     }
 }

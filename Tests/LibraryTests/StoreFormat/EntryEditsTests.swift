@@ -19,7 +19,7 @@ struct EntryEditsTests {
 
         #expect(edits.remove("b") == true)
         #expect(edits.remove("absent") == true)
-        #expect(edits.rows.map { $0.key } == ["a", "absent", "b", "c"])
+        #expect(edits.keys.map { $0.key } == ["a", "absent", "b", "c"])
         #expect(edits.change(of: "a") == .set(Self.link(4)))
         #expect(edits.change(of: "b") == .removed)
         #expect(edits.change(of: "d") == nil)

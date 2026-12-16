@@ -44,6 +44,14 @@ extension StoreEngine where Medium: ~Copyable {
         pins.pin(link, for: holder)
     }
 
+    /// Keeps what `new` leads to for `holder` in place of `old`, the same large value before it was written to;
+    /// nil of either stands for none. The value is no revision's yet, or `new` is nil and it never will be.
+    ///
+    /// - Precondition: `holder` did not let go.
+    public mutating func replacePin(of old: LargeValue?, with new: LargeValue?, for holder: PinHolder) {
+        pins.replace(old?.chunks.root, with: new?.chunks.root, for: holder)
+    }
+
     /// Lets go of everything `holder` pinned.
     public mutating func release(_ holder: PinHolder) {
         pins.release(holder)
@@ -154,6 +162,38 @@ extension StoreEngine where Medium: ~Copyable {
                 cycle.outcome.hasPrunedAll = false
             }
         }
+    }
+
+    /// Lets revisions `revisions` of the collection `name`, in their order, go from its history. What
+    /// still has one open keeps it.
+    ///
+    /// - Throws: What ``commit(_:onto:of:keepsHistory:)`` throws.
+    mutating func removeRevisions(_ revisions: [UInt64], of name: StoreName) async throws(StoreFailure) {
+        guard !hasEnded else {
+            throw .ended
+        }
+
+        let older = try await history(of: name)
+        let edits = revisions.map { TreeEdit<HistoryRow>.remove($0) }
+        let nodeCount =
+            try await older.nodeCount(toApply: edits, in: space)
+            + histories.nodeCount(toApply: historyEdits(name, true, older), in: space)
+
+        // Making room may use the working reserve.
+        let neededBlockCount = nodeCount * StoreEngine.copyCount + StoreLayout.emergencyReserve
+
+        guard neededBlockCount <= freeBlockCount else {
+            throw .full(needing: neededBlockCount)
+        }
+
+        let left = try await older.applying(edits, in: &space)
+
+        guard left != older else {
+            return
+        }
+
+        let histories = try await histories.applying(historyEdits(name, true, left), in: &space)
+        try await publish(heads: nil, histories: histories.root)
     }
 
     /// Starts the walk over everything the store must keep: what the current publication and the one before

@@ -37,15 +37,18 @@ struct Session: ~Copyable, Sendable {
     func ask(
         _ operation: SessionOperation,
         name: StoreName? = nil,
+        newName: StoreName? = nil,
         digest: Digest? = nil,
         revision: UInt64? = nil,
+        run: ByteRun? = nil,
         buffer: consuming PageBuffer? = nil,
         unanswered: StoreError? = nil
     ) async throws(StoreError) -> SessionReply {
         let answers = try Self.makeAnswers()
         try await send(
             SessionRequest(
-                operation, name: name, digest: digest, revision: revision, buffer: buffer, replyingOn: answers.first))
+                operation, name: name, newName: newName, digest: digest, revision: revision, run: run, buffer: buffer,
+                replyingOn: answers.first))
 
         let reply: SessionReply
 
@@ -84,6 +87,33 @@ struct Session: ~Copyable, Sendable {
     ) async throws(StoreError) -> Value {
         let found = try await ask(.measure, digest: object.digest)
         return try await value(at: object.digest, blockCount: found.blockCount, using: allowance)
+    }
+
+    /// How many bytes the large value of `key` has; nil when there is none.
+    func length(of key: LargeKey) async throws(StoreError) -> UInt64? {
+        try await ask(.length, name: key.name).byteCount
+    }
+
+    /// The `count` bytes of the large value of `key` from `offset` on, or as many as it has, read into pages of
+    /// `allowance`.
+    func bytes(
+        of key: LargeKey,
+        at offset: UInt64,
+        count: Int,
+        using allowance: borrowing PageAllowance
+    ) async throws(StoreError) -> LargeBytes {
+        guard count >= 0, count <= LargeKey.maximumTransferByteCount else {
+            throw .outOfRange
+        }
+
+        let buffer = try Self.buffer(of: max(1, StoreGeometry.blockCount(for: count)), from: allowance)
+        var reply = try await ask(.readRun, name: key.name, run: ByteRun(at: offset, count: count), buffer: buffer)
+
+        guard let filled = reply.buffer.take(), let found = reply.byteCount, found <= UInt64(count) else {
+            throw .damaged
+        }
+
+        return LargeBytes(Int(found), in: filled)
     }
 
     /// A channel for the one answer to one request.

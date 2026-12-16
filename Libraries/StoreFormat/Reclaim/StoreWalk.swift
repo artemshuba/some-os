@@ -27,11 +27,11 @@ struct StoreWalk: Sendable {
         /// The object.
         let link: StoredLink
 
-        /// What its parent says it is; nil when nothing says it.
-        let kind: ObjectKind?
+        /// What it is, as its parent says, or the object itself once it is read; nil when nothing says it.
+        var kind: ObjectKind?
 
-        /// What its links lead to.
-        var linkedKind = ObjectKind.value
+        /// Whether it is a node of a tree with nothing under it but rows, once it is read.
+        var isLeaf = false
 
         /// Its links; nil until it is read, and again when there is no memory for them.
         var links: [StoredLink]?
@@ -122,7 +122,7 @@ struct StoreWalk: Sendable {
             queue[last].next += 1
 
             // An object just found to have links goes first: the others wait until it is done.
-            if try await find(link, as: queue[last].linkedKind, in: &space) {
+            if try await find(link, as: queue[last].kind?.linked(by: link, isLeaf: queue[last].isLeaf), in: &space) {
                 return
             }
         }
@@ -191,7 +191,8 @@ struct StoreWalk: Sendable {
     /// others go that there is no memory for.
     private mutating func keepLinks(of object: WalkedObject, at index: Int) {
         let leadsToOlderRevisions = object.kind == .revisions && object.isLeaf
-        queue[index].linkedKind = object.kind.linked(isLeaf: object.isLeaf)
+        queue[index].kind = object.kind
+        queue[index].isLeaf = object.isLeaf
         queue[index].links = skipsOlderRevisions && leadsToOlderRevisions ? [] : object.links
         var keptCount = queue.reduce(0) { $0 + ($1.links?.count ?? 0) }
 

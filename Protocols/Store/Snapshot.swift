@@ -42,4 +42,23 @@ public struct Snapshot: ~Copyable, Transferable {
     ) async throws(StoreError) -> Value {
         try await session.value(of: object, using: allowance)
     }
+
+    /// How many bytes the large value of `key` has in this revision; nil when there is none.
+    public func length(of key: LargeKey) async throws(StoreError) -> UInt64? {
+        try await session.length(of: key)
+    }
+
+    /// The `count` bytes of the large value of `key` from `offset` on in this revision, or as many as it has. They
+    /// are read into pages of `allowance`, which go back when what is returned does.
+    ///
+    /// - Throws: ``StoreError/noSuchValue``, and ``StoreError/outOfRange`` when `count` is more than
+    ///   ``LargeKey/maximumTransferByteCount``.
+    public func read(
+        _ key: LargeKey,
+        at offset: UInt64,
+        count: Int,
+        using allowance: borrowing PageAllowance
+    ) async throws(StoreError) -> LargeBytes {
+        try await session.bytes(of: key, at: offset, count: count, using: allowance)
+    }
 }

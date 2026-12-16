@@ -12,6 +12,10 @@ public struct StoredLink: BitwiseCopyable, Equatable, Sendable {
     /// How many blocks the object takes: what a buffer to read it into must hold.
     public var blockCount: Int { places.primary.blockCount }
 
+    /// Whether it stands for a large value, when an entry has it: of all that entries stand for, that object
+    /// alone is the store's own, which is kept twice, and in one block.
+    public var isLargeValue: Bool { places.mirror != nil && !places.primary.isFragmented }
+
     /// The object of `digest` at `places`.
     init(digest: Digest, places: LocationPair) {
         self.digest = digest

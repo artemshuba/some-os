@@ -92,8 +92,8 @@ struct StoreImageTests {
         try StoreImages.write(disk, as: "tall-\(blockCount)", chronicle)
     }
 
-    /// An object in pieces, and a value too large for one object: the library reads and writes their
-    /// records, and no commit makes them yet.
+    /// An object put in pieces by hand, and values too large for one object, of which the second revision has
+    /// one changed, cut off and under another name.
     @Test func anObjectInPiecesAndALargeValue() async throws {
         let disk = SimulatedDisk.marked(blockCount: 768)
         var opened = try await StoreOpening.open(
@@ -102,35 +102,36 @@ struct StoreImageTests {
         var chronicle = StoreChronicle()
         let document = SampleDocument(title: "in pieces", body: [UInt8](repeating: 5, count: 10_000))
         let pieces = try await Self.placeInPieces(document, in: &opened.space)
-        let bytes = (0..<2 * LargeValue.chunkByteCount + 100).map { UInt8(truncatingIfNeeded: $0 * $0 >> 3) }
-        let large = try await Self.placeLarge(bytes, in: &opened.space)
-        let empty = try await opened.space.place(
-            LargeValue(byteCount: 0, chunks: StoredTree(root: nil)).encoded())
 
         // The blocks taken by hand become the store's with a publication of the same state.
-        let first = opened.current
+        let base = opened.current
         let map = try await opened.space.blocks.write(to: opened.space.medium)
         try await opened.space.write(
             Publication(
-                generation: 2, blockCount: first.blockCount, freeBlockCount: opened.space.blocks.freeBlockCount,
-                sweptFreeBlockCount: first.sweptFreeBlockCount, map: map, predecessor: first.checksum,
-                state: first.state, previousState: nil, histories: nil))
+                generation: 2, blockCount: base.blockCount, freeBlockCount: opened.space.blocks.freeBlockCount,
+                sweptFreeBlockCount: base.sweptFreeBlockCount, map: map, predecessor: base.checksum,
+                state: base.state, previousState: nil, histories: nil))
         chronicle.checkpoint()
 
         var engine = try await disk.openEngine()
-        _ = try await engine.commit(
-            [
-                .put(EntryRow(name: "empty", value: empty)), .put(EntryRow(name: "large", value: large)),
-                .put(EntryRow(name: "pieces", value: pieces)),
-            ], onto: nil, of: "notes")
-        let digest = { (bytes: [UInt8]) in
-            CryptoKit.SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        }
+        var bytes = (0..<2 * LargeValue.chunkByteCount + 100).map { UInt8(truncatingIfNeeded: $0 * $0 >> 3) }
+        let large = try await engine.write(bytes, at: 0, to: LargeDraft(of: .empty))
+        var edits = EntryEdits(limit: 3)
+        #expect(edits.set("empty", to: .draft(LargeDraft(of: .empty))) == true)
+        #expect(edits.set("large", to: .draft(large)) == true && edits.set("pieces", to: pieces) == true)
+        let first = try await engine.commit(edits, onto: nil, of: "notes")
         chronicle.commit(
-            [
-                "empty": "large, 0 bytes, \(digest([]))", "large": "large, \(bytes.count) bytes, \(digest(bytes))",
-                "pieces": document.described,
-            ], to: "notes")
+            ["empty": Self.described([]), "large": Self.described(bytes), "pieces": document.described], to: "notes")
+
+        let changed = try await engine.write([1, 2, 3], at: UInt64(LargeValue.chunkByteCount) - 2, to: large)
+        bytes.replaceSubrange(LargeValue.chunkByteCount - 2..<LargeValue.chunkByteCount + 1, with: [1, 2, 3])
+        bytes = Array(bytes.prefix(100_000))
+        edits = EntryEdits(limit: 2)
+        #expect(edits.set("later", to: .draft(try await engine.truncate(changed, to: 100_000))) == true)
+        #expect(edits.remove("large") == true)
+        _ = try await engine.commit(edits, onto: first.entries, of: "notes")
+        chronicle.commit(
+            ["empty": Self.described([]), "later": Self.described(bytes), "pieces": document.described], to: "notes")
         try StoreImages.write(disk, as: "pieces", chronicle)
     }
 
@@ -190,27 +191,9 @@ struct StoreImageTests {
         return link
     }
 
-    /// Writes `bytes` as a large value.
-    private static func placeLarge(
-        _ bytes: [UInt8],
-        in space: inout ObjectSpace<SimulatedMedium>
-    ) async throws -> StoredLink {
-        var rows: [TreeEdit<ChunkRow>] = []
-
-        for start in stride(from: 0, to: bytes.count, by: LargeValue.chunkByteCount) {
-            let payload = Array(bytes[start..<min(bytes.count, start + LargeValue.chunkByteCount)])
-            let contents = try ObjectContents(schema: LargeValue.chunkSchema, links: [], payload: payload)
-            let blockCount = contents.header.blockCount
-            var block = [UInt8](repeating: 0, count: blockCount * StoreGeometry.blockByteCount)
-            var span = block.mutableSpan
-            contents.store(into: &span)
-            let stored = try await space.write(
-                SimulatedMedium.Buffer(bytes: block), header: contents.header, digest: contents.digest, links: [],
-                leaving: 0)
-            rows.append(.put(ChunkRow(index: UInt64(rows.count), chunk: stored.link)))
-        }
-
-        let chunks = try await StoredTree<ChunkRow>(root: nil).applying(rows, in: &space)
-        return try await space.place(LargeValue(byteCount: UInt64(bytes.count), chunks: chunks).encoded())
+    /// What the host's decoder says of a large value that holds `bytes`.
+    private static func described(_ bytes: [UInt8]) -> String {
+        let digest = CryptoKit.SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return "large, \(bytes.count) bytes, \(digest)"
     }
 }

@@ -82,6 +82,14 @@ struct StoreAudit {
     ) async throws {
         for entry in try await follow(StoredTree<EntryRow>(root: root), in: space) {
             try await add(entry.value, in: space)
+
+            if entry.value.isLargeValue {
+                let value = try LargeValue(try await space.object(of: entry.value))
+
+                for row in try await follow(value.chunks, in: space) {
+                    try await add(row.chunk, in: space)
+                }
+            }
         }
     }
 
