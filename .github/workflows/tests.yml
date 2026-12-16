@@ -1,0 +1,50 @@
+# Runs the tests on the maintainer's own Mac, one job at a time. docs/TESTING.md, "Runs on another Mac".
+name: Tests
+
+on:
+  push:
+    # main only ever takes commits that a branch has tested.
+    branches-ignore: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to run
+        type: choice
+        options: [test, test-breakages, test-storage-trace]
+
+permissions:
+  contents: read
+
+# A newer push of a branch takes the place of the run before.
+concurrency:
+  group: ${{ github.ref }}-${{ inputs.target || 'test' }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    # In a public repository a stranger's pull request could bring code of its own to this Mac.
+    if: github.event.repository.private
+    runs-on: [self-hosted, macOS, ARM64, someos]
+    timeout-minutes: 120
+    env:
+      TARGET: ${{ inputs.target || 'test' }}
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          clean: false
+          persist-credentials: false
+
+      - name: Prepare the tree
+        run: |
+          # What Git ignores stays: the build of the run before.
+          git clean -ffd
+          mkdir -p artifacts/downloads
+          cp "$HOME"/someos-downloads/*.tar.?z artifacts/downloads/
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+
+      - name: Check the sources
+        run: make lint
+
+      - name: Run the tests
+        run: make "$TARGET"

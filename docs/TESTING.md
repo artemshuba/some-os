@@ -178,6 +178,17 @@ The intact copy must pass first. A breakage of `Support` or of a library names a
 boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step printed. It is not part of
 `make test`: run it when a stage ends, and for the breakages of a mechanism that changes.
 
+## Runs on another Mac
+
+`.github/workflows/tests.yml` has a self-hosted GitHub Actions runner do the long runs. A push of any branch
+but `main` runs `make lint` and `make test`. `make test-breakages` and `make test-storage-trace` are started by hand
+on the repository's Actions page, once the file is in `main`. One runner does one job at a time.
+
+The Mac needs Apple silicon, macOS 26 or later, the [tools](TOOLCHAIN.md#build-tools), and both
+[source archives](TOOLCHAIN.md#required-source-archives) in `~/someos-downloads` of the runner's user. That user is
+not an administrator and is used for nothing else. The runner has the label `someos`. It must be removed before the
+repository becomes public: a pull request could then run anybody's code on it.
+
 ## The self-test kernels
 
 The kernels that panic, halt, trap or fault on purpose are compile-time variants of the normal
