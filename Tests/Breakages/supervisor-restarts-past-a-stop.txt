@@ -1,0 +1,9 @@
+why: A domain asked to stop gets another life, and another grant, when it faults before it stops.
+file: Kernel/Core/Domains/Supervisor.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: a life started after a stop
+--- old
+            guard case .faultedInCode = ending, !isStopping else {
+--- new
+            guard case .faultedInCode = ending else {

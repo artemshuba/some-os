@@ -19,6 +19,9 @@ enum ChannelDemonstration {
     /// The start of every line about one typed domain, as ``TypedDomainDemonstration``'s.
     private static let lineStart = TypedDomainDemonstration.lineStart
 
+    /// How many round trips ping makes with pong.
+    private static let roundTrips = 1000
+
     private static let handOffFailedReason: StaticString = "the kernel could not send ping a console for pong"
 
     /// Runs ping and pong, writes their lines, their endings and what the kernel saw.
@@ -41,7 +44,7 @@ enum ChannelDemonstration {
             granting: PingGrant(
                 console: DomainServices.mintConsole(writingTo: pingChannel, heldBy: ping.holder),
                 consoles: consoles(heldBy: ping.holder, carrying: pongChannel), requests: requests.first,
-                handoff: handoff.first))
+                handoff: handoff.first, roundTrips: roundTrips))
         pong.start(Pong.self, granting: PongGrant(requests: requests.second, consoles: handoff.second))
 
         // One reader for both: ping waits for pong, so pong's lines must not wait for ping's end.
@@ -61,7 +64,7 @@ enum ChannelDemonstration {
 
     /// A receiver held by `holder` on which the kernel has sent one console, writing to `channel`; the
     /// kernel's sender is closed when this returns.
-    private static func consoles(heldBy holder: SlotHolder, carrying channel: ConsoleChannel) -> Receiver<
+    static func consoles(heldBy holder: SlotHolder, carrying channel: ConsoleChannel) -> Receiver<
         someOS.Console
     > {
         let consoles = DomainServices.makeChannel(

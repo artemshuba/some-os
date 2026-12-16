@@ -103,9 +103,11 @@ them here when the owner or the code says otherwise.
     it. Its jobs run only on its thread: the executor gives a job whose task or actor lies in an
     arena to that domain. Nothing outside the domain points into the arena: a domain's waiting
     tasks are dropped from every channel and device line when it ends, before its arena is freed
-    whole. And no
-    message box is ever in a domain's frame, where an end would leak it: the kernel boxes a message
-    on its own heap only as the channel takes it, and moves it out of the box for the receiver.
+    whole. And
+    nothing of the kernel's heap is ever in a domain's frame, where an end would leak it: the kernel
+    boxes a message on its own heap only as the channel takes it, and moves it out of the box for the
+    receiver; an answer of many parts goes into memory the domain brought
+    (`KernelServices.collect`).
 18. **Who holds a right.** Every capability, a box's handle or a typed domain's `Console`, `Sender`,
     `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`, `PageBuffer`, `AttachedBuffer`
     or `VirtioDevice`,

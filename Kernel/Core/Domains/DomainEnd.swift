@@ -39,6 +39,15 @@ enum DomainEnd {
         return false
     }
 
+    /// Whether it is its parent's stop.
+    var isStop: Bool {
+        if case .stopped = self {
+            return true
+        }
+
+        return false
+    }
+
     /// Writes how the domain ended, without a line ending: "exited with 0", "finished", "stopped by a
     /// fault: write at 0x…" or "… a run-time check failed at 0x…", "not started: out of page frames",
     /// or "stopped by its parent".

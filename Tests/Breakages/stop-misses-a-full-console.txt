@@ -1,0 +1,8 @@
+why: A domain that waits for room in a console nobody reads can never be stopped.
+file: Kernel/Core/Domains/TypedDomain.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: PANIC: a domain stopped in a full console did not end
+--- old
+        writingTo?.interruptWriter()
+--- new

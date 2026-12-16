@@ -79,6 +79,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-task-switch` | `Scheduler.yield()` from a task panics with `a task cannot block or switch its thread`, in `Scheduler.swift`, before anything changed. | Another outcome or place. |
 | `test-stack-starvation` | Typed domains started when no thread stack is left (for the thread, for the domain's own code, for its supervisor) end `not started` and give back everything they were given. | A domain that started, or something not given back. |
 | `test-console-writers` | Two threads wait on a full console channel. A single drain must let both finish without a line feed. In a separate round a stop must reach the second writer before the reader runs. | The observer had to release a stranded writer, the stop missed its writer, a timeout or an unexpected exception. |
+| `test-domain-stops` | A typed domain may end at any of its kernel entries and waits, and leaves nothing behind (rules 17 to 20, 23 to 25). A kernel built with `-DSELFTEST_DOMAIN_STOPS` runs sweeps in place of the demonstrations (`Kernel/Core/Boot/DomainStops`): a sweep runs the same domains again and again and ends one of them as its first kernel entry ends, then its second, and so on until it finishes by itself; another does the same at each of its waits, when none of its tasks can run. After each round the page frames, heap bytes, thread stacks, slots and device lines are as before, and no task woke late. The filler and the checker, ping and pong, and the entropy domain are stopped; the counter is faulted, and its next life must serve the client to the end; then it is asked to stop just before the fault, and no other life may start. Last, a domain is stopped while it waits in a full console. The exception log holds exactly the faults the kernel counted. | The sweep, `round <n>: ` and what went wrong, then a panic; a hang; a missing line. |
 | `test-memory` | With 256 MiB the kernel prints the larger memory range the device tree gives, and its page line. | The 128 MiB line, or another page line. |
 | `test-second-owner` | Claiming the console's node twice panics with `the device tree has no such device`. | Another outcome. |
 | `test-other-controller` | On a machine with a GICv3 the kernel prints its memory line, then refuses the controller it has no driver for, with the same reason. | Another outcome. |
@@ -127,7 +128,8 @@ boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step p
 The kernels that panic, halt, trap or fault on purpose are compile-time variants of the normal
 one: `-DSELFTEST_PANIC`, `-DSELFTEST_HANG`, `-DSELFTEST_TRAP`, `-DSELFTEST_SECOND_OWNER`, and the
 fault kernels `-DSELFTEST_FAULT`, `_FAULT_NULL`, `_FAULT_WRITE`, `_FAULT_EXECUTE` and
-`_FAULT_OVERFLOW`, and `-DSELFTEST_CORE_FAULT`, each with `-DSELFTEST_DELIBERATE_FAULT` beside it, the console test `-DSELFTEST_CONSOLE_WRITERS` (`Kernel/Core/Boot/ConsoleWritersDemonstration.swift`), and the kernels
+`_FAULT_OVERFLOW`, and `-DSELFTEST_CORE_FAULT`, each with `-DSELFTEST_DELIBERATE_FAULT` beside it, the console test `-DSELFTEST_CONSOLE_WRITERS` (`Kernel/Core/Boot/ConsoleWritersDemonstration.swift`),
+the sweeps `-DSELFTEST_DOMAIN_STOPS` (`Kernel/Core/Boot/DomainStops`), and the kernels
 that test the drivers and the storage domain, `-DSELFTEST_DISK_DEPARTURES`,
 `-DSELFTEST_SHORT_REPLIES`, `-DSELFTEST_STORAGE_FAULTS`, `-DSELFTEST_STORAGE_LIMITS`,
 `-DSELFTEST_STORAGE_SPACE`, `-DSELFTEST_LARGE_VALUES`, `-DSELFTEST_STORAGE_RECOVERY` and

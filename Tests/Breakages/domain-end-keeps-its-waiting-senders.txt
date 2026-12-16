@@ -1,0 +1,8 @@
+why: A receive wakes a task that waited to send, of a domain that has ended.
+file: Kernel/Support/Exchange/ChannelState.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: ping stopped at each kernel entry: round
+--- old
+        sendWaiters.removeAll { $0.holder == holder }
+--- new

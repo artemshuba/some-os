@@ -219,12 +219,19 @@ final class VirtioPort {
         return number
     }
 
-    /// Hands request `number`'s buffers back to `holder` when the device has returned it; else arms
-    /// the line, for the caller to wait. `.closed` when the port holds no such request.
-    func collect(_ number: UInt64, for holder: SlotHolder) -> VirtioCollect {
+    /// Hands request `number`'s buffers back to `holder`, written to `places` in their order, when the
+    /// device has returned it; else arms the line, for the caller to wait. `.closed` when the port holds
+    /// no such request of as many buffers as there are places.
+    func collect(
+        _ number: UInt64,
+        for holder: SlotHolder,
+        into places: inout MutableSpan<ChainEntry?>
+    ) -> VirtioCollect {
         serveDevice()
 
-        guard let index = requests.firstIndex(where: { $0.number == number }) else {
+        guard let index = requests.firstIndex(where: { $0.number == number }),
+            requests[index].buffers.count == places.count
+        else {
             return .closed
         }
 
@@ -235,16 +242,14 @@ final class VirtioPort {
 
         let request = requests.remove(at: index)
 
-        for buffer in request.buffers {
+        for (place, buffer) in request.buffers.enumerated() {
             buffer.frames.isInFlight = false
             DomainRegistry.move(buffer.slot, from: .kernel, to: holder)
+            places[place] = ChainEntry(
+                slot: SlotName(buffer.slot), base: buffer.frames.start, byteCount: buffer.frames.byteCount)
         }
 
-        let entries = request.buffers.map {
-            ChainEntry(slot: SlotName($0.slot), base: $0.frames.start, byteCount: $0.frames.byteCount)
-        }
-
-        return .used(buffers: entries, writtenByteCount: written)
+        return .used(writtenByteCount: written)
     }
 
     // MARK: - The kernel's

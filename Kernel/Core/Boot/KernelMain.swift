@@ -63,6 +63,7 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// check or fault the CPU after the banner, and `-D SELFTEST_FAULT_NULL`, `_WRITE`, `_EXECUTE` and
 /// `_OVERFLOW` take the other faults the kernel's mappings make; `-D SELFTEST_SECOND_OWNER` claims
 /// the console a second time; `-D SELFTEST_THREAD_OVERFLOW` overflows a thread's stack after the
+/// demonstrations; `-D SELFTEST_DOMAIN_STOPS` sweeps stops of typed domains in place of the
 /// demonstrations; `-D SELFTEST_PANIC` panics in place of the pass marker.
 ///
 /// - Context: Early boot. Never returns.
@@ -121,32 +122,38 @@ public func kernelMain() -> Never {
         DomainServices.install()
         BootTicks.wait(writingTo: &machine.console)
         let coreCount = CoreStartup.run(writingTo: &machine.console)
-        CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
-        HeapDemonstration.run(writingTo: &machine.console)
-        ThreadDemonstration.run(writingTo: &machine.console)
-        TaskDemonstration.run(writingTo: &machine.console)
-        DomainDemonstration.run(onCores: coreCount, writingTo: &machine.console)
-        TypedDomainDemonstration.run(writingTo: &machine.console)
-        ChannelDemonstration.run(writingTo: &machine.console)
-        ContainmentDemonstration.run(writingTo: &machine.console)
-        SupervisionDemonstration.run(writingTo: &machine.console)
-        ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
-        BufferDemonstration.run(writingTo: &machine.console)
-        DriverDemonstration.run(
-            entropy: machine.entropy, block: machine.block, gpu: machine.gpu, writingTo: &machine.console)
 
-        #if SELFTEST_THREAD_OVERFLOW
-            ThreadDemonstration.overflowAThreadStack()
-        #elseif SELFTEST_TASK_SWITCH
-            TaskDemonstration.switchThreadsFromATask()
-        #elseif SELFTEST_CONSOLE_WRITERS
-            ConsoleWritersDemonstration.run(writingTo: &machine.console)
-            endBoot(writingTo: machine.console)
-        #elseif SELFTEST_STACK_STARVATION
-            StarvationDemonstration.run(writingTo: &machine.console)
+        #if SELFTEST_DOMAIN_STOPS
+            DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
         #else
-            endBoot(writingTo: machine.console)
+            CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
+            HeapDemonstration.run(writingTo: &machine.console)
+            ThreadDemonstration.run(writingTo: &machine.console)
+            TaskDemonstration.run(writingTo: &machine.console)
+            DomainDemonstration.run(onCores: coreCount, writingTo: &machine.console)
+            TypedDomainDemonstration.run(writingTo: &machine.console)
+            ChannelDemonstration.run(writingTo: &machine.console)
+            ContainmentDemonstration.run(writingTo: &machine.console)
+            SupervisionDemonstration.run(writingTo: &machine.console)
+            ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
+            BufferDemonstration.run(writingTo: &machine.console)
+            DriverDemonstration.run(
+                entropy: machine.entropy, block: machine.block, gpu: machine.gpu, writingTo: &machine.console)
+
+            #if SELFTEST_THREAD_OVERFLOW
+                ThreadDemonstration.overflowAThreadStack()
+            #elseif SELFTEST_TASK_SWITCH
+                TaskDemonstration.switchThreadsFromATask()
+            #elseif SELFTEST_CONSOLE_WRITERS
+                ConsoleWritersDemonstration.run(writingTo: &machine.console)
+                endBoot(writingTo: machine.console)
+            #elseif SELFTEST_STACK_STARVATION
+                StarvationDemonstration.run(writingTo: &machine.console)
+                endBoot(writingTo: machine.console)
+            #else
+                endBoot(writingTo: machine.console)
+            #endif
         #endif
     #endif
 }

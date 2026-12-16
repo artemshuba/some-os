@@ -1,0 +1,9 @@
+why: A buffer a domain received is not its own, so neither its drop nor the domain's end gives it back.
+file: Kernel/Core/Domains/DomainServices.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: filler stopped at each kernel entry: round
+--- old
+                    DomainRegistry.move(slot, from: .kernel, to: actor)
+--- new
+                    DomainRegistry.move(slot, from: .kernel, to: .kernel)

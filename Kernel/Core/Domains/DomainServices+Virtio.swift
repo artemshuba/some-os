@@ -156,7 +156,11 @@ extension DomainServices {
         return buffers
     }
 
-    func collect(_ request: UInt64, from device: SlotName) -> VirtioCollect {
+    func collect(
+        _ request: UInt64,
+        from device: SlotName,
+        into buffers: inout MutableSpan<ChainEntry?>
+    ) -> VirtioCollect {
         let actor = TypedDomain.actingHolder
 
         return TypedDomain.asKernel {
@@ -164,7 +168,7 @@ extension DomainServices {
                 return .closed
             }
 
-            return port.collect(request, for: actor)
+            return port.collect(request, for: actor, into: &buffers)
         }
     }
 }

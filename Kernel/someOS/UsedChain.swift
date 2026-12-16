@@ -11,10 +11,8 @@ public struct UsedChain: ~Copyable {
 
     /// The buffers of `entries`, the caller's again, of which the device wrote `writtenByteCount`
     /// bytes. Only the kernel's answer makes one.
-    package init(entries: [ChainEntry], writtenByteCount: Int) {
-        // Element by element: converting the array whole casts at run time, which Embedded Swift
-        // cannot.
-        self.entries = entries.map { entry in entry }
+    package init(entries: [ChainEntry?], writtenByteCount: Int) {
+        self.entries = entries
         self.writtenByteCount = writtenByteCount
     }
 

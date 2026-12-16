@@ -38,7 +38,6 @@ import someOS
 /// - Context: Thread.
 final class TypedDomain {
     private static let unendedReason: StaticString = "a joined typed domain has no ending"
-    private static let noOutcomeReason: StaticString = "kernel code a typed domain called returned nothing"
     private static let notRestartableReason: StaticString = "a typed domain was restarted that cannot be"
     private static let stillLivingReason: StaticString = "a typed domain was restarted or dismissed while it lives"
     private static let startedReason: StaticString = "a typed domain was ended unstarted after it started"
@@ -90,6 +89,11 @@ final class TypedDomain {
 
     /// The console channel a write of the domain's waits in for room, if one does.
     private var writingTo: ConsoleChannel?
+
+    #if SELFTEST_DOMAIN_STOPS
+        /// What ends the domain at a chosen moment, in the self-test of stops.
+        var plannedStop: PlannedStop?
+    #endif
 
     /// The most bytes the domain held in its arena at once, headers included.
     private(set) var peakArenaBytes = 0
@@ -202,49 +206,7 @@ final class TypedDomain {
         return ending
     }
 
-    // MARK: - Kernel entries
-
-    /// Runs `body` as kernel code: on the thread's own stack, not the stack the domain's own code
-    /// runs on, and at a raised depth, so on a domain's thread what `body` allocates comes from the
-    /// kernel's heap, and a fault in it stops the kernel.
-    ///
-    /// Every kernel entry a domain's code can reach goes through it: the capabilities' services, the
-    /// job hook, the free of a kernel block. The stack comes first: however deep the domain's code
-    /// went, the kernel's frames are on a stack it cannot have filled, and a fault before the depth
-    /// is raised is still the domain's own.
-    ///
-    /// Entered from own code, it takes the kernel lock for `body` and gives it up after; entered from
-    /// kernel code, which holds the lock already, it leaves the lock alone. The lock is taken only
-    /// once the depth is raised: a tick that preempted the waiting thread at depth 0 would have it
-    /// take the lock again to yield.
-    static func asKernel<Result, Failure: Error>(_ body: () throws(Failure) -> Result) throws(Failure) -> Result {
-        var outcome: Swift.Result<Result, Failure>?
-        let fromOwnCode = OwnCode.isRunning
-
-        Machine.onKernelStack {
-            Machine.enterKernel()
-
-            if fromOwnCode {
-                OwnCode.takeKernelLock()
-            }
-
-            defer {
-                if fromOwnCode {
-                    OwnCode.giveKernelLockUp()
-                }
-
-                Machine.leaveKernel()
-            }
-
-            outcome = Swift.Result { () throws(Failure) -> Result in try body() }
-        }
-
-        guard let outcome else {
-            panic(Self.noOutcomeReason)
-        }
-
-        return try outcome.get()
-    }
+    // MARK: - Called by its kernel entries
 
     /// Writes `bytes` to `channel` for the domain whose thread runs, giving up when it is to stop
     /// while it waits for room.
@@ -370,6 +332,10 @@ final class TypedDomain {
 
         while abandoned == nil, !isRootFinished, !isStopRequested {
             guard !jobs.isEmpty else {
+                #if SELFTEST_DOMAIN_STOPS
+                    plannedStop?.beforeWait(of: self)
+                #endif
+
                 jobsArrived.wait()
                 continue
             }

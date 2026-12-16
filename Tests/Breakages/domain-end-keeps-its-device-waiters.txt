@@ -1,0 +1,9 @@
+why: A device's reset wakes a task of the domain that ended while it waited for the device.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: entropy stopped at each wait: round
+--- old
+        line.reset(droppingWaitersOf: holder)
+--- new
+        _ = holder

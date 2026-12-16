@@ -465,6 +465,9 @@ LINKER_FLAGS := -static -nostdlib --gc-sections -L $(PLATFORM_DIR) -T $(LINKER_S
 # five to nine, and more while the Mac builds something else. A boot that ends does not wait for the rest.
 BOOT_TIMEOUT_SECONDS := 30
 
+# How many seconds the sweeps of stops may take: they run their domains some thousands of times.
+STOPS_TIMEOUT_SECONDS := 90
+
 # Seconds the deliberately hanging kernel runs before the timeout ends it.
 HANG_TIMEOUT_SECONDS := 3
 
@@ -601,6 +604,26 @@ THREAD_REGISTER_LINE := $(SYSTEM_NAME): threads: callee-saved registers survived
 # The lines of two writers on one full console channel (test-console-writers).
 CONSOLE_DRAIN_LINE := $(SYSTEM_NAME): console: one drain woke both writers
 CONSOLE_STOP_LINE := $(SYSTEM_NAME): console: stop reached the second writer
+
+# The lines of the sweeps that end a typed domain at each of its kernel entries or waits (test-domain-stops),
+# one for each in order: each line then says how many rounds there were, which varies by a few. Then the line
+# of the stop inside an entry, and the start of the one that counts the faults the sweeps made.
+STOPS_LINE := $(SYSTEM_NAME): domain stops:
+STOPS_FILLER_LINE := $(STOPS_LINE) filler stopped at each kernel entry, and everything came back:
+STOPS_FILLER_WAIT_LINE := $(STOPS_LINE) filler stopped at each wait, and everything came back:
+STOPS_CHECKER_LINE := $(STOPS_LINE) checker stopped at each kernel entry, and everything came back:
+STOPS_CHECKER_WAIT_LINE := $(STOPS_LINE) checker stopped at each wait, and everything came back:
+STOPS_PING_LINE := $(STOPS_LINE) ping stopped at each kernel entry, and everything came back:
+STOPS_PING_WAIT_LINE := $(STOPS_LINE) ping stopped at each wait, and everything came back:
+STOPS_PONG_LINE := $(STOPS_LINE) pong stopped at each kernel entry, and everything came back:
+STOPS_PONG_WAIT_LINE := $(STOPS_LINE) pong stopped at each wait, and everything came back:
+STOPS_ENTROPY_LINE := $(STOPS_LINE) entropy stopped at each kernel entry, and everything came back:
+STOPS_ENTROPY_WAIT_LINE := $(STOPS_LINE) entropy stopped at each wait, and everything came back:
+STOPS_RESTART_LINE := $(STOPS_LINE) counter faulted at each kernel entry, and everything came back:
+STOPS_ASKED_LINE := $(STOPS_LINE) counter asked to stop and faulted at each kernel entry, and everything came back:
+STOPS_ASKED_WAIT_LINE := $(STOPS_LINE) counter asked to stop at each wait, and everything came back:
+STOPS_CONSOLE_LINE := $(STOPS_LINE) a domain waiting in a full console ended
+STOPS_FAULTS_LINE := $(STOPS_LINE) faults contained:
 
 # The six lines of the tasks' demonstrations, which the normal boot prints after the threads': the
 # text of `lineStart` and the lines' words in Kernel/Core/Boot/TaskDemonstration.swift, whose ten
@@ -1189,7 +1212,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
-.PHONY: test-task-switch test-stack-starvation test-console-writers
+.PHONY: test-task-switch test-stack-starvation test-console-writers test-domain-stops
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
@@ -1246,7 +1269,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1260,6 +1283,7 @@ SELFTEST_KERNEL_DEFINES_thread-overflow := -DSELFTEST_THREAD_OVERFLOW
 SELFTEST_KERNEL_DEFINES_domain-kernel-trap := -DSELFTEST_DOMAIN_KERNEL_TRAP
 SELFTEST_KERNEL_DEFINES_stack-starvation := -DSELFTEST_STACK_STARVATION
 SELFTEST_KERNEL_DEFINES_console-writers := -DSELFTEST_CONSOLE_WRITERS
+SELFTEST_KERNEL_DEFINES_domain-stops := -DSELFTEST_DOMAIN_STOPS
 SELFTEST_KERNEL_DEFINES_task-switch := -DSELFTEST_TASK_SWITCH
 SELFTEST_KERNEL_DEFINES_second-owner := -DSELFTEST_SECOND_OWNER
 SELFTEST_KERNEL_DEFINES_early-allocation := -DSELFTEST_EARLY_ALLOCATION
@@ -1344,6 +1368,7 @@ test:
 	@$(MAKE) --no-print-directory test-task-switch
 	@$(MAKE) --no-print-directory test-stack-starvation
 	@$(MAKE) --no-print-directory test-console-writers
+	@$(MAKE) --no-print-directory test-domain-stops
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
@@ -2054,6 +2079,25 @@ test-console-writers:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-console-writers/kernel.elf) \
 		$(BUILD_DIR)/boot-test/console-writers/qemu.log
+
+# test-domain-stops: ends typed domains at each of their kernel entries and waits in turn, by a stop or a
+# fault, and checks after each that everything came back. The kernel counts the faults, as the exception log must hold
+# exactly as many: how many entries there are varies from boot to boot.
+test-domain-stops:
+	@$(MAKE) --no-print-directory selftest-kernel-domain-stops
+	sh $(BOOT_TEST) --expect pass --timeout $(STOPS_TIMEOUT_SECONDS) \
+		--expect-line-start '$(STOPS_FILLER_LINE)' --expect-line-start '$(STOPS_FILLER_WAIT_LINE)' \
+		--expect-line-start '$(STOPS_CHECKER_LINE)' --expect-line-start '$(STOPS_CHECKER_WAIT_LINE)' \
+		--expect-line-start '$(STOPS_PING_LINE)' --expect-line-start '$(STOPS_PING_WAIT_LINE)' \
+		--expect-line-start '$(STOPS_PONG_LINE)' --expect-line-start '$(STOPS_PONG_WAIT_LINE)' \
+		--expect-line-start '$(STOPS_ENTROPY_LINE)' --expect-line-start '$(STOPS_ENTROPY_WAIT_LINE)' \
+		--expect-line-start '$(STOPS_RESTART_LINE)' --expect-line-start '$(STOPS_ASKED_LINE)' \
+		--expect-line-start '$(STOPS_ASKED_WAIT_LINE)' --expect-line-start '$(STOPS_CONSOLE_LINE)' \
+		$(BUILD_DIR)/selftest-domain-stops/kernel.elf $(BUILD_DIR)/boot-test/domain-stops
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) \
+		--domain-faults "$$(sed -n 's/^$(STOPS_FAULTS_LINE) //p' $(BUILD_DIR)/boot-test/domain-stops/serial.log)" \
+		$(call preemption-point,$(BUILD_DIR)/selftest-domain-stops/kernel.elf) \
+		$(BUILD_DIR)/boot-test/domain-stops/qemu.log
 
 # test-task-switch: boots a kernel built to call `Scheduler.yield()` from a task after the
 # demonstrations, and expects the scheduler's panic for a task that switches its thread, raised in
