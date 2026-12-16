@@ -31,8 +31,9 @@ are working defaults pending confirmation **(default)**.
 - **Pure logic is separate from what touches the machine.** An algorithm that needs no hardware
   lives in `Support` and is tested on the host; the code that applies it to hardware is a thin
   adapter beside it.
-- **`docs/ARCHITECTURE.md` carries a "where is X" table:** each concern, its folder and its entry
-  file. A new subsystem adds its row in the same change.
+- **Keep the [architecture index](ARCHITECTURE.md#where-is-x) current.** Each subsystem
+  has a row linking its guide and source entry points. Update both with the implementation.
+  Keep test procedures in [Testing](TESTING.md) and shared rules in [Invariants](INVARIANTS.md).
 - **One type per file, named after the type.** Small types used only by their owner are nested in
   it. A file never starts with a header comment: no file name, no author, no date. What the file is
   for is the doc comment of its type.

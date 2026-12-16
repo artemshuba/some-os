@@ -120,7 +120,7 @@ Review the relevant sections before changing the build or the kernel.
   device tree at the start of RAM and silently leaves it out when the kernel starts lower. The
   platform's `memory-map.ld` asserts the distance.
 - **A build step reruns on a changed command or input, not on a newer file.** `Tools/build-step.sh`
-  records what each step was built from; `docs/ARCHITECTURE.md`, "Modules and the build", says how.
+  records what each step was built from; see [build products](ARCHITECTURE.md#build-products).
   `make -B` forces every step.
 - **`BUILD_DIR` comes only from the make command line,** or from `MAKEFLAGS`, which make reads as
   the command line; never from the environment, because `make clean` deletes it. The self-test

@@ -106,8 +106,32 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-boot-stub-exclusives` | `_start` and `arch_core_start`, the only code that runs with translation off, hold no exclusive access and no atomic memory instruction, and the rest of the image holds some, so the pattern still matches. Nothing is booted. | The offending instruction's line. |
 | `test-exception-paths` | The kernel's call graph from the vector table's two routines reaches neither the heap's hooks (`posix_memalign`, `free`), nor the scheduler, nor the executor, nor a call through a register (`Tests/Build/exception-paths.sh`). Nothing is booted. | The chain of calls that reached one. |
 
-How the boot test decides `pass`, `panic`, `hang`, `qemu-error` and `no-marker`, and what the
-exception-log check sets aside, is in `docs/ARCHITECTURE.md`, "How a boot is judged".
+### Boot outcomes
+
+[boot-test.sh](../Tests/Boot/boot-test.sh) runs the direct profile under a deadline
+and checks the serial stream as bytes. Invalid UTF-8 cannot hide a panic.
+
+| Result | Meaning |
+| --- | --- |
+| `pass` | QEMU exits successfully, a line matches `someOS: BOOT PASS` and the panic prefix is absent. |
+| `panic` | The serial stream contains `someOS: PANIC: `, even within another line. |
+| `hang` | The timeout stops QEMU. |
+| `qemu-error` | QEMU exits with a failure status. |
+| `no-marker` | QEMU exits normally without a pass marker or panic prefix. |
+
+A test expecting a specific failure also checks its cause. The deliberate hang must
+print the banner without taking an exception. `check-fault.sh` compares the PC and
+syndrome against QEMU and resolves the trap or faulting instruction in the image.
+The deliberate load uses an invalid stack pointer to exercise the fault stack.
+
+`check-exception-log.sh` checks the final power-off call and matches the allowed
+exceptions for each profile. `--interrupts` accounts for EL1 timer interrupts and
+returns. `--cores` permits secondary startup and an in-flight secondary interrupt
+at shutdown. `--boxes` requires an EL0 supervisor call and accounts for EL0
+exceptions and returns separately. `--domain-faults` sets the expected count of
+contained EL1 breakpoints and data aborts. `--preemption-point` accounts for the
+extra return through `arch_preempted` when a preempted job resumes.
+`make test-harness` checks these classifications with a simulated QEMU process.
 
 ### Direct boot checks
 

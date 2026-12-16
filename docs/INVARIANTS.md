@@ -4,8 +4,9 @@ This is the authoritative list of engineering constraints. The
 [project guide](../READ_FIRST_PROJECT_CONTEXT.md) provides a summary.
 Update this document when an approved design change alters a constraint.
 
-Rules 1–10 are engineering defaults **(default)**. Rules 11–15 follow from the
-[target architecture](VISION.md).
+Rules 1–10 are engineering defaults **(default)**. Rules 11–15 define the boundaries
+between hardware, kernel services and applications. See the [architecture index](ARCHITECTURE.md)
+for the corresponding implementations.
 
 1. **Dependencies point down.** `Core` never reads a system register or an MMIO address; it calls
    `Arch` and `Drivers`. `Support` imports nothing from the kernel. `Platform` imports only
