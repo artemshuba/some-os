@@ -1,16 +1,13 @@
 # Testing
 
-What `make test` runs and what each step proves. `make test` runs the steps below in order and
-stops at the first failure; each is a make target that also runs alone. `make help` lists them with
-the first sentence of their comment in the Makefile.
+Run `make test-quick` during development. It covers `test-host`, `test-store-images`,
+`test-boot` and `test-store` using the normal kernel. Add the targets for the affected
+subsystems. Run `make test` at stage completion. It stops at the first failure, and
+each step can be rerun independently. Use `make help` to list targets.
 
-The Makefile is the one source of what a step requires: the lines a boot must print are its
-variables (`BOOT_MEMORY_LINE`, `TIMER_LINE_START`, the demonstrations' `…_LINE`s) and the recipe
-of `test-boot`. This file says what each step is for and how it fails; it does not repeat the lines.
-
-`make test-quick` runs four of the steps, for every day: `test-host`, `test-store-images`, `test-boot` and
-`test-store`. It builds the normal kernel alone. Beside it, run the steps that cover what changed; the whole
-of `make test` is for a stage that is done (`AGENTS.md`).
+The [Makefile](../Makefile) defines the required diagnostics and pass criteria for
+each guest, including `BOOT_MEMORY_LINE` and `TIMER_LINE_START`. See the
+[agent instructions](../AGENTS.md) for when to run each suite.
 
 ## EFI image and handoff
 
@@ -22,7 +19,8 @@ without a keyboard diagnostic. The fourth reverses the order of the two devices,
 corrects a serial typo from the keyboard and shuts down through serial. Host tests
 cover the printable US layout, modifiers, releases, repeats and malformed events.
 
-`make test-uefi-kernel` includes `test-keyboard`. Run it separately for the real kernel. Both 128 and 256 MiB guests
+Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard`
+and checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `help`, an unknown command,
 another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
@@ -72,7 +70,8 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-hosted-seam` | Everything above `Arch`, the libraries and the protocols included, builds for macOS as Embedded Swift, against the stub `Arch` in `Kernel/Arch/host-stub` (rule 15). Objects only: nothing is linked or run. | A compile error in a module above `Arch`. |
 | `test-fixture` | Each source in `Tests/Build/Rejected/` fails to compile with the error its first line names; those in `Rejected/Domain/` fail when built as a typed domain is; those in `Accepted/Domain/` build as one. This is how "a sandbox violation does not compile" is proven. | A fixture that compiled, or failed for another reason. |
 | `test-kernels` | Builds the normal kernel, then the self-test kernels (below), `TEST_JOBS` of them at once, 8 by default; each build runs alone inside. Every boot test after it finds its kernel built, and only boots it: the boots stay one at a time, as their timeouts and the display's one-second hold assume an idle machine. | A kernel that does not build. |
-| `test-boot` | The normal kernel boots and runs every demonstration: translation, page frames, the timer and its ticks, the second core started and ticking on its own timer, two typed domains running their own code at once on the two cores, a thread made ready while the other core idled running there before that core's next tick, the two twin boxes running at EL0 at once on the two cores, the heap, threads, tasks, boxes, typed domains, channels, contained faults, supervision, the clock, a driver domain over the PL031, woken by its interrupt in two lives, a page buffer passed 100 times between the filler and the checker, and the virtio entropy device driven by a typed domain through page buffers: the virtio line, where each virtio device was found in one pass, and one supervised domain whose first life faults with a page out, which the kernel takes back after resetting the device, and whose next life, on a fresh grant with its allowance whole, makes three fills, each a chain of two segments, waited for at the device's interrupt; the disk domain over virtio-blk and its client, the scribe; the storage domain over the same disk, supervised on a fresh grant, its first life faulting in a commit, and its clients, the author and the reader, which may only read; and the painter, the compositor and the display over virtio-gpu, the display supervised on a fresh grant, its first life faulting after frame 40 of 120 and its second showing the rest. `Tests/Boot/check-virtio.sh` reads QEMU's trace: every setup after feature negotiation, six in all, and the chains each device took: among them the making of a store, a commit cut short, the next life's open and four commits, each flushed before the two copies of its superblock and after, and the GPU's 246 commands and two attachments. It prints every line the recipe expects and `someOS: BOOT PASS`, prints no panic, and takes only the exceptions it should: the timer's interrupts on either core, each returned from but one the second core may be serving when the machine stops, the call that starts the second core (`--cores`), the boxes' own at EL0 (`--boxes`), the typed domains' contained faults, exactly `STORE_DOMAIN_CPU_FAULTS` (`--domain-faults`; `DOMAIN_CPU_FAULTS` for a boot on the null disk, where no commit is made to fault in), and the returns of preempted domains (`--preemption-point`). The first and last words of `.bss` are filled with ones before the CPU starts, so zeroing is checked. The block device's disk is a fresh image from `Tools/disk-image.py`, and after the boot the image must hold the host's 64 KiB at its start and the scribe's 64 KiB at 512 KiB, zeros elsewhere in the first mebibyte, and after it the author's store (`Tests/Boot/check-store.py`). | An outcome other than `pass`, a missing line, an exception the log check does not expect, a virtio trace with other setups or chains, or a disk image other than the one the scribe and the author leave. |
+| `test-boot` | The direct kernel completes initialization, demonstrations and shutdown on a fresh disk. See [direct boot checks](#direct-boot-checks). | Missing output, unexpected exceptions, incorrect VirtIO ordering, incorrect disk contents or an outcome other than `pass`. |
+| `test-boot-smp4` | `test-boot` on four cores (`-smp 4`): every line the same, the cores' line saying four. Its logs are in `build/boot-test/pass-smp4`. | As `test-boot`. |
 | `test-store` | A value outlives the boot. The normal kernel boots three times on one image: the first boot makes the store and commits the author's document, though the storage domain's first life faults in that commit, and the second finds it and commits the next edition. Each goes back to the first edition at its end, as a new revision, so the third finds that and goes forward from the second. A revision never made is refused, to read and to restore. In each the author is refused its diary through its other collection, and the reader, with the right to read, every change, the diary whose digest it knows, and nothing of the revision it was shown. After each, `Tests/Boot/check-store.py`, over the host's own reader of the format, requires exactly the revisions of that many boots, every object whole, and the store's last block in use. Logs and image in `build/boot-test/store`. | A missing line, or a store with another revision, edition, object or count. |
 | `test-large-disk` | The size of the disk is the disk's to say. The normal kernel boots twice on a sparse image of 1 TiB, finds in the second what the first committed, and `check-store.py` requires the revisions of two boots and the last block in use. The image is removed after. | As `test-store`, or a store of another size. |
 | `test-unfit-disks` | What is not the storage domain's is left as it is. The normal kernel boots on ten disks: the null disk, one that is read-only, one without `VIRTIO_BLK_F_FLUSH` and one too short, each marked as new but the first; and six copies of a store that `Tests/Boot/unfit-disk.py` changes: one of the format's version 1, one of a later version, one whose newest superblock has two different copies, one on a disk that has grown, a mark with a wrong bit and a mark for another size. Each time the storage domain must say why it opens nothing, the author and the reader find no store, and the boot pass; nothing past the first mebibyte may change, and QEMU's trace may show one write alone, the scribe's. Before that, `disk-image.py keep` must leave an image alone if its size differs or if another creator publishes it during preparation (`Tests/Boot/keep-disk.py`). | A missing line, a changed byte, or a write. |
@@ -83,9 +82,6 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-large-values` | A value may be larger than any object, and than the memory of all who touch it. A kernel built with `-DSELFTEST_LARGE_VALUES` gives the streamer a store over a whole disk of 40 MiB, in four rounds of one commit each. For an odd one it writes 16 pieces 42 times over in one transaction, more than the disk holds, and drops that, then commits a film of 17,011,474 bytes, 261 pieces, through one session. For an even one it is refused a wrong kind of key, a write and a cut past the end, more bytes than its pages hold, and names that are not there; changes the film, goes back and finds it as it was; gives up a write, which must be done whole or not at all; and changes, cuts off, lengthens and renames the film in one commit, beside a snapshot that keeps it. The storage domain's first life faults at step 20 of making room, in the second round with the superblock on its way, and in the fourth before it. After each round the streamer reads every byte, and after the last `Tests/Boot/check-store.py` does, of every revision that is left. Logs and image in `build/boot-test/large-values`. | A byte that differs, both names or neither, a commit lost or done twice, or a missing line. |
 | `test-storage-recovery` | What the disk spoiled is found, and written again where there is another copy. The library's tests write an image of a store with values in pieces and a large one; `Tests/Boot/damage-store.py damage` changes one bit in one copy of every superblock, map, tree node, root and list of pieces in use, the first of one and the second of the next, and in one piece of the large value, which has no other copy. A kernel built with `-DSELFTEST_STORAGE_RECOVERY` starts the inspector alone with the storage domain, and then beside the author and the reader, while the storage domain's first life faults in a commit. The first time the inspector must count exactly the copies that were damaged, the superblocks' left out, which opening the store writes again, and the lost piece with its block; later no bad copy, and the same loss. In each it also gives a scrub up and asks again. Then `damage-store.py check` requires every damaged object to be in both copies as it was, the lost piece to be as the damage left it, and, with that piece put back in memory, the host's reader to find the whole store with all it held. Logs and image in `build/boot-test/storage-recovery`. | Another count or block, a copy that is still bad, a value written over, a client that does not go on, or a missing line. |
 | `test-storage-replay` | The store does in the kernel what its library does on the host. The library's tests write an image of a store that holds four traces, each 300 random steps in four sessions on four collections, after doing each on the simulated disk. A kernel built with `-DSELFTEST_STORAGE_REPLAY` gives the replayer (`Domains/Replayer`) one in each of four rounds, with the right to read the traces and to write four collections of its own, on a disk so small that room has to be made. The storage domain's first life faults in the middle of each: in commit 20 with its superblock on its way, at step 100 of making room, in commit 25 before its first flush, and after commit 15 before its answer. The replayer holds every answer against the same model as the tests on the host, and reads every revision that is left at the end. Then `Tests/Boot/check-store.py replayer` requires each collection at the revision the replayer said, and every copy of everything whole. Logs and image in `build/boot-test/storage-replay`. | The replayer's line with the number of the step that went wrong and what did, a collection at another revision, or a missing line. |
-| `test-storage-trace` | Whatever comes after whatever, the store keeps what it answered. Not part of `make test`: it takes about a minute. The store's library does 100,000 random steps, 2,500 for each of 40 seeds, on a simulated disk: documents and large values written, linked, renamed and removed in four sessions, commits, older revisions opened and gone back to, room made, scrubs. Between them the power goes, also in the middle of a step, with each unflushed write lost, kept or torn; the disk refuses a request; one copy of something goes bad; and on a copy of the disk something is destroyed for good. After each step the answer is held against a model (`Libraries/StoreTrace`) that knows nothing of disks. `SEEDS=41-440` does other traces, a million steps in about eight minutes. A trace that goes wrong is shortened to the fewest steps that still do, and left in `build/storage-trace/trace-<seed>.txt`, which `TRACE=<file>` does again. | The seed, the step, what was wrong, and the file with the shortened trace. |
-| `test-storage-boots` | What `make run` keeps never fills up. Not part of `make test`: it takes about half an hour. The normal kernel boots `STORAGE_BOOT_COUNT` times, 300, on one image of 4 MiB, each a boot that must pass; then `Tests/Boot/check-store.py old-author` requires 900 commits, fewer revisions than that, and each of those whole. | A boot that fails, or a commit too few. |
-| `test-boot-smp4` | `test-boot` on four cores (`-smp 4`): every line the same, the cores' line saying four. Its logs are in `build/boot-test/pass-smp4`. | As `test-boot`. |
 | `test-display` | The normal kernel boots with QEMU's monitor on a socket (`build/boot-test/display/monitor.sock`). `Tests/Boot/check-display.py` waits for the compositor's line that it showed frames 1 to 40 and 41 to 120, each run through one life of the display, and has the monitor take a screenshot (`screendump`, a PPM) while the kernel holds the last frame on the screen for a second. The boot must pass with the kernel's word that the frame the compositor let go of waited for the device's reset, and the screenshot must be the painter's frame 120, which the script draws again: the Swift bird from its curves in `Domains/Painter/SwiftBird.swift`, every pixel wholly inside or outside it exactly and every border pixel within two samples of its coverage, and the bar, full, every pixel exactly. So the frames reached the screen through the display's second life, after its first faulted; a frame before the last leaves track pixels at the bar's right end. | No line or no screenshot within the boot's timeout, an outcome other than `pass`, a screen of another size, a bar pixel or a pixel inside or outside the bird not as drawn, or a border pixel beyond two samples. |
 | `test-display-refused` | The normal kernel boots with a GPU whose screen is 800x600. The display refuses it and ends without a fault, so its supervisor starts no next life; the console channel made ahead for that life is closed when the supervisor lets the display go, so the boot goes on: the compositor finds no display, the painter loses the compositor, and every page, buffer and line of the driver domains comes back. | A hang, an outcome other than `pass`, or a missing line. |
 | `test-disk-departures` | A kernel built with `-DSELFTEST_DISK_DEPARTURES` runs the disk and the scribe as the normal boot does, then three more rounds whose disk leaves on purpose around the scribe's write: before receiving it, with it received, and with it served on the device. The scribe makes an answer channel for each request and sends its only sender in it, so each time it finds that channel closed and ends with a line; the kernel says after each round that the device and every page came back. The exception log is checked as `test-boot`'s. | A hang, an outcome other than `pass`, a missing line, or an exception the log check does not expect. |
@@ -113,7 +109,44 @@ check keeps the normal firmware suite independent of the direct build.
 How the boot test decides `pass`, `panic`, `hang`, `qemu-error` and `no-marker`, and what the
 exception-log check sets aside, is in `docs/ARCHITECTURE.md`, "How a boot is judged".
 
+### Direct boot checks
+
+`test-boot` follows the guest from early initialization to `someOS: BOOT PASS`.
+
+- **Initialization.** The harness seeds both ends of `.bss` with nonzero words and
+  checks that startup clears them. Serial output covers translation, physical pages,
+  heap initialization, timers, threads and Swift tasks.
+- **Concurrency.** Both cores must tick. Two typed domains and two EL0 programs run
+  concurrently. A newly runnable thread must wake an idle core before its next tick.
+  The tests exercise channels, contained faults, supervision and stop requests.
+- **Drivers.** The PL031 interrupt wakes the clock driver across two lifetimes. Two
+  domains exchange a page buffer 100 times. The entropy driver faults while the device
+  holds a page. After reset the next driver receives its full allowance and completes
+  three two-segment requests through interrupts.
+- **Device traffic.** `Tests/Boot/check-virtio.sh` checks feature negotiation before
+  each of six queue setups, descriptor chains, disk flushes, 246 GPU commands and two
+  attachments. The compositor continues after the display driver faults at frame 40
+  of 120. The restarted driver completes the sequence.
+- **Storage.** A supervised service recovers from an interrupted commit. The trace
+  includes initialization, the interrupted commit and four later commits, with flushes
+  before and after the two superblock copies. The author can write and the reader has
+  read-only access. On a disk from `Tools/disk-image.py`, the first MiB contains the host's 64 KiB
+  at offset zero, the
+  scribe's 64 KiB at 512 KiB and zeros elsewhere. `Tests/Boot/check-store.py`
+  validates the store beyond that region.
+- **Exceptions.** The log must account for timer interrupts and returns, allowing one
+  in-flight interrupt on the secondary core at shutdown. It also checks secondary
+  startup (`--cores`), EL0 exceptions (`--boxes`), contained faults (`--domain-faults`)
+  and preemption returns (`--preemption-point`). The expected fault count is
+  `STORE_DOMAIN_CPU_FAULTS` on a fresh disk or `DOMAIN_CPU_FAULTS` on the null disk,
+  where the storage commit is skipped.
+
 ## Outside `make test`
+
+| Extended storage tests | Coverage | Failure conditions |
+| --- | --- | --- |
+| `test-storage-trace` | Whatever comes after whatever, the store keeps what it answered. Not part of `make test`: it takes about a minute. The store's library does 100,000 random steps, 2,500 for each of 40 seeds, on a simulated disk: documents and large values written, linked, renamed and removed in four sessions, commits, older revisions opened and gone back to, room made, scrubs. Between them the power goes, also in the middle of a step, with each unflushed write lost, kept or torn; the disk refuses a request; one copy of something goes bad; and on a copy of the disk something is destroyed for good. After each step the answer is held against a model (`Libraries/StoreTrace`) that knows nothing of disks. `SEEDS=41-440` does other traces, a million steps in about eight minutes. A trace that goes wrong is shortened to the fewest steps that still do, and left in `build/storage-trace/trace-<seed>.txt`, which `TRACE=<file>` does again. | The seed, the step, what was wrong, and the file with the shortened trace. |
+| `test-storage-boots` | What `make run` keeps never fills up. Not part of `make test`: it takes about half an hour. The normal kernel boots `STORAGE_BOOT_COUNT` times, 300, on one image of 4 MiB, each a boot that must pass; then `Tests/Boot/check-store.py old-author` requires 900 commits, fewer revisions than that, and each of those whole. | A boot that fails, or a commit too few. |
 
 - **`make lint`:** the formatter, `Tests/Lint/source-checks.sh` (layering, who may say `unsafe`,
   single owners, banned words, file length) and `Tests/Lint/boot-strings.sh`, which checks that the
@@ -125,7 +158,7 @@ exception-log check sets aside, is in `docs/ARCHITECTURE.md`, "How a boot is jud
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the
   link; `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
 
-## Breakages: do the tests notice?
+## Regression checks with deliberate breakages
 
 A test that passes says little until it has been seen to fail. `make test-breakages` breaks a copy of the
 tree in `build/breakages`, in one place at a time, and requires that a test notices. Each file of
@@ -160,7 +193,7 @@ that test the drivers and the storage domain, `-DSELFTEST_DISK_DEPARTURES`,
 `SELFTEST_KERNEL_DEFINES_<name>` in the Makefile; `test-kernels` builds them all at once. The kernel reads no `/chosen/bootargs` yet, so nothing is passed to it at
 run time.
 
-## Logs, and running one boot by hand
+## Logs and manual boot tests
 
 A boot test leaves its logs in `build/boot-test/<name>/`, named after its target without `test-`
 (`pass` for `test-boot`): `serial.log` (what the kernel printed), `qemu.log` (every exception each

@@ -1,15 +1,13 @@
-# The hosted seam: what `Core` asks of the machine
+# Hosted execution and the machine interface
 
-Invariant 15 says that everything above `Arch` and the drivers builds unchanged for the hosted
-application. `make test-hosted-seam` checks the build half of that on every `make test`. It builds
-everything above `Arch` for macOS, as Embedded Swift with the kernel's flags, against
-`Kernel/Arch/host-stub`. The stub declares the public interface of `Kernel/Arch/aarch64` that the
-modules above use, and runs nothing.
+[Invariant 15](INVARIANTS.md) requires the modules above `Arch` and the drivers to
+build unchanged for a hosted application. `make test-hosted-seam` checks this as part
+of `make test`. It compiles Embedded Swift for macOS with the kernel's flags against
+the declarations in `Kernel/Arch/host-stub`. The stub implements no guest behavior.
 
-This report is the other half. A build checks names and types, not meaning. Below, each name of
-the interface is sorted by whether its meaning carries to a Mac. It was written on 2026-12-14, when
-the check first passed. It records what was there then; the check keeps the build half true from
-then on.
+This analysis records the interface as of the first successful build on 2026-12-14.
+It groups operations by whether their semantics carry over to macOS. Ongoing build
+checks verify names and types. Behavioral equivalence requires separate testing.
 
 ## What the first build found
 

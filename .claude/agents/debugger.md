@@ -1,6 +1,6 @@
 ---
 name: debugger
-description: Finds out why a someOS kernel hangs, faults, resets or prints the wrong thing in QEMU — reads the serial and exception logs, attaches a debugger to the halted machine, inspects registers, page tables and memory, and names the cause with evidence. Also captures and reads framebuffer screenshots once the kernel has a display. Use when a boot fails and the reason is not obvious from the log. Does not change code.
+description: Finds out why a someOS kernel hangs, faults, resets or prints the wrong thing in QEMU — reads the serial and exception logs, attaches a debugger to the halted machine, inspects registers, page tables and memory, and names the cause with evidence. Also captures and inspects framebuffer images for display tests. Use when a boot fails and the reason is not obvious from the log. Does not change code.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash

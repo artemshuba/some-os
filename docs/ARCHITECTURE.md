@@ -1,16 +1,20 @@
 # someOS Architecture
 
-The design of what is built, and where to find it. `VISION.md` says where the system is going;
-this file follows the code and changes in the same commit as the code. Last updated: 2026-12-16.
+This guide describes the current implementation and maps its components to source
+files. Update it alongside the code. [Vision](VISION.md) covers the target architecture.
 
 Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the PL011 manual
 (Arm DDI 0183G), and the Arm ARM (DDI 0487 M.d) for the CPU. The code carries the same citation beside each constant.
 
 ## What exists
 
-`make run-uefi` starts the persistent system on QEMU's AArch64 `virt` machine. The serial
-terminal shows the [disk boot](#uefi-disk-boot), version and command prompt. `make run`
-starts the direct profile, runs the demonstrations below and powers off.
+`make run-uefi` boots the persistent system on QEMU's AArch64 `virt` machine. The serial
+terminal shows the [disk boot](#uefi-disk-boot), version and command prompt. Use
+`make run-keyboard` to add [VirtIO input](#keyboard-input) from a QEMU window.
+
+The direct profile (`make run`) initializes the kernel, starts secondary cores and
+exercises drivers, isolation and storage before powering off. The following transcript
+shows selected diagnostics from a successful direct boot.
 
 ```
 someOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
@@ -195,7 +199,7 @@ window focus to type. The serial terminal displays the prompt, echo and command 
 1. `VirtioInventory` scans the firmware device tree. Device ID 18 covers keyboards and
    pointing devices. After reset and feature negotiation, `VirtioTransport.isKeyboard`
    selects the `EV_KEY` bitmap and checks for Enter, A and Space before retaining the
-   first matching device. The probe leaves the transport reset (VirtIO 1.3, `5.8`).
+   first matching device. The probe leaves the transport reset (VirtIO 1.3, section 5.8).
 2. `KeyboardInput` starts a supervised `Keyboard` domain. Each lifetime receives a
    fresh device capability, a 32-page allowance and a typed output channel. The driver
    posts 32 writable buffers to queue zero before reporting readiness. Each exposes
@@ -586,7 +590,7 @@ keeps the whole image slot and derives free ranges and bitmap placement from the
   addresses, the 4 KiB granule) at virtual = physical, inside the first 512 GiB, the reach of
   level 0 entry 0. The upper half is closed (`TCR_EL1.EPD1`): any access there faults at level 0.
   The lower half was chosen because Embedded Swift 6.4.3 treats an object whose address has bit
-  63 set as immortal, so retain and release would do nothing (owner, 2026-12-12).
+  63 set as immortal, so retain and release would do nothing.
 - **Kinds of memory.** `MemoryUse` in `Kernel/Support/Translation` names four: code (read-only,
   executable), constants (read-only), data (read-write) and device (Device-nGnRE, read-write).
   Nothing is both writable and executable, and `SCTLR_EL1.WXN` enforces it even if a table bit
@@ -873,7 +877,7 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   box's 512 GiB from `0x80_0000_0000`, mapped with the three box uses of `MemoryUse`: `AP[1]` set,
   so EL0 may reach them, `PXN`, so EL1 never runs them, and `nG`, so their TLB entries carry the
   box's address space identifier, 1 to 255, from `KernelMemory`. The region keeps bit 63 clear,
-  which an Embedded Swift program in a box will need (owner, 2026-12-13).
+  which an Embedded Swift program in a box will need.
 - **Its frames.** A box gets one run of 64 page frames when it is made, and its tables, program,
   stack and heap all come from that run (`BoxFrameBudget`); the whole run goes back when it ends.
   A box that asks for more than its budget is refused; the kernel does not run short.
@@ -1142,8 +1146,8 @@ the domains.
   channels that share one readiness event): it shows whole lines as they come from any of them, so a
   domain that waits for another never waits for its own console to be read. A line longer than a
   channel's buffer is shown in parts as they come; another channel's line may come between them,
-  after the reader ends the part's line. One reader rather than writes that never wait: owner,
-  2026-12-14, M5.
+  after the reader ends the part's line. A single reader drains the channels, allowing writers to wait
+  when their buffers fill.
 
 ## Device registers
 
@@ -1878,11 +1882,13 @@ Built:
   as is `Inspector`, which has the store read and checked,
   `Painter`, which draws a
   starting screen, `Compositor`, which brings its frames to the display, and `Display`, which
-  drives virtio-gpu.
+  drives virtio-gpu. The persistent boot profile starts `Keyboard` when it finds a
+  VirtIO keyboard.
 - `Libraries` — the libraries, one folder and one module each, which protocols and domains may
   import: today `StoreFormat`, the store's format and its hash, and in `Space`, `Trees`, `Engine`
   and `Reclaim` what keeps a store on a disk of any size and makes room in it; and `StoreTrace`, random steps for a
   store and the model of what it should then hold, for the tests on the host and the replayer.
+  `KeyboardLayout` translates input events to ASCII and holds the keyboard's modifier state.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
   `someOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
   collections, snapshots and transactions, and `Screen`, the screen's size, a

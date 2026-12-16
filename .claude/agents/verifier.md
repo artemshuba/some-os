@@ -32,7 +32,7 @@ fails, report it with the failing lines; do not fix it and do not chase the caus
 - **Check what was built.** Confirm the ELF you booted is the one you just built (path and
   modification time), and that the build used the toolchain `docs/TOOLCHAIN.md` names.
 - **Leave no QEMU behind.** Stop only the processes you started, by process id. Never
-  `pkill qemu`: the owner may have one running.
+  `pkill qemu`: other sessions may be using QEMU.
 - Failures already present on `main` are not the change's fault; compare against `main` when a
   failure looks unrelated.
 - Never install software. If a tool is missing, report which one.
