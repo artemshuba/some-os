@@ -1,7 +1,7 @@
 import Support
-import SwiftOS
+import someOS
 
-// A capability's slot name and the slot table's identifier are the same two numbers: SwiftOS names
+// A capability's slot name and the slot table's identifier are the same two numbers: someOS names
 // slots its own way, since a domain may not see the kernel's types.
 
 extension SlotID {

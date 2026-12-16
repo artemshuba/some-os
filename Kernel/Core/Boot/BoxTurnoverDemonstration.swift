@@ -33,7 +33,7 @@ enum BoxTurnoverDemonstration {
     /// The start of the demonstration's line.
     ///
     /// Part of the boot-test interface: the boot test requires `BOX_TURNOVER_LINE` in the Makefile.
-    private static let lineStart: StaticString = "SwiftOS: boxes: "
+    private static let lineStart: StaticString = "someOS: boxes: "
 
     private static let keptReason: StaticString = "boxes kept page frames, heap, stacks or identifiers after they ended"
     private static let failedReason: StaticString = "a box of the turnover found its pages dirty, or failed"

@@ -1,6 +1,6 @@
 import Block
 import Store
-import SwiftOS
+import someOS
 
 /// What the storage domain is started with: its console, the disk, where on it the store starts and whether
 /// it may be made, its allowance of pages, its clients and inspectors, and where it faults on purpose, if it does.

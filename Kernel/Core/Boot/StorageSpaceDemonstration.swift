@@ -5,7 +5,7 @@
     import Store
     import StoreFormat
     import Support
-    import SwiftOS
+    import someOS
 
     /// The proof that a small store goes on for as long as its clients remove or replace what they keep: the
     /// churner commits many times what it holds, round after round, while the storage domain makes room, and an

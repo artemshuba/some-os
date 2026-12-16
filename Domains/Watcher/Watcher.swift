@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A typed domain that waits on a channel whose sender's domain faults: the fault must end its wait
 /// with ``ChannelError/closed``, as any end of that domain would.

@@ -112,7 +112,7 @@ case "$kind" in
         address=$(field FAR)
         [ "$address" = ffff000000000000 ] || fail "unexpected fault address 0x$address"
         [ "$pc" = "$(symbol arch_selftest_load)" ] || fail "0x$pc does not point to arch_selftest_load"
-        previous='SwiftOS: about to read '
+        previous='someOS: about to read '
         reason="read of unmapped memory: address 0x$address,"
         ;;
     fault-null)
@@ -187,10 +187,10 @@ case "$kind" in
     *) fail "unknown test $kind" ;;
 esac
 
-expected="SwiftOS: PANIC: $reason core $core, pc 0x$pc, syndrome 0x$syndrome"
+expected="someOS: PANIC: $reason core $core, pc 0x$pc, syndrome 0x$syndrome"
 awk -v expected="$expected" -v previous="$previous" '
-    /^SwiftOS: PANIC:/ { panics++ }
-    /^SwiftOS: BOOT PASS/ { passed = 1 }
+    /^someOS: PANIC:/ { panics++ }
+    /^someOS: BOOT PASS/ { passed = 1 }
     $0 == expected && (previous == "" || last == previous) { matched = 1 }
     { last = $0 }
     END { exit !(matched && panics == 1 && !passed) }

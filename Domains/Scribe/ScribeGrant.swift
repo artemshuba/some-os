@@ -1,5 +1,5 @@
 import Block
-import SwiftOS
+import someOS
 
 /// What the scribe is started with: its console, the disk's channel, and its allowance of pages.
 public struct ScribeGrant: ~Copyable, Sendable {

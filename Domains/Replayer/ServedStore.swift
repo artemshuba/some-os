@@ -1,7 +1,7 @@
 import Store
 import StoreFormat
 import StoreTrace
-import SwiftOS
+import someOS
 
 /// The storage domain as what a trace runs on: every step is a client's request, and nothing is known of the disk.
 struct ServedStore: ~Copyable, TraceTarget {

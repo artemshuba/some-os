@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A page buffer as the store's format sees it: blocks, each a page.
 struct DiskBuffer: ~Copyable, StoreBuffer {

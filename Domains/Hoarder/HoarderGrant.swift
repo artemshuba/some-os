@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// What the hoarder is started with: its console, its rights to collections, and its allowance of pages.
 public struct HoarderGrant: ~Copyable, Sendable {

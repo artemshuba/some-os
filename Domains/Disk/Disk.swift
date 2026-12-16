@@ -1,5 +1,5 @@
 import Block
-import SwiftOS
+import someOS
 
 /// A driver domain: it drives the machine's virtio block device, and serves its clients'
 /// ``BlockRequest``s over a channel.

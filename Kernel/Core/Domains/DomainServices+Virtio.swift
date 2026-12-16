@@ -1,6 +1,6 @@
 import Drivers
 import Support
-import SwiftOS
+import someOS
 
 extension DomainServices {
     /// A capability over `port`'s device held by `holder`, minted by the kernel as part of its grant.

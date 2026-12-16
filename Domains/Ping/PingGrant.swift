@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What ping is started with: its console, the consoles the kernel gives it to pass on, the channel
 /// of pong's requests, and the channel it hands pong a console on.

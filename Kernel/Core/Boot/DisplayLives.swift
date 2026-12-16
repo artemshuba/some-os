@@ -1,7 +1,7 @@
 import Display
 import Screen
 import Support
-import SwiftOS
+import someOS
 
 /// What the kernel keeps for the lives of the display domain, each a domain of its own on a fresh
 /// grant: the GPU's port, the channel on which it gives the compositor a link to each life, and each

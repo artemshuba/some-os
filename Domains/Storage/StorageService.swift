@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The storage domain's work: the clients it serves, the sessions they opened, and what each may do.
 ///

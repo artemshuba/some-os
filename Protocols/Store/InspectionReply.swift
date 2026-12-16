@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The answer to an ``InspectionRequest``.
 public struct InspectionReply: Transferable, BitwiseCopyable {

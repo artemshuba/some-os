@@ -1,5 +1,5 @@
 import Screen
-import SwiftOS
+import someOS
 
 /// A domain that brings the painter's frames to the screen through the display, and outlives the
 /// display's lives.

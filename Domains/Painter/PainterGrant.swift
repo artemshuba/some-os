@@ -1,5 +1,5 @@
 import Screen
-import SwiftOS
+import someOS
 
 /// What the painter is started with: its console, its allowance of pages, and its two channels with
 /// the compositor: one to send its surfaces on, drawn, and one to have them back on, shown.

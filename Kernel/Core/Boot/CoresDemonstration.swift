@@ -44,16 +44,16 @@ enum CoresDemonstration {
     private static let lendLimitTicks: UInt64 = 2
 
     private static let spinnersLine: StaticString =
-        "SwiftOS: domains spinner and twin: ran their own code at once, on two cores\n"
+        "someOS: domains spinner and twin: ran their own code at once, on two cores\n"
     private static let spinnersMissedLine: StaticString =
-        "SwiftOS: domains spinner and twin: never seen running their own code at once\n"
+        "someOS: domains spinner and twin: never seen running their own code at once\n"
     private static let wakeLine: StaticString =
-        "SwiftOS: cores: a thread made ready while another core idled ran there before its next tick\n"
+        "someOS: cores: a thread made ready while another core idled ran there before its next tick\n"
     private static let wakeMissedLine: StaticString =
-        "SwiftOS: cores: a thread made ready while another core idled waited for that core's tick\n"
+        "someOS: cores: a thread made ready while another core idled waited for that core's tick\n"
 
     /// The domains' lines, which a spinner never writes, would start with this.
-    private static let domainLineStart: StaticString = "SwiftOS: domain "
+    private static let domainLineStart: StaticString = "someOS: domain "
 
     /// Runs both steps when `coreCount` cores run, and writes a line for each; with one core, writes
     /// nothing.

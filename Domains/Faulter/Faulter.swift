@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A typed domain that fails at once, in the way its grant names: the kernel must end it alone and
 /// go on.

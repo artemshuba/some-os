@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a faulter is started with: how to fail, the number to fail with, and a sender it holds and
 /// never sends on, so that its peer learns of its end.

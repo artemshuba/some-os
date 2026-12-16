@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The answer to a ``SessionRequest``: how it went, what was found, and the request's buffer back.
 public struct SessionReply: ~Copyable, Transferable {

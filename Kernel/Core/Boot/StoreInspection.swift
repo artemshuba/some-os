@@ -2,7 +2,7 @@
     import Drivers
     import Inspector
     import Support
-    import SwiftOS
+    import someOS
 
     /// The inspector, for a round of the storage domain's: alone with it, or beside its clients.
     ///

@@ -1,6 +1,6 @@
 import Arch
 import Support
-import SwiftOS
+import someOS
 
 /// Keeps one typed domain running: starts it, starts it again when a fault ends it, within a budget
 /// of restarts, and gives up past the budget; stops it for good when asked.

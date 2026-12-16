@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// What a client may not ask of a large value, each of which must be an error that changes nothing.
 struct Misuse: ~Copyable {

@@ -27,7 +27,7 @@ enum DomainDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires the `BOX_…_LINE`s in the Makefile.
     /// Change them with this text, the programs' lines and the endings' words (`DomainEnd`).
-    static let lineStart: StaticString = "SwiftOS: box "
+    static let lineStart: StaticString = "someOS: box "
 
     /// How many ticks the spinner's parent sleeps before it stops the spinner.
     private static let spinnerTicks: UInt64 = 5

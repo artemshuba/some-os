@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// What the inspector is started with: its console, and its right to have the store read and checked. It has no
 /// right to a collection, and needs no pages: no value ever reaches it.

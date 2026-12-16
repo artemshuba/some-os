@@ -1,5 +1,5 @@
 // expect-error: value of type 'VirtioWritableChain' has no member 'deviceReads'
-import SwiftOS
+import someOS
 
 /// Gives the device a segment to read after one it writes, which the standard forbids (virtio 1.3,
 /// 2.7.4.2). Once a request has moved on to the segments the device writes, it has no way to add one

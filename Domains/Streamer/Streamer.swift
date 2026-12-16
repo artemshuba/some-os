@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A client whose values are larger than any object: films of 17 MB, which it writes, changes, cuts off and
 /// renames through one session, a run of bytes at a time, with pages for three such runs.

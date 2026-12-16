@@ -7,14 +7,14 @@ import Synchronization
 ///
 /// Part of the boot-test interface: `Tests/Boot/boot-test.sh` classifies a run as a panic when this
 /// text appears anywhere in the serial output, its `PANIC_PREFIX`. Change both together.
-private let panicPrefix: StaticString = "SwiftOS: PANIC: "
+private let panicPrefix: StaticString = "someOS: PANIC: "
 
 /// The line a panic prints before its own when another core did not stop in time: it may then
 /// have printed into the panic's line.
 ///
 /// Part of the boot-test interface: the Makefile's `CORES_NOT_STOPPED_LINE`, which the panic tests
 /// require to be absent. Change both together.
-private let coresNotStoppedLine: StaticString = "SwiftOS: a core did not stop before the panic\n"
+private let coresNotStoppedLine: StaticString = "someOS: a core did not stop before the panic\n"
 
 /// Whether a core has begun to panic: the first to set it prints, and every later one halts in
 /// silence.
@@ -22,7 +22,7 @@ private let panicking = Atomic<Bool>(false)
 
 /// Stops the kernel: prints what was violated and where, then powers the machine off.
 ///
-/// The one panic entry point. It prints one line, `SwiftOS: PANIC: <reason> (<file>:<line>)`, on a
+/// The one panic entry point. It prints one line, `someOS: PANIC: <reason> (<file>:<line>)`, on a
 /// second owner of the console, so it works whoever holds the console and whether or not it was
 /// opened: the early console's port until the device tree has given the console's registers, the
 /// discovered console's after. If the machine does not power off, it halts.
@@ -65,7 +65,7 @@ public func panic(_ reason: StaticString, file: StaticString = #fileID, line: UI
 /// Stops the kernel on a fault the CPU reported: prints what happened and where, then powers the
 /// machine off.
 ///
-/// It prints one line, `SwiftOS: PANIC: <reason>: [address 0x…, ][vector <n>, ]pc 0x…, syndrome
+/// It prints one line, `someOS: PANIC: <reason>: [address 0x…, ][vector <n>, ]pc 0x…, syndrome
 /// 0x…`, on a second owner of the console, after a line break, for the same reasons as the other
 /// `panic`. A fault line has no `file:line`: the CPU knows the address of the instruction, and
 /// `llvm-symbolizer --obj=<kernel.elf> <pc>` turns it into a source line. It masks interrupts

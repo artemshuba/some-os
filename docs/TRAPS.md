@@ -76,7 +76,7 @@ kernel that the code does not make obvious. Read the group your change touches b
 ## Debugging
 
 - **A fault prints an address, not a source line.** A CPU fault or a Swift trap (a failed
-  `precondition`, an integer overflow) prints `SwiftOS: PANIC: <reason>: ... pc 0x…, syndrome
+  `precondition`, an integer overflow) prints `someOS: PANIC: <reason>: ... pc 0x…, syndrome
   0x…` and powers off. `llvm-symbolizer --obj=<absolute path to kernel.elf> <pc>`, in the
   toolchain's `usr/bin`, names the function and the line. A fault before `_start` installs the
   vector table, or a second fault while one is reported, still ends as `hang`; the first `Taking
@@ -152,7 +152,7 @@ kernel that the code does not make obvious. Read the group your change touches b
   captured by an escaping closure"), so `Task { send(buffer) }` does not compile. Keep the values
   in a `final class` the task captures, as the filler's `Leftovers` does.
 - **Taking a stored property out of a noncopyable struct of another module needs the struct
-  `@frozen`** ("cannot partially consume 'used' of non-frozen type"). SwiftOS hands values out by
+  `@frozen`** ("cannot partially consume 'used' of non-frozen type"). someOS hands values out by
   a method instead, as `UsedChain.take(_:)` does.
 - **A call to a function that returns `Never` after a noncopyable local is declared warns "will
   never be executed"** on the local's declaration, as its destruction is unreachable. The entropy

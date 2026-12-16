@@ -5,7 +5,7 @@ import Storage
 import Store
 import StoreFormat
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that a typed value outlives the boot, and the domain that keeps it, and that a
 /// client reaches what its right says and nothing else: four typed domains, each with only the right it

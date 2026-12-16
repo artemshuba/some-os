@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// Reading all of the store and checking it, one step at a time beside the sessions, as making room does.
 extension SharedStore {

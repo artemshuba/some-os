@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A client that has the storage domain make room, again and again: it commits far more than the store
 /// holds, and requires that no commit is lost or done twice, whatever the room and whenever the storage

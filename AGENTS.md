@@ -1,9 +1,9 @@
-# SwiftOS
+# someOS
 
 How work is done in this repository, by any agent: Claude Code reads this file through `CLAUDE.md`,
 Codex and other agents read it directly.
 
-SwiftOS is the owner's own hobby operating system, written in Embedded Swift for 64-bit ARM. It
+someOS is the owner's own hobby operating system, written in Embedded Swift for 64-bit ARM. It
 runs only in QEMU on the owner's Mac; nothing ships to anyone. Read `READ_FIRST_PROJECT_CONTEXT.md`
 before changing anything: it is the map of the project, its commands, its layers and its rules, and
 says where each subject lives in full. `docs/VISION.md` holds the concept and the target

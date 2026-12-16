@@ -1,5 +1,5 @@
 import Screen
-import SwiftOS
+import someOS
 
 /// A driver domain: it drives the machine's virtio GPU in 2D, and shows whatever the compositor
 /// draws into its frame.

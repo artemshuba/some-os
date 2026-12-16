@@ -36,7 +36,7 @@ enum DomainRegistry {
     ///
     /// Every channel hangs from an open slot of one of its ends, and a message's type is finite, so
     /// no channel keeps itself alive: a domain keeps at most this many channels in the kernel, each
-    /// with at most `SwiftOS.maximumChannelCapacity` messages.
+    /// with at most `someOS.maximumChannelCapacity` messages.
     static let maximumSlotsPerHolder = 64
 
     /// The registry's state.

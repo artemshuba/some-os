@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The right to have the whole store read and checked: what a ``Store`` is not, and cannot give.
 ///

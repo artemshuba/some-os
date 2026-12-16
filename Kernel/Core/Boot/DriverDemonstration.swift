@@ -40,7 +40,7 @@ enum DriverDemonstration {
 
         console.write(
             returned
-                ? "SwiftOS: domains under drivers: every page frame, buffer and interrupt line came back\n"
-                : "SwiftOS: domains under drivers: a page frame, buffer or interrupt line was not given back\n")
+                ? "someOS: domains under drivers: every page frame, buffer and interrupt line came back\n"
+                : "someOS: domains under drivers: a page frame, buffer or interrupt line was not given back\n")
     }
 }

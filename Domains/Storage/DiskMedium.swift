@@ -1,6 +1,6 @@
 import Block
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A run of a disk's blocks as what a store lies on.
 ///

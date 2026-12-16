@@ -38,7 +38,7 @@ enum ExceptionMigration {
             panic("no allocation resumed on the core whose interrupt it sampled")
         }
 
-        console.write("SwiftOS: heap: allocation continued on the core whose interrupt it sampled\n")
+        console.write("someOS: heap: allocation continued on the core whose interrupt it sampled\n")
     }
 
     /// Lets a single allocation wait for a peer interrupt just before the heap checks its context.

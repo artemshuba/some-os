@@ -10,7 +10,7 @@ import Support
 /// code without the lock.
 enum CoreStartup {
     /// The start of the line that says how many cores run.
-    private static let lineStart: StaticString = "SwiftOS: cpus: "
+    private static let lineStart: StaticString = "someOS: cpus: "
 
     /// The rest of that line.
     private static let lineEnd: StaticString = " started, each ticking on its own timer\n"

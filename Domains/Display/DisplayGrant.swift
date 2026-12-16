@@ -1,5 +1,5 @@
 import Screen
-import SwiftOS
+import someOS
 
 /// What each life of the display domain is started with: its console, the virtio GPU, its allowance
 /// of pages, the two channels its frame travels on to the compositor and back, and after which

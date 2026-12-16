@@ -4,7 +4,7 @@ import Drivers
 import Painter
 import Screen
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that what the screen shows outlives the driver that shows it: three typed
 /// domains bring a starting screen, the Swift bird with a bar under it that fills over 120 frames,
@@ -148,20 +148,20 @@ enum DisplayDemonstration {
 
         console.write(
             faultedThenFinished && lives.laterLivesStartedQuiet
-                ? "SwiftOS: display: its first life faulted, and its next life started on a fresh grant over a reset device\n"
-                : "SwiftOS: display: its first life did not fault, or its next life started on what the first left\n")
+                ? "someOS: display: its first life faulted, and its next life started on a fresh grant over a reset device\n"
+                : "someOS: display: its first life did not fault, or its next life started on what the first left\n")
     }
 
     /// Writes what the kernel saw of the frames attached to the device behind `port`.
     private static func writeFrames(of port: VirtioPort, to console: inout Drivers.Console) {
         console.write(
             port.attachmentsEndedByReset == attachmentsEndedByReset
-                ? "SwiftOS: display: the frame the first life handed over stopped being attached when the device was reset\n"
-                : "SwiftOS: display: the resets of the device did not end exactly one attachment, that of the frame of the first life\n"
+                ? "someOS: display: the frame the first life handed over stopped being attached when the device was reset\n"
+                : "someOS: display: the resets of the device did not end exactly one attachment, that of the frame of the first life\n"
         )
         console.write(
             port.attachmentsKeptUntilReset == framesLetGo
-                ? "SwiftOS: display: the frame the compositor let go of went back only after its device was reset\n"
-                : "SwiftOS: display: the frame the compositor let go of did not wait for its device to be reset\n")
+                ? "someOS: display: the frame the compositor let go of went back only after its device was reset\n"
+                : "someOS: display: the frame the compositor let go of did not wait for its device to be reset\n")
     }
 }

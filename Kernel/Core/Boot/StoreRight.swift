@@ -1,7 +1,7 @@
 import Store
 import StoreFormat
 import Support
-import SwiftOS
+import someOS
 
 /// A right to one collection of the store, as the kernel gives it: to one domain, again at each life of
 /// the storage domain, since the channel that is the right ends with the life that serves it.

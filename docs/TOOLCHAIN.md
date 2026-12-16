@@ -1,6 +1,6 @@
 # Toolchain
 
-What builds, runs and debugs SwiftOS on the owner's Mac, and the documents facts are checked
+What builds, runs and debugs someOS on the owner's Mac, and the documents facts are checked
 against. Its traps are in `docs/TRAPS.md`, "Tools and references".
 
 Checked on the owner's Mac on 2026-12-11. Both tools below were installed with the owner's

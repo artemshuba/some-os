@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a spinner is started with: the console it would report on, and where its steps start.
 public struct SpinnerGrant: ~Copyable, Sendable {

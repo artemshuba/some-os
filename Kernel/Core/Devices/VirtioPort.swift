@@ -1,6 +1,6 @@
 import Drivers
 import Support
-import SwiftOS
+import someOS
 
 /// A virtio device, as the kernel holds it for a driver domain: its transport, the page of its
 /// queue's rings, its line, and the requests the domain gave it and has not taken back.

@@ -6,7 +6,7 @@
     import StoreFormat
     import StoreTrace
     import Support
-    import SwiftOS
+    import someOS
 
     /// The proof that the store does in the kernel what its library does on the host: the replayer does the traces
     /// that the library's tests wrote into the store, one in each round, each on four collections of its own.

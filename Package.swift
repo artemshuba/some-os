@@ -14,7 +14,7 @@ import PackageDescription
 /// take eight times the processor's time when its generic code stays generic. Flags of a target do not do instead: the
 /// build system waits for the files that its configuration writes, and a clean build fails.
 let package = Package(
-    name: "SwiftOS",
+    name: "someOS",
     platforms: [.macOS(.v26)],
     targets: [
         .target(

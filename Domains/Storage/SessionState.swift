@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// What the storage domain knows of one session: the entries it reads, what it changed in them, whether
 /// it may, and which objects it was shown. And what it answers to each request.

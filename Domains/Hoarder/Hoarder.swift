@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A client that takes all a store gives: it reaches every limit of the storage domain, and requires
 /// that each is an error it gets, and never the storage domain's end.

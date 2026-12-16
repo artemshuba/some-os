@@ -1,4 +1,4 @@
-# SwiftOS Architecture
+# someOS Architecture
 
 The design of what is built, and where to find it. `VISION.md` says where the system is going;
 this file follows the code and changes in the same commit as the code. Last updated: 2026-12-16.
@@ -12,77 +12,77 @@ The kernel boots on QEMU's `virt` machine, prints from Swift on the serial port,
 timer interrupts and powers the machine off:
 
 ```
-SwiftOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
-SwiftOS: memory 0x0000000040000000..<0x0000000048000000
-SwiftOS: timer interrupt 27, counter at 62500000 Hz, ticking at 100 Hz
-SwiftOS: tick 1
-SwiftOS: tick 2
-SwiftOS: tick 3
-SwiftOS: cpus: 2 started, each ticking on its own timer
-SwiftOS: domains spinner and twin: ran their own code at once, on two cores
-SwiftOS: cores: a thread made ready while another core idled ran there before its next tick
-SwiftOS: heap: …
-SwiftOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
-SwiftOS: threads: both finished, stacks returned
-SwiftOS: threads: …
-SwiftOS: tasks: actor counted 1000
-SwiftOS: tasks: group sum 5050
-SwiftOS: tasks: slept 3 ticks
-SwiftOS: tasks: slept 10 ms from three points of a tick
-SwiftOS: tasks: cancelled 41 sleepers
-SwiftOS: tasks: a sleeper woke while the queue stayed full
-SwiftOS: box first: hello from EL0
-SwiftOS: box first: exited with 0
-SwiftOS: box hello: hello from a box, in C
-SwiftOS: box hello: exited with 0
-SwiftOS: box grower: 4 pages of heap, zero and writable
-SwiftOS: box grower: 1000 more pages refused, as the budget holds fewer
-SwiftOS: box grower: a heap past the stack refused
-SwiftOS: box grower: exited with 0
-SwiftOS: box heapedge: the most its budget holds, across a table line, after refusals that changed nothing
-SwiftOS: box heapedge: exited with 0
-SwiftOS: box primes: 2 3 5 7 11 13 17 19 23 29 … 967 971 977 983 991 997
-SwiftOS: box primes: 168 primes below 1000, sorted, 4 checks passed
-SwiftOS: box primes: the exit handler ran, unflushed
-SwiftOS: box primes: exited with 0
-SwiftOS: box fpstate: kept its rounding mode, flags and thread word through calls and ticks
-SwiftOS: box fpstate: exited with 0
-SwiftOS: box fpstate: the kernel kept its own floating-point control, flags and thread word
-SwiftOS: box writablecode: not started: a segment is both writable and executable
-SwiftOS: box intruder: stopped by a fault: write at 0x0000000040200000
-SwiftOS: box hijacker: stopped by a fault: execute at 0x0000000040200000
-SwiftOS: box stackrunner: stopped by a fault: execute at 0x000000fffffffff0
-SwiftOS: box undefined: stopped by a fault: undefined instruction at 0x0000008000000000
-SwiftOS: box sandbox: handle 7 refused, as it was never granted
-SwiftOS: box sandbox: kernel memory refused as a buffer
-SwiftOS: box sandbox: a buffer past the end of the box refused
-SwiftOS: box sandbox: call 99 refused, as there is none
-SwiftOS: box sandbox: exited with 0
-SwiftOS: box spinner: stopped by its parent
-SwiftOS: box left: round 1, my word still mine
+someOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
+someOS: memory 0x0000000040000000..<0x0000000048000000
+someOS: timer interrupt 27, counter at 62500000 Hz, ticking at 100 Hz
+someOS: tick 1
+someOS: tick 2
+someOS: tick 3
+someOS: cpus: 2 started, each ticking on its own timer
+someOS: domains spinner and twin: ran their own code at once, on two cores
+someOS: cores: a thread made ready while another core idled ran there before its next tick
+someOS: heap: …
+someOS: threads: ping 1, pong 1, ping 2, pong 2, ping 3, pong 3
+someOS: threads: both finished, stacks returned
+someOS: threads: …
+someOS: tasks: actor counted 1000
+someOS: tasks: group sum 5050
+someOS: tasks: slept 3 ticks
+someOS: tasks: slept 10 ms from three points of a tick
+someOS: tasks: cancelled 41 sleepers
+someOS: tasks: a sleeper woke while the queue stayed full
+someOS: box first: hello from EL0
+someOS: box first: exited with 0
+someOS: box hello: hello from a box, in C
+someOS: box hello: exited with 0
+someOS: box grower: 4 pages of heap, zero and writable
+someOS: box grower: 1000 more pages refused, as the budget holds fewer
+someOS: box grower: a heap past the stack refused
+someOS: box grower: exited with 0
+someOS: box heapedge: the most its budget holds, across a table line, after refusals that changed nothing
+someOS: box heapedge: exited with 0
+someOS: box primes: 2 3 5 7 11 13 17 19 23 29 … 967 971 977 983 991 997
+someOS: box primes: 168 primes below 1000, sorted, 4 checks passed
+someOS: box primes: the exit handler ran, unflushed
+someOS: box primes: exited with 0
+someOS: box fpstate: kept its rounding mode, flags and thread word through calls and ticks
+someOS: box fpstate: exited with 0
+someOS: box fpstate: the kernel kept its own floating-point control, flags and thread word
+someOS: box writablecode: not started: a segment is both writable and executable
+someOS: box intruder: stopped by a fault: write at 0x0000000040200000
+someOS: box hijacker: stopped by a fault: execute at 0x0000000040200000
+someOS: box stackrunner: stopped by a fault: execute at 0x000000fffffffff0
+someOS: box undefined: stopped by a fault: undefined instruction at 0x0000008000000000
+someOS: box sandbox: handle 7 refused, as it was never granted
+someOS: box sandbox: kernel memory refused as a buffer
+someOS: box sandbox: a buffer past the end of the box refused
+someOS: box sandbox: call 99 refused, as there is none
+someOS: box sandbox: exited with 0
+someOS: box spinner: stopped by its parent
+someOS: box left: round 1, my word still mine
 …
-SwiftOS: box right: round 3, my word still mine
-SwiftOS: box left: exited with 0
-SwiftOS: box right: exited with 0
-SwiftOS: boxes left and right: ran interleaved, each keeping its own word at the same address
-SwiftOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
-SwiftOS: domain greeter: hello from a typed domain: 512 numbers summed to 131328 in 4 tasks
-SwiftOS: domain greeter: finished
-SwiftOS: domain greeter: its objects lived in its own heap, all freed by its end, and its jobs ran on its own thread
+someOS: box right: round 3, my word still mine
+someOS: box left: exited with 0
+someOS: box right: exited with 0
+someOS: boxes left and right: ran interleaved, each keeping its own word at the same address
+someOS: boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
+someOS: domain greeter: hello from a typed domain: 512 numbers summed to 131328 in 4 tasks
+someOS: domain greeter: finished
+someOS: domain greeter: its objects lived in its own heap, all freed by its end, and its jobs ran on its own thread
 …
-SwiftOS: domain overflow: stopped by a fault: a run-time check failed at 0x…
-SwiftOS: domain recursion: stopped by a fault: its stack overflowed at 0x…
-SwiftOS: domain hog: stopped by a fault: its heap ran out, asking for 8224 bytes
-SwiftOS: domains: 200 faulted in turn; every page frame, heap byte, thread stack and capability came back, and no task leaked into another thread
-SwiftOS: domain spinner: life 1 stopped by its parent
-SwiftOS: domain spinner: spun without awaiting for ticks, while other domains ran their jobs beside it
-SwiftOS: domain client: asked the counter 10 times, got 10 answers across 1 restart
-SwiftOS: domain counter: life 1 stopped by a fault: a run-time check failed at 0x…
-SwiftOS: domain counter: life 2 finished
+someOS: domain overflow: stopped by a fault: a run-time check failed at 0x…
+someOS: domain recursion: stopped by a fault: its stack overflowed at 0x…
+someOS: domain hog: stopped by a fault: its heap ran out, asking for 8224 bytes
+someOS: domains: 200 faulted in turn; every page frame, heap byte, thread stack and capability came back, and no task leaked into another thread
+someOS: domain spinner: life 1 stopped by its parent
+someOS: domain spinner: spun without awaiting for ticks, while other domains ran their jobs beside it
+someOS: domain client: asked the counter 10 times, got 10 answers across 1 restart
+someOS: domain counter: life 1 stopped by a fault: a run-time check failed at 0x…
+someOS: domain counter: life 2 finished
 …
-SwiftOS: domain crasher: its supervisor gave up after 3 restarts in 100 ticks
-SwiftOS: domains under supervision: every capability and thread stack came back
-SwiftOS: BOOT PASS
+someOS: domain crasher: its supervisor gave up after 3 restarts in 100 ticks
+someOS: domains under supervision: every capability and thread stack came back
+someOS: BOOT PASS
 ```
 
 Two cores run, under one kernel lock that typed domains' own code runs without. Interrupts are
@@ -230,7 +230,7 @@ and exclude firmware-owned pages before placing its frame bitmap or releasing an
 7. **`panic`, in `Kernel/Core/Panic/Panic.swift`,** is the one way the kernel stops on an error.
    It masks interrupts, asks the other cores to halt, waits for their acknowledgments (see
    "Cores"), takes the console over through `EarlyConsole.stealForPanic`, prints
-   `SwiftOS: PANIC: <reason> (<file>:<line>)`, and powers off.
+   `someOS: PANIC: <reason> (<file>:<line>)`, and powers off.
 
 ## Faults
 
@@ -248,7 +248,7 @@ and exclude firmware-owned pages before placing its frame bitmap or releasing an
 3. **`Machine.fault(vector:)`** reads `ESR_EL1`, `ELR_EL1` and, when the syndrome says it is valid,
    `FAR_EL1`, and returns a `Fault`. `Core` treats it as an opaque value and hands it to
    `panic(_ fault:)`, which prints, for example,
-   `SwiftOS: PANIC: read of unmapped memory: address 0x…, core 0, pc 0x…, syndrome 0x…` and powers
+   `someOS: PANIC: read of unmapped memory: address 0x…, core 0, pc 0x…, syndrome 0x…` and powers
    off.
    An abort is named by its fault status and direction: `read of unmapped memory`, `write to
    unmapped memory`, `write to read-only memory`, `execution of unmapped memory`, `execution of
@@ -386,7 +386,7 @@ and exclude firmware-owned pages before placing its frame bitmap or releasing an
    CPU interface, its timer, the timer's line and the two signals below), takes the kernel lock
    and joins the scheduler (`Scheduler.joinThisCore`): its first thread becomes its idle thread.
    The boot core waits, without the lock, until each started core has counted three ticks, at
-   most a second, then prints `SwiftOS: cpus: 2 started, each ticking on its own timer`.
+   most a second, then prints `someOS: cpus: 2 started, each ticking on its own timer`.
 6. **The kernel lock** (`Threads/KernelLock.swift`). Every discipline the kernel keeps by hand
    says that thread context never overlaps itself; with several cores that holds because kernel
    code runs only under one lock, a `SpinLock` (`Support`) with the number of the core that holds
@@ -413,7 +413,7 @@ and exclude firmware-owned pages before placing its frame bitmap or releasing an
 9. **A panic stops the others first.** The first core to panic wins an atomic flag and sends
    signal 1 to every core that joined; each halts in its handler and sets its bit in a mask. The
    panicking core waits up to a tick for every bit, then prints alone; a core that did not stop
-   in time is named by a line before the panic's (`SwiftOS: a core did not stop before the
+   in time is named by a line before the panic's (`someOS: a core did not stop before the
    panic`), which every panic test rejects. A core that panics second halts in silence. A core
    waiting for a lock with interrupts masked checks the flag each time round
    (`pauseOrHaltForPanic`), and pauses with `YIELD` otherwise: under QEMU's single-threaded TCG a
@@ -595,9 +595,9 @@ from `arch_preempted` on the preempted thread, which returns when the thread is 
   `Drivers` import `Support` and `Platform`, and `Core` imports `Support`, `Arch` and `Drivers`,
   and `_Concurrency`, never `Platform`. Each is compiled with only its dependencies on its search
   path.
-- **Typed domains add a module each, over one more.** `SwiftOS` imports only `_Concurrency` and is
-  built with the kernel's package name, `SwiftOSKernel`, as `Core` is. A domain in `Domains/` is
-  built after it, with `SwiftOS`, the protocols, the libraries and the runtime's module alone on its
+- **Typed domains add a module each, over one more.** `someOS` imports only `_Concurrency` and is
+  built with the kernel's package name, `someOSKernel`, as `Core` is. A domain in `Domains/` is
+  built after it, with `someOS`, the protocols, the libraries and the runtime's module alone on its
   search path and without the
   package name, and only after `Tools/check-domain.sh` passed its sources (see "Typed domains").
   `Core` imports each domain, to start it.
@@ -609,10 +609,10 @@ from `arch_preempted` on the preempted thread, which returns when the thread is 
 - **Protocols sit between them.** A protocol in `Protocols/` is the messages of one kind of
   service, such as `Block`'s `BlockRequest` and `BlockReply`, which the domain serving it and its
   clients both import. A message that carries a capability needs a witness only the kernel's
-  package can make, so a protocol is built with the package name, after `SwiftOS`, importing it
+  package can make, so a protocol is built with the package name, after `someOS`, importing it
   and the libraries alone and passing the domain rules; lint keeps it from naming a slot or the kernel's link
   (`PROTOCOL_FORBIDDEN_WORDS`), so it describes capabilities and makes none. A domain may import
-  the protocols and the libraries besides `SwiftOS` (`check-domain.sh --imports`).
+  the protocols and the libraries besides `someOS` (`check-domain.sh --imports`).
 - **Embedded Swift generates all code in the last step.** `Support`, `Arch` and `Drivers` are
   emitted as module files only. `Core` is compiled last into the one Swift object, which then
   holds the code of all five modules and of the standard library parts they use.
@@ -917,10 +917,10 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
 
 A typed domain is a Swift module that runs in the kernel's address space, kept apart by the
 compiler instead of the MMU (VISION, principle 3). `Kernel/Core/Domains/TypedDomain.swift` is the
-domain as the kernel sees it; `Kernel/SwiftOS` is all a domain sees of the kernel; `Domains/` holds
+domain as the kernel sees it; `Kernel/someOS` is all a domain sees of the kernel; `Domains/` holds
 the domains.
 
-- **What a domain is built from.** A domain imports `SwiftOS` and nothing else. `SwiftOS` re-exports
+- **What a domain is built from.** A domain imports `someOS` and nothing else. `someOS` re-exports
   `_Concurrency`, and gives `DomainProgram`, which the domain's entry type conforms to
   (`static func run(_ grant: borrowing Grant) async`), and its capabilities. A capability is a
   `~Copyable, Sendable` struct that holds a slot number, made by a `package` initializer: a domain is
@@ -931,7 +931,7 @@ the domains.
 - **The domain rules.** What the compiler would allow when written, a domain may not write.
   `Tools/check-domain.sh` refuses, before the compiler runs: the word `unsafe` in any form,
   `nonisolated(unsafe)` included; every attribute but a few safe ones (`@unchecked`,
-  `@preconcurrency`, `@_silgen_name`, `@c`, global actors…); an import of anything but `SwiftOS`; a
+  `@preconcurrency`, `@_silgen_name`, `@c`, global actors…); an import of anything but `someOS`; a
   global or static `let` whose value is not a literal, which would run code at an unknown first
   use. It reads the text for the word and the imports, and the compiler's parse
   (`swiftc -frontend -dump-parse`) for attributes and constants. `Tests/Build/Rejected/Domain/` has a
@@ -1044,14 +1044,14 @@ the domains.
   capabilities, `Pair`s and optionals of them, and a protocol's messages. Its witness, which only
   the kernel's package can make, names the slots a message carries, so a message type that holds a
   reference into the sender's heap does not conform.
-  `send` consumes the message: `SwiftOS` names its slots and keeps the message in the task's frame,
+  `send` consumes the message: `someOS` names its slots and keeps the message in the task's frame,
   as a value, while the channel is full; the kernel calls back to box it, on the kernel heap, only
   once the channel has room and a receiver (`ChannelState.sendReadiness`), and its `Channel` queues
   the box with its slots, which pass from the sender to the kernel. `receive` passes them on to the
   receiver, and the kernel calls back to move the message out of its box into the receiving task's
   frame and lets the box go, as kernel code. So no domain's frame ever holds a box, and a domain's
   end, which frees its frames unreleased, leaks none. A capability sent is gone from the sender,
-  which the compiler checks (`used after consume`). Below `SwiftOS` nothing is generic: the channel
+  which the compiler checks (`used after consume`). Below `someOS` nothing is generic: the channel
   holds `AnyObject` boxes and checks the message type by a token, and `Receiver` casts with
   `unsafeDowncast`, since a cast to a generic class crashes the compiler today.
 - **Waits.** A full channel's sender and an empty one's receiver suspend their task, not the thread:
@@ -1106,9 +1106,9 @@ PL031 so.
    the boot core as its one target (`GICv2.configureShared`, IHI 0048B.b 4.3.12 and 4.3.13), and
    its bit goes into the handler's set of adopted lines. Only shared interrupts 0 to 63 have a bit.
 3. **Capabilities.** `DomainServices.mintRegisters` and `mintInterrupt` give the domain
-   `DeviceRegisters` and `DeviceInterrupt` (`Kernel/SwiftOS`), each a slot in the registry
+   `DeviceRegisters` and `DeviceInterrupt` (`Kernel/someOS`), each a slot in the registry
    (`.registers`, `.interrupt`). `DeviceRegisters.load(at:)` and `store(_:at:)` check the offset
-   (inside the window, 4-aligned) and make the volatile access themselves, in `SwiftOS`, with no
+   (inside the window, 4-aligned) and make the volatile access themselves, in `someOS`, with no
    kernel entry; a bad offset is a failed check in the domain's own code, which ends it alone.
 4. **An interrupt, delivered.** `next()` arms an idle line, then takes the interrupt or waits for it
    as a channel wait (`WaitSide.interrupt`). Cancellation removes the waiter. A retry reuses an
@@ -1142,7 +1142,7 @@ that pass from domain to domain without being copied.
    its last holder drops it, ends with it, or ends with it queued in a channel nobody reads. Then
    the frames go back to the kernel heap and the pages to the account. There is no other way for a
    domain to take pages.
-3. **The bytes.** `PageBuffer.withBytes` and `withMutableBytes` (`Kernel/SwiftOS`) lend a `Span`
+3. **The bytes.** `PageBuffer.withBytes` and `withMutableBytes` (`Kernel/someOS`) lend a `Span`
    or a `MutableSpan` over the pages to a closure. The span cannot leave the closure (it is not
    `Escapable`), and the buffer cannot move while it is borrowed, so no reference to the bytes
    outlives the buffer's holding them: `Tests/Build/Rejected/Domain/KeepsBufferBytes.swift` and
@@ -1182,7 +1182,7 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    in the page, with a `DMB ISH` before the ring's `idx` and before the notification;
    `VirtqueueIndices` (`Support`, tested on the host) does the arithmetic: the free descriptors,
    which chain each head heads, and the two 16-bit indices that wrap.
-3. **The capability.** The domain holds a `VirtioDevice` (`Kernel/SwiftOS`, slot `.virtio`) and
+3. **The capability.** The domain holds a `VirtioDevice` (`Kernel/someOS`, slot `.virtio`) and
    builds each request as a chain. `VirtioChain` consumes `PageBuffer`s (`add`, which ends the
    buffer without closing its slot: `PageBuffer` is `@frozen` for that `discard`) and takes the
    segments the device reads; `thenDeviceWrites()` consumes it into a `VirtioWritableChain`, which
@@ -1625,8 +1625,8 @@ board is a second directory; `boot.S` and `kernel.ld` are the same on every AArc
 
 | Outcome | Meaning |
 | --- | --- |
-| `pass` | QEMU exited by itself, a line is exactly `SwiftOS: BOOT PASS`, and `SwiftOS: PANIC: ` appears nowhere. |
-| `panic` | QEMU exited by itself and `SwiftOS: PANIC: ` appears anywhere, at the start of a line or not. |
+| `pass` | QEMU exited by itself, a line is exactly `someOS: BOOT PASS`, and `someOS: PANIC: ` appears nowhere. |
+| `panic` | QEMU exited by itself and `someOS: PANIC: ` appears anywhere, at the start of a line or not. |
 | `hang` | The timeout ended QEMU. |
 | `qemu-error` | QEMU exited by itself with a failure status. |
 | `no-marker` | QEMU exited by itself with neither line. |
@@ -1780,17 +1780,17 @@ Built:
   interrupt line with its trigger; `DomainDevices/` claims a device whose driver is a typed domain;
   `Virtio/` finds the devices behind the MMIO slots in one pass and manages the transport and split rings.
   `Serial/` is the PL011, the early console and the console handed over to the discovered port.
-- `Kernel/SwiftOS` — module `SwiftOS`, imports only `_Concurrency`, which it re-exports, and
+- `Kernel/someOS` — module `someOS`, imports only `_Concurrency`, which it re-exports, and
   `_Volatile`, for `DeviceRegisters`. What a typed domain imports, with the protocols: its capabilities
   (`Console`, `Sender`, `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`,
   `PageBuffer`, `AttachedBuffer` and `VirtioDevice`, each a
   slot name the domain cannot forge, since their initializers are `package` and domains are built
   without the kernel's package name), typed channels (`makeChannel`, `Pair`), `Transferable`, which
-  a message conforms to and whose witness, which only SwiftOS makes, names the capabilities a
+  a message conforms to and whose witness, which only someOS makes, names the capabilities a
   message carries, `DomainProgram`, which a domain's entry type conforms to, and the package-only
   link to the kernel's services (`KernelServices`, `KernelLink`).
 - `Domains` — the typed domains, one folder and one module each, built under the domain rules
-  (`Tools/check-domain.sh`) against `SwiftOS` and the protocols, and imported by `Core`, which
+  (`Tools/check-domain.sh`) against `someOS` and the protocols, and imported by `Core`, which
   starts them.
   Today `Greeter`; `Ping` and `Pong`, which talk over channels; `Faulter`, which fails in the way
   its grant names, and `Watcher`, which waits on a faulter's channel; `Clock`, the driver of the
@@ -1807,10 +1807,10 @@ Built:
   and `Reclaim` what keeps a store on a disk of any size and makes room in it; and `StoreTrace`, random steps for a
   store and the model of what it should then hold, for the tests on the host and the replayer.
 - `Protocols` — the protocols, one folder and one module each, which domains import besides
-  `SwiftOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
+  `someOS`: today `Block`, a disk's requests and answers, `Store`, the rights to a store's
   collections, snapshots and transactions, and `Screen`, the screen's size, a
   painter's surfaces and the links to each life of the display.
-- `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `SwiftOS` and the domains. The portable kernel:
+- `Kernel/Core` — module `Core`, imports `Arch`, `Drivers`, `Support`, `someOS` and the domains. The portable kernel:
   today `Boot/` (the first Swift code, the boot's ticks and the heap's demonstration),
   `Interrupts/` (the interrupt handler, the tick, and whether an exception is being handled),
   `Devices/` (a driver domain's register window, interrupt line and virtio port),
@@ -1818,7 +1818,7 @@ Built:
   the runtime's three allocation hooks, which send a typed domain's allocations to its arena),
   `Domains/` (the hardware domain, a box: its thread, its calls, its capabilities and its console
   channel; the typed domain: its thread, arena and executor, its own code and the faults contained in it; the slots of every capability, boxes' and typed
-  domains', in the registry; channels; and the services SwiftOS calls), `Threads/` (the kernel thread, the scheduler
+  domains', in the registry; channels; and the services someOS calls), `Threads/` (the kernel thread, the scheduler
   and events), `Concurrency/` (the
   executor of Swift's tasks, the clock tasks sleep by, and the C names the concurrency runtime
   calls) and `Panic/`. It alone imports `_Concurrency`.
@@ -1886,8 +1886,8 @@ Planned **(default)**:
 | Exception vectors, faults, interrupt entry | `Kernel/Arch/aarch64/Exceptions` | `Vectors.S`, `Fault.swift` |
 | The CPU's timer | `Kernel/Arch/aarch64/Timer` | `Timer.swift` |
 | Interrupt controller, interrupt lines | `Kernel/Drivers/Interrupts` | `GICv2.swift`, `GICv2+SharedLines.swift`, `InterruptLine.swift` |
-| Page buffers and allowances | `Kernel/SwiftOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
-| Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
+| Page buffers and allowances | `Kernel/someOS`, `Kernel/Core/Memory`, `Kernel/Support/Memory`, `Kernel/Core/Boot`, `Domains` | `PageBuffer.swift`, `PageAllowance.swift`, `BufferFrames.swift`, `PageAccount.swift`, `PageQuota.swift`, `BufferDemonstration.swift`, `Filler/Filler.swift`, `Checker/Checker.swift` |
+| Virtio devices: the slots, the transport, the rings, chains, DMA | `Kernel/Drivers/Virtio`, `Kernel/Support/Virtio`, `Kernel/Core/Devices`, `Kernel/someOS`, `Kernel/Core/Boot`, `Domains` | `VirtioInventory.swift`, `VirtioDiscovery.swift`, `VirtioTransport.swift`, `SplitQueue.swift`, `VirtqueueIndices.swift`, `ChainLayout.swift`, `VirtioPort.swift`, `VirtioDevice.swift`, `VirtioChain.swift`, `VirtioWritableChain.swift`, `UsedChain.swift`, `VirtioRequest.swift`, `EntropyDemonstration.swift`, `Entropy/Entropy.swift` |
 | The disk: the block device, its protocol, its client | `Domains/Disk`, `Protocols/Block`, `Domains/Scribe`, `Kernel/Core/Boot`, `Tools` | `Disk.swift`, `VirtioBlockRequest.swift`, `BlockGeometry.swift`, `BlockRequest.swift`, `BlockReply.swift`, `Scribe.swift`, `DiskDemonstration.swift`, `DriverDemonstration.swift`, `disk-image.py` |
 | The store's format: the hash, objects, schemas, values | `Libraries/StoreFormat`, `Tests/LibraryTests/StoreFormat` | `ObjectHeader.swift`, `ObjectContents.swift`, `StoredValue.swift`, `SHA256.swift` |
 | The store: its layout, free blocks, trees, publications, the host's reader | `Libraries/StoreFormat/Space`, `Libraries/StoreFormat/Trees`, `Libraries/StoreFormat/Engine`, `Tests/LibraryTests`, `Tools` | `StoreLayout.swift`, `BlockMap.swift`, `ObjectSpace.swift`, `ObjectSeal.swift`, `FragmentDescriptor.swift`, `StoredTree.swift`, `TreeRewrite.swift`, `Publication.swift`, `StoreOpening.swift`, `StoreEngine.swift`, `EntryEdits.swift`, `KnownObjects.swift`, `EngineRecoveryTests.swift`, `check-store-images.sh`, `read-store.py` |
@@ -1896,8 +1896,8 @@ Planned **(default)**:
 | Reading all of the store: the scrub, its right, its repairs | `Libraries/StoreFormat/Scrub`, `Protocols/Store`, `Domains/Storage`, `Domains/Inspector`, `Kernel/Core/Boot`, `Tests/LibraryTests/StoreFormat/Scrub`, `Tests/Boot` | `StoreEngine+Scrubbing.swift`, `StoreScrub.swift`, `MapScrub.swift`, `ObjectSpace+Examining.swift`, `BlockMap+Scrubbing.swift`, `ScrubReport.swift`, `StoreInspector.swift`, `InspectionRequest.swift`, `SharedStore+Scrubbing.swift`, `InspectionRight.swift`, `StoreInspection.swift`, `Inspector.swift`, `Inspection.swift`, `ScrubTests.swift`, `ScrubRecoveryTests.swift`, `damage-store.py` |
 | Random traces of a store: their model, the faults, shortening, the replay | `Libraries/StoreTrace`, `Domains/Replayer`, `Kernel/Core/Boot`, `Tests/LibraryTests/StoreFormat/Trace` | `TraceStep.swift`, `TraceGenerator.swift`, `TraceModel.swift`, `TraceTarget.swift`, `TraceRunner.swift`, `EngineTarget.swift`, `TraceFaults.swift`, `DestroyedStore.swift`, `TraceCase.swift`, `TraceShrinker.swift`, `TraceRun.swift`, `TraceTests.swift`, `ServedStore.swift`, `Replayer.swift`, `StorageReplayDemonstration.swift` |
 | The storage domain: sessions, rights, commits, its protocol, its clients, the host's checks | `Protocols/Store`, `Domains/Storage`, `Domains/Author`, `Domains/Reader`, `Domains/Hoarder`, `Domains/Churner`, `Kernel/Core/Boot`, `Tests/Boot` | `Store.swift`, `Transaction.swift`, `Session.swift`, `Storage.swift`, `StorageService.swift`, `SessionState.swift`, `SharedStore.swift`, `SessionHold.swift`, `Housekeeping.swift`, `SpaceTicket.swift`, `DiskExtent.swift`, `DiskMedium.swift`, `StorageRefusal.swift`, `StorageFault.swift`, `CommitPoint.swift`, `CommitWatch.swift`, `Author.swift`, `Reader.swift`, `HandmadeSession.swift`, `Hoarder.swift`, `Churner.swift`, `Shelf.swift`, `StorageDemonstration.swift`, `StorageRound.swift`, `StorageLives.swift`, `StoreRight.swift`, `StorageLimitsDemonstration.swift`, `StorageSpaceDemonstration.swift`, `check-store.py`, `unfit-disk.py` |
-| The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/SwiftOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
-| Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/SwiftOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
+| The display: the GPU, attached buffers, the painter and the compositor, the screenshot | `Domains/Display`, `Domains/Painter`, `Domains/Compositor`, `Protocols/Screen`, `Kernel/someOS`, `Kernel/Core/Devices`, `Kernel/Drivers/Virtio`, `Kernel/Core/Boot`, `Tests/Boot` | `Display.swift`, `GPUControl.swift`, `Painter.swift`, `SwiftLogo.swift`, `ProgressBar.swift`, `OutlineFiller.swift`, `SwiftBird.swift`, `Compositor.swift`, `Surface.swift`, `DisplayLink.swift`, `AttachedBuffer.swift`, `VirtioPort.swift`, `DisplayDemonstration.swift`, `DisplayLives.swift`, `ScreenHold.swift`, `check-display.py` |
+| Driver domains: the device, the capabilities, delivery | `Kernel/Drivers/DomainDevices`, `Kernel/Support/Interrupts`, `Kernel/Core/Devices`, `Kernel/someOS`, `Kernel/Core/Boot`, `Domains` | `DomainDevice.swift`, `DeviceLineState.swift`, `DeviceLine.swift`, `DeviceRegisters.swift`, `DeviceInterrupt.swift`, `ClockDemonstration.swift`, `Clock/Clock.swift` |
 | The interrupt handler and the tick | `Kernel/Core/Interrupts` | `InterruptPath.swift` |
 | Entry from reset | `Kernel/Arch/aarch64/Boot` | `boot.S` |
 | The machine as `Core` sees it | `Kernel/Arch/aarch64/Machine` | `Machine.swift` |
@@ -1916,10 +1916,10 @@ Planned **(default)**:
 | Boxes: the address space, entry to EL0 and back, calls, capabilities | `Kernel/Core/Domains`, `Kernel/Arch/aarch64/Box`, `Kernel/Arch/aarch64/Exceptions`, `Kernel/Support/Box` | `HardwareDomain.swift`, `BoxAddressSpace.swift`, `Machine+Box.swift`, `BoxEntry.S`, `TrapCall.swift`, `BoxException.swift` |
 | Programs that run in boxes, the trap interface's header, the C start | `Programs`, `Kernel/Arch/aarch64/Box` | `box.ld`, `include/Trap.h`, `runtime/start.c`, `hello.c`, `bundle.S`, `BundledProgram.swift` |
 | The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
-| Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains`, `Tools` | `TypedDomain.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
+| Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/someOS`, `Domains`, `Tools` | `TypedDomain.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
 | Typed domains: faults contained, the resume point, the own-code stack, thread-local words | `Kernel/Core/Domains`, `Kernel/Core/Boot`, `Kernel/Arch/aarch64/Threads`, `Domains` | `OwnCode.swift`, `DomainFault.swift`, `KernelFault.swift`, `abandon.S`, `Machine+Abandon.swift`, `TypedDomain.swift`, `ContainmentDemonstration.swift`, `Faulter/Faulter.swift` |
 | Typed domains: preemption, stop, restart and supervision | `Kernel/Arch/aarch64/Exceptions`, `Kernel/Core/Interrupts`, `Kernel/Core/Domains`, `Kernel/Support/Supervision`, `Kernel/Core/Boot`, `Domains` | `Vectors.S`, `InterruptPath.swift`, `KernelPreempted.swift`, `OwnCode.swift`, `TypedDomain.swift`, `Supervisor.swift`, `RestartBudget.swift`, `SupervisionDemonstration.swift`, `Spinner/Spinner.swift`, `Counter/Counter.swift`, `Client/Client.swift` |
-| Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/SwiftOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
+| Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/someOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |
 | The heap, the runtime's allocation hooks | `Kernel/Support/Memory`, `Kernel/Core/Memory` | `Heap.swift`, `KernelHeap.swift`, `KernelHeap+RuntimeHooks.swift` |

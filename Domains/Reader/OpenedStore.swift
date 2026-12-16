@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// The reader's right to the author's collection, at the life of the storage domain that serves it now.
 struct OpenedStore: ~Copyable {

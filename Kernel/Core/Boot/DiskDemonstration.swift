@@ -3,7 +3,7 @@ import Disk
 import Drivers
 import Scribe
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that a disk can be driven by a typed domain and served to another over a typed
 /// protocol: the disk domain drives the virtio block device, and the scribe reads and writes
@@ -121,7 +121,7 @@ enum DiskDemonstration {
                 let gaveBack = runRound(over: port, departure: departure, writingTo: &console)
                 everyGaveBack = everyGaveBack && gaveBack
 
-                console.write("SwiftOS: disk: left ")
+                console.write("someOS: disk: left ")
                 writeMoment(of: departure, to: &console)
                 console.write(
                     gaveBack

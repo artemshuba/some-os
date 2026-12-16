@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What the entropy domain is started with: its console, the virtio entropy device, its allowance
 /// of pages, and whether it is the life that faults on purpose.

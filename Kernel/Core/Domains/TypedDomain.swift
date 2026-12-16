@@ -1,7 +1,7 @@
 import Arch
 import Support
-import SwiftOS
 import _Concurrency
+import someOS
 
 /// A typed domain: a Swift module the compiler checked, running in the kernel's address space with
 /// a thread, a heap and capabilities of its own.

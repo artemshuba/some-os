@@ -1,7 +1,7 @@
 import Block
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The storage domain: it keeps a store on a run of the disk's blocks, and serves each client the one
 /// collection the kernel gave it the right to.

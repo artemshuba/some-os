@@ -12,7 +12,7 @@ package final class MessageBox<Message: Transferable & ~Copyable> {
     /// The token of this box type, which a channel records when it is made.
     ///
     /// The address of the type's metadata, so two specializations of one message type must share
-    /// it. They do: the kernel, its domains and SwiftOS are generated into one object (`Core.o`),
+    /// it. They do: the kernel, its domains and someOS are generated into one object (`Core.o`),
     /// where each specialization's metadata is made once. Domains compiled into objects of their
     /// own would need a token that does not depend on where the metadata lives.
     package static var messageType: ObjectIdentifier {

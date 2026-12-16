@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// What the replayer is started with: its console, its right to the traces, the one of them to replay, its rights to
 /// the collections it replays that on, and its allowance of pages.

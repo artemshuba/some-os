@@ -1,5 +1,5 @@
 import Support
-import SwiftOS
+import someOS
 
 /// The kernel's side of a page allowance: how many pages its buffers may hold, and how many they
 /// hold now, wherever they went.

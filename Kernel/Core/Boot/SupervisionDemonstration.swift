@@ -4,7 +4,7 @@ import Drivers
 import Faulter
 import Spinner
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that a typed domain can be preempted, stopped and restarted.
 ///
@@ -63,7 +63,7 @@ enum SupervisionDemonstration {
     /// Part of the boot-test interface: the boot test requires `DOMAIN_SUPERVISED_LINE` in the
     /// Makefile.
     private static let returnedLine: StaticString =
-        "SwiftOS: domains under supervision: every capability and thread stack came back\n"
+        "someOS: domains under supervision: every capability and thread stack came back\n"
 
     private static let keptReason: StaticString = "supervised typed domains kept capabilities or thread stacks"
 

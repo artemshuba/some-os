@@ -1,5 +1,5 @@
 // expect-error: instance method 'withBytes' requires that 'Span<UInt8>' conform to 'Escapable'
-import SwiftOS
+import someOS
 
 /// Takes a buffer's bytes out of the closure that lends them, to read them after the buffer has
 /// been sent away, when another domain holds its pages. The span lives only inside the closure, so

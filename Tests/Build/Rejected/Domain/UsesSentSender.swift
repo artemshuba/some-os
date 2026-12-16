@@ -1,5 +1,5 @@
 // expect-error: used after consume
-import SwiftOS
+import someOS
 
 /// Sends a sender away, then sends on it as if it were still its own.
 func sendTwice(_ outbox: borrowing Sender<Sender<Int>>, _ sender: consuming Sender<Int>) async throws(ChannelError) {

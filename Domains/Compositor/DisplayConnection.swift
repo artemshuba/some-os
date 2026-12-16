@@ -1,5 +1,5 @@
 import Screen
-import SwiftOS
+import someOS
 
 /// The compositor's side of one life of the display: the life's link, and the display's frame
 /// while the compositor holds it.

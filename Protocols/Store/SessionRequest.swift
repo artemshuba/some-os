@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// One request on an open session: what to do, the names, the digest, the revision, the run of bytes and the
 /// buffer it needs, and the sender to answer on.

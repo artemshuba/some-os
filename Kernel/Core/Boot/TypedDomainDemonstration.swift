@@ -1,7 +1,7 @@
 import Drivers
 import Greeter
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that the kernel runs Swift modules as typed domains, each in a heap of its own
 /// and on a thread of its own.
@@ -15,7 +15,7 @@ enum TypedDomainDemonstration {
     /// The start of every line about one typed domain.
     ///
     /// Part of the boot-test interface: the boot test requires the `DOMAIN_…_LINE`s in the Makefile.
-    static let lineStart: StaticString = "SwiftOS: domain "
+    static let lineStart: StaticString = "someOS: domain "
 
     /// The bytes greeter's numbers take in its arena, without the block's header.
     private static let greeterNumberBytes = Greeter.numberCount * MemoryLayout<Int>.stride

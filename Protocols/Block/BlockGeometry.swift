@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a disk is: how many sectors it has, whether it may be written, and whether it can be told to
 /// keep what it was given.

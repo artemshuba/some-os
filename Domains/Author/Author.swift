@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A client of the storage domain: it keeps a document that outlives the boot.
 ///
@@ -25,7 +25,7 @@ public enum Author: DomainProgram {
     public static let allowancePages = 4
 
     /// The document's title.
-    private static let title = "Welcome to SwiftOS"
+    private static let title = "Welcome to someOS"
 
     /// The line its text repeats.
     private static let textLine = "What is kept is named by its own bytes, and nothing kept is ever changed.\n"

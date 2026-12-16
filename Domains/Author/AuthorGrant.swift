@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// What the author is started with: its console, its rights to two collections, the reader it shows a
 /// snapshot to, and its allowance of pages.

@@ -16,7 +16,7 @@ enum TwinDemonstration {
     /// The start of the line about both twins.
     ///
     /// Part of the boot-test interface: the boot test requires `BOX_TWINS_LINE` in the Makefile.
-    private static let lineStart: StaticString = "SwiftOS: boxes left and right: "
+    private static let lineStart: StaticString = "someOS: boxes left and right: "
 
     /// The words the twins start with and keep: "LEFT" and "RIGHT" in ASCII, so a word that moved
     /// from one box to the other is easy to tell in a memory dump.
@@ -28,9 +28,9 @@ enum TwinDemonstration {
     /// Part of the boot-test interface: the boot test requires `BOX_TWINS_AT_ONCE_LINE` in the
     /// Makefile when more than one core runs.
     private static let atOnceLine: StaticString =
-        "SwiftOS: boxes left and right: ran their code at once, on two cores\n"
+        "someOS: boxes left and right: ran their code at once, on two cores\n"
     private static let atOnceMissedLine: StaticString =
-        "SwiftOS: boxes left and right: never seen running their code at once\n"
+        "someOS: boxes left and right: never seen running their code at once\n"
 
     /// Runs both twins, writes their lines, how each ended, and whether they ran interleaved; and,
     /// when `coreCount` is more than one, whether they ran at once.

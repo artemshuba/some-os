@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What pong is started with: the channel of ping's requests, and the one ping hands it a console
 /// on. It has no console of its own.

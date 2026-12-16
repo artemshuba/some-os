@@ -2,7 +2,7 @@ import Checker
 import Drivers
 import Filler
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that page buffers move between typed domains without being copied, are paid
 /// from an allowance, and come back however a domain ends.
@@ -58,8 +58,8 @@ enum BufferDemonstration {
 
         console.write(
             isFirstBuffer(returned.receiveWithoutWaiting(), of: fillerAccount)
-                ? "SwiftOS: domains filler and checker: passed one 16 KiB buffer 100 times, and the kernel got it back on the frames it took for it\n"
-                : "SwiftOS: domains filler and checker: the kernel did not get the filler's first buffer back\n")
+                ? "someOS: domains filler and checker: passed one 16 KiB buffer 100 times, and the kernel got it back on the frames it took for it\n"
+                : "someOS: domains filler and checker: the kernel did not get the filler's first buffer back\n")
         _ = consume returned
 
         let gaveAllBack =
@@ -67,8 +67,8 @@ enum BufferDemonstration {
             && fillerAccount.pagesInUse == 0 && checkerAccount.pagesInUse == 0
         console.write(
             gaveAllBack
-                ? "SwiftOS: domains filler and checker: every page frame and slot came back, from a queued buffer and a fault\n"
-                : "SwiftOS: domains filler and checker: a page frame or a slot was not given back\n")
+                ? "someOS: domains filler and checker: every page frame and slot came back, from a queued buffer and a fault\n"
+                : "someOS: domains filler and checker: a page frame or a slot was not given back\n")
     }
 
     /// Whether `buffer`, which the kernel holds, is the first taken from `account`: the same kernel

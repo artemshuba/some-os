@@ -1,5 +1,5 @@
 // expect-error: 'page' used after consume
-import SwiftOS
+import someOS
 
 /// Writes to a page after giving it to a virtio request, when the device may write it too. Adding
 /// it consumes the buffer, so this must not compile.

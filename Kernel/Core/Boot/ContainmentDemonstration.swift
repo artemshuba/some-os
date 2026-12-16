@@ -1,8 +1,8 @@
 import Drivers
 import Faulter
 import Support
-import SwiftOS
 import Watcher
+import someOS
 
 /// The boot's proof that a typed domain's fault ends that domain alone.
 ///
@@ -59,7 +59,7 @@ enum ContainmentDemonstration {
     /// The start of the turnover's line.
     ///
     /// Part of the boot-test interface: the boot test requires `DOMAIN_TURNOVER_LINE` in the Makefile.
-    private static let turnoverLineStart: StaticString = "SwiftOS: domains: "
+    private static let turnoverLineStart: StaticString = "someOS: domains: "
 
     private static let keptReason: StaticString =
         "faulted typed domains kept page frames, heap, stacks or capabilities after they ended"

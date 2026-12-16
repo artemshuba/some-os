@@ -1,6 +1,6 @@
 ---
 name: verifier
-description: Builds a SwiftOS change, runs its host unit tests and boots the kernel headless in QEMU under a timeout, then reports exact results. Use after kernel-dev or platform-dev finishes. Does not change code and does not diagnose failures.
+description: Builds a someOS change, runs its host unit tests and boots the kernel headless in QEMU under a timeout, then reports exact results. Use after kernel-dev or platform-dev finishes. Does not change code and does not diagnose failures.
 model: sonnet
 effort: medium
 tools: Read, Grep, Glob, Bash

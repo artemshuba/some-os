@@ -14,7 +14,7 @@ then on.
 ## What the first build found
 
 - **Everything above `Arch` builds for macOS unchanged.** That covers `Support`, `Platform`,
-  `Drivers`, `SwiftOS`, the eight domains and `Core`, with no error and no warning. Nothing above
+  `Drivers`, `someOS`, the eight domains and `Core`, with no error and no warning. Nothing above
   `Arch` imports its C header, uses an ARM-only construct, or has a host conditional.
 - **The interface is 110 public declarations in 24 files** (`Kernel/Arch/host-stub`, 472 lines).
 - **Three public names of `aarch64` are used by nothing above it:** `BoxRegisters.generalCount`,

@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a client that found the store full waits with, while the storage domain makes room
 /// (``Store/waitForSpace(_:)``).

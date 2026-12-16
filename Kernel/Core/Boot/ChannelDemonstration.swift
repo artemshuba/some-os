@@ -2,7 +2,7 @@ import Drivers
 import Ping
 import Pong
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that typed domains talk over typed channels, and that capabilities move.
 ///
@@ -34,7 +34,7 @@ enum ChannelDemonstration {
             of: Pair<Int, Sender<Int>>.self, capacity: Ping.requestCapacity, senderHeldBy: ping.holder,
             receiverHeldBy: pong.holder)
         let handoff = DomainServices.makeChannel(
-            of: SwiftOS.Console.self, capacity: 1, senderHeldBy: ping.holder, receiverHeldBy: pong.holder)
+            of: someOS.Console.self, capacity: 1, senderHeldBy: ping.holder, receiverHeldBy: pong.holder)
 
         ping.start(
             Ping.self,
@@ -54,18 +54,18 @@ enum ChannelDemonstration {
             && ping.droppedJobCount + pong.droppedJobCount + ping.lateJobCount + pong.lateJobCount == 0
         console.write(
             gaveAllBack
-                ? "SwiftOS: domains ping and pong: every capability closed, no job left or woken late, and the task ping left waiting forgotten with its heap\n"
-                : "SwiftOS: domains ping and pong: something was not given back, or a task was woken after its domain\n"
+                ? "someOS: domains ping and pong: every capability closed, no job left or woken late, and the task ping left waiting forgotten with its heap\n"
+                : "someOS: domains ping and pong: something was not given back, or a task was woken after its domain\n"
         )
     }
 
     /// A receiver held by `holder` on which the kernel has sent one console, writing to `channel`; the
     /// kernel's sender is closed when this returns.
     private static func consoles(heldBy holder: SlotHolder, carrying channel: ConsoleChannel) -> Receiver<
-        SwiftOS.Console
+        someOS.Console
     > {
         let consoles = DomainServices.makeChannel(
-            of: SwiftOS.Console.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: holder)
+            of: someOS.Console.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: holder)
         let sender = consoles.first
 
         guard sender.sendWithoutWaiting(DomainServices.mintConsole(writingTo: channel, heldBy: .kernel)) else {

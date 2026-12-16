@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The streamer's collection, as one life of the storage domain serves it.
 ///

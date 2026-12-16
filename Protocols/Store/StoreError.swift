@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// Why a store did not do what a client asked. Nothing was changed, except as ``outcomeUnknown(base:)``
 /// says.

@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A typed domain that answers: it takes the console ping hands it, says it is ready in a line
 /// longer than a console's buffer, answers each request with the number's double on the sender the

@@ -1,5 +1,5 @@
 import Block
-import SwiftOS
+import someOS
 
 /// One request to the virtio block device, built as a chain (virtio 1.3, 5.2.6): the header's 16
 /// bytes, which the device reads; the data, which it reads for a write and writes for a read; and

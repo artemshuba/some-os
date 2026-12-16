@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// Somebody with the right to have the whole store read and checked, for the task that serves them.
 ///

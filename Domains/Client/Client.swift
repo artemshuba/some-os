@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A typed domain that asks the counter about each number, one at a time, on a channel of its own
 /// for each answer. When that channel closes unanswered the counter died serving it, and its

@@ -1,5 +1,5 @@
 // expect-error: 'buffer' used after consume
-import SwiftOS
+import someOS
 
 /// Writes to a buffer after sending it, when another domain holds its pages. Sending consumes the
 /// buffer, so this must not compile.

@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// The screen the display shows and the painter draws for: 640 by 480 pixels, each four bytes,
 /// blue, green, red, then one the device ignores (`VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM`), in rows left

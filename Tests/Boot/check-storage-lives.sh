@@ -13,9 +13,9 @@ set -eu
 export LC_ALL=C
 
 awk '
-    /^SwiftOS: domain author: found its commit not done / { outcome = outcome "repeated " }
-    /^SwiftOS: domain author: found its commit done / { outcome = outcome "done " }
-    /^SwiftOS: storage: its first life faulted / {
+    /^someOS: domain author: found its commit not done / { outcome = outcome "repeated " }
+    /^someOS: domain author: found its commit done / { outcome = outcome "done " }
+    /^someOS: storage: its first life faulted / {
         where = "elsewhere"
         if (/before its superblock/) where = "superblock"
         if (/before its first flush/) where = "flush"

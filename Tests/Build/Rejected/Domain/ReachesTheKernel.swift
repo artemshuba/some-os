@@ -1,5 +1,5 @@
 // expect-error: cannot find 'KernelLink' in scope
-import SwiftOS
+import someOS
 
 /// Reaches past its capabilities to the kernel's services.
 func reach() {

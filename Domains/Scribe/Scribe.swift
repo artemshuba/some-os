@@ -1,5 +1,5 @@
 import Block
-import SwiftOS
+import someOS
 
 /// A client of the disk domain: it reads what the host wrote at the start of the disk, writes its
 /// own bytes 512 KiB in, has the disk flush them, asks how large the disk is, and then for a read past its

@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A typed domain that never awaits: it steps a counter for as long as it runs, which only a
 /// preemption lets anything else share, and only a stop ends.

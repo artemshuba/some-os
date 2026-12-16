@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// A client that waits for room, for the storage domain to answer when it is done making some.
 ///

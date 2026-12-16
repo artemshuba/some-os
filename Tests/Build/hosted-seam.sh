@@ -30,7 +30,7 @@ readonly FLAGS="-target $HOST_TARGET -sdk $sdk -enable-experimental-feature Embe
 -strict-memory-safety -Werror StrictMemorySafety -Xfrontend -disable-stack-protector"
 
 # The package the kernel's modules share (KERNEL_PACKAGE_FLAGS in the Makefile).
-readonly PACKAGE="-package-name SwiftOSKernel"
+readonly PACKAGE="-package-name someOSKernel"
 
 modules=$build/modules
 rm -rf "$build"
@@ -60,7 +60,7 @@ build Support "" Kernel/Support
 build Platform "-I $modules" Kernel/Platforms/QEMUVirt
 build Arch "-I $modules" Kernel/Arch/host-stub
 build Drivers "-I $modules" Kernel/Drivers
-build SwiftOS "" Kernel/SwiftOS
+build someOS "" Kernel/someOS
 
 for library in $libraries; do
     build "$library" "" "Libraries/$library"
@@ -75,4 +75,4 @@ for domain in "$@"; do
 done
 
 build Core "-I $modules" Kernel/Core
-echo "HOSTED SEAM: Support, Platform, Drivers, SwiftOS, the libraries, the protocols, $# domains and Core build for $HOST_TARGET against the stub Arch"
+echo "HOSTED SEAM: Support, Platform, Drivers, someOS, the libraries, the protocols, $# domains and Core build for $HOST_TARGET against the stub Arch"

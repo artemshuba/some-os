@@ -5,7 +5,7 @@ import Testing
 /// The disk images the tests write when they are asked to, and where.
 enum StoreImages {
     /// The environment's variable that says where to write the images.
-    private static let variable = "SWIFTOS_STORE_IMAGES"
+    private static let variable = "SOMEOS_STORE_IMAGES"
 
     /// Where to write them; nil when nobody asked for them.
     static var directory: URL? {

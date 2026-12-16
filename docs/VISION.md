@@ -1,4 +1,4 @@
-# SwiftOS Vision
+# someOS Vision
 
 The concept and the target architecture, approved by the owner on 2026-12-11. This file says where
 the system is going; `ARCHITECTURE.md` (once it exists) says what is built. Last updated:
@@ -13,7 +13,7 @@ with limited rights. Both live under one model of authority: capabilities.
 
 **Related work** (owner, 2026-12-14). Isolating a system's own software by its language is an old
 idea: Microsoft Research's Singularity did it in C# with a garbage collector, and Theseus, RedLeaf
-and Tock do it in Rust. SwiftOS takes single ideas from several systems (capabilities from Mach and
+and Tock do it in Rust. someOS takes single ideas from several systems (capabilities from Mach and
 seL4, restarting what fails from MINIX 3 and Erlang, one kernel for many products from Darwin) and
 follows none of them. What is its own: ownership without a garbage collector, the kernel as the
 executor of Swift's concurrency, typed domains and hardware boxes under one model of authority, and
@@ -44,7 +44,7 @@ the same system on a machine and hosted in a Mac application.
    capabilities (a directory, a console); inside it presents the familiar world of global paths and
    file descriptors to C and C++ programs running in hardware domains. Outside, those programs can
    reach only what the personality was given. It grows in three steps: a ported C library for
-   programs rebuilt for SwiftOS; POSIX processes (spawn, pipes, signals, terminal, threads, sockets;
+   programs rebuilt for someOS; POSIX processes (spawn, pipes, signals, terminal, threads, sockets;
    `posix_spawn` before `fork`); binary compatibility with Linux programs.
 8. **One kernel, many products.** Borrowed from how Darwin serves iOS, watchOS and visionOS:
    - the kernel knows no devices: hardware is described by the device tree and drivers are matched

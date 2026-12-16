@@ -34,7 +34,7 @@ enum HeapDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires the four lines whole, `HEAP_LINES` in
     /// the Makefile. Change them with this text and with the lines' words below.
-    private static let lineStart: StaticString = "SwiftOS: heap: "
+    private static let lineStart: StaticString = "someOS: heap: "
 
     private static let sharedStorageReason: StaticString = "a copied array shared its storage"
     private static let leakReason: StaticString = "the heap demonstration leaked"

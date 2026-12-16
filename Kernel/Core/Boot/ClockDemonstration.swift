@@ -1,7 +1,7 @@
 import Clock
 import Drivers
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that a device's driver can be a typed domain: the clock drives the machine's
 /// real-time clock through capabilities over its registers and its interrupt line, and wakes at its

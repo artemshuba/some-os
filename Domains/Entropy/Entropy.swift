@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A driver domain: it drives the machine's virtio entropy device through a capability over the
 /// device's queue, and nothing else.

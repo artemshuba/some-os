@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// How a disk answered a request (``BlockReply``).
 public enum BlockResult: UInt8, Transferable, BitwiseCopyable {

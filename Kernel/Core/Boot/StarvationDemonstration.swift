@@ -2,7 +2,7 @@ import Arch
 import Drivers
 import Faulter
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that a typed domain the kernel has no thread stack for ends not started, and the
 /// kernel goes on.
@@ -51,7 +51,7 @@ enum StarvationDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires `DOMAIN_STARVATION_LINE` in the
     /// Makefile.
-    private static let summaryLineStart: StaticString = "SwiftOS: domains without stacks: "
+    private static let summaryLineStart: StaticString = "someOS: domains without stacks: "
 
     private static let keptReason: StaticString = "typed domains that never started kept thread stacks or capabilities"
     private static let noStackHeldReason: StaticString = "no thread stack was free to hold"

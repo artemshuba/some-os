@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a client asks of an open session (``SessionRequest``).
 public enum SessionOperation: UInt8, Transferable, BitwiseCopyable {

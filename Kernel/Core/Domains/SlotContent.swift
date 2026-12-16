@@ -1,30 +1,30 @@
 import Support
-import SwiftOS
+import someOS
 
 /// What a slot reaches: the kernel's side of one capability.
 enum SlotContent {
-    /// A console channel (SwiftOS's `Console`, a box's console handle).
+    /// A console channel (someOS's `Console`, a box's console handle).
     case console(ConsoleChannel)
 
-    /// One sender of a channel (SwiftOS's `Sender`).
+    /// One sender of a channel (someOS's `Sender`).
     case sender(Channel)
 
-    /// A channel's receiver (SwiftOS's `Receiver`).
+    /// A channel's receiver (someOS's `Receiver`).
     case receiver(Channel)
 
-    /// A device's register window (SwiftOS's `DeviceRegisters`).
+    /// A device's register window (someOS's `DeviceRegisters`).
     case registers(DeviceWindow)
 
-    /// A device's interrupt line (SwiftOS's `DeviceInterrupt`).
+    /// A device's interrupt line (someOS's `DeviceInterrupt`).
     case interrupt(DeviceLine)
 
-    /// A quota of pages (SwiftOS's `PageAllowance`).
+    /// A quota of pages (someOS's `PageAllowance`).
     case allowance(PageAccount)
 
-    /// A run of page frames (SwiftOS's `PageBuffer`).
+    /// A run of page frames (someOS's `PageBuffer`).
     case buffer(BufferFrames)
 
-    /// A virtio device (SwiftOS's `VirtioDevice`).
+    /// A virtio device (someOS's `VirtioDevice`).
     case virtio(VirtioPort)
 
     /// The channel the slot reaches, for either end.

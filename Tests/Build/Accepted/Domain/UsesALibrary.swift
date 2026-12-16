@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A domain's own stored type, over a library both it and a service import.
 struct Setting: StoredValue {

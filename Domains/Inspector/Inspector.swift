@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// Has the storage domain read and check all of its store, beside whoever else uses it, and says what was found.
 ///

@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a watcher is started with: its console and the receiver of a channel whose only sender
 /// another domain holds.

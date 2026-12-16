@@ -1,6 +1,6 @@
-# Read First: SwiftOS Project Context
+# Read First: someOS Project Context
 
-Read this before changing SwiftOS. It is the map: what the project is, the commands, the layers,
+Read this before changing someOS. It is the map: what the project is, the commands, the layers,
 the rules in one line each and where each subject lives in full. It holds no history: git is the
 changelog. Last updated: 2026-12-16.
 
@@ -118,11 +118,11 @@ search path. `docs/ARCHITECTURE.md`, "Repository map", says what each folder hol
 | `Platform` | `Kernel/Platforms/QEMUVirt` | `Support` | What is assumed about the board before the device tree is read |
 | `Arch` | `Kernel/Arch/aarch64` | `Support`, `Platform` | Everything that knows the CPU |
 | `Drivers` | `Kernel/Drivers` | `Support`, `Platform` | The only code that knows MMIO addresses and register layouts |
-| `SwiftOS` | `Kernel/SwiftOS` | `_Concurrency` | What a typed domain imports: its capabilities and channels |
+| `someOS` | `Kernel/someOS` | `_Concurrency` | What a typed domain imports: its capabilities and channels |
 | one per library | `Libraries/<Name>` | `_Concurrency` | Pure logic a service and its clients share, such as `StoreFormat`, tested on the host |
-| one per protocol | `Protocols/<Name>` | `SwiftOS`, the libraries | The messages of one kind of service, such as `Block`, built in the kernel's package |
-| one per domain | `Domains/<Name>` | `SwiftOS`, the protocols, the libraries | The typed domains, built under the domain rules |
-| `Core` | `Kernel/Core` | `Arch`, `Drivers`, `Support`, `SwiftOS`, the protocols, the domains | The portable kernel |
+| one per protocol | `Protocols/<Name>` | `someOS`, the libraries | The messages of one kind of service, such as `Block`, built in the kernel's package |
+| one per domain | `Domains/<Name>` | `someOS`, the protocols, the libraries | The typed domains, built under the domain rules |
+| `Core` | `Kernel/Core` | `Arch`, `Drivers`, `Support`, `someOS`, the protocols, the domains | The portable kernel |
 
 Outside `Kernel/`: `Programs` (what boxes run), `Tests`, `Tools` (build steps and the domain rules)
 and `artifacts/` (specs, logs, downloads; git-ignored).
@@ -157,7 +157,7 @@ that touches it, and to change.
 14. **Unchecked code runs in a hardware domain:** a box at EL0, in a translation tree of its own.
 15. **One source above the bottom layer:** everything above `Arch` and the drivers builds for bare
     metal and for the hosted application.
-16. **What a typed domain is built from:** the domain rules, `SwiftOS`, the protocols and the
+16. **What a typed domain is built from:** the domain rules, `someOS`, the protocols and the
     libraries, so it cannot forge a capability or reach the kernel.
 17. **What lives in a typed domain's arena:** its own objects, tasks and actors, and nothing outside
     points into it.

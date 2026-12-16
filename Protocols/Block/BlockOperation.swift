@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a client asks of a disk (``BlockRequest``).
 public enum BlockOperation: UInt8, Transferable, BitwiseCopyable {

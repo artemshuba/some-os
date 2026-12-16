@@ -5,10 +5,10 @@ import Testing
 /// Runs of traces: which there are, and what is left of one that goes wrong.
 enum TraceRun {
     /// The environment's variable that asks for the long run, and says where to write what goes wrong.
-    private static let directoryVariable = "SWIFTOS_STORE_TRACES"
+    private static let directoryVariable = "SOMEOS_STORE_TRACES"
 
     /// The variable that names the file of one trace.
-    private static let fileVariable = "SWIFTOS_STORE_TRACE"
+    private static let fileVariable = "SOMEOS_STORE_TRACE"
 
     /// The blocks of the stores: so few that room is short, and enough for older revisions to stay.
     private static let blockCounts = [1_024, 1_536, 4_096]
@@ -27,7 +27,7 @@ enum TraceRun {
     private static let replayedStepCount = 300
 
     /// The variable that names the first and the last seed of a long run, with a - between them.
-    private static let seedsVariable = "SWIFTOS_STORE_SEEDS"
+    private static let seedsVariable = "SOMEOS_STORE_SEEDS"
 
     /// The seeds of the long run.
     private static var seeds: ClosedRange<UInt64> {

@@ -63,7 +63,7 @@ REFUSED_BUILD_DIRS='. / Kernel .. ../build /build ./build build/.. build/../Kern
 
 [ -f Makefile ] && [ -d Kernel ] || { echo "run from the repository root" >&2; exit 2; }
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/swiftos-build-system-test.XXXXXX") || exit 1
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/someos-build-system-test.XXXXXX") || exit 1
 trap 'rm -rf "$scratch"' EXIT
 
 # The scratch directory as make sees it from inside: its real path, without symbolic links, which

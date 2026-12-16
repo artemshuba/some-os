@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A typed domain that passes one page buffer back and forth with the checker: it takes the buffer
 /// from its allowance, writes every byte, passes it, and checks every byte the checker wrote when it

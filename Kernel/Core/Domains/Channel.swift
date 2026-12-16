@@ -1,5 +1,5 @@
 import Support
-import SwiftOS
+import someOS
 
 /// A typed domains' channel, as the kernel holds it: its bookkeeping, its message type, and the
 /// waking of its waiting tasks.
@@ -12,7 +12,7 @@ import SwiftOS
 final class Channel {
     private static let mismatchReason: StaticString = "a channel was used with another message type"
 
-    /// The token of the message boxes it queues (SwiftOS's `MessageBox.messageType`).
+    /// The token of the message boxes it queues (someOS's `MessageBox.messageType`).
     private let messageType: ObjectIdentifier
 
     /// The queue, the ends and the waiters.

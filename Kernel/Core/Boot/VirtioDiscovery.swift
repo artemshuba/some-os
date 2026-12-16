@@ -8,9 +8,9 @@ import Support
 /// - Context: Early boot.
 enum VirtioDiscovery {
     /// The start of the virtio line, which says where each virtio device the kernel drives sits:
-    /// `SwiftOS: virtio: entropy at 0x000000000a003e00, block at …, gpu at …`, `VIRTIO_LINE` in the
+    /// `someOS: virtio: entropy at 0x000000000a003e00, block at …, gpu at …`, `VIRTIO_LINE` in the
     /// Makefile.
-    private static let lineStart: StaticString = "SwiftOS: virtio: "
+    private static let lineStart: StaticString = "someOS: virtio: "
 
     /// Every virtio device the kernel drives, found in one pass over the virtio slots of `devices`,
     /// their registers mapped into `memory`; writes the virtio line. Panics when a slot cannot be

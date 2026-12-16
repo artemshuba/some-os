@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// The answer to a ``StoreRequest``: the session, when it opened one.
 public struct StoreReply: ~Copyable, Transferable {

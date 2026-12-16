@@ -26,7 +26,7 @@ BLOCK = READER["BLOCK"]
 FIRST_BLOCK = READER["FIRST_BLOCK"]
 
 # The start of the inspector's lines.
-LINE_START = "SwiftOS: domain inspector: "
+LINE_START = "someOS: domain inspector: "
 
 # The lines of one report that the damage decides.
 REPORT_LINE_COUNT = 2

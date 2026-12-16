@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A session asked by hand, message by message, as a program that does not keep to the protocol's API
 /// could: it can ask a session that only reads for a change, which a `Snapshot` has no call for.

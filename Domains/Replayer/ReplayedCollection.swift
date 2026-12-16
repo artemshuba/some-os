@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// One collection of a trace, as each life of the storage domain serves it.
 ///

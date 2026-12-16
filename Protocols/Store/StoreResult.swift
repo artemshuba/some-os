@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// How the storage domain answered a request. Every result but ``done`` says that nothing was changed.
 public enum StoreResult: UInt8, Transferable, BitwiseCopyable {

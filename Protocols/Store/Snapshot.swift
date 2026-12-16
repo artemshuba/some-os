@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The right to read one revision of a collection, which never changes.
 ///

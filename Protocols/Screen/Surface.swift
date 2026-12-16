@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A frame a painter drew, on its way to the compositor and back: the painter's own pages, the
 /// size of the screen (``Screen``), and the number of the frame drawn into them.

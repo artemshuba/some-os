@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// What ``Snapshot`` and ``Transaction`` share: asking on an open session, and reading values through
 /// it.

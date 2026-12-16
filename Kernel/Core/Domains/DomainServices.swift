@@ -1,14 +1,14 @@
 import Support
-import SwiftOS
+import someOS
 
-/// What typed domains' capabilities do in the kernel: SwiftOS's ``KernelServices``.
+/// What typed domains' capabilities do in the kernel: someOS's ``KernelServices``.
 ///
 /// A capability holds a slot name; the slot, in ``DomainRegistry``, holds what the capability
 /// reaches and who holds it. Each operation first reads who acts (``TypedDomain/actingHolder``: the
 /// domain whose own code called, or the kernel), then runs as kernel code, and finds only that
 /// holder's slots.
 ///
-/// A class to be SwiftOS's services; it has no state of its own.
+/// A class to be someOS's services; it has no state of its own.
 ///
 /// - Context: Thread.
 final class DomainServices: KernelServices, Sendable {
@@ -19,7 +19,7 @@ final class DomainServices: KernelServices, Sendable {
 
     private static let notTheKernelsReason: StaticString = "the kernel duplicated a sender it does not hold"
 
-    /// Installs the services in SwiftOS, once, at boot: before the first capability is made, by the
+    /// Installs the services in someOS, once, at boot: before the first capability is made, by the
     /// kernel or for a domain. Later calls change nothing.
     ///
     /// - Context: Thread, after the kernel heap has started: the shared instance is allocated.
@@ -29,8 +29,8 @@ final class DomainServices: KernelServices, Sendable {
 
     /// A console capability held by `holder`, whose lines go to `channel`; the kernel mints it as part
     /// of a grant, past the holder's quota.
-    static func mintConsole(writingTo channel: ConsoleChannel, heldBy holder: SlotHolder) -> SwiftOS.Console {
-        SwiftOS.Console(slot: SlotName(mintForGrant(.console(channel), heldBy: holder)))
+    static func mintConsole(writingTo channel: ConsoleChannel, heldBy holder: SlotHolder) -> someOS.Console {
+        someOS.Console(slot: SlotName(mintForGrant(.console(channel), heldBy: holder)))
     }
 
     /// A channel of `capacity` messages of `Message` whose sender `senderHolder` holds and whose

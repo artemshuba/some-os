@@ -1,6 +1,6 @@
 import Store
 import StoreTrace
-import SwiftOS
+import someOS
 
 /// A client that does what a trace says: many small things in four sessions over four collections, each answer held
 /// against a model of what the store should have, wherever the storage domain ends. The same runner drives the

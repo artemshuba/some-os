@@ -3,7 +3,7 @@ import Disk
 import Drivers
 import Storage
 import Support
-import SwiftOS
+import someOS
 
 /// The disk domain over a port and the supervised storage domain as its client, started together, for
 /// the domains that hold rights to the store.
@@ -119,12 +119,12 @@ final class StorageRound {
         }
 
         if let fault, endings.count == StorageLives.expectedCount, endings[0].isFaultInCode, endings[1].isFinish {
-            console.write("SwiftOS: storage: its first life faulted ")
+            console.write("someOS: storage: its first life faulted ")
             Self.writeMoment(of: fault, to: &console)
             console.write(", and the next opened the store through the same disk domain\n")
         }
 
-        console.write("SwiftOS: storage: its heap held ")
+        console.write("someOS: storage: its heap held ")
         console.write(decimal: (supervisor.domain.peakArenaBytes + Self.kibibyte - 1) / Self.kibibyte)
         console.write(" KiB at most\n")
     }

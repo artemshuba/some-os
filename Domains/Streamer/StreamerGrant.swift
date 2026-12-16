@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// What the streamer is started with: its console, its right to a collection, and its allowance of pages.
 public struct StreamerGrant: ~Copyable, Sendable {

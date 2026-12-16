@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a client is started with: its console, the sender of the counter's requests, and how many
 /// numbers to ask about.

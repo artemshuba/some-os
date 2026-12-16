@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What the clock is started with: its console, and the real-time clock's registers and interrupt
 /// line.

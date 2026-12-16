@@ -1,5 +1,5 @@
 import Support
-import SwiftOS
+import someOS
 
 extension DomainServices {
     /// A capability over `account` held by `holder`, minted by the kernel as part of its grant.

@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// Which of a large value's bytes a request is about. Whoever sends it may have put any numbers in.
 public struct ByteRun: Equatable, Transferable, BitwiseCopyable {

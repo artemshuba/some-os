@@ -27,16 +27,16 @@ SUPPORT_IMPORTS='Synchronization'
 PLATFORM_IMPORTS='Support'
 ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
-# Core imports SwiftOS, the typed domains, which it starts, the protocols, whose messages it carries
+# Core imports someOS, the typed domains, which it starts, the protocols, whose messages it carries
 # between them, and the libraries those are built on: each folder of Domains/, Protocols/ and
 # Libraries/ is one module.
-CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency SwiftOS $(echo $(ls Domains 2>/dev/null)) \
+CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency someOS $(echo $(ls Domains 2>/dev/null)) \
 $(echo $(ls Protocols 2>/dev/null)) $(echo $(ls Libraries 2>/dev/null))"
-SWIFTOS_IMPORTS='_Concurrency _Volatile'
-# A library imports the concurrency runtime alone, and a protocol SwiftOS and the libraries: each
+SOMEOS_IMPORTS='_Concurrency _Volatile'
+# A library imports the concurrency runtime alone, and a protocol someOS and the libraries: each
 # folder of Libraries/ is one module. The build's domain rules say the same of them and of a domain.
 LIBRARY_IMPORTS='_Concurrency'
-PROTOCOL_IMPORTS="SwiftOS $(echo $(ls Libraries 2>/dev/null))"
+PROTOCOL_IMPORTS="someOS $(echo $(ls Libraries 2>/dev/null))"
 
 # The start of an import declaration, with any attributes (`@_spi(Name)`, `@testable`) and
 # modifiers (`public`, `internal`, `package`) before the keyword.
@@ -78,11 +78,11 @@ REGION_FROM_ADDRESSES_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Dri
 Kernel/Drivers/MMIO/MMIORegion.swift"
 
 # A volatile access made from a number: the register, in the drivers, and the device registers a
-# driver domain holds, in SwiftOS. Each checks that the address lies in a device's register window,
+# driver domain holds, in someOS. Each checks that the address lies in a device's register window,
 # which the kernel claimed and mapped. And a virtio queue's rings, in the drivers, at fixed offsets
 # into the page of RAM the kernel took for them.
 VOLATILE_FROM_ADDRESS='VolatileMappedRegister(<[^>]*>)?[[:space:]]*\([[:space:]]*unsafeBitPattern:'
-VOLATILE_FROM_ADDRESS_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/SwiftOS/DeviceRegisters.swift \
+VOLATILE_FROM_ADDRESS_FILES="Kernel/Drivers/MMIO/Register.swift Kernel/someOS/DeviceRegisters.swift \
 Kernel/Drivers/Virtio/SplitQueue.swift"
 
 # A pointer made from a number. Only four files in the CPU layer turn an address into a pointer:
@@ -93,7 +93,7 @@ POINTER_FROM_ADDRESS='Unsafe(Mutable)?(Raw)?Pointer(<[^>]*>)?[[:space:]]*\([[:sp
 POINTER_FROM_ADDRESS_FILES="Loader/EFI/Firmware.swift Loader/EFI/Pages.swift \
 Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
-Kernel/Arch/aarch64/Memory/MappedBytes.swift Kernel/SwiftOS/PageBuffer.swift"
+Kernel/Arch/aarch64/Memory/MappedBytes.swift Kernel/someOS/PageBuffer.swift"
 
 # The other right made from a number: an interrupt line, which only a claimed device makes from an
 # entry of its node's `interrupts`. The line's public initializer, which claims a device from the
@@ -129,14 +129,14 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # heap's state, written once and touched after only in thread context; the scheduler's run queue,
 # touched only in thread context and never across a switch; the executor's job queue, and the
 # clock's sleeping tasks, touched only in thread context and never across a switch; the typed domains'
-# registry, touched only in thread context by kernel code; SwiftOS's link to the kernel, written
+# registry, touched only in thread context by kernel code; someOS's link to the kernel, written
 # once before any domain runs; and the started cores' first threads, touched only in thread context
 # under the kernel lock.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift Kernel/Core/Concurrency/KernelExecutor.swift \
 Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift \
-Kernel/SwiftOS/KernelLink.swift"
+Kernel/someOS/KernelLink.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs, and which makes
@@ -209,11 +209,11 @@ Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
 Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift \
-Kernel/Core/Domains/DomainRegistry.swift Kernel/SwiftOS/KernelLink.swift Kernel/SwiftOS/TaskWaker.swift \
-Kernel/SwiftOS/ChannelWait.swift Kernel/SwiftOS/Receiver.swift Kernel/SwiftOS/DeviceRegisters.swift \
+Kernel/Core/Domains/DomainRegistry.swift Kernel/someOS/KernelLink.swift Kernel/someOS/TaskWaker.swift \
+Kernel/someOS/ChannelWait.swift Kernel/someOS/Receiver.swift Kernel/someOS/DeviceRegisters.swift \
 Kernel/Arch/aarch64/Threads/Machine+Abandon.swift \
 Kernel/Core/Domains/OwnCode.swift Kernel/Core/Domains/LentGrant.swift Kernel/Core/Threads/Scheduler+Cores.swift \
-Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift Kernel/SwiftOS/PageBuffer.swift"
+Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift Kernel/someOS/PageBuffer.swift"
 
 # The two copies of the machine QEMU emulates: the Makefile's, and the boot test's own for runs
 # outside make. Each is read from its assignment.
@@ -399,7 +399,7 @@ import_violations=$(
     check_imports Kernel/Arch "$ARCH_IMPORTS"
     check_imports Kernel/Drivers "$DRIVERS_IMPORTS"
     check_imports Kernel/Core "$CORE_IMPORTS"
-    check_imports Kernel/SwiftOS "$SWIFTOS_IMPORTS"
+    check_imports Kernel/someOS "$SOMEOS_IMPORTS"
     check_imports Libraries "$LIBRARY_IMPORTS"
     check_imports Protocols "$PROTOCOL_IMPORTS"
 )
@@ -423,7 +423,7 @@ done
 for file in $(swift_files_in Protocols); do
     for word in $PROTOCOL_FORBIDDEN_WORDS; do
         for line in $(grep -nw "$word" "$file" | grep -v '^[0-9]*:[[:space:]]*//' | cut -d: -f1); do
-            report "$file:$line" "a protocol names $word, which only SwiftOS and the kernel may"
+            report "$file:$line" "a protocol names $word, which only someOS and the kernel may"
         done
     done
 done
@@ -460,7 +460,7 @@ check_confined "$TAKE_ONCE" "$TAKE_ONCE_FILES" "only kernelMain takes the boot a
 # MARK: - The interrupt path
 
 check_confined "$NONISOLATED_UNSAFE" "$NONISOLATED_UNSAFE_FILES" \
-    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue, the clock's sleepers, the domains' registry, how a domain's job was abandoned and SwiftOS's kernel link are exempted with nonisolated(unsafe)"
+    "only the interrupt path's devices, the kernel heap's state, the run queue, the executor's queue, the clock's sleepers, the domains' registry, how a domain's job was abandoned and someOS's kernel link are exempted with nonisolated(unsafe)"
 check_confined "$UNMASK_INTERRUPTS" "$UNMASK_INTERRUPTS_FILES" \
     "only the interrupt path unmasks interrupts, and a domain's own code after a span it masked"
 check_confined "$SWITCH_ROUTINES" "$SWITCH_ROUTINES_FILES" \

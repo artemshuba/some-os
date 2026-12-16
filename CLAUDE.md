@@ -1,4 +1,4 @@
-# SwiftOS
+# someOS
 
 @AGENTS.md
 

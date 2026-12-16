@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// The kernel's ends of two channels with the domain that shows the screen, which keep its last
 /// frame on the screen a while after it says the frame is shown: a kernel task receives the

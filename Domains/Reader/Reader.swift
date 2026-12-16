@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A second client of the storage domain, with the right to read the author's collection and no other.
 ///

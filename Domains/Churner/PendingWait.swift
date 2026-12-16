@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// A wait for room that is given up: the storage domain answers it all the same, and nobody hears.
 struct PendingWait {

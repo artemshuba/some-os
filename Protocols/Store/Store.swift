@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// The right to one collection of a store: to read it, or to read and change it, as whoever made the
 /// right chose.

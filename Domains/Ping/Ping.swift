@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A typed domain that talks to another over channels: it hands pong a console, then makes round
 /// trips with it, each request carrying the sender pong answers on; it checks that a wait ends when

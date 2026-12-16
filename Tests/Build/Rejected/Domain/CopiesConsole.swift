@@ -1,5 +1,5 @@
 // expect-error: consumed more than once
-import SwiftOS
+import someOS
 
 /// Keeps a console and gives the same one away: a right copied.
 func share(_ console: consuming Console, with keep: (consuming Console) -> Void) {

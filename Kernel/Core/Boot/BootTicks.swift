@@ -32,14 +32,14 @@ enum BootTicks {
     /// ID of the timer's interrupt on the test machine and the words after it, `, counter at`:
     /// `TIMER_LINE_START` in the Makefile, which holds all three. Change it with this text and with
     /// ``writeTimerLine(interrupt:countsPerSecond:to:)``.
-    private static let timerLineStart: StaticString = "SwiftOS: timer interrupt "
+    private static let timerLineStart: StaticString = "someOS: timer interrupt "
 
     /// The start of a tick line, before the number of the tick.
     ///
     /// Part of the boot-test interface: the boot test requires the line of the last tick,
     /// `LAST_TICK_LINE` in the Makefile, which is this text and ``ticksBeforeEnd``. Change them
     /// together.
-    private static let tickLineStart: StaticString = "SwiftOS: tick "
+    private static let tickLineStart: StaticString = "someOS: tick "
 
     /// How many ticks the kernel waits for, printing each, before it ends the boot: enough to show the
     /// interrupt is taken, served and returned from more than once.

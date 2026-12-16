@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A disk's answer to a ``BlockRequest``: how it went, and the request's buffer back.
 public struct BlockReply: ~Copyable, Transferable {

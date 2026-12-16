@@ -4,7 +4,7 @@
     import Store
     import StoreFormat
     import Support
-    import SwiftOS
+    import someOS
 
     /// The proof that every limit of the store is an error its client gets, and never the storage
     /// domain's end: the hoarder, a client of its own, reaches each, and all of them at once. The kernel's

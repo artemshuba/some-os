@@ -5,7 +5,7 @@ import _Volatile
 /// compiler neither drops nor reorders them.
 ///
 /// This is the drivers' fence around memory-mapped I/O: `load()` and `store(_:)` are the only code in
-/// the drivers that turns a number into a memory access; `DeviceRegisters`, in SwiftOS, is the
+/// the drivers that turns a number into a memory access; `DeviceRegisters`, in someOS, is the
 /// other, for a driver domain. Only ``MMIORegion`` makes registers, and only at addresses inside its
 /// own range and aligned to 32 bits, which it checks, so the address a register holds always lies
 /// in a device's register window and suits a 32-bit access.

@@ -1,5 +1,5 @@
 import Screen
-import SwiftOS
+import someOS
 
 /// A domain that draws what the screen shows while the system starts: the Swift bird in the middle
 /// of a black screen, and under it a bar that fills over ``frameCount`` frames.

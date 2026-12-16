@@ -2,7 +2,7 @@ import Block
 import Storage
 import Store
 import Support
-import SwiftOS
+import someOS
 
 /// What the kernel keeps for the lives of the storage domain, each a domain of its own on a fresh
 /// grant: the way to the disk domain, which outlives them, the rights of its clients, which each life

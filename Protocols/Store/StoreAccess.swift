@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a client wants of a collection, or of the store it is in (``StoreRequest``).
 public enum StoreAccess: UInt8, Transferable, BitwiseCopyable {

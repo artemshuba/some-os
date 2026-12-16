@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What a typed domain may write: the domain rules must accept all of it.
 ///

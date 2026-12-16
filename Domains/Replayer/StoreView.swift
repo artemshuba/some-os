@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// What a snapshot and a transaction are both read by.
 protocol StoreView: ~Copyable {

@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// An inspector's request for a scrub of the whole store, over the channel that is its right to ask for one.
 public struct InspectionRequest: ~Copyable, Transferable {

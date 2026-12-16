@@ -1,5 +1,5 @@
 import Block
-import SwiftOS
+import someOS
 
 /// Reading a disk's geometry from its virtio block device (virtio 1.3, 5.2.3 and 5.2.4).
 extension BlockGeometry {

@@ -7,8 +7,8 @@
  * the host test TrapHeaderTests reads this file and fails when a number here differs from theirs.
  */
 
-#ifndef SWIFTOS_TRAP_H
-#define SWIFTOS_TRAP_H
+#ifndef SOMEOS_TRAP_H
+#define SOMEOS_TRAP_H
 
 /* The calls: TrapCall.Number. */
 #define TRAP_CALL_WRITE 1

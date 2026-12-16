@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// A client the storage domain serves, as the kernel introduces it: which collection it has the right
 /// to, whether it may change it, whether that keeps its history, and where its requests come from.

@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// What the churner is started with: its console, its rights to two collections, and its allowance of pages.
 public struct ChurnerGrant: ~Copyable, Sendable {

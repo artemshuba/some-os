@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// A snapshot dropped with a read on its way: the storage domain is still busy with the session when its
 /// client has let it go.

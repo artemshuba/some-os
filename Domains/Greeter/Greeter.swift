@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// The first typed domain: sums numbers in child tasks, which add their parts to an actor, and writes
 /// one line to its console.

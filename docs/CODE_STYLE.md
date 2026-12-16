@@ -1,4 +1,4 @@
-# SwiftOS Code Style
+# someOS Code Style
 
 How code in this repository is laid out, named, documented and tested, so that it stays readable as
 it grows. Last updated: 2026-12-15.
@@ -151,7 +151,7 @@ with fixes for what does not, and not yet confirmed by the owner.
 Code in `Domains/` is a typed domain's, and follows the rest of this guide; what the kernel may do
 by hand, it may not:
 
-- it imports `SwiftOS`, the protocols of `Protocols/` and the libraries of `Libraries/`, and nothing
+- it imports `someOS`, the protocols of `Protocols/` and the libraries of `Libraries/`, and nothing
   else;
 - it never says `unsafe`, in any form, and uses no attribute but `@discardableResult`,
   `@inlinable`, `@inline`, `@frozen`, `@Sendable`, `@escaping`, `@autoclosure` and `@available`;

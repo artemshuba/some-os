@@ -9,7 +9,7 @@
 #
 # The compiler refuses the rest: a domain is built with strict memory safety as an error and in the
 # Swift 6 mode, which refuse unmarked unsafe code and mutable global state, and without the
-# kernel's package name, against a search path holding only SwiftOS and the concurrency runtime.
+# kernel's package name, against a search path holding only someOS and the concurrency runtime.
 # These rules close what those leave open:
 #
 # - the word `unsafe`, in any form: an `unsafe` expression, the `@unsafe` attribute, and the
@@ -19,9 +19,9 @@
 # - any attribute but the few in SAFE_ATTRIBUTES. The others are the escape hatches (`@unchecked`,
 #   `@preconcurrency`, `@safe`, `@c` and the underscored ones, which name symbols by hand), or global
 #   actors, whose state would outlive the domain that made it;
-# - an import other than a plain `import SwiftOS`, or of a module `--imports` names (the protocols
+# - an import other than a plain `import someOS`, or of a module `--imports` names (the protocols
 #   and the libraries, for a domain; the concurrency runtime, for a library, which is checked by the
-#   same rules and cannot see SwiftOS): of another module, of a submodule or a single declaration, or re-exported. The
+#   same rules and cannot see someOS): of another module, of a submodule or a single declaration, or re-exported. The
 #   rule reads the parse tree, so an import is found wherever the text puts it, after other code on
 #   its line included;
 # - a global or static constant whose value is not a literal. Its value would be made once, in
@@ -38,7 +38,7 @@ SAFE_ATTRIBUTES='discardableResult inlinable inline frozen Sendable escaping aut
 # The initializers a global or static constant may have, as the parse tree names them.
 LITERAL_KINDS='integer_literal_expr float_literal_expr boolean_literal_expr string_literal_expr'
 
-# The modules a source may import besides SwiftOS.
+# The modules a source may import besides someOS.
 imports=''
 if [ "${1:-}" = --imports ]; then
     imports="$2"
@@ -98,7 +98,7 @@ for source in $sources; do
         breaches=$((breaches + 1))
     fi
 
-    awk -v source="$source" -v literals="$LITERAL_KINDS" -v imports="SwiftOS $imports" '
+    awk -v source="$source" -v literals="$LITERAL_KINDS" -v imports="someOS $imports" '
         BEGIN {
             split(literals, kinds, " ")
             for (i in kinds) literal[kinds[i]] = 1
@@ -116,7 +116,7 @@ for source in $sources; do
             sub(/^module="/, "", module)
             sub(/"\)+$/, "", module)
             if (rest !~ /^module="[A-Za-z_][A-Za-z0-9_]*"\)+$/ || !(module in importable)) {
-                printf "%s:%d: error: a typed domain imports SwiftOS, the protocols and the libraries, and nothing else\n", \
+                printf "%s:%d: error: a typed domain imports someOS, the protocols and the libraries, and nothing else\n", \
                     source, where
             }
         }

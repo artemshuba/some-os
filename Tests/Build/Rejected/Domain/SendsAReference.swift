@@ -1,5 +1,5 @@
 // expect-error: type 'Note' does not conform to protocol 'Transferable'
-import SwiftOS
+import someOS
 
 /// Shared state of the sending domain, which lives in its heap.
 actor Notebook {

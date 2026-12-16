@@ -16,7 +16,7 @@ enum SharedRegisterDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires `BOX_SHARED_REGISTERS_LINE` in the
     /// Makefile.
-    private static let lineStart: StaticString = "SwiftOS: box fpstate: "
+    private static let lineStart: StaticString = "someOS: box fpstate: "
 
     /// The FPSR flags the box sets and nothing in the kernel does: the saturation flag (QC, bit 27)
     /// and the invalid-operation flag (IOC, bit 0), as `Programs/fpstate.c` names them. The kernel's

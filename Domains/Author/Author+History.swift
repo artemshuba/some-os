@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// What the author does with the older revisions of its document.
 extension Author {

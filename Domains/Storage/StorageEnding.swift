@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// What the storage service tells the domain's main task, which decides when the domain ends.
 enum StorageEnding: UInt8, Transferable, BitwiseCopyable {

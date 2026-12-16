@@ -9,9 +9,9 @@ them here when the owner or the code says otherwise.
 
 1. **Dependencies point down.** `Core` never reads a system register or an MMIO address; it calls
    `Arch` and `Drivers`. `Support` imports nothing from the kernel. `Platform` imports only
-   `Support`, and `Core` never imports `Platform`. `SwiftOS` imports only `_Concurrency` and
+   `Support`, and `Core` never imports `Platform`. `someOS` imports only `_Concurrency` and
    `_Volatile`; a library of `Libraries/` imports only `_Concurrency`, and a protocol only
-   `SwiftOS` and the libraries; a typed domain imports only `SwiftOS`, the protocols and the
+   `someOS` and the libraries; a typed domain imports only `someOS`, the protocols and the
    libraries (item 16), and only `Core` imports the domains. Each layer is a Swift module compiled with only the
    modules it may import on its search path, and `make lint` checks the imports and the
    bottom-layer names `Core` must not use.
@@ -85,9 +85,9 @@ them here when the owner or the code says otherwise.
     hosted.
 16. **What a typed domain is built from.** Its module passes the domain rules
     (`Tools/check-domain.sh`: no `unsafe` in any form, no attribute but a few safe ones, no import
-    but `SwiftOS`, the protocols and the libraries, no global or static constant but a literal),
+    but `someOS`, the protocols and the libraries, no global or static constant but a literal),
     sees no kernel
-    module but `SwiftOS`, and is never built with the kernel's package name, so it cannot forge a
+    module but `someOS`, and is never built with the kernel's package name, so it cannot forge a
     capability or reach the kernel's link. The compiler does the rest: strict memory safety, Swift
     6's checks of shared state, `~Copyable` capabilities (owner, 2026-12-13, M5). A protocol, the
     messages of one kind of service in `Protocols/<Name>`, is built in the kernel's package so that

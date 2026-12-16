@@ -1,5 +1,5 @@
 import Screen
-import SwiftOS
+import someOS
 
 /// What the compositor is started with: its console, its channels with the painter, the channel on
 /// which the kernel gives it a link to each life of the display, and two channels with the kernel:

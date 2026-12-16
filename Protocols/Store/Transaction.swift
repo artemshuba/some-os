@@ -1,5 +1,5 @@
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// Changes to a collection that nobody else sees until they are committed, all at once.
 ///

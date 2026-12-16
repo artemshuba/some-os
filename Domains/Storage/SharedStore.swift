@@ -1,6 +1,6 @@
 import Store
 import StoreFormat
-import SwiftOS
+import someOS
 
 /// The store's engine, for every session to use in turn, and for the task that makes room in it beside them.
 ///

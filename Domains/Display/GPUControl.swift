@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// The GPU's control queue as the display uses it: one page for every command and its response,
 /// sent as a chain (virtio 1.3, 5.7.6.7). The command lies at the page's start, which the device

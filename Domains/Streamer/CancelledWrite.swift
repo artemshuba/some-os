@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// A write whose task is cancelled while it waits for the answer: the storage domain may do it all the same,
 /// for the transaction alone.

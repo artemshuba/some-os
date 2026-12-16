@@ -1,6 +1,6 @@
 import Drivers
 import Support
-import SwiftOS
+import someOS
 
 /// A device's interrupt line, as the kernel holds it for a driver domain: the line, whether its
 /// driver armed it, whether it interrupted since, and the tasks that wait for it.

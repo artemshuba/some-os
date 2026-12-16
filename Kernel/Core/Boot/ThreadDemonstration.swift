@@ -81,7 +81,7 @@ enum ThreadDemonstration {
     /// `THREAD_ORDER_LINE`, `THREAD_END_LINE`, `THREAD_SLEEP_LINE`, `THREAD_EVENT_LINE`,
     /// `THREAD_JOIN_LINE` and `THREAD_REGISTER_LINE` in the Makefile. Change them with this text and with the lines' words
     /// below.
-    private static let lineStart: StaticString = "SwiftOS: threads: "
+    private static let lineStart: StaticString = "someOS: threads: "
 
     private static let stacksKeptReason: StaticString = "finished threads kept their stacks"
     private static let earlyWakeReason: StaticString = "a sleeping thread woke early"

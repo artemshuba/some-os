@@ -1,7 +1,7 @@
 import Drivers
 import Entropy
 import Support
-import SwiftOS
+import someOS
 
 /// The boot's proof that a device that writes memory on its own can be driven by a typed domain
 /// that never names a physical address: the entropy domain gives the virtio entropy device page

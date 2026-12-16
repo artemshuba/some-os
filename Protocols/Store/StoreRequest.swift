@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A client's request for a session on its collection, about its revisions, or to wait for room in the
 /// store, over the channel that is its right to the collection.

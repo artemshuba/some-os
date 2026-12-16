@@ -1,6 +1,6 @@
 import Store
 import Support
-import SwiftOS
+import someOS
 
 /// The right to have the whole store read and checked, as the kernel gives it: to one domain, again at each life of
 /// the storage domain, as a ``StoreRight``.

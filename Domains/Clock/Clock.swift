@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A driver domain: it drives the machine's real-time clock, an Arm PL031, through the registers and
 /// the interrupt line it was granted, and nothing else.

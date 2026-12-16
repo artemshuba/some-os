@@ -1,5 +1,5 @@
 // expect-error: 'TransferWitness<Value>' initializer is inaccessible due to 'package' protection level
-import SwiftOS
+import someOS
 
 /// A capability-holding message that writes its own proof of transferability, to hide the console
 /// it carries from the kernel.

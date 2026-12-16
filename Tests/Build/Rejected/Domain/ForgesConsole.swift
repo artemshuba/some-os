@@ -1,5 +1,5 @@
 // expect-error: initializer is inaccessible due to 'package' protection level
-import SwiftOS
+import someOS
 
 /// A console the domain was never handed, made from a slot number it guessed.
 func forge() -> Console {

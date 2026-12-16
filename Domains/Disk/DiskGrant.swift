@@ -1,5 +1,5 @@
 import Block
-import SwiftOS
+import someOS
 
 /// What the disk domain is started with: its console, the virtio block device, its allowance of
 /// pages, the channel its clients' requests come on, and when it leaves on purpose, if it does.

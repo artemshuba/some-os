@@ -5,7 +5,7 @@
     import StoreFormat
     import Streamer
     import Support
-    import SwiftOS
+    import someOS
 
     /// The proof that a value may be larger than any object, and than the memory of all who touch it: the
     /// streamer writes, changes, cuts off and renames films, one commit in each round.

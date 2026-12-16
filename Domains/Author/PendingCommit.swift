@@ -1,5 +1,5 @@
 import Store
-import SwiftOS
+import someOS
 
 /// A transaction whose commit a task cancelled in time starts, and so sends, but never hears of.
 actor PendingCommit {

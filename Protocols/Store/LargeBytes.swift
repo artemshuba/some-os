@@ -1,4 +1,4 @@
-import SwiftOS
+import someOS
 
 /// A run of a large value's bytes, as it was read.
 public struct LargeBytes: ~Copyable, Sendable {
