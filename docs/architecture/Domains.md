@@ -1,0 +1,321 @@
+# Execution domains and capabilities
+
+[Architecture](../ARCHITECTURE.md) · [Invariants](../INVARIANTS.md) · [Testing](../TESTING.md)
+
+A domain owns a set of resources and has a defined endpoint for execution. The
+kernel treats a handle held by an EL0 program and a typed Swift capability as
+two ways to identify a right. Their enforcement mechanisms differ.
+
+- [Hardware domains](#hardware-domains) — ELF loading, private mappings, handles and calls.
+- [Typed domains](#typed-domains) — module rules, arenas and execution.
+- [Failure and recovery](#failure-and-recovery) — containment, preemption and supervision.
+- [Communication](#communication) — slots, channels, cancellation and console writers.
+
+Read [the box implementation](../../Kernel/Arch/aarch64/Box/),
+[TypedDomain.swift](../../Kernel/Core/Domains/TypedDomain.swift) and
+[the domain-facing API](../../Kernel/someOS/).
+
+## Hardware domains
+
+A box runs a program at EL0, in an address space of its own, with only the capabilities its maker
+handed it (invariant 14). `Kernel/Core/Domains/HardwareDomain.swift` is the
+box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
+`Exceptions/BoxEntry.S`, the pure logic in `Kernel/Support/Box`.
+
+- **The address space.** Each box has its own level 0 table (`BoxAddressSpace`). Entry 0 is a copy
+  of the kernel's entry 0: the same level 1 table, so every kernel mapping, present or later, is
+  in every box, and all of them are EL1-only, never executable at EL0 and global. Entry 1 is the
+  box's 512 GiB from `0x80_0000_0000`, mapped with the three box uses of `MemoryUse`: `AP[1]` set,
+  so EL0 may reach them, `PXN`, so EL1 never runs them, and `nG`, so their TLB entries carry the
+  box's address space identifier, 1 to 255, from `KernelMemory`. The region keeps bit 63 clear,
+  which an Embedded Swift program in a box will need.
+- **Its frames.** A box gets one run of 64 page frames when it is made, and its tables, program,
+  stack and heap all come from that run (`BoxFrameBudget`); the whole run goes back when it ends.
+  A box that asks for more than its budget is refused; the kernel does not run short.
+- **Loading a program.** A program is an ELF executable (`ELFImage`, in `Support`, tested on the
+  host against crafted files). The loader takes only a 64-bit little-endian AArch64 `ET_EXEC` with
+  no dynamic linking, whose loadable segments each start on a page inside the program area
+  (`BoxLayout.programArea`: from 512 GiB up to the stack's guard), go up without sharing a page,
+  have no more bytes in the file than in memory, and are never both writable and executable, with
+  the entry in an executable one; anything else ends the box before a page is mapped, `not started`
+  with the reason. Each segment is mapped for what its flags allow, `boxCode`, `boxConstants` or
+  `boxData`, filled with its file bytes and zeroes after them, `.bss` included.
+- **A mapping is whole or nothing.** `BoxAddressSpace.load` checks everything before it takes a
+  frame or writes an entry: that the pages lie in the region (`BoxLayout.pages`, which refuses a
+  count or an address before any arithmetic on it could overflow), that none is mapped, and that
+  the budget holds the pages and every table their mapping needs
+  (`TranslationTables.newTableCount`, counted on the tree as it is). Nothing between the checks and
+  the mapping yields the CPU, so the mapping cannot fail halfway; a refusal leaves the box as it
+  was, free to ask again.
+- **The heap.** It starts empty on the page above the last segment. `growHeap(pages)` maps that many
+  pages of zeroes at its end and returns the new end; zero pages returns the end as it is; a count
+  that would reach the stack's guard, or that the budget cannot give with its tables, is refused
+  with `noMemory`, and the heap's end stays where it was.
+- **Into EL0 and back.** The box's thread calls `Machine.runBox`, and `arch_run_box` pushes the
+  thread's callee-saved registers and its interrupt mask, masks interrupts, puts the box's table
+  and identifier in `TTBR0_EL1`, loads the box's registers from its frame (`BoxRegisters`, laid out
+  by `include/BoxFrame.h`, which the assembly and Swift share) and enters EL0 with `eret`. The
+  box's PSTATE is forced to EL0 with interrupts unmasked, whatever the frame holds. When the box
+  takes an exception, vector 8 or 9 pushes its x0 and x1 on `SP_EL1`, which still points at what
+  `arch_run_box` saved, and `box_exit` stores every register of the box in the frame, with
+  `ESR_EL1` and `FAR_EL1`, restores the thread's registers and mask, and returns from
+  `arch_run_box`. `FPCR`, `FPSR` and `TPIDR_EL0`, which a box sets at EL0 and of which the CPU has
+  one each, are kept the same way: the kernel's values are saved on the way in and given back on
+  the way out, so a box's rounding mode, flags or thread word never reach kernel code
+  (`SharedRegisters`). So no Swift runs in exception context on the way out of a box, and the exception
+  paths stay the two of the kernel's own.
+- **Interrupts while a box runs.** The box's vector does not serve an interrupt: it leaves it
+  pending. When `box_exit` restores the thread's mask, the CPU takes it again, now from EL1,
+  through `interrupt_entry` and `kernelInterrupt` like any other; then `runBox` returns
+  `interrupt`, and the box's thread yields before it enters the box again. A box that never makes
+  a call still gives way at every tick: boxes are preempted, the kernel is not.
+- **Calls.** `svc #0` with the call's number in x8 and its arguments in x0 to x5; the result, or
+  a negated `TrapError`, comes back in x0. `TrapCall` decodes the registers into a typed request,
+  in `Support`, tested on the host. Today there are three calls, `write(handle, address, length)`,
+  `exit(status)` and `growHeap(pages)`. A call runs on the box's thread in thread context, so it may block; the kernel
+  does not. A program includes `Programs/include/Trap.h` for the numbers and, in C, an inline
+  function per call; a host test (`TrapHeaderTests`) fails when the header and the Swift enums
+  differ.
+- **Starting and stopping.** A box starts with one word in x0: its parent's, or the program's own
+  (`BundledProgram.argument`; the programs that attack the kernel get the address of its first
+  page, which only `Arch` knows). `stop()` asks a box to end; it ends with `stopped` when it next
+  leaves the CPU, within a tick, or at once from a console write that waits for room: the stop
+  wakes that wait, and the write returns with what it wrote. A box records the ticks it started and ended at and how often an
+  interrupt took the CPU from it.
+- **Capabilities.** Each capability a box is handed when it is made becomes a slot the box holds,
+  in the same table as typed domains' capabilities (`DomainRegistry`); handle `n` names the slot of
+  the `n`-th, from 1, and there is no other way to name anything. A write looks the slot up for the
+  box, so a slot that closed answers `badHandle`; the box's end closes all its slots. The one kind
+  today is a console endpoint: a `ConsoleChannel`, a bounded buffer the box's thread fills and the
+  console's owner drains, each line under the channel's name. A full channel makes the box's
+  thread wait. A drain or stop wakes all waiting writers to recheck the buffer and their own stop
+  requests under the kernel lock. A single wake could strand another writer with room to write,
+  or wake the wrong writer when one stops. `ConsoleChannelState` (`Support/Console`) holds the bytes
+  and the waiting writers and says whom to wake. The kernel reads the bytes as a `Span<UInt8>` over its own map of the box's frames,
+  which cannot outlive the call.
+- **A box's memory, read by the kernel.** The kernel never dereferences a box's address. It
+  looks the range up in the box's own record of what it mapped (`BoxMappings`), takes the page
+  frames behind it, and reads them through its own map of RAM (`MappedBytes`), whichever tree is
+  active. A range that is not all mapped, or not writable for a write into the box, is refused
+  with `badAddress`.
+- **Box fault handling.** `BoxException` decodes the syndrome: a call, or a
+  `BoxFault` with what the box did and where, which its maker reports.
+
+- **The end.** On the box's thread, after its last run: `TTBR0_EL1` back to the kernel's tree
+  (`arch_kernel_translation_table`, identifier zero), `TLBI ASIDE1IS` for the box's identifier,
+  then the frames and the identifier go back, and its channels close.
+- **Programs.** `Programs/` holds what boxes run, built apart from the kernel with the same
+  toolchain: one ELF executable per assembly or C file, linked at the start of a box's region by
+  `Programs/box.ld`, which gives code, constants and data pages of their own and so a segment
+  each. C is compiled freestanding, with no library: `Programs/runtime/start.c` is `_start`, which
+  calls `main` with the box's word and exits with its result; the kernel has already set the stack
+  and zeroed `.bss`. The Makefile's `BUNDLED_PROGRAMS` lists the programs the kernel carries, in
+  the order of `BundledProgram`'s cases, which a host test compares (`BundleListTests`, which also
+  finds every source listed); the build makes each image from it, fails for a name with no source
+  even when an old image is left, and writes the list as `bundled-programs.h`, from which
+  `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
+  reads, whose length is checked against the cases. `heapedge` adds one section to the layout
+  with a script of its own, `Programs/heapedge.ld`.
+- **The C library.** The programs in `Programs/standard/` are compiled against picolibc and
+  linked with it and with its port, `Programs/libc/`: everything picolibc asks of an operating
+  system, over the trap interface. `start.c` is `_start`, which runs the constructors, then `main`,
+  then `exit`; `system.c` gives `sbrk`, the program break `malloc` moves, over `growHeap`, and
+  `_exit`; `console.c` gives `stdin`, `stdout` and `stderr`, one stream whose characters gather in a
+  buffer of 1 KiB and go to the console handle in one `write` per line. `box.ld` lays out the lists
+  of constructors and destructors under the names picolibc reads (its exit handlers run from the
+  last entry), and the programs are linked with `-z norelro`, so that those lists and the table of
+  weak symbols' addresses share the data segment. A function picolibc needs and the port lacks
+  fails the link, by name.
+
+## Typed domains
+
+A typed domain runs in the kernel address space. The compiler, build configuration
+and source checks restrict which operations it can perform. The kernel manages its
+thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.swift).
+
+- **Imports.** A domain can import `someOS`, service protocols and the approved
+  libraries. It compiles without the kernel's package name. The `someOS` module
+  re-exports `_Concurrency` and defines `DomainProgram`. A program's entry point
+  takes a borrowed grant through `static func run(_ grant: borrowing Grant) async`.
+- **Capabilities.** A capability is a `~Copyable, Sendable` value identifying a
+  kernel slot. Only package code can construct it or use `KernelLink` directly.
+  The compiler treats strict memory safety violations as errors and checks shared
+  state under Swift 6 concurrency rules.
+- **Source checks.** [check-domain.sh](../../Tools/check-domain.sh) rejects explicit
+  `unsafe` operations and checks the compiler's parse tree for disallowed attributes,
+  imports and nonliteral initializers of global and static constants. A nonliteral
+  initializer could run in the first domain to access it, tying shared state to that
+  domain's heap. [Rejected fixtures](../../Tests/Build/Rejected/Domain/) exercise
+  the restrictions. [Accepted fixtures](../../Tests/Build/Accepted/Domain/) cover
+  supported constructs.
+- **Its thread and its arena.** `TypedDomain.start` spawns a kernel thread that makes the domain's
+  arena, a `Heap` over one run of as many page frames as its program asks for
+  (`DomainProgram.heapPageCount`, 64 unless it says; `KernelHeap.makeArena`), registers the domain in
+  `DomainRegistry`, and starts the first task. Its own code (`OwnCode`) runs while the thread's
+  heap word names the arena and its depth word is zero: thread-local words, so the allocation
+  hook, the acting holder and the fault path read them without touching an object. There the
+  allocation hook takes the block from the arena, and `free` gives an arena's own block back to it
+  with no kernel entry; any other `free` is kernel code, which finds the arena that holds a pointer
+  by its address. Every kernel entry a domain can reach (a capability's service, the job hook, a
+  free of a kernel block) runs in `TypedDomain.asKernel`, which raises the depth, so what the
+  kernel makes meanwhile comes from its own heap and a fault in it stops the kernel.
+- **Its two stacks.** The thread's stack is the kernel's; each life also takes a second stack of
+  the same size from the thread-stack region, and the domain's own code runs on it, through
+  `SP_EL0` (`SPSel` 0). An exception selects `SP_EL1` by itself, and `asKernel` switches to it
+  before it raises the depth, through `arch_call_closure_on_kernel_stack` (`Threads/abandon.S`):
+  so however deep the own code goes, the kernel's frames are on a stack it cannot have filled, and
+  a domain that recurses to its guard and then calls the kernel, or takes a tick, faults alone.
+  The interrupt frame keeps `SP_EL0`, which every return through it restores: a preempted thread
+  comes back after other domains moved it. The trampoline puts back what it left too, so `SP_EL0`
+  is not part of a context switch. The first
+  task's grant stays with the kernel, in a kernel heap block; the task holds a `LentGrant.Lease`,
+  a pointer, so it counts no reference to anything of the kernel's.
+- **Its jobs.** The runtime enqueues every job through `KernelExecutor.enqueue`. A job is a pointer to
+  its task, or an actor's turn to the actor, which the domain made in its arena; so the executor
+  gives a job whose address lies in an arena to that domain's queue, and the domain's thread runs it
+  on the domain's executor. Child tasks, unstructured tasks and actors all follow without an
+  executor preference.
+
+### Failure and recovery
+
+- **Its faults.** Each job runs as abandonable code: `arch_run_abandonable` (`Threads/abandon.S`)
+  pushes a resume frame of the callee-saved registers, the interrupt masks and the depth on the
+  kernel stack, puts its SP in the thread's resume word, selects `SP_EL0` at the top of the own
+  stack, and calls the job's C entry with a pointer to two unowned words, the job and its executor.
+  When the domain's own code fails a run-time check (`brk #1`) or overflows its own stack,
+  `kernelFault` records a `DomainFault`, leaves the exception's handling, and `arch_abandon` selects
+  `SP_EL1`, loads the resume frame's SP and returns from it, clearing the fault path's flag and
+  restoring the masks; when its arena is full, the allocation hook does the same from thread
+  context. The frames above are never returned from, so none may hold a counted reference: the arena
+  is reached through the thread's word, unretained, and the job and the grant as uncounted words.
+  The thread then ends the domain as below, and `join` says, for example, `stopped by a fault: a
+  run-time check failed at 0x…`. Its runtime state still names the faulted task, but the thread runs
+  no task again. A fault anywhere else, in kernel code a domain called included, stops the kernel as
+  before: the kernel contains only a fault that came through vector 0, from code on `SP_EL0`
+  (`Fault.isFromOwnCode`), and only while the thread's words say own code runs; a fault on `SP_EL1`
+  is the kernel's, whatever the words say.
+- **No switch in own code.** `Scheduler.requireMaySwitch()` panics while own code runs: own code
+  leaves its thread only when a tick preempts it, through `kernelPreempted`, at the kernel's depth.
+- **Preemption.** `kernelInterrupt` returns whether to preempt: a tick, while the interrupted
+  thread runs a domain's own code inside a job (`OwnCode.isPreemptible`: the heap word set, the
+  depth 0, a resume point). `interrupt_entry` then leaves the interrupt frame where it is and
+  returns, with every class masked, to `arch_preempted` (`Exceptions/Vectors.S`) instead of to the
+  interrupted instruction: the exception is over, and the thread is in its own context below the
+  frame, on its kernel stack. `arch_preempted` calls `kernelPreempted`, which raises the depth, unmasks, and calls
+  `Scheduler.yield()` as kernel code; back on the CPU, it masks, lowers the depth and returns, and
+  `arch_preempted` restores the frame and returns to the instruction. Kernel code is never
+  preempted, so nothing the kernel keeps by hand changes; a domain's arena changes run as kernel
+  code under the arena's own lock, as another core's kernel code may free into the same arena
+  (Cores, item 10). A channel wait
+  may be preempted between finding the channel full or empty and registering, so the registration
+  checks again and wakes the task at once when the channel changed (`ChannelState.waitToSend`).
+- **Stop.** `TypedDomain.stop()` asks the domain to stop, for good: its thread looks between jobs,
+  after every preemption (where it abandons the running job as a fault does), and in a console
+  write that waits for room (`ConsoleChannel.write(_:stoppingWhen:)`). The domain then ends
+  `stopped by its parent`.
+- **No stack free.** A domain whose thread, own-code stack or arena cannot be made ends
+  `not started: …`, with the reason, and gives back what it took (`Scheduler.spawnIfStackFree`,
+  `KernelHeap.makeThreadStack`); a supervisor with no stack for its own thread ends its domain
+  unstarted (`TypedDomain.endUnstarted(for:)`). `make test-stack-starvation` holds every stack the
+  kernel can make and starts three such domains.
+- **Restart and supervision.** `startRestartable` snapshots the slots the domain holds, its grant's,
+  as lent: every life's end closes all its other slots but spares these (`SlotTable.closeAll(heldBy:
+  sparing:)`), and `restart()` starts a new life, on a new thread and arena, lent the same grant.
+  `dismiss()` closes the lent slots and lets the grant go. A `Supervisor` watches one domain from a
+  kernel thread: it restarts it after a fault while its `RestartBudget` (`Support/Supervision`, 3
+  restarts within 100 ticks) allows, and otherwise, or after a finish or a stop, dismisses it:
+  `SupervisionState`, beside the budget, gives that one answer after every life. A
+  driver is supervised on a fresh grant instead (`start(_:grantingEachLife:)`, invariant 25): each
+  life is a new `TypedDomain` of the same name, started plainly, so its end closes every slot it
+  held, a device's included, and the supervisor calls the composition root's closure for the next
+  life's grant only after that; there is nothing lent to dismiss. After a stop no life starts; one
+  that comes while the next life's grant is made ends that life before its first job. It
+  counts the lives and keeps the endings of the last four only, so a domain that faults now and then
+  for ever does not grow the kernel's heap. Messages queued in a lent channel are held by the
+  kernel, so the next life receives them; a reply sender the dead life had received closes with it,
+  and the asker sees `.closed`.
+- **Its end.** The domain has finished when its first task returns, or a fault or a stop has ended
+  one of its jobs, or a stop came between them. Its thread drops the jobs left
+  and refuses, and counts, any that reach it later; drops its waiting tasks from every channel it
+  holds a slot of, so that none is woken into a freed arena; closes every slot it held; leaves the
+  registry; gives the arena's frames back whole with whatever it still held (`Heap.end`, which reads
+  only the region's header, never written after the region is added, so a job abandoned in the
+  middle of an allocation cannot mislead it); and ends. `join` says `finished`, the fault, or
+  `stopped by its parent`. A restartable domain's end spares its lent slots.
+
+### Communication
+
+- **Slots.** A capability (`Console`, `Sender`, `Receiver`) holds a slot name, an index and a
+  generation. The slot, in `DomainRegistry`'s one `SlotTable` (`Support/Exchange`), records what it
+  reaches and who holds it: a domain, by its holder number, or the kernel. Every operation reads who
+  acts first (`TypedDomain.actingHolder`: the domain whose own code runs, else the kernel) and finds
+  only that holder's slots, so a name a domain read from another is worthless to it. Closing a slot
+  moves its generation on, so a stale name finds nothing. A capability closes its slot in its
+  `deinit`. A slot is charged to whoever minted it, apart from who holds it, until it closes: a
+  domain is charged at most 64 slots of its own making, those it sent away inside messages and those
+  its peers hold included, so it cannot make the kernel hold channels for it without bound; the
+  kernel mints a grant's past that, charged to itself (`SlotTable.count(chargedTo:)`).
+- **The services.** `DomainServices.install()` runs once at boot, before any capability exists:
+  dropping a capability calls the services, the kernel's own capabilities' included.
+- **Channels.** `makeChannel(of:capacity:)` gives a `Pair` of a `Sender` and a `Receiver` of one
+  message type. Only a `Transferable` message travels: plain data (`BitwiseCopyable`), the
+  capabilities, `Pair`s and optionals of them, and a protocol's messages. Its witness, which only
+  the kernel's package can make, names the slots a message carries, so a message type that holds a
+  reference into the sender's heap does not conform.
+  `send` consumes the message: `someOS` names its slots and keeps the message in the task's frame,
+  as a value, while the channel is full; the kernel calls back to box it, on the kernel heap, only
+  once the channel has room and a receiver (`ChannelState.sendReadiness`), and its `Channel` queues
+  the box with its slots, which pass from the sender to the kernel. `receive` passes them on to the
+  receiver, and the kernel calls back to move the message out of its box into the receiving task's
+  frame and lets the box go, as kernel code. So no domain's frame ever holds a box, and a domain's
+  end, which frees its frames unreleased, leaks none. A capability sent is gone from the sender,
+  which the compiler checks (`used after consume`). Below `someOS` nothing is generic: the channel
+  holds `AnyObject` boxes and checks the message type by a token, and `Receiver` casts with
+  `unsafeDowncast`, since a cast to a generic class crashes the compiler today.
+- **Waits.** A full channel's sender and an empty one's receiver suspend their task, not the thread:
+  the continuation goes to the channel as a `TaskWaker`, and the job it resumes is routed to the
+  domain by its address. A send wakes every waiting receiver, and a receive every waiting sender,
+  first to wait first; each tries again and waits again if another took its turn. Waking one would
+  strand the others when the one woken is cancelled or its domain ends before it tries. A task's
+  cancellation removes its waiter and the wait throws `cancelled`. Closing every sender ends a
+  receiver's wait with `closed`; closing the receiver ends the senders' and closes the slots of the
+  messages it never took.
+- **Its console.** `Console.write` reaches `DomainServices` with the slot name; the line goes
+  through the slot's console channel as a box's does, and a closed slot writes nothing. A console
+  channel counts its slots, a capability handed on included, and closes when the last closes. The
+  kernel reads several console channels with one reader (`ConsoleChannel.drain(_:into:lineStart:)`,
+  channels that share one readiness event): it shows whole lines as they come from any of them, so a
+  domain that waits for another never waits for its own console to be read. A line longer than a
+  channel's buffer is shown in parts as they come; another channel's line may come between them,
+  after the reader ends the part's line. A single reader drains the channels, allowing writers to wait
+  when their buffers fill.
+
+## Current constraints
+
+| Design choice | When to revisit it |
+| --- | --- |
+| A typed domain has one thread and an arena of a fixed size, 64 frames unless its program says otherwise; a full arena ends the domain. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
+| A domain's console write blocks its thread on the console channel. | A domain that must not stall when the console is slow. |
+| One kernel reader shows all the console channels that share its readiness event, whole lines first; a line longer than a channel's buffer is shown in parts. | A console that many domains write to at once, or a log with its own buffer. |
+| A box with no thread stack free stops the kernel, where a typed domain ends not started. | Boxes started by something other than the boot's demonstrations. |
+| Slots a message carries count against their maker's quota, wherever they are, but against no quota of the domain they arrive at. | A domain that floods another with capabilities: a quota of what a domain holds as well. |
+| Only a domain's own code inside a job is preempted; kernel code, a domain's included, runs until it gives the CPU away. | A kernel whose own work must share the CPU on time. |
+| A domain's own-code stack is a thread stack, 16 KiB, taken for each life; the kernel stack has no check of its own depth beyond its guard. | A domain that needs a deeper stack, or many domains at once in the thread-stack region. |
+| A supervisor watches one domain, with a fixed budget of 3 restarts in 100 ticks; a stop is for good; the slots lent to every life are those its grant held at the first start, or, for a driver, every life is a new domain on a grant the composition root's closure makes. | Supervision trees, restart strategies over several children, a peer that reconnects to a driver's next life by itself. |
+| Only failed run-time checks, overflows of the domain's stack and a full arena are contained; a domain cannot cause another fault in its own code without `unsafe`. A fault in the middle of a runtime operation on shared state, such as a `swift_once`, is not undone. | A domain that faults while it receives, or a runtime with shared state a domain's code drives. |
+| A box has one thread, a fixed budget of 64 frames and a fixed 64 KiB stack; its heap only grows; programs come from the bundle, static executables only. | A C library's `malloc` that wants memory back, threads in a box, programs from storage, shared libraries. |
+| The C library's port gives `_exit`, `sbrk` and one console stream; `stdin` reads nothing; there are no files, no time and no `main` arguments. | A program that opens a file, reads input or asks the time: the POSIX personality. |
+| picolibc is built with no thread-local storage and no locks, as a box has one thread. | Threads in a box. |
+| A stopped box ends at its next interrupt or call. A stop wakes a writer waiting for room. | A parent that must end a box at once, whatever it waits for. |
+| `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
+| A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |
+| The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
+| The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
+
+## Verification
+
+`make test-fixture` checks what the compiler and source rules reject. `make test-boot`
+exercises EL0 programs, repeated teardown and fault containment. `make test-domain-stops`
+checks the return of resources when execution ends at kernel entries and waits.
+`make test-console-writers` covers concurrent writers. The host tests compare console
+and supervision state transitions with independent models.

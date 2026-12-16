@@ -15,7 +15,6 @@ the system. Use this page to find the relevant interfaces, invariants and test t
 | --- | --- |
 | [Project guide](READ_FIRST_PROJECT_CONTEXT.md) | Commands, layers, invariant summaries and milestones |
 | [Agent instructions](AGENTS.md) | Workflow, review and handover for coding agents. [Claude Code](CLAUDE.md) imports these rules. |
-| [Vision](docs/VISION.md) | Design objectives and target architecture |
 | [Architecture](docs/ARCHITECTURE.md) | Current implementation and source map |
 | [Invariants](docs/INVARIANTS.md) | Constraints every change must preserve |
 | [Testing](docs/TESTING.md) | Test targets, expected results and failure modes |
@@ -32,9 +31,8 @@ be studied, tested in QEMU and explained from the hardware up.
 
 Native services share an address space and use Swift's type system for isolation.
 Hardware-isolated domains run foreign code. Both use capabilities to control access to
-resources. The [target architecture](docs/VISION.md) also covers POSIX compatibility,
-multiple products and hosted execution inside a macOS application. Read it before
-designing subsystems above the boot path.
+resources. Start with the [architecture index](docs/ARCHITECTURE.md#where-is-x)
+and read the guide for the subsystem being changed.
 
 Include a short explanation of the mechanism with each completed change **(default)**.
 
@@ -80,51 +78,20 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make help` | Lists the targets with the first sentence of each one's comment in the Makefile. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
-| `make test-console-writers` | Boots a kernel with two writers on one full console channel. Checks that both wake after a drain and that a stop reaches the second. Part of `make test`. |
-| `make test-domain-stops` | Boots a kernel that ends typed domains at each of their kernel entries and waits in turn, by a stop or a fault, and checks after each that everything came back. Part of `make test`. |
-| `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
-| `make test-breakages` | Breaks a copy of the tree in one place at a time, as `Tests/Breakages/` says, and requires that the tests notice. `ONLY=<name>` tries one. Not part of `make test`. |
-| `make test-store-images` | Has the store's engine write stores of up to 1 TiB to sparse images, and reads them with a decoder of the host's own. Part of `make test`. |
-| `make test-store` | Boots the kernel three times on one disk image, has each boot find the document the one before committed, and go back to its first edition and forward again, and reads the store from the host after each. Part of `make test`. |
-| `make test-large-disk` | Boots the kernel twice on one disk of 1 TiB, and reads the store from the host after. Part of `make test`. |
-| `make test-unfit-disks` | Boots the kernel on ten disks that may hold no store, read-only, too short, of another format or damaged, and checks that the storage domain leaves its extent alone. Part of `make test`. |
-| `make test-storage-faults` | Boots a kernel whose storage domain faults at every point of a commit, and checks that no commit is lost or done twice. Part of `make test`. |
-| `make test-storage-limits` | Boots a kernel whose one client of the store reaches every limit of it, and all at once, and checks that each is an error it gets. Part of `make test`. |
-| `make test-storage-space` | Boots a kernel whose client commits many times what a small store holds, while the storage domain makes room and faults doing it. Part of `make test`. |
-| `make test-storage-pieces` | Boots the normal kernel five times on a store with no two free blocks side by side, where values lie in pieces, and reads it from the host after. Part of `make test`. |
-| `make test-large-values` | Boots a kernel whose client writes, changes, cuts and renames values of 17 MB on a small disk, while the storage domain faults, and reads every byte from the host after. Part of `make test`. |
-| `make test-storage-recovery` | Boots a kernel on a store damaged in one copy of everything it has twice and in one value, has it read whole beside its clients, and checks that exactly that is found and the copies written again. Part of `make test`. |
-| `make test-storage-replay` | Boots a kernel whose client does four random traces that the host wrote into the store, while the storage domain faults in the middle of each, and checks every answer against a model. Part of `make test`. |
-| `make test-storage-trace` | Has the store's library do 100,000 random steps on the host with losses of power, damage and lack of room, and shortens what goes wrong. `SEEDS=41-440` does others, `TRACE=<file>` one again. Not part of `make test`. |
-| `make test-storage-boots` | Boots the normal kernel 300 times on one small image, in about half an hour. Not part of `make test`. |
-| `make test-display` | Boots the kernel with QEMU's monitor on a socket, takes a screenshot while the painter's last frame is on the screen, shown through the display's second life, and checks every pixel. Part of `make test`. |
-| `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
 | `make host` | Not defined until the hosted track. |
 
 The independent `Loader/` build uses a separate makefile and the production board layout.
-See [the firmware path](docs/ARCHITECTURE.md#uefi-disk-boot) before changing either entry.
+See [the firmware path](docs/architecture/Boot.md#uefi-disk-boot) before changing either entry.
 Storage tests use the direct boot profile and a separate data disk.
 
 ## Layers
 
-Each layer under `Kernel/` is one Swift module, compiled with only the modules it may import on its
-search path. `docs/ARCHITECTURE.md`, "Repository map", says what each folder holds.
-
-| Module | Folder | Imports | What it is |
-|---|---|---|---|
-| `Support` | `Kernel/Support` | nothing of the kernel | Pure logic, tested on the host |
-| `Platform` | `Kernel/Platforms/QEMUVirt` | `Support` | What is assumed about the board before the device tree is read |
-| `Arch` | `Kernel/Arch/aarch64` | `Support`, `Platform` | Everything that knows the CPU |
-| `Drivers` | `Kernel/Drivers` | `Support`, `Platform` | The only code that knows MMIO addresses and register layouts |
-| `someOS` | `Kernel/someOS` | `_Concurrency`, `_Volatile` | What a typed domain imports: its capabilities and channels |
-| one per library | `Libraries/<Name>` | `_Concurrency` | Pure logic a service and its clients share, such as `StoreFormat`, tested on the host |
-| one per protocol | `Protocols/<Name>` | `someOS`, the libraries | The messages of one kind of service, such as `Block`, built in the kernel's package |
-| one per domain | `Domains/<Name>` | `someOS`, the protocols, the libraries | The typed domains, built under the domain rules |
-| `Core` | `Kernel/Core` | `Arch`, `Drivers`, `Support`, `someOS`, the protocols, the domains | The portable kernel |
-
-Outside `Kernel/`: `Programs` (what boxes run), `Tests`, `Tools` (build steps and the domain rules)
-and `artifacts/` (specs, logs, downloads; git-ignored).
+The [module map](docs/ARCHITECTURE.md#modules-and-the-build) explains how Swift
+search paths separate kernel code, service protocols and domain implementations.
+[Invariant 1](docs/INVARIANTS.md) defines permitted imports. Programs running at EL0
+live in [Programs](Programs/). The [hardware domain guide](docs/architecture/Domains.md#hardware-domains)
+covers their build and calling convention.
 
 The [system name](docs/ARCHITECTURE.md#system-name) used in diagnostics, new documents and
 the disk image filename lives in `Kernel/someOS/SystemIdentity.swift`.
@@ -197,10 +164,10 @@ The sequence reflects implementation dependencies **(default)**.
 | M1 · Exceptions | Exception vectors, `panic` diagnostics, device tree discovery, interrupt controller and timer ticks. |
 | M2 · Memory | Physical page allocation, translation tables, MMU and kernel heap. |
 | M3 · Threads | Context switching, kernel threads and a scheduler that executes Swift tasks. |
-| M4 · [Hardware domains](docs/ARCHITECTURE.md#hardware-domains) | EL0 isolation, trap interface, ELF loading and picolibc. |
-| M5 · [Typed domains](docs/ARCHITECTURE.md#typed-domains) | Stages 1–4 cover channels, capability transfers, fault containment, preemption, stop, restart and supervision. |
-| M5.5 · Multicore | Per-core timers, run queues, executors and idle threads. The kernel lock serializes kernel state. Typed domains and EL0 programs execute concurrently. Boot tests use two cores by default and four in `test-boot-smp4`. |
-| M5.6 · [Driver model](docs/ARCHITECTURE.md#driver-domains) | D1 gives the PL031 driver `DeviceRegisters` and `DeviceInterrupt` capabilities. Shared interrupts wake waiting tasks. D2 transfers `PageBuffer` values under a `PageAllowance`. D3 adds VirtIO MMIO, split rings and an entropy driver using `VirtioDevice`. |
+| M4 · [Hardware domains](docs/architecture/Domains.md#hardware-domains) | EL0 isolation, trap interface, ELF loading and picolibc. |
+| M5 · [Typed domains](docs/architecture/Domains.md#typed-domains) | Stages 1–4 cover channels, capability transfers, fault containment, preemption, stop, restart and supervision. |
+| M5.5 · Multicore | One shared ready queue and kernel executor, with per-core timers and idle threads. The kernel lock serializes kernel state. Typed domains and EL0 programs execute concurrently. Boot tests use two cores by default and four in `test-boot-smp4`. |
+| M5.6 · [Driver model](docs/architecture/Drivers.md#driver-domains) | D1 gives the PL031 driver `DeviceRegisters` and `DeviceInterrupt` capabilities. Shared interrupts wake waiting tasks. D2 transfers `PageBuffer` values under a `PageAllowance`. D3 adds VirtIO MMIO, split rings and an entropy driver using `VirtioDevice`. |
 
 ### M6 · Devices
 
@@ -208,8 +175,8 @@ The sequence reflects implementation dependencies **(default)**.
 | --- | --- |
 | E1 | `Supervisor.start(_:grantingEachLife:)` issues a fresh grant after the previous driver releases its device. The entropy driver exercises this path. |
 | E2 | One inventory pass discovers VirtIO devices. Each type negotiates its own features. `VirtioChain` and `ChainLayout` describe scatter/gather requests. |
-| E3 | The [disk driver](docs/ARCHITECTURE.md#the-disk) serves the `Block` protocol. A host reader checks the data its client writes. |
-| E4 | The [display driver](docs/ARCHITECTURE.md#the-display) attaches buffers through `AttachedBuffer`. The kernel supplies the memory entries. `make test-display` checks the resulting pixels. |
+| E3 | The [disk driver](docs/architecture/Storage.md#the-disk) serves the `Block` protocol. A host reader checks the data its client writes. |
+| E4 | The [display driver](docs/architecture/Display.md#the-display) attaches buffers through `AttachedBuffer`. The kernel supplies the memory entries. `make test-display` checks the resulting pixels. |
 | E5 | The painter and compositor use `Screen`. The display restarts during a 120-frame sequence. Reset ends all attachments before the remaining slots close. |
 
 Regression targets cover display refusal (`test-display-refused`), per-request disk replies
@@ -218,7 +185,7 @@ the order of operations on the block device.
 
 ### Storage
 
-The [storage domain](docs/ARCHITECTURE.md#the-storage-domain) manages immutable typed
+The [storage domain](docs/architecture/Storage.md#the-storage-domain) manages immutable typed
 objects addressed by digest, snapshots and transactions.
 
 | Stage | Behavior and verification |
@@ -234,19 +201,17 @@ objects addressed by digest, snapshots and transactions.
 
 ### Firmware boot and input
 
-The [UEFI boot path](docs/ARCHITECTURE.md#uefi-disk-boot) loads the persistent
+The [UEFI boot path](docs/architecture/Boot.md#uefi-disk-boot) loads the persistent
 kernel from a GPT disk and transfers the firmware memory map (stages 1–5).
 The serial console accepts commands from PL011 and an optional
-[VirtIO keyboard](docs/ARCHITECTURE.md#keyboard-input). The direct boot profile
+[VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input). The direct boot profile
 retains the demonstrations and storage tests.
 
-### Planned work
+### Hosted build
 
-- **M7 · Personalities and products.** POSIX processes, Linux binaries and a second product
-  composed from the same source tree.
-- **Hosted execution** (timing **(default)**). Start with a macOS application running the
-  system through the scheduler with a console window. Validate later subsystems in both
-  environments. M3 satisfies the initial dependency.
+`make test-hosted-seam` checks that the layers above `Arch` compile against a
+macOS stub. See [Hosted execution](docs/HOSTED_SEAM.md) for the limits of this check.
+The timing of a runnable hosted environment remains provisional **(default)**.
 
 ## Change checklist
 

@@ -56,8 +56,9 @@ So the seam has not rotted in the build's sense. What has piled up is in the sha
 
 ### No hosted meaning: boxes
 
-VISION says that the hosted system has no hardware domains. Their whole interface is code that
-`Core` runs only on a machine:
+The host stub provides declarations for the hardware-domain interface. Executing
+an EL0 program and switching its translation tables require the AArch64 implementation.
+See [Hardware domains](architecture/Domains.md#hardware-domains).
 
 | Names | Used by |
 | --- | --- |
@@ -93,7 +94,7 @@ terminal, and a controller over the host's signals.
 
 - **Regular Swift.** The check builds `Core` as Embedded Swift for macOS. Whether it builds as
   regular Swift, and whether Embedded code can share a process with the regular runtime, are
-  still the open questions VISION lists.
+  both open questions.
 - **Linking and running.** Nothing is linked or run. `Core` defines `malloc` and the runtime's
   hooks, which would stand in for the host's.
 - **Meaning.** The build cannot see whether `Core` relies on a machine's meaning through a

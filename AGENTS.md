@@ -3,7 +3,9 @@
 These instructions apply to all coding agents. Claude Code imports them through
 `CLAUDE.md`. Read [the project guide](READ_FIRST_PROJECT_CONTEXT.md) before changing any
 files. It covers the Embedded Swift kernel, its AArch64 QEMU target, module boundaries,
-build commands and engineering rules. [Vision](docs/VISION.md) defines the target architecture.
+build commands and engineering rules. Use the [architecture index](docs/ARCHITECTURE.md)
+to find the relevant subsystem guide. Read that guide and the applicable
+[invariants](docs/INVARIANTS.md) before designing an interface.
 
 ## Scope the request
 

@@ -24,7 +24,7 @@ make run-uefi
 ```
 
 After the boot diagnostics, try `version` or `help` at the `someOS>` prompt.
-Type `shutdown` to power off. For [VirtIO keyboard input](docs/ARCHITECTURE.md#keyboard-input),
+Type `shutdown` to power off. For [VirtIO keyboard input](docs/architecture/Drivers.md#keyboard-input),
 use `make run-keyboard`. Focus the QEMU window and type there. The prompt, echo and
 command output remain in the launching terminal. The current layout is US ASCII.
 
@@ -38,7 +38,7 @@ off when the demonstrations finish. The next direct boot reuses `build/disk.img`
 For the firmware boot path, `make run-uefi` uses a disposable GPT disk and a
 fresh EDK II variable store. `make image` writes a standalone disk to
 `build/uefi/someOS.img` and refuses to overwrite an existing image. See
-[UEFI disk boot](docs/ARCHITECTURE.md#uefi-disk-boot) for the current payload
+[UEFI disk boot](docs/architecture/Boot.md#uefi-disk-boot) for the current payload
 and the loader's contract with the kernel.
 
 ## Check a change
@@ -55,7 +55,6 @@ and the loader's contract with the kernel.
 ## Explore the system
 
 - [Architecture](docs/ARCHITECTURE.md) traces the implementation and maps features to source files.
-- [Vision](docs/VISION.md) describes the longer-term design.
 - [Invariants](docs/INVARIANTS.md) lists the guarantees each change must preserve.
 - [Testing](docs/TESTING.md) explains what each test establishes and how to reproduce failures.
 - [Project guide](READ_FIRST_PROJECT_CONTEXT.md) covers the development workflow and milestones.
