@@ -53,10 +53,9 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// authority's grant for it, checks that the machine started the kernel in a state it supports,
 /// and says where it runs. Then it reads the device tree and takes from it what the machine has,
 /// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), becomes the boot
-/// thread (`Scheduler.start`), waits for a few ticks (`BootTicks.wait`), shows the heap, threads,
-/// tasks and a box at work (`HeapDemonstration.run`, `ThreadDemonstration.run`,
-/// `TaskDemonstration.run`, `DomainDemonstration.run`), and ends the boot (`endBoot`): the normal
-/// kernel prints the boot test's pass marker and powers the machine off.
+/// thread (`Scheduler.start`), starts the executor and checks the timers on the other cores.
+/// EFI transfers the console to `ProductBoot`, which stays up. The direct profile runs the
+/// demonstrations, prints the boot test's pass marker and powers the machine off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
@@ -120,33 +119,38 @@ public func kernelMain() -> Never {
         // capabilities included, whether or not a domain has started.
         DomainServices.install()
         BootTicks.wait(writingTo: &machine.console)
-        let coreCount = CoreStartup.run(writingTo: &machine.console)
-        CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
-        HeapDemonstration.run(writingTo: &machine.console)
-        ThreadDemonstration.run(writingTo: &machine.console)
-        TaskDemonstration.run(writingTo: &machine.console)
-        DomainDemonstration.run(onCores: coreCount, writingTo: &machine.console)
-        TypedDomainDemonstration.run(writingTo: &machine.console)
-        ChannelDemonstration.run(writingTo: &machine.console)
-        ContainmentDemonstration.run(writingTo: &machine.console)
-        SupervisionDemonstration.run(writingTo: &machine.console)
-        ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
-        BufferDemonstration.run(writingTo: &machine.console)
-        DriverDemonstration.run(
-            entropy: machine.entropy, block: machine.block, gpu: machine.gpu, writingTo: &machine.console)
-
-        #if SELFTEST_THREAD_OVERFLOW
-            ThreadDemonstration.overflowAThreadStack()
-        #elseif SELFTEST_TASK_SWITCH
-            TaskDemonstration.switchThreadsFromATask()
-        #elseif SELFTEST_CONSOLE_WRITERS
-            ConsoleWritersDemonstration.run(writingTo: &machine.console)
-            endBoot(writingTo: machine.console)
-        #elseif SELFTEST_STACK_STARVATION
-            StarvationDemonstration.run(writingTo: &machine.console)
-            endBoot(writingTo: machine.console)
+        #if EFI_KERNEL
+            _ = CoreStartup.run(writingTo: &machine.console)
+            ProductBoot.run(writingTo: machine.console)
         #else
-            endBoot(writingTo: machine.console)
+            let coreCount = CoreStartup.run(writingTo: &machine.console)
+            CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
+            HeapDemonstration.run(writingTo: &machine.console)
+            ThreadDemonstration.run(writingTo: &machine.console)
+            TaskDemonstration.run(writingTo: &machine.console)
+            DomainDemonstration.run(onCores: coreCount, writingTo: &machine.console)
+            TypedDomainDemonstration.run(writingTo: &machine.console)
+            ChannelDemonstration.run(writingTo: &machine.console)
+            ContainmentDemonstration.run(writingTo: &machine.console)
+            SupervisionDemonstration.run(writingTo: &machine.console)
+            ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
+            BufferDemonstration.run(writingTo: &machine.console)
+            DriverDemonstration.run(
+                entropy: machine.entropy, block: machine.block, gpu: machine.gpu, writingTo: &machine.console)
+
+            #if SELFTEST_THREAD_OVERFLOW
+                ThreadDemonstration.overflowAThreadStack()
+            #elseif SELFTEST_TASK_SWITCH
+                TaskDemonstration.switchThreadsFromATask()
+            #elseif SELFTEST_CONSOLE_WRITERS
+                ConsoleWritersDemonstration.run(writingTo: &machine.console)
+                endBoot(writingTo: machine.console)
+            #elseif SELFTEST_STACK_STARVATION
+                StarvationDemonstration.run(writingTo: &machine.console)
+                endBoot(writingTo: machine.console)
+            #else
+                endBoot(writingTo: machine.console)
+            #endif
         #endif
     #endif
 }
@@ -185,9 +189,9 @@ private func writeBanner(to console: inout Console) {
 /// devices made with the authority's `grant`. The discovered console then takes the place of
 /// `earlyConsole`, and the memory and page lines say how much RAM the tree describes. The interrupt
 /// controller and the timer's line are taken from the inventory and the timer with `timerGrant`
-/// (`BootTicks.prepare`), and the real-time clock and the entropy device for the domains that drive
-/// them. Every device is then claimed, so the kernel heap starts, taking the memory with it; last, the three devices are
-/// handed to the interrupt handler (`BootTicks.start`), so the timer ticks.
+/// (`BootTicks.prepare`). The direct profile claims the clock and the devices for the driver
+/// demonstrations. The EFI profile resets the inherited queues and keeps only the console.
+/// Last, the heap takes the memory, then the timer begins to tick (`BootTicks.start`).
 ///
 /// - Context: Early boot; interrupts are unmasked when it returns.
 private func discoverMachine(
@@ -210,18 +214,33 @@ private func discoverMachine(
     #endif
 
     writeMemoryLine(tree.memory, to: &console)
+    #if EFI_TEST
+        console.writeDiagnostic("boot tables used: ")
+        console.write(decimal: memory.exerciseBootFrames())
+        console.write("\n")
+    #endif
     writePageLine(of: memory, to: &console)
     let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
-    let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
-    var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
-    let entropy = VirtioDiscovery.take(.entropy, from: &virtio)
-    let block = VirtioDiscovery.take(.block, from: &virtio)
-    let gpu = VirtioDiscovery.take(.gpu, from: &virtio)
+    #if EFI_KERNEL
+        // EDK II disables the PL031 in the tree. Product boot needs the architectural timer alone.
+        // Discover and quiesce inherited queues, without granting anyone access to the boot disk.
+        _ = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+    #else
+        let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
+        var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+        let entropy = VirtioDiscovery.take(.entropy, from: &virtio)
+        let block = VirtioDiscovery.take(.block, from: &virtio)
+        let gpu = VirtioDiscovery.take(.gpu, from: &virtio)
+    #endif
 
     // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
-    return DiscoveredMachine(console: console, clock: clock, entropy: entropy, block: block, gpu: gpu)
+    #if EFI_KERNEL
+        return DiscoveredMachine(console: console)
+    #else
+        return DiscoveredMachine(console: console, clock: clock, entropy: entropy, block: block, gpu: gpu)
+    #endif
 }
 
 /// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The

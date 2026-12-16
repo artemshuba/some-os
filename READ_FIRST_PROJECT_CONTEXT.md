@@ -67,8 +67,10 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 
 | Command | What it does |
 |---|---|
-| `make image` | Creates a new `build/uefi/someOS.img` with the EFI loader and an independent handoff test kernel. Refuses an existing file. |
-| `make run-uefi` | Boots a disposable image of that pair with AArch64 EDK II and fresh firmware variables. The test kernel verifies the handoff and powers off. |
+| `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
+| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `version` or `shutdown`. |
+| `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
+| `make test-uefi-kernel` | Tests the real kernel on disposable writable disks, checking EFI memory ownership, both timers, console interaction and disk preservation. |
 | `make test-uefi` | Runs the loader's Swift tests, disk checks and firmware boots, including refusals. Separate from the direct kernel suite. |
 | `make test-uefi-direct` | Builds the direct-boot kernel and verifies its refusal by the EFI loader on a temporary disk. |
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |
@@ -250,6 +252,9 @@ The order is **(default)**; it follows what each step needs from the one before.
   its whole twin (`test-storage-recovery`); no tool on the host gets values out of a store that does not open.
   S6.8 built: random traces of what clients and disks do, held against a model, long on the host
   (`make test-storage-trace`) and short in the kernel (`test-storage-replay`).
+- **UEFI disk boot** (stages 1–5 built): the Swift loader boots the kernel from GPT, EFI hands
+  over memory, and the system stays at a serial command prompt. The direct path keeps its
+  demonstrations. See [UEFI disk boot](docs/ARCHITECTURE.md#uefi-disk-boot).
 - **M7 Personalities and products:** POSIX processes, then Linux binaries; a second product
   composed from the same tree.
 - **Hosted track** (owner, 2026-12-11; its timing is **(default)**): the system up to the scheduler

@@ -2,7 +2,7 @@
 import hashlib
 from pathlib import Path
 import re
-import shutil
+import runpy
 import struct
 import subprocess
 import sys
@@ -11,7 +11,7 @@ import time
 import uuid
 from zlib import crc32
 
-FIRMWARE = Path("/opt/homebrew/share/qemu")
+machine = runpy.run_path("Tools/run-uefi.py")["machine"]
 SYSTEM_NAME = subprocess.check_output(["sh", "Tools/system-name.sh"], text=True).strip()
 APPLICATION = f"{SYSTEM_NAME}: Swift UEFI loader"
 LOADED = "loader: ELF loaded, preparing final memory map"
@@ -134,18 +134,7 @@ def boot(disk, ram, outcome, layout=None, *, writable=False):
         root = Path(work)
         serial = root / "serial"
         serial.touch()
-        shutil.copyfile(FIRMWARE / "edk2-arm-vars.fd", root / "vars.fd")
-        cmd = [
-            "qemu-system-aarch64", "-machine", "virt,gic-version=2,acpi=off",
-            "-cpu", "cortex-a72", "-accel", "tcg,thread=single", "-smp", "2", "-m", f"{ram}M",
-            "-display", "none", "-monitor", "stdio", "-serial", "file:serial", "-net", "none",
-            "-global", "virtio-mmio.force-legacy=false",
-            "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={FIRMWARE}/edk2-aarch64-code.fd",
-            "-drive", "if=pflash,unit=1,format=raw,file=vars.fd",
-            "-drive", f"file={disk},format=raw,readonly={'off' if writable else 'on'},if=none,id=esp",
-            "-device", "virtio-rng-device", "-device", "virtio-blk-device,drive=esp",
-            "-device", "virtio-gpu-device,xres=640,yres=480", "-no-reboot",
-        ]
+        cmd = machine(root, disk, ram, serial="file:serial", monitor="stdio", writable=writable)
         if layout is not None:
             cmd.append("-no-shutdown")
         with subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:

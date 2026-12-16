@@ -58,7 +58,7 @@ kernel that the code does not make obvious. Read the group your change touches b
 
 ## Firmware boot
 
-- Use the exact `virt,gic-version=2,acpi=off` configuration in `Tests/UEFI/boot.py`. The
+- Use the exact `virt,gic-version=2,acpi=off` configuration in `Tools/run-uefi.py`. The
   application requires entry at EL1 and an FDT. Direct QEMU boot and UEFI have different CPU
   state. The latter enables translation and caches, and the measured FDT totalsize is
   0x101000 bytes. Restricting it to the direct boot guarantee of 1 MiB refuses a valid tree.
@@ -69,7 +69,14 @@ kernel that the code does not make obvious. Read the group your change touches b
 - Two RW ELF segments in the same page can be valid. Reserve the entire slot and zero it
   once before copying exact byte ranges. Clearing each segment up to a page boundary would
   destroy neighboring data. Never load a direct kernel that expects all RAM to be available.
-- The fixture disk is a sparse GPT image with no store partition. Never run the storage
+- EDK II marks the PL031 node disabled. The direct clock demonstration requires it. The
+  persistent boot thread only needs the architectural timer, which the tree enables.
+- The direct boot pool of 12 tables runs out on the 256 MiB firmware map. Compare the
+  partial 2 MiB ranges in the captured map and the `EFI_TEST` table count before changing
+  the EFI pool. Treat table exhaustion as a boot error.
+- Comparing Swift Strings for commands can pull in Unicode normalization symbols absent in
+  the freestanding link. Compare ASCII command bytes with the literal's UTF-8 view.
+- The EFI disk is a sparse GPT image with no store partition. Never run the storage
   demonstrations on it. Fixed offsets can hit the boot area, and a store that extends to the
   end of the disk would include the backup GPT.
 

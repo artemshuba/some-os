@@ -9,6 +9,9 @@ public enum MemoryError: Error, Equatable {
     /// The device tree has no usable memory node, so the kernel does not know where RAM is.
     case ramNotDescribed
 
+    /// The EFI handoff did not establish ownership of both slots and every available page.
+    case invalidFirmwareMemory
+
     /// The RAM the device tree describes does not hold the kernel image or the device tree's own
     /// window, so the tree and the linked kernel disagree about the machine.
     case ramDoesNotHoldTheKernel
@@ -32,6 +35,7 @@ public enum MemoryError: Error, Equatable {
     /// The violated expectation, in words for a panic message.
     public var reason: StaticString {
         switch self {
+        case .invalidFirmwareMemory: "invalid EFI memory handoff"
         case .ramNotDescribed: "the device tree describes no memory"
         case .ramDoesNotHoldTheKernel: "the memory the device tree describes does not hold the kernel"
         case .outsideKernelRegion: "memory lies outside the kernel's region"

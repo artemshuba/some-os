@@ -1,6 +1,6 @@
 import Support
 
-/// The Arm PL011 serial port, transmit side.
+/// The Arm PL011 serial port, with polled input and output.
 ///
 /// A write waits until the transmit queue has room, so this is for diagnostics, not bulk output.
 /// The driver holds the register offsets and bits of the port (Arm DDI 0183G, the PrimeCell UART
@@ -14,7 +14,7 @@ import Support
 public struct PL011: ~Copyable {
     // MARK: - Register values
 
-    /// What is written to the data register, `UARTDR`: one character for the transmit queue
+    /// One character from the receive queue or for the transmit queue, `UARTDR`
     /// (Arm DDI 0183G, Table 3-2, bits 7:0 `DATA`).
     private struct Data: RegisterValue {
         let rawValue: UInt32
@@ -31,6 +31,9 @@ public struct PL011: ~Copyable {
 
     /// The flag register, `UARTFR`: the state of the queues (Arm DDI 0183G, Table 3-4).
     private struct Flags: OptionSet, RegisterValue {
+        /// UARTFR.RXFE, bit 4 (Arm DDI 0183G, Table 3-4).
+        static let receiveQueueEmpty = Flags(rawValue: 1 << 4)
+
         /// `UARTFR.TXFF`, bit 5: the transmit queue is full, or with the queues disabled, the
         /// transmit holding register is (Arm DDI 0183G, Table 3-4).
         static let transmitQueueFull = Flags(rawValue: 1 << 5)
@@ -56,6 +59,9 @@ public struct PL011: ~Copyable {
     private struct Control: OptionSet, RegisterValue {
         /// `UARTCR.UARTEN`, bit 0: the port is enabled (Arm DDI 0183G, Table 3-12).
         static let portEnabled = Control(rawValue: 1 << 0)
+
+        /// UARTCR.RXE, bit 9 (Arm DDI 0183G, Table 3-12).
+        static let receiveEnabled = Control(rawValue: 1 << 9)
 
         /// `UARTCR.TXE`, bit 8: the transmit section is enabled (Arm DDI 0183G, Table 3-12).
         static let transmitEnabled = Control(rawValue: 1 << 8)
@@ -117,7 +123,7 @@ public struct PL011: ~Copyable {
     /// Takes ownership of the port's registers and enables the transmitter.
     ///
     /// Sets the frame to eight data bits with the queues enabled, then enables the port and its
-    /// transmit section, and switches its receive section off: the driver has no receive path. The
+    /// transmitter. The persistent system also enables the receiver. The
     /// baud rate is left as it is: QEMU ignores it, and on a real board it depends on the port's
     /// clock, which the device tree describes.
     ///
@@ -149,7 +155,22 @@ public struct PL011: ~Copyable {
         // disabled; it prints what is written then, but logs a guest error (QEMU 11.1.4
         // hw/char/pl011.c, `pl011_reset` and `pl011_write_txdata`). `union`, not an array
         // literal: the literal builds an array, and the kernel has no heap.
-        control.store(Control.portEnabled.union(.transmitEnabled))
+        let output = Control.portEnabled.union(.transmitEnabled)
+        #if EFI_KERNEL
+            control.store(output.union(.receiveEnabled))
+        #else
+            control.store(output)
+        #endif
+    }
+
+    // MARK: - Receiving
+
+    /// Reads one queued character without waiting. Drop bytes with UARTDR error bits set
+    /// (Arm DDI 0183G, Table 3-2). Only the console owner consumes input.
+    public func receive() -> UInt8? {
+        guard !flags.load().contains(.receiveQueueEmpty) else { return nil }
+
+        return UInt8(exactly: data.load().rawValue)
     }
 
     // MARK: - Sending

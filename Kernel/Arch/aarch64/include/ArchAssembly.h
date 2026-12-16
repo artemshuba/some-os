@@ -220,6 +220,9 @@ extern const uint64_t arch_device_tree_start;
 /// One byte past that memory, `__device_tree_end`.
 extern const uint64_t arch_device_tree_end;
 
+/* EFI handoff v1, from the start of the tree window. */
+extern const uint64_t arch_efi_header_offset;
+
 /// The image's first byte, `__kernel_start`.
 extern const uint64_t arch_kernel_image_start;
 

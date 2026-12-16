@@ -45,6 +45,9 @@ them here when the owner or the code says otherwise.
 8. **The memory map has one owner.** The linker script (`kernel.ld` and the platform's
    `memory-map.ld`) and one Swift file, `MemoryMap.swift`, define where the kernel, its stacks, the
    thread-stack region and its mappings live; nothing else hard-codes an address.
+   EFI boot requires the final firmware map. Only whole conventional write-back pages of RAM
+   outside runtime memory, both loader windows, tree reservations and the bitmap may become free.
+   A failed handoff stops the boot before any frame is released.
 9. **A hang is a failure.** Every QEMU run in a test has a timeout. Success is an explicit marker on
    the serial port; a missing marker fails the test. A kernel panic prints its reason and powers
    QEMU off, so a failing boot ends instead of hanging.

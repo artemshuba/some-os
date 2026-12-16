@@ -57,6 +57,11 @@ the extracted span, PE entry and relocation directory. The host image writer and
 use Python 3's standard library. The post-shutdown tree check uses `fdtget` from the installed
 device tree tools.
 
+`Tools/run-uefi.py` defines the common test and interactive VM. The serial console is on
+the terminal for `make run-uefi`. Type `shutdown` to end the guest. The standalone raw disk
+from `make image` needs the same AArch64 virt profile with GICv2, ACPI off, two Cortex-A72
+cores, modern VirtIO MMIO and a PL011 serial terminal. Attach it as a block device.
+
 The VM uses QEMU's `/opt/homebrew/share/qemu/edk2-aarch64-code.fd` and a private copy of
 `edk2-arm-vars.fd` for every run. The tested firmware identifies itself as
 `edk2-stable202408-prebuilt.qemu.org`. The table layouts follow

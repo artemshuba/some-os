@@ -14,7 +14,21 @@ of `make test` is for a stage that is done (`AGENTS.md`).
 
 ## EFI image and handoff
 
-Run `make test-uefi` separately. It builds in `build/uefi` with the same Swift toolchain.
+Run `make test-uefi-kernel` separately for the real kernel. Both 128 and 256 MiB guests
+start on writable disks with a fresh variable store. The harness waits for both CPUs to
+tick, reads the version and prompt, sends `version` twice, `help`, an unknown command,
+another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
+The machine must shut down via PSCI. The complete disk digest must be unchanged.
+
+Two instrumented boots reserve a sentinel page just above the slots. The test kernel fills
+and returns a 16 MiB run before starting the heap, reports boot table use, then sleeps and
+wakes three times. The harness reads physical memory through QEMU, verifies the sentinel
+and independently computes free pages from the captured EFI map, FDT and bitmap size.
+An invalid header must stop the kernel during adoption. `make test-breakages ONLY=uefi-contiguous`
+checks that ignoring holes in RAM fails this test. Host tests exercise synthetic map strides,
+fragments, exclusions, bad fields, partial pages and the line editor.
+
+Run `make test-uefi` separately for the independent handoff fixture. It builds in `build/uefi` with the same Swift toolchain.
 Host Swift tests cover short reads, early EOF, invalid ELF fields, truncation, a shared RW
 page and late errors before any destination write. The direct kernel's zero-initialized TLS,
 RELRO and stack annotations must add no loads. Initialized TLS and an executable stack are
@@ -96,7 +110,7 @@ exception-log check sets aside, is in `docs/ARCHITECTURE.md`, "How a boot is jud
   single owners, banned words, file length) and `Tests/Lint/boot-strings.sh`, which checks that the
   strings the kernel prints and the tests expect agree. It also rejects a hard-coded system
   prefix in diagnostics or their expectations. To exercise a display name change, edit only
-  `SystemIdentity.name` in a scratch copy and run `make test-quick test-panic test-fault run-uefi`.
+  `SystemIdentity.name` in a scratch copy and run `make test-quick test-panic test-fault test-uefi-kernel`.
 - **`make test-build-system`:** checks the build in a scratch copy of the tree: an up-to-date tree
   builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the

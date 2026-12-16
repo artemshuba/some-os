@@ -1,7 +1,7 @@
 why: Clearing only the first three pages leaves stale bytes after the fixture's last segment.
 file: Loader/EFI/Loader.swift
 build: -f Loader/Makefile uefi-files
-test: run-uefi
+test: -f Loader/Makefile test-uefi-fixture
 sign: fixture: bad image
 --- old
             image.fill(0)

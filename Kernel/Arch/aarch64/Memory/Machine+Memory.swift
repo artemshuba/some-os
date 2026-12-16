@@ -28,7 +28,8 @@ extension Machine {
     /// on.
     ///
     /// `ram` is trimmed inward to page boundaries first. It must hold the device tree's window and
-    /// the whole kernel image, and end within the kernel's 512 GiB region. What lies outside the
+    /// the whole kernel image and end within the kernel's 512 GiB region. EFI builds also require
+    /// the loader's final map and exclude firmware and tree reservations. In direct boots, RAM outside the
     /// window and the image is free: it is mapped read-write at its own address, the frame bitmap
     /// is put at the start of the larger free stretch, and every other free frame is released to
     /// the allocator. The image, the window and the bitmap are thus never handed out.
@@ -43,29 +44,67 @@ extension Machine {
         ram: Range<PhysicalAddress>?
     ) throws(MemoryError) -> KernelMemory {
         let usable = try checkedRAM(ram)
+        #if EFI_KERNEL
+            return try adoptFirmwareMemory(usable)
+        #else
 
-        // The window and the image are the kernel's, with anything between them: `kernel.ld` puts
-        // the window wholly below the image, and on `virt` the two touch.
-        let below = usable.lowerBound..<MemoryMap.deviceTree.lowerBound
-        let above = MemoryMap.kernelImage.upperBound..<usable.upperBound
-        try mapFreeMemory(below)
-        try mapFreeMemory(above)
+            // The window and the image are the kernel's, with anything between them: `kernel.ld` puts
+            // the window wholly below the image, and on `virt` the two touch.
+            let below = usable.lowerBound..<MemoryMap.deviceTree.lowerBound
+            let above = MemoryMap.kernelImage.upperBound..<usable.upperBound
+            try mapFreeMemory(below)
+            try mapFreeMemory(above)
 
-        // The bitmap goes where there is most room. Its pages stay taken, like the image's.
-        let home = byteCount(of: below) >= byteCount(of: above) ? below : above
-        let wordCount = PageFrameAllocator.bitmapWordCount(managing: usable)
+            // The bitmap goes where there is most room. Its pages stay taken, like the image's.
+            let home = byteCount(of: below) >= byteCount(of: above) ? below : above
+            let wordCount = PageFrameAllocator.bitmapWordCount(managing: usable)
 
-        guard let bitmapEnd = PageGeometry.roundUp(home.lowerBound.rawValue + UInt64(wordCount) * bytesPerWord),
-            bitmapEnd <= home.upperBound.rawValue
-        else {
-            throw .noRoomForFrameBitmap
-        }
+            guard let bitmapEnd = PageGeometry.roundUp(home.lowerBound.rawValue + UInt64(wordCount) * bytesPerWord),
+                bitmapEnd <= home.upperBound.rawValue
+            else {
+                throw .noRoomForFrameBitmap
+            }
 
-        var frames = KernelMemory.frameAllocator(managing: usable, bitmapAt: home.lowerBound, wordCount: wordCount)
-        frames.release(home == below ? above : below)
-        frames.release(PhysicalAddress(bitmapEnd)..<home.upperBound)
-        return KernelMemory(frames: frames)
+            var frames = KernelMemory.frameAllocator(managing: usable, bitmapAt: home.lowerBound, wordCount: wordCount)
+            frames.release(home == below ? above : below)
+            frames.release(PhysicalAddress(bitmapEnd)..<home.upperBound)
+            return KernelMemory(frames: frames)
+        #endif
     }
+
+    #if EFI_KERNEL
+        /// Map only the runs that can become free. No frame or bitmap writes until the entire
+        /// handoff is valid, the bitmap has a home and every required mapping succeeded.
+        private static func adoptFirmwareMemory(
+            _ ram: Range<PhysicalAddress>
+        ) throws(MemoryError) -> KernelMemory {
+            let window = MemoryMap.deviceTree
+            guard ram.lowerBound == window.lowerBound, window.upperBound == MemoryMap.kernelImage.lowerBound,
+                let plan = FirmwareMemory(DeviceTreeBlob(), header: MemoryMap.firmwareHeaderOffset, ram: ram)
+            else { throw .invalidFirmwareMemory }
+
+            let words = PageFrameAllocator.bitmapWordCount(managing: ram)
+            guard let bitmap = plan.bitmapHome(bytes: UInt64(words) * bytesPerWord) else {
+                throw .noRoomForFrameBitmap
+            }
+
+            var cursor = ram.lowerBound
+            while let run = plan.nextRun(from: cursor) {
+                try mapFreeMemory(run)
+                cursor = run.upperBound
+            }
+
+            var frames = KernelMemory.frameAllocator(managing: ram, bitmapAt: bitmap.lowerBound, wordCount: words)
+            cursor = ram.lowerBound
+            while let run = plan.nextRun(from: cursor) {
+                let first = run.lowerBound == bitmap.lowerBound ? bitmap.upperBound : run.lowerBound
+                if first < run.upperBound { frames.release(first..<run.upperBound) }
+                cursor = run.upperBound
+            }
+
+            return KernelMemory(frames: frames)
+        }
+    #endif
 
     /// `ram` trimmed inward to pages, checked against the kernel's place in it.
     private static func checkedRAM(_ ram: Range<PhysicalAddress>?) throws(MemoryError) -> Range<PhysicalAddress> {

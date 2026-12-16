@@ -74,6 +74,10 @@ public struct VirtioInventory: ~Copyable {
             let device = VirtioDomainDevice(
                 transport: VirtioTransport(registers, of: type), line: try slot.takeInterrupt(Self.interruptEntry),
                 address: address)
+            #if EFI_KERNEL
+                // Firmware can leave a live queue. Wait for status zero before enabling interrupts.
+                device.transport.reset()
+            #endif
             keep(device, as: type)
         }
     }

@@ -452,7 +452,7 @@ DOMAIN_SEARCH_PATHS := -I $(SOMEOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I
 # The assembler's flags: the same target, with debug line information for the debugger, the
 # directory of CPUState.h and BoxFrame.h, the constants the assembly files share, and the directory
 # of the programs' images, which the bundle includes.
-ASSEMBLY_FLAGS := -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR) -I $(PROGRAM_DIR)
+ASSEMBLY_FLAGS := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES)) -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR) -I $(PROGRAM_DIR)
 
 # The linker's flags: a static image with no C library, unused sections dropped, laid out by the
 # linker script. `-L` is where the script's `INCLUDE memory-map.ld` finds the platform's part. No
@@ -1199,14 +1199,23 @@ export QEMU QEMU_MACHINE_FLAGS
 build: $(KERNEL)
 
 # Keep the firmware build independent of the direct kernel graph.
-.PHONY: image run-uefi test-uefi test-uefi-direct
+.PHONY: image run-uefi test-uefi test-uefi-direct efi-kernel test-uefi-kernel
 
-# image: writes a new build/uefi/someOS.img containing the EFI loader and handoff fixture.
-image:
+# efi-kernel: build the real kernel that requires the firmware memory map.
+efi-kernel:
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-kernel VARIANT_DEFINES=-DEFI_KERNEL
+
+# image: writes a new build/uefi/someOS.img containing the loader and the persistent kernel.
+image: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
-# run-uefi: starts the EFI loader and handoff fixture in a fresh QEMU VM.
-run-uefi:
+# run-uefi: boots a fresh disk to the interactive serial console. Type shutdown to exit.
+run-uefi: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-uefi-kernel: checks the real EFI kernel, its memory ownership and its console.
+test-uefi-kernel: efi-kernel
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-test VARIANT_DEFINES="-DEFI_KERNEL -DEFI_TEST"
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.

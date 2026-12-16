@@ -125,6 +125,20 @@ public struct KernelMemory: ~Copyable, DeviceMemoryMapper {
         boxIdentifiers.release(identifier)
     }
 
+    #if EFI_TEST
+        /// Exercise a low 16 MiB allocation before the heap. The host checks a loader sentinel
+        /// beside the slots and independently compares the map with the reported free count.
+        public mutating func exerciseBootFrames() -> Int {
+            let count = 4096
+            guard let run = try? takePages(count) else { preconditionFailure("no EFI test run") }
+
+            // The mapping is writable and the entire run belongs to this call until returnPages.
+            _ = unsafe memory(of: run).initializeMemory(as: UInt8.self, repeating: 0xa5)
+            returnPages(run)
+            return BootTablePool.used
+        }
+    #endif
+
     /// The bytes of `run`, which the kernel can read and write. Valid until the run is given back.
     ///
     /// - Important: Using the buffer after the run is returned is a use after free that nothing

@@ -152,6 +152,24 @@ extension GICv2 {
         return bitRegister(at: Self.setEnableOffset, of: id).load().contains(id)
     }
 
+    #if EFI_KERNEL
+        /// Quiesce inherited PPIs and SPIs before enabling the timer. GICD_TYPER.ITLinesNumber
+        /// counts 32-line banks minus one (Arm IHI 0048B.b §§4.3.2, 4.3.6, 4.3.8).
+        func clearFirmwareLines() {
+            let typeOffset: UInt64 = 0x004
+            let lastBankMask: UInt32 = 0x1f
+            let type: ReadOnlyRegister<InterruptBits> = distributor.readOnlyRegister(at: typeOffset)
+            let lastBank = type.load().rawValue & lastBankMask
+            for bank in 0...lastBank {
+                let id = bank * Self.enableBitsPerRegister
+                // Leave software interrupts alone. IDs 1020–1023 are special.
+                let bits: UInt32 = bank == 0 ? 0xffff_0000 : (bank == lastBankMask ? 0x0fff_ffff : UInt32.max)
+                bitRegister(at: Self.clearEnableOffset, of: id).store(InterruptBits(rawValue: bits))
+                bitRegister(at: Self.clearPendingOffset, of: id).store(InterruptBits(rawValue: bits))
+            }
+        }
+    #endif
+
     /// Disables the shared interrupt `id`, with one write of its bit to `GICD_ICENABLERn`.
     private borrowing func disableShared(_ id: UInt32) {
         precondition(id >= Self.firstSharedPeripheralID, Self.notSharedReason)

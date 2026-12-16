@@ -8,17 +8,19 @@ struct DiscoveredMachine: ~Copyable {
     /// The discovered console, which replaced the early one.
     var console: Console
 
-    /// The real-time clock, claimed for the clock domain, which drives it
-    /// (``ClockDemonstration``).
-    let clock: DomainDevice
+    #if !EFI_KERNEL
+        /// The real-time clock, claimed for the clock domain, which drives it
+        /// (``ClockDemonstration``).
+        let clock: DomainDevice
 
-    /// The virtio entropy device, found for the entropy domain, which drives it
-    /// (``EntropyDemonstration``).
-    let entropy: VirtioDomainDevice
+        /// The virtio entropy device, found for the entropy domain, which drives it
+        /// (``EntropyDemonstration``).
+        let entropy: VirtioDomainDevice
 
-    /// The virtio block device, found for the disk domain.
-    let block: VirtioDomainDevice
+        /// The virtio block device, found for the disk domain.
+        let block: VirtioDomainDevice
 
-    /// The virtio GPU device, found for the display domain.
-    let gpu: VirtioDomainDevice
+        /// The virtio GPU device, found for the display domain.
+        let gpu: VirtioDomainDevice
+    #endif
 }

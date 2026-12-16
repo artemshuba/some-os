@@ -8,8 +8,9 @@ Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the
 
 ## What exists
 
-The kernel boots on QEMU's `virt` machine, prints from Swift on the serial port, takes three
-timer interrupts and powers the machine off:
+`make run-uefi` starts the persistent system on QEMU's AArch64 `virt` machine. The serial
+terminal shows the [disk boot](#uefi-disk-boot), version and command prompt. `make run`
+starts the direct profile, runs the demonstrations below and powers off.
 
 ```
 someOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
@@ -122,8 +123,9 @@ owner, and the storage format signatures are independent of the display name.
 
 ## UEFI disk boot
 
-The firmware path currently ends in an independent EL1 test kernel. The normal kernel still
-boots directly through the path below. The two disks have different layouts and purposes.
+`make image` builds the persistent kernel and packages it in `build/uefi/someOS.img`.
+`make run-uefi` uses the current build on a fresh disposable disk with private firmware
+variables. An existing image stays as it was. The direct profile uses a separate data disk.
 
 1. `Tools/uefi-image.py` creates a sparse, 1 GiB raw GPT disk with a 64 MiB FAT32 EFI System
    Partition at 1 MiB. The rest of the usable space is unassigned. On a fresh QEMU virt VM,
@@ -141,7 +143,8 @@ boots directly through the path below. The two disks have different layouts and 
    attempts. Only that call pair may run after the first attempt. On a permanent failure
    `exit_stop` preserves the reason in x0. On success `start.S` masks exceptions and stops the
    timers, cleans and invalidates caches, turns translation off, invalidates the TLB and branches
-   to the checked entry. The fixture prints through PL011 and issues PSCI SYSTEM_OFF.
+   to the checked entry. Both profiles enter the same `boot.S`. Only the EFI kernel has
+   the handoff note. The independent ASM recipient remains a fixture for loader tests.
 
 ### Firmware handoff v1
 
@@ -154,12 +157,40 @@ At offset 0x1C0000 a 4 KiB page begins with ASCII `SOMEBOOT`, then six little-en
 fields at offsets 8 through 28. They give version 1, header page size, FDT byte count,
 descriptor version 1, stride and map byte count. The remainder is zero. The following
 252 KiB hold the final descriptors at firmware stride. There are no input registers to
-preserve. The image begins at 0x40200000. An integrating kernel must check this contract
-and exclude firmware-owned pages before placing its frame bitmap or releasing any RAM.
+preserve. The image begins at 0x40200000.
+
+`Machine.adoptMemory` in the EFI profile requires `FirmwareMemory` to validate the header and
+every descriptor, including non-RAM descriptors. Both 2 MiB windows must belong to LoaderData.
+The bounded reader accepts at most 512 descriptors in arbitrary order, rejects overlaps and
+walks adjacent write-back conventional pages inside the board's RAM. It excludes runtime pages,
+the FDT reservation list and static `/reserved-memory` subtrees, rounding reservations outwards.
+Dynamic reservations and non-identity translations are refused. Firmware pages remain taken.
+
+The table pool has 16 pages for EFI. The 256 MiB QEMU map needed 13, or 14 with a reserved
+sentinel just above the image slot. Only the usable runs are mapped. The first run big enough
+holds a bitmap covering the full RAM bank. Every other page of those runs is released once.
+
+### Persistent boot
+
+After adopting the map the kernel discovers the console, interrupt controller and timer.
+The EFI path clears inherited peripheral interrupt lines and resets the discovered VirtIO
+transports before unmasking interrupts. EDK II disables the PL031 in the FDT. The scheduler
+uses the architectural timer on each core. The clock demonstration, disk clients and display
+demonstrations stay in the direct profile. No component receives a grant for the boot disk.
+
+`KernelMain` starts the heap, scheduler, executor and domain services and checks that every
+started CPU ticks. The boot thread hands the serial console to `ProductBoot`. It prints the
+version from `SystemIdentity`, reads at most 64 bytes per tick and sleeps through the scheduler
+between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
+submit a line. Backspace and Delete edit it. A long line is discarded through the next line
+ending. `help` lists commands, `version` repeats the banner and `shutdown` powers off via PSCI.
+Unknown input leaves a fresh prompt. A graphical terminal and the store partition remain future work.
 
 ## The boot path
 
-1. **QEMU is the bootloader.** `make run` gives QEMU the kernel as an ELF file. QEMU treats an
+The following sequence describes the direct profile.
+
+1. **QEMU is the bootloader.1. **QEMU is the bootloader.** `make run` gives QEMU the kernel as an ELF file. QEMU treats an
    ELF as a bare-metal image (`hw/arm/boot.c`, `arm_setup_direct_kernel_boot`): it copies each
    segment to its address, writes a device tree blob at the start of RAM, and sets the program
    counter to the ELF's entry point. It passes nothing in registers (`hw/arm/boot.c`,
@@ -465,7 +496,8 @@ and exclude firmware-owned pages before placing its frame bitmap or releasing an
 linked. Together they decide every address. `Machine/MemoryMap.swift` is the only
 Swift file that reads them, through the 64-bit words that `Machine/cpu.S` stores as data. The
 kernel maps everything at its own address, so every address below is both physical and virtual,
-and nothing is relocated.
+and nothing is relocated. This diagram shows direct boot. The [EFI profile](#firmware-handoff-v1)
+keeps the whole image slot and derives free ranges and bitmap placement from the firmware map.
 
 ```
 0x0000_0000  flash, unused; unmapped, so a null pointer faults QEMU docs/system/arm/virt.rst
@@ -535,7 +567,7 @@ and nothing is relocated.
   level along the image's walk, one 2 MiB block for the device tree's window, and a level 3 page
   per page of the image, each mapped as what its section is. The pages below the stacks stay
   invalid.
-- **Free RAM** is mapped by `adoptMemory` in the largest blocks that fit: pages up to the next
+- **Direct-boot free RAM** is mapped by `adoptMemory` in the largest blocks that fit: pages up to the next
   2 MiB boundary in the image's own level 3 table, then 2 MiB blocks; with 128 MiB it needs no new
   table.
 - **Later mappings** go through `TranslationTables.map` in `Support`, over the live tables read in
@@ -1731,11 +1763,11 @@ apart.
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
 | Loss of both copies of the newest publication can look like an interrupted write. | Detecting that loss requires an independent record of the latest generation. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
-| The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
+| Direct boot relies on QEMU's interrupt reset state. EFI clears peripheral enables and pending bits. Both use Group 0. | Other interrupt controllers or firmware configurations. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |
 | `panic` waits up to one tick for the other cores to halt, then warns if any failed to respond. | A machine that needs a different stop deadline or a way to halt an unresponsive core. |
-| The PL011 driver only transmits, sets no baud rate, and brings the port up with two stores, not the manual's full sequence; the discovered port is not reprogrammed. | On a real UART: QEMU's model cannot tell a right sequence from a wrong one. |
-| Device tree: the root's children and the children of `/cpus`, no `ranges`, no phandles, the first memory node only; 128 children at most. | A device behind a bus, or a second board. |
+| The PL011 driver polls and leaves the baud rate alone. The console owns the port. | A real UART or a separate input service. |
+| Device tree: a single memory bank, fixed reservations, identity-only reserved ranges, no phandles, 128 children at most. | A device behind a bus, or a second board. |
 | All registers are 32 bits wide, and a register with no read or write side effect has both `load` and `store`. | The first 64-bit register. |
 | Nothing ties a `Register` to the lifetime of its `MMIORegion`. | When a region can be unmapped or a driver torn down. |
 | `MMIORegion(identityMapped:)` trusts its caller to have mapped the addresses; two files may call it. | A driver whose registers are mapped elsewhere than at their own address. |
@@ -1888,6 +1920,9 @@ Planned **(default)**:
 | --- | --- | --- |
 | Build and every entry point | repository root | `Makefile` |
 | EFI loader and boot disk | `Loader/EFI`, `Loader/Support`, `Tools` | `Loader.swift`, `KernelFile.swift`, `uefi-image.py` |
+| EFI RAM adoption | `Kernel/Support/Memory`, `Kernel/Support/DeviceTree`, `Kernel/Arch/aarch64/Memory` | `FirmwareMemory.swift`, `DeviceTree+Reservations.swift`, `Machine+Memory.swift` |
+| Persistent console | `Kernel/Core/Boot`, `Kernel/Support/Formatting`, `Kernel/Drivers/Serial` | `ProductBoot.swift`, `ConsoleLine.swift`, `PL011.swift` |
+| EFI kernel tests and launcher | `Tests/UEFI`, `Tools` | `product.py`, `run-uefi.py` |
 | EFI handoff fixture | `Tests/UEFI` | `kernel.S`, `boot.py` |
 | Memory map | `Kernel/Platforms/QEMUVirt`, `Kernel/Arch/aarch64/Boot`, `Machine` | `memory-map.ld`, `kernel.ld`, `MemoryMap.swift` |
 | Turning translation on, the boot tables | `Kernel/Arch/aarch64/Boot` | `boot.S` |

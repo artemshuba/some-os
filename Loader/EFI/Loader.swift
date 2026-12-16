@@ -58,6 +58,16 @@ struct Loader {
         }
         defer { firmware.release(kernel, upper) }
 
+        #if TEST_GUARD
+            // Leave this page allocated across ExitBootServices. The host checks it after boot.
+            guard let guardPage = firmware.allocate(1, at: kernel + board.slotBytes) else {
+                firmware.release(file.address, file.pages)
+                return "loader: guard unavailable"
+            }
+            defer { firmware.release(guardPage, 1) }
+            Pages(base: guardPage, byteCount: Int(BootLayout.pageBytes)).fill(0x5a)
+        #endif
+
         let error = install(source, at: kernel)
         firmware.release(file.address, file.pages)
         if let error { return error }
