@@ -115,12 +115,27 @@ def interact(port, guarded, broken):
           log[-1200:])
     summary = log[log.index(banner + "\n"):].split("Type help for commands.")[0].rstrip("\n")
     check(summary.endswith("Keyboard: Serial only"), summary)
-    for command, response in (("version", banner), ("version", banner), ("about", summary),
-                              ("help", "help      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off"),
-                              ("missing", "Unknown command. Type help for commands."), ("version", banner)):
+    # Instrumented boots report the result of joining each EL0 child. A built-in
+    # printing the same banner must not satisfy this check.
+    version_reply = banner + ("\nversion: exited with 0" if guarded else "")
+    # hello is in the direct boot bundle but is not a shell command.
+    unknown = "Unknown command. Type help for commands."
+
+    def expect(command, response):
         port.sendall((command + "\r").encode())
         reply = until(prompt)
         check(reply == f"{command}\n{response}\n{prompt}", repr(reply))
+
+    # Exercise consecutive launches and a later one after built-ins and errors.
+    # BoxTurnoverDemonstration checks bulk resource reclamation in the direct suite.
+    expect("version", version_reply)
+    expect("version", version_reply)
+    expect("about", summary)
+    expect("help", "help      List commands\nabout     Show system information\n"
+                   "version   Show system version\nshutdown  Power off")
+    expect("missing", unknown)
+    expect("hello", unknown)
+    expect("version", version_reply)
 
     port.sendall(b"shutdown\r")
     until("Powering off\r\n")

@@ -24,7 +24,9 @@ the expected RGB palette. It exercises 640×480, 1280×720, 1441×901, 1920×108
 and 3840×2160. It compares all 14 logo rows and the six fields with the selected
 hardware profile, including four CPUs in the odd-sized mode. After editing a
 command and running `help`, the test repeats the panel with `about` and checks
-the new prompt. The 640×480 case scrolls the logo off the screen. Three more boots check serial operation when two 4K buffers cannot fit
+the new prompt. The 640×480 case scrolls the logo off the screen. At 1280×720, 128 consecutive
+`version` requests check that a burst of replies leaves the last command response
+and prompt visible. Three more boots check serial operation when two 4K buffers cannot fit
 in 128 MiB, when a mode exceeds the supported width and when no GPU is attached.
 The firmware can stop before loader entry for modes below 80×25 firmware cells.
 
@@ -32,8 +34,13 @@ Run `make test-uefi-kernel` separately from the direct suite. It includes `test-
 and checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `about`, `help`, an unknown command,
-another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
-The machine must shut down via PSCI. The complete disk digest must be unchanged.
+the unlisted demo `hello`, another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
+The normal image prints only the version banner for each invocation. The instrumented
+image also prints the child's exit status from `HardwareDomain.join()`. Each of
+the three launches must exit with status zero. Built-ins produce no exit report.
+[BoxTurnoverDemonstration](../Kernel/Core/Boot/BoxTurnoverDemonstration.swift) checks
+resource reclamation across 300 launches in the direct suite. The machine must shut
+down via PSCI. The complete disk digest must be unchanged.
 
 Two instrumented boots reserve a sentinel page just above the slots. The test kernel fills
 and returns a 16 MiB run before starting the heap, reports boot table use, then sleeps and

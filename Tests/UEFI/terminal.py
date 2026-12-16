@@ -152,6 +152,18 @@ def exercise(root, disk, mode, size, ram):
                     image, title = screen(product["banner"], accent, first=4, column=40)
                     check_panel(image, mode, size, title - 2, fields)
                     check(find_line(image, mode, size, prompt, accent, title + 13) == title + 13, "new prompt")
+                if mode == (1280, 720):
+                    # An unpaced stream used to fill the graphical queue and leave only serial.
+                    started = time.monotonic()
+                    for _ in range(128):
+                        port.sendall(b"version\r")
+                        check(until(prompt) == f"version\n{product['banner']}\n{prompt}", "burst reply")
+                    port.sendall(b"missing\r")
+                    until(prompt)
+                    image, row = screen("Unknown command. Type help for commands.", text)
+                    check(row == 32 and find_line(image, mode, size, prompt, accent, row + 1) == 33,
+                          "graphical prompt lost after burst")
+                    print(f"EFI terminal: command burst and final frame in {time.monotonic() - started:.2f}s", flush=True)
                 if mode == (640, 480):
                     for _ in range(10):
                         port.sendall(b"help\r")

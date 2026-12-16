@@ -22,6 +22,7 @@ public enum BundledProgram: UInt64, CaseIterable {
     case fpstate
     case heapedge
     case flooder
+    case version
 
     public var argument: UInt64 {
         notHosted()

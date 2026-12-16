@@ -201,10 +201,11 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # The programs boxes run, built apart from the kernel and carried in its image (the bundle), in the
 # order of `BundledProgram`'s cases, which a host test compares (BundleListTests). Each is one ELF
 # executable from one source: Programs/<name>.S; Programs/<name>.c, linked with Programs/runtime/;
+# Programs/swift/<name>.swift, linked with the same startup stub and a Swift output wrapper;
 # or Programs/standard/<name>.c, linked with the C library and its port (Programs/libc/). The
 # bundle's table is made from this list too, so a name has its row and its image or the build fails.
 BUNDLED_PROGRAMS := first intruder hijacker stackrunner undefined sandbox spinner twin hello grower \
-	writablecode recycler primes fpstate heapedge flooder
+	writablecode recycler primes fpstate heapedge flooder version
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
@@ -213,11 +214,14 @@ PROGRAM_RUNTIME_SOURCES := $(sort $(wildcard Programs/runtime/*.c))
 PROGRAM_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(PROGRAM_RUNTIME_SOURCES))
 
 # The source of bundled program $(1), or nothing when it has none.
-program-source = $(firstword $(wildcard Programs/$(1).S Programs/$(1).c Programs/standard/$(1).c))
+program-source = $(firstword $(wildcard Programs/$(1).S Programs/$(1).c Programs/standard/$(1).c Programs/swift/$(1).swift))
 
 # The images of the bundled programs whose source matches the pattern $(1).
 program-images = $(foreach program,$(BUNDLED_PROGRAMS),$(if $(filter $(1),$(call program-source,$(program))),$(PROGRAM_DIR)/$(program).elf))
 
+SWIFT_PROGRAM_IMAGES := $(call program-images,Programs/swift/%.swift)
+SWIFT_PROGRAM_OBJECTS := $(SWIFT_PROGRAM_IMAGES:.elf=.o)
+SWIFT_PROGRAM_SUPPORT := Programs/swift/runtime/StandardOutput.swift Kernel/someOS/SystemIdentity.swift
 ASSEMBLY_PROGRAM_IMAGES := $(call program-images,Programs/%.S)
 STANDARD_PROGRAM_IMAGES := $(call program-images,Programs/standard/%.c)
 C_PROGRAM_IMAGES := $(filter-out $(STANDARD_PROGRAM_IMAGES),$(call program-images,Programs/%.c))
@@ -234,7 +238,7 @@ LIBC_PORT_HEADERS := $(sort $(wildcard $(LIBC_PORT_DIR)/*.h))
 LIBC_PORT_OBJECTS := $(patsubst $(LIBC_PORT_DIR)/%.c,$(PROGRAM_DIR)/libc/%.o,$(LIBC_PORT_SOURCES))
 PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(BUNDLED_PROGRAMS))
 PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS) \
-	$(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
+	$(SWIFT_PROGRAM_OBJECTS) $(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
 
 # picolibc, the C library: `Tools/build-picolibc.sh` builds it from its source archive into
 # PICOLIBC_DIR, once for every kernel variant, as the concurrency runtime is built. The archive is
@@ -1416,7 +1420,7 @@ debug: $(KERNEL)
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader \
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Programs/swift \
 		Package.swift
 	sh $(SOURCE_CHECKS)
 	sh $(BOOT_STRINGS_CHECK)
@@ -2355,7 +2359,14 @@ $(PROGRAM_DIR)/%.o: Programs/%.c $(PROGRAM_HEADERS) Makefile FORCE | check-tools
 $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $<
 
-$(C_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_RUNTIME_OBJECTS) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
+# Compile each Swift application in isolation, with no kernel module search paths.
+$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/swift/%.swift $(SWIFT_PROGRAM_SUPPORT) $(PROGRAM_HEADERS) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -import-objc-header $(PROGRAM_HEADERS) \
+		-c -o $@ $< $(SWIFT_PROGRAM_SUPPORT)
+
+# Keep only the Embedded Swift routines reached by the program's entry point.
+$(SWIFT_PROGRAM_IMAGES): PROGRAM_LINK_FLAGS += --gc-sections
+$(C_PROGRAM_IMAGES) $(SWIFT_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_RUNTIME_OBJECTS) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(PROGRAM_RUNTIME_OBJECTS)
 
 $(LIBC_PORT_OBJECTS): $(PROGRAM_DIR)/libc/%.o: $(LIBC_PORT_DIR)/%.c $(LIBC_PORT_HEADERS) $(PROGRAM_HEADERS) \

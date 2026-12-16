@@ -60,6 +60,9 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// Writes to its console for ever, until it waits for room: `Programs/flooder.c`.
     case flooder
 
+    /// Prints the bundled system identity from Embedded Swift at EL0.
+    case version
+
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 
     /// The word the program starts with in x0 when its parent gives none.
@@ -70,7 +73,7 @@ public enum BundledProgram: UInt64, CaseIterable {
         switch self {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
-            .fpstate, .heapedge, .flooder:
+            .fpstate, .heapedge, .flooder, .version:
             0
         }
     }

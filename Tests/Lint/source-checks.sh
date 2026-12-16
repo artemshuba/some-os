@@ -197,10 +197,12 @@ STUB_ARCH_DIR=Kernel/Arch/host-stub
 PLATFORM_MEMBER_FILES="Kernel/Drivers/Serial/EarlyConsole.swift Kernel/Arch/aarch64/Machine/PSCI.swift \
 Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machine+Memory.swift"
 
-# The files of the kernel whose code may say `unsafe`: each is a small type with a safe surface
+# The files whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
 # The firmware boundary calls the UEFI tables, reads the boot volume, lends buffers and decodes the map.
-UNSAFE_FILES="Loader/EFI/Firmware.swift Loader/EFI/Volume.swift Loader/EFI/Pages.swift Loader/EFI/MemoryMap.swift \
+# StandardOutput lends a Swift literal to the synchronous EL0 write call.
+UNSAFE_FILES="Programs/swift/runtime/StandardOutput.swift \
+Loader/EFI/Firmware.swift Loader/EFI/Volume.swift Loader/EFI/Pages.swift Loader/EFI/MemoryMap.swift \
 Kernel/Drivers/MMIO/Register.swift Kernel/Drivers/Virtio/SplitQueue.swift Kernel/Support/Formatting/ByteSink.swift \
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
@@ -478,7 +480,7 @@ check_confined "$PLATFORM_MEMBER" "$PLATFORM_MEMBER_FILES" \
 
 # MARK: - Unsafe code
 
-for file in $(swift_files_in Kernel) $(swift_files_in Loader/EFI) $(swift_files_in Loader/Support); do
+for file in $(swift_files_in Kernel) $(swift_files_in Loader/EFI) $(swift_files_in Loader/Support) $(swift_files_in Programs/swift); do
     if ! is_listed "$file" "$UNSAFE_FILES"; then
         for line in $(sed 's|//.*||' "$file" | grep -nw 'unsafe' | cut -d: -f1); do
             report "$file:$line" "unsafe code outside the files listed in UNSAFE_FILES of $THIS_FILE"

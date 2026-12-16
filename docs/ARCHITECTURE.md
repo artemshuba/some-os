@@ -19,6 +19,7 @@ implementation in this revision.
 | Isolation, channels and supervision | [Domains](architecture/Domains.md) | [TypedDomain.swift](../Kernel/Core/Domains/TypedDomain.swift), [Supervisor.swift](../Kernel/Core/Domains/Supervisor.swift), [Box](../Kernel/Arch/aarch64/Box/) |
 | Device discovery, interrupts and queues | [Drivers](architecture/Drivers.md) | [DeviceInventory.swift](../Kernel/Drivers/Discovery/DeviceInventory.swift), [VirtioPort.swift](../Kernel/Core/Devices/VirtioPort.swift) |
 | Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../Kernel/Core/Boot/BootSession.swift), [Terminal](../Domains/Terminal/), [RasterText](../Libraries/RasterText/) |
+| Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift), [version](../Programs/swift/version.swift) |
 | Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Storage/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Domains/Painter/), [Compositor](../Domains/Compositor/), [Display.swift](../Domains/Display/Display.swift) |
@@ -61,6 +62,7 @@ Typing `version` exercises one of two input paths. The PL011 serial port supplie
 bytes from the host terminal. The optional VirtIO keyboard supplies key events to a
 driver domain, which tracks modifiers and translates key presses into ASCII bytes.
 Both paths share one [line editor](../Kernel/Support/Formatting/ConsoleLine.swift).
+For `version`, the interpreter launches an EL0 program and drains its console channel.
 The boot session sends output to a terminal domain over a bounded channel. At boot
 and on `about`, a [snapshot](../Domains/Terminal/BootInfo.swift) supplies both the
 plain serial summary and the [text logo panel](../Domains/Terminal/BootPanel.swift).
