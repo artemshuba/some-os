@@ -446,9 +446,9 @@ LINKER_FLAGS := -static -nostdlib --gc-sections -L $(PLATFORM_DIR) -T $(LINKER_S
 
 # MARK: - Tests
 
-# Seconds a boot that should pass or panic may take before it counts as a hang. A boot takes
-# under one second.
-BOOT_TIMEOUT_SECONDS := 10
+# Seconds a boot that should pass or panic may take before it counts as a hang. It takes from
+# five to nine, and more while the Mac builds something else. A boot that ends does not wait for the rest.
+BOOT_TIMEOUT_SECONDS := 30
 
 # Seconds the deliberately hanging kernel runs before the timeout ends it.
 HANG_TIMEOUT_SECONDS := 3
@@ -1121,7 +1121,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: build run run-fresh run-display test test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
+.PHONY: build run run-fresh run-display test test-quick test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
 	test-unfit-disks test-storage-faults test-storage-limits test-storage-space test-storage-boots
@@ -1210,6 +1210,14 @@ test-kernels:
 	@$(MAKE) --no-print-directory build
 	@$(MAKE) --no-print-directory -j$(TEST_JOBS) $(SELFTEST_KERNEL_TARGETS) \
 		CONCURRENCY_STEP_MODE=auto PICOLIBC_STEP_MODE=auto
+
+# test-quick: the tests for every day, in a few minutes: the host tests, the store's images, and the normal
+# kernel, booted once on a new disk and three times on one that it keeps. `make test` has all of them.
+test-quick:
+	@$(MAKE) --no-print-directory test-host
+	@$(MAKE) --no-print-directory test-store-images
+	@$(MAKE) --no-print-directory test-boot
+	@$(MAKE) --no-print-directory test-store
 
 # test: runs the harness self-test, the host tests, the rejected sources, builds every kernel the
 # boot tests need at once (test-kernels), then runs the boot tests and the check of the kernel's

@@ -8,6 +8,10 @@ The Makefile is the one source of what a step requires: the lines a boot must pr
 variables (`BOOT_MEMORY_LINE`, `TIMER_LINE_START`, the demonstrations' `…_LINE`s) and the recipe
 of `test-boot`. This file says what each step is for and how it fails; it does not repeat the lines.
 
+`make test-quick` runs four of the steps, for every day: `test-host`, `test-store-images`, `test-boot` and
+`test-store`. It builds the normal kernel alone. Beside it, run the steps that cover what changed; the whole
+of `make test` is for a stage that is done (`AGENTS.md`).
+
 ## The steps of `make test`
 
 | Step | What it proves | How it fails |
@@ -108,7 +112,7 @@ and `Tests/Boot/check-store.py author` then read the image.
 To run one by hand:
 
 ```sh
-sh Tests/Boot/boot-test.sh --expect pass --timeout 10 build/kernel.elf <output dir>
+sh Tests/Boot/boot-test.sh --expect pass --timeout 30 build/kernel.elf <output dir>
 ```
 
 The script's header lists its other options: `--expect-reason`, `--expect-line-start`

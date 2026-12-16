@@ -24,12 +24,16 @@ architecture the owner approved.
      building on them.
   2. **Tools.** If the work needs software `docs/TOOLCHAIN.md` does not list as installed, ask the
      owner before anything is downloaded: the package, its source, its size.
-  3. **Build** stage by stage on a branch, each stage green on `make test` and `make lint`.
+  3. **Build** stage by stage on a branch. While at it, run `make test-quick` and the targets of
+     `docs/TESTING.md` that cover what changed, not the whole suite (owner, 2026-12-15).
   4. **Check** each stage against the spec before handing it over: reread the diff as a reviewer
-     would (invariants, hardware facts, code style), and prove each acceptance item.
+     would (invariants, hardware facts, code style), and prove each acceptance item. Then run the whole
+     `make test` once, in the background, and `make lint`. When a step fails for a reason outside the
+     change, repeat that step and go on from it, and say so.
   5. **Hand over** (below).
-- **A contained fix, a small change, a doc, a test:** make it, check it with `make test` and
-  `make lint`, and land it with the owner's OK.
+- **A contained fix, a small change, a doc, a test:** make it, check it with `make test-quick`, the
+  targets that cover what changed and `make lint`, and land it with the owner's OK. A doc alone needs
+  `make lint` alone.
 - **A boot that hangs, faults or prints the wrong thing:** find the cause with evidence (the serial
   and exception logs, the debugger on the halted machine) before changing code.
 

@@ -25,8 +25,10 @@ let package = Package(
             name: "StoreFormat",
             path: "Libraries/StoreFormat",
             swiftSettings: [
-                // Its tests hash gigabytes, in Swift of its own: optimized, or they take minutes.
-                .unsafeFlags(["-O"]),
+                // Its tests hash gigabytes, in Swift of its own. Optimized file by file, its generic code stays
+                // generic, and they take eight times the processor's time. The index wants several outputs of a
+                // module compiled as a whole, which several threads give.
+                .unsafeFlags(["-O", "-whole-module-optimization", "-num-threads", "4"]),
                 .strictMemorySafety(),
                 .treatWarning("StrictMemorySafety", as: .error),
             ]
@@ -34,7 +36,8 @@ let package = Package(
         .testTarget(
             name: "StoreFormatTests",
             dependencies: ["StoreFormat"],
-            path: "Tests/LibraryTests/StoreFormat"
+            path: "Tests/LibraryTests/StoreFormat",
+            swiftSettings: [.unsafeFlags(["-O"])]
         ),
         .testTarget(
             name: "SupportTests",
