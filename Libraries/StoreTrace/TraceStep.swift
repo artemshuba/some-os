@@ -61,6 +61,9 @@ public struct TraceStep: Equatable, Sendable {
 
         /// On a copy of the disk, all copies of something are destroyed.
         case destroy
+
+        /// Making room is stopped, wherever it is, and a scrub goes on.
+        case stop
     }
 
     /// How many bits each number takes in ``word``.

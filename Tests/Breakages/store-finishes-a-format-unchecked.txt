@@ -1,0 +1,18 @@
+why: A format that was cut short is finished though its maps are lost.
+file: Libraries/StoreFormat/Engine/StoreOpening.swift
+build: build-host-tests
+test: test-host FILTER=Opening
+sign: Test aStoreIsOpenedAsItWasOrRefusedAndLeftAlone(_:) recorded an issue
+--- old
+        if isFinishingFormat {
+            try await checkAllocation(of: pair.current, in: space)
+        }
+
+        try await restoreCopies(of: pair, in: slots, using: space)
+
+        if isFinishingFormat {
+            try await completeCopies(of: pair.current, in: space)
+--- new
+        try await restoreCopies(of: pair, in: slots, using: space)
+
+        if isFinishingFormat {

@@ -356,7 +356,7 @@ struct EngineTarget: ~Copyable, TraceTarget {
 
         switch failure {
         case .full: return .noRoom
-        case .medium: return .failed
+        case .medium where faults.hasRefused(on: disk): return .failed
         case .damaged where faults.explainsDamage: return .failed
         default: return .wrong("the store says \(failure)")
         }

@@ -1,0 +1,29 @@
+why: A copy of a publication is written again before the roots are read, so a refused disk is changed.
+file: Libraries/StoreFormat/Engine/StoreOpening.swift
+build: build-host-tests
+test: test-host FILTER=Opening
+sign: Test aStoreIsOpenedAsItWasOrRefusedAndLeftAlone(_:) recorded an issue
+--- old
+        try await checkRoots(of: pair, in: space)
+
+        // A cut after the first publication can leave its verification unfinished. Check the same
+        // paths as a fresh format before changing anything on the disk.
+        let isFinishingFormat = pair.current.generation == Publication.firstGeneration && !slots.isFirstBlockBlank
+
+        if isFinishingFormat {
+            try await checkAllocation(of: pair.current, in: space)
+        }
+
+        try await restoreCopies(of: pair, in: slots, using: space)
+--- new
+        // A cut after the first publication can leave its verification unfinished. Check the same
+        // paths as a fresh format before changing anything on the disk.
+        let isFinishingFormat = pair.current.generation == Publication.firstGeneration && !slots.isFirstBlockBlank
+
+        if isFinishingFormat {
+            try await checkAllocation(of: pair.current, in: space)
+        }
+
+        try await restoreCopies(of: pair, in: slots, using: space)
+
+        try await checkRoots(of: pair, in: space)

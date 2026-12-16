@@ -1,0 +1,13 @@
+why: Stopping an idle collector takes away the marks and the pins of a scrub under way.
+file: Libraries/StoreFormat/Reclaim/StoreEngine+Reclaiming.swift
+build: build-host-tests
+test: test-host FILTER=TraceTests
+sign: Test aShortTraceGoesWell(_:) recorded an issue
+--- old
+        guard scrub == nil else {
+            return
+        }
+
+        cycle = nil
+--- new
+        cycle = nil

@@ -178,8 +178,8 @@ Rules 1–10 are engineering defaults **(default)**. Rules 11–15 follow from t
     operations until reopening establishes which root is durable
     (`StoreEngine`, `StoreOpening`, `DiskExtent`).
 27. **Formatting requires an explicit grant and a fresh disk marker.** The marker must
-    match the location and size of the extent. Remove it only after reading back the new
-    store. Reject all other unrecognized media without modification, including zero-filled
+    match the location and size of the extent. Remove it only after reading back both
+    copies of everything the new store has. Reject all other unrecognized media without modification, including zero-filled
     disks (`FreshMark`, `StorageGrant.mayMakeStore`).
 28. **A digest identifies an object.** A session may read, name or link only objects its
     client reached through that session's collection or stored through the session.

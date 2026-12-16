@@ -21,7 +21,7 @@ import Testing
             var shrinker = TraceShrinker(trace, error, for: .seconds(20))
             await shrinker.shrink()
             let shortest = shrinker.shortest
-            #expect(shortest.steps.count <= 4 && shortest.steps.last?.kind == .losePower, "\(shortest.text)")
+            #expect(shortest.steps.count <= 5 && shortest.steps.last?.kind == .losePower, "\(shortest.text)")
             #expect(TraceCase(shortest.text) == shortest)
         }
     }

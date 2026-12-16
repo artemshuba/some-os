@@ -17,6 +17,9 @@ struct TraceFaults {
         /// Cycles and scrubs that came to their ends.
         var cycleCount = 0, scrubCount = 0
 
+        /// Stops of the collector while a scrub was under way.
+        var scrubStopCount = 0
+
         /// Things destroyed, and how many of those stores did not open.
         var destructionCount = 0, closedCount = 0
 
@@ -27,7 +30,7 @@ struct TraceFaults {
         var counts: [Int] {
             [
                 lossCount, midwayLossCount, refusalCount, damageCount, repairCount, cycleCount, scrubCount,
-                destructionCount, closedCount, unreadableCount,
+                scrubStopCount, destructionCount, closedCount, unreadableCount,
             ]
         }
 
@@ -40,6 +43,7 @@ struct TraceFaults {
             repairCount += other.repairCount
             cycleCount += other.cycleCount
             scrubCount += other.scrubCount
+            scrubStopCount += other.scrubStopCount
             destructionCount += other.destructionCount
             closedCount += other.closedCount
             unreadableCount += other.unreadableCount
@@ -104,11 +108,18 @@ struct TraceFaults {
         }
     }
 
+    /// Whether `disk` refused a request since the step began.
+    func hasRefused(on disk: SimulatedDisk) -> Bool {
+        guard case .refuses(let request) = disk.manner else {
+            return false
+        }
+
+        return disk.requestCount > request
+    }
+
     /// Has `disk` refuse nothing any more.
     mutating func endRefusal(on disk: SimulatedDisk) {
-        if case .refuses(let request) = disk.manner, disk.requestCount > request {
-            counts.refusalCount += 1
-        }
+        counts.refusalCount += hasRefused(on: disk) ? 1 : 0
 
         disk.setManner(.faithful)
         explainsDamage = false

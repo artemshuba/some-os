@@ -19,6 +19,7 @@ extension EngineTarget {
         switch step.kind {
         case .reclaim: try await goOnReclaiming(stepCount)
         case .scrub: try await goOnScrubbing(stepCount)
+        case .stop: try stopReclaiming()
         case .publish: try await publish()
         case .settle: try await settle()
         case .refuse:
@@ -51,6 +52,17 @@ extension EngineTarget {
             }
         } catch {
             throw interruption(for: error)
+        }
+    }
+
+    /// Stops the cycle under way. A scrub beside which there is none goes on, and later steps finish it.
+    private mutating func stopReclaiming() throws(TraceInterruption) {
+        let wasScrubbing = engine.isScrubbing
+        engine.stopReclaiming()
+        faults.counts.scrubStopCount += wasScrubbing ? 1 : 0
+
+        guard !engine.isReclaiming, engine.isScrubbing == wasScrubbing else {
+            throw .wrong("a stop of the collector left it going, or ended a scrub")
         }
     }
 

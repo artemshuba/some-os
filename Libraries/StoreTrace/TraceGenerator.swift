@@ -33,7 +33,7 @@ public struct TraceGenerator: Sendable {
         [
             Share(kind: .reclaim, weight: 20), Share(kind: .scrub, weight: 12), Share(kind: .publish, weight: 1),
             Share(kind: .settle, weight: 1), Share(kind: .losePower, weight: 1), Share(kind: .refuse, weight: 3),
-            Share(kind: .damage, weight: 2), Share(kind: .destroy, weight: 1),
+            Share(kind: .damage, weight: 2), Share(kind: .destroy, weight: 1), Share(kind: .stop, weight: 3),
         ]
     }
 

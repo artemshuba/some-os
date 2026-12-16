@@ -1,0 +1,9 @@
+why: A new store whose root or map has one copy passes for whole.
+file: Libraries/StoreFormat/Engine/StoreOpening.swift
+build: build-host-tests
+test: test-host FILTER=Opening
+sign: Test aWriteThatIsNotKeptIsNoticed() recorded an issue
+--- old
+        try await completeCopies(of: publication, in: space)
+--- new
+        // Nobody looks at the second copies.

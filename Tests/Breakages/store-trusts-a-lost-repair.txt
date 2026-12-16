@@ -1,0 +1,9 @@
+why: One whole copy of a publication is enough after the other was written again.
+file: Libraries/StoreFormat/Engine/StoreOpening.swift
+build: build-host-tests
+test: test-host FILTER=Opening
+sign: Test aWriteThatIsNotKeptIsNoticed() recorded an issue
+--- old
+        guard try restored.pair() == pair, pair.all.allSatisfy({ restored.blocksWithout($0).isEmpty }) else {
+--- new
+        guard try restored.pair() == pair else {

@@ -1,0 +1,13 @@
+why: The mark of a new extent goes before the store that a cut left there is looked at.
+file: Libraries/StoreFormat/Engine/StoreOpening.swift
+build: build-host-tests
+test: test-host FILTER=Opening
+sign: Test aStoreIsOpenedAsItWasOrRefusedAndLeftAlone(_:) recorded an issue
+--- old
+        try await checkRoots(of: pair, in: space)
+--- new
+        if pair.current.generation == Publication.firstGeneration && !slots.isFirstBlockBlank {
+            try await clearFreshMark(on: space.medium)
+        }
+
+        try await checkRoots(of: pair, in: space)

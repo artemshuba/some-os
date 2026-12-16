@@ -135,7 +135,7 @@ public struct TraceRunner<Target: TraceTarget & ~Copyable>: ~Copyable {
             for collection in 0..<TraceModel.collectionCount {
                 try await checkRevisions(of: collection)
             }
-        case .reclaim, .scrub, .publish, .losePower, .refuse, .damage, .destroy:
+        case .reclaim, .scrub, .publish, .losePower, .refuse, .damage, .destroy, .stop:
             try await target.disturb(step, model)
         }
     }

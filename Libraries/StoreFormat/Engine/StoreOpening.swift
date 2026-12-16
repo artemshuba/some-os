@@ -54,6 +54,7 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
         try await restoreCopies(of: pair, in: slots, using: space)
 
         if isFinishingFormat {
+            try await completeCopies(of: pair.current, in: space)
             try await clearFreshMark(on: space.medium)
         }
 
@@ -188,6 +189,29 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
             _ = try await space.headsRoot(publication.state.heads)
             try await checkAllocation(of: publication, in: space)
         } catch .damaged {
+            throw .notKept
+        }
+
+        try await completeCopies(of: publication, in: space)
+    }
+
+    /// Reads both copies of the root that the first publication names, and of the maps on the way to that, which are
+    /// all it has. A bad copy is written again: any other read is content with one.
+    ///
+    /// - Throws: ``StoreFailure/notKept`` when a copy is not there even then, and ``StoreFailure/medium``.
+    private static func completeCopies(
+        of publication: Publication,
+        in space: borrowing ObjectSpace<Medium>
+    ) async throws(StoreFailure) {
+        var report = ScrubReport()
+        let heads = publication.state.heads
+        _ = try await space.examine(heads, repairing: true, &report)
+
+        for copy in heads.places.copies {
+            try await MapScrub.examinePath(to: copy.block, under: publication.map, in: space, &report)
+        }
+
+        guard report.lostCount == 0, report.repairedCopyCount == report.badCopyCount else {
             throw .notKept
         }
     }

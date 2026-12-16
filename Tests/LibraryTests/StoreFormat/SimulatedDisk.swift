@@ -44,6 +44,9 @@ final class SimulatedDisk: Sendable {
         /// It answers every write, and keeps nothing it is given but in this block.
         case keepsOnly(block: Int)
 
+        /// It answers the write of this number, from 0, counted by blocks, and does not keep it. It does the others.
+        case forgets(write: Int)
+
         /// It refuses the request of this number, from 0, and does the others.
         case refuses(request: Int)
 
@@ -173,6 +176,14 @@ final class SimulatedDisk: Sendable {
 
                 if case .keepsOnly(let kept) = state.manner, kept != block + index {
                     continue
+                }
+
+                if case .forgets(let write) = state.manner {
+                    state.manner = write > 0 ? .forgets(write: write - 1) : .faithful
+
+                    if write == 0 {
+                        continue
+                    }
                 }
 
                 state.blocks[block + index] = one
