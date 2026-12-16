@@ -194,6 +194,10 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **A thread may wake on another core.** After a sleep, a wait or a yield the thread goes on on
   whichever core took it: read `Machine.coreIndex` again after anything that may switch. A value
   read before is the core it slept on (the cores' demonstration once checked the wrong core so).
+- **Own code can move between two instructions.** Even an atomic load of the exception bits
+  can describe the wrong core by the time the job reads its core number. A stronger ordering
+  cannot pin the job. `ExceptionContext.isActive` relies on IRQs staying masked throughout
+  each handler. Revisit this before allowing a handler to unmask IRQs.
 - **Kernel code that waits must give the kernel lock up.** A loop that waits for another core with
   the lock held waits for ever, or until a tick: the other core needs the lock to do anything.
   Wait as the idle thread does (`KernelLock.waitForInterrupt`). Whatever a loop waits for while

@@ -28,6 +28,10 @@ public enum Machine {
         notHosted()
     }
 
+    public static var interruptsAreMasked: Bool {
+        notHosted()
+    }
+
     public static func maskInterrupts() {
         notHosted()
     }

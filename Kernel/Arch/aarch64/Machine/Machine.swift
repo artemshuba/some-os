@@ -109,6 +109,13 @@ public enum Machine {
         Fault(vector: vector)
     }
 
+    /// Whether this execution context masks IRQs. A masked thread need not be a handler.
+    ///
+    /// - Context: Any at EL1. Reads the mask without changing it.
+    public static var interruptsAreMasked: Bool {
+        arch_irqs_masked() != 0
+    }
+
     /// Masks every interrupt class on this CPU. Masking twice is harmless.
     ///
     /// - Context: Any.

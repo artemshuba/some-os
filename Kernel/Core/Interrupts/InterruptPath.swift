@@ -19,6 +19,11 @@ import Synchronization
 @c(kernelInterrupt)
 public func kernelInterrupt() -> Bool {
     ExceptionContext.enter()
+
+    #if SELFTEST_EXCEPTION_MIGRATION
+        ExceptionMigration.onInterrupt()
+    #endif
+
     let served = InterruptPath.handle()
     ExceptionContext.leave()
     return served != .other && OwnCode.isPreemptible

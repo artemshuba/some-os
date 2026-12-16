@@ -55,6 +55,7 @@ of `make test` is for a stage that is done (`AGENTS.md`).
 | `test-second-owner` | Claiming the console's node twice panics with `the device tree has no such device`. | Another outcome. |
 | `test-other-controller` | On a machine with a GICv3 the kernel prints its memory line, then refuses the controller it has no driver for, with the same reason. | Another outcome. |
 | `test-early-allocation`, `test-interrupt-allocation` | The heap's hooks refuse an allocation before the heap exists and one in an interrupt (rule 4). | Another outcome or reason. |
+| `test-exception-migration` | During the display demonstration, a domain allocation samples a peer core handling an IRQ. The scheduler resumes the job on that core before the heap finishes checking the snapshot. `Tests/Boot/ExceptionMigration.swift` observes the actual switch and the boot must finish. | No matching migration, a missing line, a panic, a timeout or an unexpected exception. |
 | `test-boot-stub-exclusives` | `_start` and `arch_core_start`, the only code that runs with translation off, hold no exclusive access and no atomic memory instruction, and the rest of the image holds some, so the pattern still matches. Nothing is booted. | The offending instruction's line. |
 | `test-exception-paths` | The kernel's call graph from the vector table's two routines reaches neither the heap's hooks (`posix_memalign`, `free`), nor the scheduler, nor the executor, nor a call through a register (`Tests/Build/exception-paths.sh`). Nothing is booted. | The chain of calls that reached one. |
 

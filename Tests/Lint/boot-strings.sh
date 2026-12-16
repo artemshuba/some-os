@@ -117,6 +117,9 @@ require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
 require_literal "$DISCOVERY_ERROR" "$(make_value SECOND_OWNER_PANIC_REASON)" \
     "the second owner's reason (SECOND_OWNER_PANIC_REASON)"
 
+require_literal Tests/Boot/ExceptionMigration.swift "$(make_value EXCEPTION_MIGRATION_LINE)\n" \
+    "the migration line (EXCEPTION_MIGRATION_LINE)"
+
 # The timer line is the kernel's start, the timer's interrupt ID from QEMU's device tree, then the
 # words the kernel writes after the ID.
 timer_line=$(make_value TIMER_LINE_START)

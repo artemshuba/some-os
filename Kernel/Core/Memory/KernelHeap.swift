@@ -317,6 +317,10 @@ enum KernelHeap {
     ///
     /// - Context: Thread; panics in any other.
     static func allocate(byteCount: Int, alignment: Int) -> UnsafeMutableRawPointer {
+        #if SELFTEST_EXCEPTION_MIGRATION
+            ExceptionMigration.beginAllocation()
+        #endif
+
         guard !ExceptionContext.isActive else {
             panic(exceptionAllocationReason)
         }

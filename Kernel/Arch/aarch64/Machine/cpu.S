@@ -122,6 +122,20 @@ arch_halt:
     b       1b
     .size   arch_halt, . - arch_halt
 
+// arch_irqs_masked: reads the IRQ mask without changing the state it observes.
+//
+// Exception level: EL1. Reads DAIF.I, bit 7 (Arm DDI 0487 M.d, C5.2.3).
+// Returns x0, one if masked, zero otherwise. Clobbers x0. No stack or memory access.
+    .equ    DAIF_I_SHIFT, 7
+    .section .text.arch_irqs_masked, "ax"
+    .global arch_irqs_masked
+    .type   arch_irqs_masked, %function
+arch_irqs_masked:
+    mrs     x0, daif
+    ubfx    x0, x0, #DAIF_I_SHIFT, #1
+    ret
+    .size   arch_irqs_masked, . - arch_irqs_masked
+
 // arch_mask_interrupts: masks every interrupt class on this CPU.
 //
 // Exception level: EL1.

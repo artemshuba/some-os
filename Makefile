@@ -382,6 +382,10 @@ MACOS_SDK = $(shell xcrun --show-sdk-path)
 # normal kernel; the test targets set it for the kernels they build.
 SELFTEST_DEFINES ?=
 
+ifneq ($(filter -DSELFTEST_EXCEPTION_MIGRATION,$(SELFTEST_DEFINES)),)
+CORE_SOURCES += Tests/Boot/ExceptionMigration.swift
+endif
+
 # Compile-time conditions for a kernel built for one way of watching it, such as
 # -DDISPLAY_WATCHED for `make run-display`. Empty for the normal kernel.
 VARIANT_DEFINES ?=
@@ -1105,6 +1109,9 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 EARLY_ALLOCATION_PANIC_REASON := allocation before the kernel heap exists
 INTERRUPT_ALLOCATION_PANIC_REASON := allocation in exception context
 
+# The line after a domain allocation survives a change of core inside the heap's guard.
+EXCEPTION_MIGRATION_LINE := SwiftOS: heap: allocation continued on the core whose interrupt it sampled
+
 # The other interrupt controller's machine: the same flags with a GICv3, which the kernel has no
 # driver for. A later `-machine` option is merged into the earlier one.
 OTHER_CONTROLLER := gic-version=3
@@ -1179,7 +1186,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-task-switch test-stack-starvation test-console-writers
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
-.PHONY: test-early-allocation test-interrupt-allocation test-exception-paths test-hosted-seam
+.PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
 .PHONY: test-build-system test-breakages build-host-tests concurrency picolibc
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
@@ -1214,7 +1221,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1232,6 +1239,7 @@ SELFTEST_KERNEL_DEFINES_task-switch := -DSELFTEST_TASK_SWITCH
 SELFTEST_KERNEL_DEFINES_second-owner := -DSELFTEST_SECOND_OWNER
 SELFTEST_KERNEL_DEFINES_early-allocation := -DSELFTEST_EARLY_ALLOCATION
 SELFTEST_KERNEL_DEFINES_interrupt-allocation := -DSELFTEST_INTERRUPT_ALLOCATION
+SELFTEST_KERNEL_DEFINES_exception-migration := -DSELFTEST_EXCEPTION_MIGRATION
 SELFTEST_KERNEL_DEFINES_disk-departures := -DSELFTEST_DISK_DEPARTURES
 SELFTEST_KERNEL_DEFINES_short-replies := -DSELFTEST_SHORT_REPLIES
 SELFTEST_KERNEL_DEFINES_storage-faults := -DSELFTEST_STORAGE_FAULTS
@@ -1316,6 +1324,7 @@ test:
 	@$(MAKE) --no-print-directory test-other-controller
 	@$(MAKE) --no-print-directory test-early-allocation
 	@$(MAKE) --no-print-directory test-interrupt-allocation
+	@$(MAKE) --no-print-directory test-exception-migration
 	@$(MAKE) --no-print-directory test-boot-stub-exclusives
 	@$(MAKE) --no-print-directory test-exception-paths
 
@@ -2096,6 +2105,16 @@ test-interrupt-allocation:
 		--timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(BUILD_DIR)/selftest-interrupt-allocation/kernel.elf $(BUILD_DIR)/boot-test/interrupt-allocation
 	sh $(EXCEPTION_LOG_CHECK) --expect fault:$(IRQ_EXCEPTION_NAME) $(BUILD_DIR)/boot-test/interrupt-allocation/qemu.log
+
+# test-exception-migration: moves an allocating domain between cores after it samples a peer's IRQ.
+test-exception-migration:
+	@$(MAKE) --no-print-directory selftest-kernel-exception-migration
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(EXCEPTION_MIGRATION_LINE)' \
+		$(BUILD_DIR)/selftest-exception-migration/kernel.elf $(BUILD_DIR)/boot-test/exception-migration
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-exception-migration/kernel.elf) \
+		$(BUILD_DIR)/boot-test/exception-migration/qemu.log
 
 # test-exception-paths: walks the normal kernel's call graph from the vector table's two routines,
 # and fails, naming the chain, if it reaches the heap's hooks, the scheduler or a call through a
