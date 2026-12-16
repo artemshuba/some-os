@@ -14,7 +14,11 @@ struct BundleListTests {
         let listed = try Self.makefileList()
 
         #expect(!listed.isEmpty)
-        #expect(listed == (try Self.enumCases()))
+        #expect(listed == (try Self.enumCases(in: "aarch64")))
+    }
+
+    @Test func hostedStubIncludesTheSamePrograms() throws {
+        #expect(try Self.enumCases(in: "host-stub") == Self.enumCases(in: "aarch64"))
     }
 
     @Test func everyProgramSourceIsBundled() throws {
@@ -22,13 +26,15 @@ struct BundleListTests {
         let manager = FileManager.default
         var sources: [String] = []
 
-        for (folder, extensions) in [("Programs", ["S", "c"]), ("Programs/standard", ["c"])] {
+        for (folder, extensions) in [
+            ("Programs", ["S", "c"]), ("Programs/standard", ["c"]), ("Programs/swift", ["swift"]),
+        ] {
             let names = try manager.contentsOfDirectory(atPath: Self.root.appendingPathComponent(folder).path)
             sources += names.filter { extensions.contains(($0 as NSString).pathExtension) }
                 .map { ($0 as NSString).deletingPathExtension }
         }
 
-        #expect(Set(sources) == listed, "each source in Programs/ and Programs/standard/ is one program")
+        #expect(Set(sources) == listed, "each program source has one bundle entry")
         #expect(sources.count == listed.count, "no two sources share a name")
     }
 
@@ -57,8 +63,8 @@ struct BundleListTests {
     }
 
     /// The case names of `BundledProgram`, in order.
-    private static func enumCases() throws -> [String] {
-        let url = root.appendingPathComponent("Kernel/Arch/aarch64/Box/BundledProgram.swift")
+    private static func enumCases(in architecture: String) throws -> [String] {
+        let url = root.appendingPathComponent("Kernel/Arch/\(architecture)/Box/BundledProgram.swift")
         let text = try String(contentsOf: url, encoding: .utf8)
 
         return text.split(separator: "\n").compactMap { line in

@@ -15,6 +15,33 @@ Read [the box implementation](../../Kernel/Arch/aarch64/Box/),
 [TypedDomain.swift](../../Kernel/Core/Domains/TypedDomain.swift) and
 [the domain-facing API](../../Kernel/someOS/).
 
+## Foreground applications
+
+The EFI command interpreter in [ProductBoot](../../Kernel/Core/Boot/ProductBoot.swift)
+selects an executable explicitly. Only `version` launches a program. Typing a name
+from the direct-boot test bundle does not run it.
+
+1. The build compiles [version.swift](../../Programs/swift/version.swift),
+   [StandardOutput](../../Programs/swift/runtime/StandardOutput.swift) and
+   [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift) together as Embedded Swift.
+   The compiler imports [Trap.h](../../Programs/include/Trap.h) directly. The linker
+   combines the result with [start.c](../../Programs/runtime/start.c) into a standalone
+   ELF. The same build supplies the identity to the boot banner and the executable.
+2. [ForegroundProgram](../../Kernel/Core/Boot/ForegroundProgram.swift) starts a new
+   [hardware domain](#hardware-domains) for every invocation. It grants one console
+   writer at handle 1. The startup stub passes the initial word to the Swift entry
+   exported as `main` and exits with its return value. The program writes static UTF-8
+   bytes synchronously and returns 1 on a refused or short write.
+3. The boot thread drains the bounded [console channel](../../Kernel/Core/Domains/ConsoleChannel.swift)
+   before joining the child. This lets a writer blocked on a full buffer resume.
+   The foreground reader omits diagnostic prefixes and terminates an unfinished
+   line. [BootSession](../../Kernel/Core/Boot/BootSession.swift) sends the text to serial
+   and the graphical terminal. Once the child has exited and its resources have
+   been returned, the shell reports any failure and prints the next prompt.
+
+The shell runs one program at a time. Programs have no interactive input, arguments
+or separate on-disk files yet. All program images live in the read-only bundle.
+
 ## Hardware domains
 
 A box runs a program at EL0, in an address space of its own, with only the capabilities its maker
@@ -105,10 +132,10 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   (`arch_kernel_translation_table`, identifier zero), `TLBI ASIDE1IS` for the box's identifier,
   then the frames and the identifier go back, and its channels close.
 - **Programs.** `Programs/` holds what boxes run, built apart from the kernel with the same
-  toolchain: one ELF executable per assembly or C file, linked at the start of a box's region by
+  toolchain. Each assembly, C or Swift program is an ELF linked at the start of a box's region by
   `Programs/box.ld`, which gives code, constants and data pages of their own and so a segment
-  each. C is compiled freestanding, with no library: `Programs/runtime/start.c` is `_start`, which
-  calls `main` with the box's word and exits with its result; the kernel has already set the stack
+  each. Freestanding C and Swift programs share `_start` in `Programs/runtime/start.c`. It
+  calls `main` with the box's word and exits with its result. The kernel has already set the stack
   and zeroed `.bss`. The Makefile's `BUNDLED_PROGRAMS` lists the programs the kernel carries, in
   the order of `BundledProgram`'s cases, which a host test compares (`BundleListTests`, which also
   finds every source listed); the build makes each image from it, fails for a name with no source

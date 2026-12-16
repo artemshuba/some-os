@@ -71,7 +71,7 @@
         private static func execute(_ command: ConsoleLine.Action, on console: inout BootSession) {
             switch command {
             case .about: console.summary()
-            case .version: version(to: &console)
+            case .version: ForegroundProgram.run(.version, named: "version", on: &console)
             case .help:
                 console.write(
                     "help      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off\n"
@@ -84,14 +84,6 @@
             case .empty: break
             case .ignore, .echo, .erase: preconditionFailure("only complete lines are commands")
             }
-        }
-
-        /// The boot banner and version command use the same text.
-        private static func version(to console: inout BootSession) {
-            console.write(SystemIdentity.name)
-            console.write(" ")
-            console.write(SystemIdentity.version)
-            console.write("\n")
         }
 
         /// One prompt for each input line.

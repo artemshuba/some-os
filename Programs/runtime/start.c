@@ -1,5 +1,5 @@
 /*
- * Where a C program in a box starts: `_start` calls the program's `main` with the word its parent
+ * Where a freestanding C or Swift program in a box starts: `_start` calls the program's `main` with the word its parent
  * gave it, and exits with what `main` returns.
  *
  * The kernel has done what a C runtime's start-up does elsewhere: the stack pointer is at the top
@@ -9,7 +9,7 @@
 
 #include "Trap.h"
 
-/* The program's own entry, which every C program defines. */
+/* The program's own entry, which each freestanding program defines. */
 int main(long argument);
 
 /* The first instruction a box runs, placed first in the image by Programs/box.ld. */

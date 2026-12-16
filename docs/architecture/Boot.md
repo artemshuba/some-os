@@ -73,8 +73,9 @@ started CPU ticks. The boot thread hands the serial console to `ProductBoot`. It
 version from `SystemIdentity` and the hardware snapshot, reads at most 64 bytes per tick and sleeps through the scheduler
 between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
 submit a line. Backspace and Delete edit it. A long line is discarded through the next line
-ending. `help` lists commands, `about` repeats the boot summary, `version` prints only
-the banner and `shutdown` powers off via PSCI.
+ending. Three commands are built in. `help` lists commands, `about` repeats the boot
+summary and `shutdown` powers off via PSCI. The [foreground application](Domains.md#foreground-applications)
+`version` prints the short banner and exits.
 Unknown input leaves a fresh prompt. The [graphical terminal](Display.md#graphical-terminal)
 shows the same facts with a text logo. Early diagnostic lines stay on serial. The store partition remains future work.
 

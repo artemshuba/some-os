@@ -30,7 +30,7 @@ Swift's ownership and concurrency features. The design prioritizes mechanisms th
 be studied, tested in QEMU and explained from the hardware up.
 
 Native services share an address space and use Swift's type system for isolation.
-Hardware-isolated domains run foreign code. Both use capabilities to control access to
+Hardware-isolated domains run standalone Swift applications and foreign code. Both use capabilities to control access to
 resources. Start with the [architecture index](docs/ARCHITECTURE.md#where-is-x)
 and read the guide for the subsystem being changed.
 
@@ -207,6 +207,12 @@ kernel from a GPT disk and transfers the firmware memory map (stages 1–5).
 The [graphical terminal](docs/architecture/Display.md#graphical-terminal) renders the boot summary and `about` as text cells. The console accepts commands from PL011 and an optional
 [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input). The direct boot profile
 retains the demonstrations and storage tests.
+
+### Foreground applications
+
+The firmware shell starts [version](Programs/swift/version.swift) as an independent
+Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
+for the build, grants and lifetime. Run `make test-uefi-kernel` to exercise launches.
 
 ### Hosted build
 

@@ -54,9 +54,9 @@ public struct Receiver<Message: Transferable & ~Copyable>: ~Copyable, Transferab
         }
     }
 
-    /// The oldest message, without waiting, from kernel code that holds this receiver; nil when none
-    /// is queued or the channel is closed.
-    package func receiveWithoutWaiting() -> Message? {
+    /// Takes the oldest queued message with the same ownership transfer as `receive()`.
+    /// Returns nil for an empty or closed channel. Use `receive()` to wait for more work.
+    public func receiveWithoutWaiting() -> Message? {
         var received: Message?
         _ = takeQueued(into: &received)
         return received.take()

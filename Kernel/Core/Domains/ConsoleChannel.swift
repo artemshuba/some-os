@@ -1,7 +1,7 @@
 import Support
 
 /// The way a domain's writes reach the console: a bounded buffer the writer's thread fills and the
-/// thread that owns the console drains, line by line under the channel's name.
+/// thread that owns the console drains, line by line, optionally under the channel's name.
 ///
 /// A box or a typed domain writes to it through a console capability, a slot that reaches it; the
 /// writer never touches the console's registers, and the console's owner never runs the writer's
@@ -28,7 +28,7 @@ final class ConsoleChannel {
     private static let reopenedReason: StaticString = "a console channel was given a writer after it closed"
     private static let unsharedReason: StaticString = "console channels drained together do not share their readiness"
 
-    /// The channel's name, which starts every line written to it.
+    /// The channel's name, which starts each diagnostic line.
     let name: StaticString
 
     /// The bytes not yet drained, the count of the slots that reach the channel, and the threads that wait
@@ -60,7 +60,7 @@ final class ConsoleChannel {
     // MARK: - Reading
 
     /// Writes everything written to `channels` to `console`, whichever has lines ready, until every
-    /// one is closed and empty. Each line starts with the system name, `lineStart`, the channel name
+    /// one is closed and empty. With a prefix, each line starts with the system name, `lineStart`, the channel name
     /// and a colon. If a writer filled the buffer mid-line, finish that line before printing another
     /// channel's line. End the last line too, even if its writer did not.
     ///
@@ -68,7 +68,7 @@ final class ConsoleChannel {
     static func drain<Sink: ByteSink & ~Copyable>(
         _ channels: [ConsoleChannel],
         into console: inout Sink,
-        lineStart: StaticString
+        lineStart: StaticString?
     ) {
         guard let first = channels.first else {
             return
@@ -99,8 +99,8 @@ final class ConsoleChannel {
     }
 
     /// Writes everything written to the channel to `console` until it is closed and empty, as
-    /// ``drain(_:into:lineStart:)`` does for one channel.
-    func drain<Sink: ByteSink & ~Copyable>(into console: inout Sink, lineStart: StaticString) {
+    /// ``drain(_:into:lineStart:)`` does for one channel. Pass nil for foreground output without a prefix.
+    func drain<Sink: ByteSink & ~Copyable>(into console: inout Sink, lineStart: StaticString?) {
         Self.drain([self], into: &console, lineStart: lineStart)
     }
 
@@ -179,7 +179,7 @@ final class ConsoleChannel {
     /// showed any byte.
     private func show<Sink: ByteSink & ~Copyable>(
         into console: inout Sink,
-        lineStart: StaticString,
+        lineStart: StaticString?,
         unfinished: inout ConsoleChannel?
     ) -> Bool {
         let ready = state.takeReady()
@@ -191,7 +191,7 @@ final class ConsoleChannel {
             }
 
             for byte in ready.bytes {
-                if atLineStart {
+                if atLineStart, let lineStart {
                     console.writeDiagnostic(lineStart)
                     console.write(name)
                     console.write(": ")

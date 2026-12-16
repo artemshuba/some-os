@@ -27,8 +27,11 @@ the initial mode. Resizing the host window leaves the guest grid unchanged.
    RAM from the boot frame count, active display mode and initial keyboard readiness.
    A timeout is visible even if the keyboard subsequently recovers.
 4. Echo, edits and command replies travel in packets of up to 128 bytes. A final
-   message triggers presentation. Idle ticks drive cursor blinking. If the bounded
-   channel fills or closes, serial continues and the session drops the graphical reader.
+   message requests presentation. After each complete batch the terminal checks for
+   queued work using `receiveWithoutWaiting()`. It draws up to 16 batches in one
+   frame, applying every packet in order. With no backlog it presents immediately.
+   Idle ticks drive cursor blinking. If the bounded channel fills or closes, serial
+   continues and the session drops the graphical reader.
 5. [RasterText](../../Libraries/RasterText/) stores ASCII and internal glyphs in a row
    ring. A full line wraps on the next printable byte. The renderer updates changed
    cells on the retained surface. The compositor copies that surface to the display

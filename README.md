@@ -36,6 +36,17 @@ The [graphical terminal](docs/architecture/Display.md#graphical-terminal) starts
 1280×720. Use `make run-keyboard RESOLUTION=1920x1080` to select another boot resolution.
 Resizing the window scales the picture. Use `make run-uefi` for a headless session.
 
+## First Swift application
+
+Type `version` at the prompt. The shell starts a fresh copy of
+[version.swift](Programs/swift/version.swift) in its own address space at EL0.
+The program receives one capability for standard output. When it exits, the
+shell displays the next prompt. The other three commands are built into the shell.
+
+Run `make build/programs/version.elf` to build the executable on its own.
+The boot image carries this [application](docs/architecture/Domains.md#foreground-applications)
+in the kernel's read-only program bundle.
+
 ## Boot profiles
 
 `make run` boots the demonstrations directly. The serial log follows initialization, driver
