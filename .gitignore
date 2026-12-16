@@ -5,9 +5,9 @@
 /.build/
 /build/
 
-# Design specs, logs and scratch output written by the team
+# Local design specs, downloads, logs and scratch files
 artifacts/
 
-# Per-agent worktrees and machine-local Claude settings
+# Local Claude worktrees and settings
 .claude/worktrees/
 .claude/settings.local.json
