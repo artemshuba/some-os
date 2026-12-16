@@ -28,6 +28,8 @@ TOOLCHAIN ?= $(HOME)/Library/Developer/Toolchains/swift-$(SWIFT_VERSION)-RELEASE
 TOOLCHAIN_BIN := $(TOOLCHAIN)/usr/bin
 SWIFTC := $(TOOLCHAIN_BIN)/swiftc
 SWIFT := $(TOOLCHAIN_BIN)/swift
+# The host's unit tests, optimized as modules: see Package.swift.
+HOST_TESTS := $(SWIFT) test -c release -Xswiftc -enable-testing
 SWIFT_FORMAT := $(TOOLCHAIN_BIN)/swift-format
 CLANG := $(TOOLCHAIN_BIN)/clang
 LINKER := $(TOOLCHAIN_BIN)/ld.lld
@@ -264,7 +266,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := StoreFormat
+SWIFT_LIBRARIES := StoreFormat StoreTrace
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -273,7 +275,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # only Core sees: a domain's own search path holds SwiftOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Disk Scribe \
-	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer Inspector
+	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer Inspector Replayer
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -901,6 +903,14 @@ LARGE_ROOM_FAULT_LINE := SwiftOS: storage: its first life faulted at step 20 of 
 LARGE_QUEUED_FAULT_LINE := SwiftOS: storage: its first life faulted in a commit, with its superblock on its way
 LARGE_UNDONE_FAULT_LINE := SwiftOS: storage: its first life faulted in a commit, before its superblock
 
+# The lines of the replayer (test-storage-replay, Domains/Replayer), one for each trace it did to its end, and the
+# kernel's, which say where the storage domain faulted under it.
+REPLAY_DONE_LINE := SwiftOS: domain replayer: replayed trace
+REPLAY_QUEUED_FAULT_LINE := SwiftOS: storage: its first life faulted in commit 20, with its superblock on its way
+REPLAY_ROOM_FAULT_LINE := SwiftOS: storage: its first life faulted at step 100 of making room, and the next opened
+REPLAY_FLUSH_FAULT_LINE := SwiftOS: storage: its first life faulted in commit 25, before its first flush
+REPLAY_ANSWER_FAULT_LINE := SwiftOS: storage: its first life faulted after commit 15, before its answer
+
 # The inspector's line after its second scrub (test-storage-recovery, Domains/Inspector). What it says of its first
 # one depends on the damage: `Tests/Boot/damage-store.py` writes those lines down. The second line is for a scrub that
 # gave way to making room (test-storage-space).
@@ -993,6 +1003,9 @@ STORAGE_SPACE_DOMAIN_CPU_FAULTS := 180
 
 # The faults of the kernel of test-large-values, whose storage domain faults in three rounds, too.
 LARGE_VALUES_DOMAIN_CPU_FAULTS := 180
+
+# The faults of the kernel of test-storage-replay, whose storage domain faults in four rounds.
+STORAGE_REPLAY_DOMAIN_CPU_FAULTS := 181
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -1153,7 +1166,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
 	test-unfit-disks test-storage-faults test-storage-limits test-storage-space test-storage-boots
-.PHONY: test-storage-pieces test-large-values test-storage-recovery
+.PHONY: test-storage-pieces test-large-values test-storage-recovery test-storage-trace test-storage-replay
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
@@ -1195,7 +1208,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1219,6 +1232,7 @@ SELFTEST_KERNEL_DEFINES_storage-limits := -DSELFTEST_STORAGE_LIMITS
 SELFTEST_KERNEL_DEFINES_storage-space := -DSELFTEST_STORAGE_SPACE
 SELFTEST_KERNEL_DEFINES_large-values := -DSELFTEST_LARGE_VALUES
 SELFTEST_KERNEL_DEFINES_storage-recovery := -DSELFTEST_STORAGE_RECOVERY
+SELFTEST_KERNEL_DEFINES_storage-replay := -DSELFTEST_STORAGE_REPLAY
 
 # How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
 # Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
@@ -1270,6 +1284,7 @@ test:
 	@$(MAKE) --no-print-directory test-storage-pieces
 	@$(MAKE) --no-print-directory test-large-values
 	@$(MAKE) --no-print-directory test-storage-recovery
+	@$(MAKE) --no-print-directory test-storage-replay
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
@@ -1345,14 +1360,14 @@ test-harness:
 
 # test-host: runs the unit tests of Support and of the libraries on macOS with the pinned toolchain.
 test-host: check-tools
-	$(SWIFT) test
+	$(HOST_TESTS)
 
 # test-store-images: has the store library write stores of up to 1 TiB to sparse disk images, and
 # reads them with a decoder that shares no code with it.
 test-store-images: check-tools
 	@rm -rf $(STORE_IMAGES)
 	@mkdir -p $(STORE_IMAGES)
-	SWIFTOS_STORE_IMAGES=$(abspath $(STORE_IMAGES)) $(SWIFT) test --filter StoreImageTests
+	SWIFTOS_STORE_IMAGES=$(abspath $(STORE_IMAGES)) $(HOST_TESTS) --filter StoreImageTests
 	sh $(STORE_IMAGES_CHECK) $(STORE_READER) $(STORE_IMAGES)
 
 # test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
@@ -1675,7 +1690,7 @@ STORAGE_PIECES_IMAGE = $(STORAGE_PIECES_DIR)/disk.img
 STORAGE_PIECES_BOOT_COUNT := 5
 test-storage-pieces: $(KERNEL)
 	mkdir -p $(STORAGE_PIECES_DIR)
-	SWIFTOS_STORE_IMAGES=$(abspath $(STORAGE_PIECES_DIR)) $(SWIFT) test --filter StoreImageTests.aStoreWithHolesAlone
+	SWIFTOS_STORE_IMAGES=$(abspath $(STORAGE_PIECES_DIR)) $(HOST_TESTS) --filter StoreImageTests.aStoreWithHolesAlone
 	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_PIECES_IMAGE) $(TEST_DISK_SIZE)
 	dd if=$(STORAGE_PIECES_DIR)/holes.img of=$(STORAGE_PIECES_IMAGE) bs=1m skip=1 seek=1 conv=notrunc
 	boot=0; while [ $$boot -lt $(STORAGE_PIECES_BOOT_COUNT) ]; do \
@@ -1698,7 +1713,7 @@ STORAGE_DAMAGE := Tests/Boot/damage-store.py
 test-storage-recovery:
 	@$(MAKE) --no-print-directory selftest-kernel-storage-recovery
 	mkdir -p $(STORAGE_RECOVERY_DIR)
-	SWIFTOS_STORE_IMAGES=$(abspath $(STORAGE_RECOVERY_DIR)) $(SWIFT) test --filter StoreImageTests.anObjectInPieces
+	SWIFTOS_STORE_IMAGES=$(abspath $(STORAGE_RECOVERY_DIR)) $(HOST_TESTS) --filter StoreImageTests.anObjectInPieces
 	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_RECOVERY_IMAGE) $(TEST_DISK_SIZE)
 	dd if=$(STORAGE_RECOVERY_DIR)/pieces.img of=$(STORAGE_RECOVERY_IMAGE) bs=1m skip=1 seek=1 conv=notrunc
 	python3 -I $(STORAGE_DAMAGE) damage $(STORAGE_RECOVERY_IMAGE) $(STORAGE_RECOVERY_LINES)
@@ -1712,6 +1727,48 @@ test-storage-recovery:
 		$(STORAGE_RECOVERY_DIR)/qemu.log
 	python3 -I $(STORAGE_DAMAGE) check $(STORAGE_RECOVERY_DIR)/pieces.img $(STORAGE_RECOVERY_IMAGE) \
 		$(STORAGE_RECOVERY_LINES) $(STORAGE_RECOVERY_DIR)/serial.log
+
+# test-storage-trace: has the store's library go through at least 100,000 random steps in four sessions, with losses of
+# power, refusals, lack of room and damage, and checks after each that nothing committed is lost. What goes wrong is
+# shortened and left in $(STORAGE_TRACE_DIR). `make test` leaves this out, and does a short run of the same in
+# test-host. `SEEDS=100-500` runs other traces, and `TRACE=<file>` the one that is in a file.
+STORAGE_TRACE_DIR = $(BUILD_DIR)/storage-trace
+SEEDS :=
+TRACE :=
+test-storage-trace: check-tools
+ifeq ($(TRACE),)
+	mkdir -p $(STORAGE_TRACE_DIR)
+	SWIFTOS_STORE_TRACES=$(abspath $(STORAGE_TRACE_DIR)) SWIFTOS_STORE_SEEDS=$(SEEDS) \
+		$(HOST_TESTS) --filter TraceTests.aLongRunGoesWell
+else
+	SWIFTOS_STORE_TRACE=$(abspath $(TRACE)) $(HOST_TESTS) --filter TraceTests.theTraceOfAFileGoesWell
+endif
+
+# test-storage-replay: has the library's tests write traces of the same kind into a store, and boots a kernel whose
+# replayer does them in four rounds through the storage domain, which faults in the middle of each. The host then finds
+# each collection at the revision the replayer says, and every copy of everything whole.
+STORAGE_REPLAY_DIR = $(BUILD_DIR)/boot-test/storage-replay
+STORAGE_REPLAY_IMAGE = $(STORAGE_REPLAY_DIR)/disk.img
+STORAGE_REPLAY_DISK_SIZE := 6M
+STORAGE_REPLAY_TIMEOUT_SECONDS := 120
+test-storage-replay:
+	@$(MAKE) --no-print-directory selftest-kernel-storage-replay
+	mkdir -p $(STORAGE_REPLAY_DIR)
+	SWIFTOS_STORE_IMAGES=$(abspath $(STORAGE_REPLAY_DIR)) $(HOST_TESTS) --filter StoreImageTests.aStoreOfTraces
+	python3 -I $(DISK_IMAGE_TOOL) make $(STORAGE_REPLAY_IMAGE) $(STORAGE_REPLAY_DISK_SIZE)
+	dd if=$(STORAGE_REPLAY_DIR)/traces.img of=$(STORAGE_REPLAY_IMAGE) bs=1m skip=1 seek=1 conv=notrunc
+	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_REPLAY_IMAGE))' \
+		sh $(BOOT_TEST) --expect pass --timeout $(STORAGE_REPLAY_TIMEOUT_SECONDS) \
+		--expect-line-start '$(REPLAY_DONE_LINE) 0:' --expect-line-start '$(REPLAY_DONE_LINE) 1:' \
+		--expect-line-start '$(REPLAY_DONE_LINE) 2:' --expect-line-start '$(REPLAY_DONE_LINE) 3:' \
+		--expect-line-start '$(REPLAY_QUEUED_FAULT_LINE)' --expect-line-start '$(REPLAY_ROOM_FAULT_LINE)' \
+		--expect-line-start '$(REPLAY_FLUSH_FAULT_LINE)' --expect-line-start '$(REPLAY_ANSWER_FAULT_LINE)' \
+		--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(BUILD_DIR)/selftest-storage-replay/kernel.elf $(STORAGE_REPLAY_DIR)
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-replay/kernel.elf,$(STORAGE_REPLAY_DOMAIN_CPU_FAULTS)) \
+		$(STORAGE_REPLAY_DIR)/qemu.log
+	python3 -I $(STORE_CHECK) replayer $(STORAGE_REPLAY_IMAGE) $(STORAGE_REPLAY_DIR)/serial.log
 
 # test-storage-boots: boots the normal kernel $(STORAGE_BOOT_COUNT) times on one small image, as `make run`
 # would over a long time: many times the commits it has room for. `make test` leaves it out, as it takes half an

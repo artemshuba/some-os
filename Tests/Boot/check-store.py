@@ -8,6 +8,7 @@ Usage:
     python3 -I Tests/Boot/check-store.py hoarder <image>
     python3 -I Tests/Boot/check-store.py churner <image> <rounds>
     python3 -I Tests/Boot/check-store.py streamer <image> <rounds>
+    python3 -I Tests/Boot/check-store.py replayer <image> <serial log>
 
 `author` requires what `Domains/Author` leaves after as many boots, or rounds of its storage domain, on one
 image: every revision of each, with its edition. A commit that was lost shows as a revision missing, one
@@ -19,13 +20,15 @@ image which held a store with no two free blocks side by side before the first b
 `hoarder` requires what `Domains/Hoarder` leaves on a disk that is all the store's. `churner` requires what
 `Domains/Churner` leaves there after as many rounds in which the storage domain made room: every commit once,
 each revision that is kept with its own page, and no leaf left. `streamer` requires what `Domains/Streamer` leaves
-there after as many commits: in each revision that is kept, every byte of its films.
+there after as many commits: in each revision that is kept, every byte of its films. `replayer` requires the
+collections of each trace at the revisions that `Domains/Replayer` says in the boot's log it left them at.
 
 The store is read by `Tools/read-store.py`, which shares no code with the one that wrote it. Prints
 "STORE: ..." and exits 0, or 1 with what is wrong.
 """
 
 import os
+import re
 import runpy
 import struct
 import sys
@@ -64,6 +67,10 @@ PAPER_SIZES = {"follower": 6_000, "large": 62_000}
 LEDGER, SCRATCH = "ledger", "scratch"
 COMMITS_PER_ROUND = 60
 PAGE_SIZE = 9_000
+
+# The collection that the replayer's traces lie in, and the line in which it says where it left those of one.
+TRACES = "traces"
+TRACE_LEFT = re.compile(r"^SwiftOS: domain replayer: left trace (\d+) at revisions((?: \d+)+)$", re.MULTILINE)
 
 # The streamer's collection, and its films (`Domains/Streamer/Film.swift`): the bytes of a piece, of a film as it was
 # shot and of what a cut keeps of it, changes in it and puts at its end; and how its bytes are made.
@@ -318,13 +325,26 @@ def check_streamer(store, rounds):
                         f"revision {revision}'s {name} has other bytes")
 
 
+def check_replayer(store, path):
+    """Requires the collections of every trace at the revisions that the replayer says in the log at `path`."""
+    with open(path, encoding="utf-8", errors="replace") as file:
+        left = {int(number): [int(text) for text in texts.split()] for number, texts in TRACE_LEFT.findall(file.read())}
+
+    found = {name: collection.revision for name, collection in collections(store).items()}
+    expected = {f"trace.{number}.{index}": revision for number, revisions in left.items()
+                for index, revision in enumerate(revisions) if revision > 0}
+    require(found.pop(TRACES, 0) == 1 and left, "the traces are not there as they were, or none was replayed")
+    require(found == expected, f"the collections are at revisions {found}, and the replayer left them at {expected}")
+
+
 def main(arguments):
     """Checks the store the arguments say, and returns the exit status."""
     if not (len(arguments) == 3 and arguments[0] in ("author", "old-author", "holed-author", "churner", "streamer")
             and arguments[2].isdecimal()
+            or len(arguments) == 3 and arguments[0] == "replayer"
             or len(arguments) == 2 and arguments[0] == "hoarder"):
         print("usage: check-store.py author|old-author|holed-author <image> <boots> | hoarder <image> | "
-              "churner|streamer <image> <rounds>",
+              "churner|streamer <image> <rounds> | replayer <image> <serial log>",
               file=sys.stderr)
         return 2
 
@@ -346,6 +366,8 @@ def main(arguments):
                 check_churner(store, int(arguments[2]))
             elif arguments[0] == "streamer":
                 check_streamer(store, int(arguments[2]))
+            elif arguments[0] == "replayer":
+                check_replayer(store, arguments[2])
             else:
                 check_hoarder(store)
     except (READER["StoreError"], struct.error, KeyError, ValueError) as error:

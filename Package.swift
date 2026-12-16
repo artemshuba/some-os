@@ -9,6 +9,10 @@ import PackageDescription
 /// the kernel build. macOS 26 is the first whose standard library has `InlineArray`, which the
 /// thread-stack region's bitmap is; the `Synchronization` module the kernel's atomics come from is
 /// older.
+///
+/// The Makefile runs the tests in the release configuration: they hash gigabytes, in Swift of the library's own, and
+/// take eight times the processor's time when its generic code stays generic. Flags of a target do not do instead: the
+/// build system waits for the files that its configuration writes, and a clean build fails.
 let package = Package(
     name: "SwiftOS",
     platforms: [.macOS(.v26)],
@@ -25,19 +29,22 @@ let package = Package(
             name: "StoreFormat",
             path: "Libraries/StoreFormat",
             swiftSettings: [
-                // Its tests hash gigabytes, in Swift of its own. Optimized file by file, its generic code stays
-                // generic, and they take eight times the processor's time. The index wants several outputs of a
-                // module compiled as a whole, which several threads give.
-                .unsafeFlags(["-O", "-whole-module-optimization", "-num-threads", "4"]),
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .target(
+            name: "StoreTrace",
+            path: "Libraries/StoreTrace",
+            swiftSettings: [
                 .strictMemorySafety(),
                 .treatWarning("StrictMemorySafety", as: .error),
             ]
         ),
         .testTarget(
             name: "StoreFormatTests",
-            dependencies: ["StoreFormat"],
-            path: "Tests/LibraryTests/StoreFormat",
-            swiftSettings: [.unsafeFlags(["-O"])]
+            dependencies: ["StoreFormat", "StoreTrace"],
+            path: "Tests/LibraryTests/StoreFormat"
         ),
         .testTarget(
             name: "SupportTests",

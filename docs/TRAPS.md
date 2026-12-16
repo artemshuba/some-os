@@ -51,6 +51,11 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **The host tests need macOS 26,** the first whose standard library has `InlineArray`, which
   the thread-stack region's bitmap is; `Synchronization`'s `Atomic` is older.
 
+- **Optimization flags of a target break a clean `swift build`.** With `-whole-module-optimization` in its
+  `unsafeFlags` the compiler writes one dependency file for the module, SwiftPM waits for one for each source, and
+  the build fails, unless old ones lie in `.build`, which hide it. `make test-host` builds in the release
+  configuration with `-enable-testing` instead.
+
 ## Debugging
 
 - **A fault prints an address, not a source line.** A CPU fault or a Swift trap (a failed

@@ -41,12 +41,12 @@ enum StorageDemonstration {
 
     #if SELFTEST_STORAGE_FAULTS
         /// Where a kernel built to test the storage domain's end has it fault after the boot's own round,
-        /// each in a round of its own: the other points of a commit.
-        private static let laterFaults: [StorageFault] = [.beforeFlush, .superblockQueued, .beforeAnswer]
+        /// each in a round of its own: the other points of its first commit.
+        private static let laterPoints: [CommitPoint] = [.beforeFlush, .superblockQueued, .beforeAnswer]
     #endif
 
     /// Runs a round over `port` whose storage domain faults before its new superblock; a kernel built
-    /// with `SELFTEST_STORAGE_FAULTS` then runs one for each of ``laterFaults``, and one built with
+    /// with `SELFTEST_STORAGE_FAULTS` then runs one for each of ``laterPoints``, and one built with
     /// `SELFTEST_STORAGE_RECOVERY` has the store inspected before and meanwhile (``StoreInspection``). Returns
     /// whether the device is quiet and every page of theirs came back.
     static func run(over port: VirtioPort, writingTo console: inout Drivers.Console) -> Bool {
@@ -59,8 +59,8 @@ enum StorageDemonstration {
         var everyGaveBack = runRound(over: port, faultingAt: .beforeSuperblock, writingTo: &console)
 
         #if SELFTEST_STORAGE_FAULTS
-            for fault in laterFaults {
-                let gaveBack = runRound(over: port, faultingAt: fault, writingTo: &console)
+            for point in laterPoints {
+                let gaveBack = runRound(over: port, faultingAt: point, writingTo: &console)
                 everyGaveBack = everyGaveBack && gaveBack
             }
         #endif
@@ -68,11 +68,11 @@ enum StorageDemonstration {
         return everyGaveBack && inspectionGaveBack
     }
 
-    /// Runs a ``StorageRound`` over `port`, whose storage domain faults at `fault`, with the author and
-    /// the reader as its clients; writes their lines and their endings. Returns whether the device is
+    /// Runs a ``StorageRound`` over `port`, whose storage domain faults in its first commit at `point`, with the
+    /// author and the reader as its clients; writes their lines and their endings. Returns whether the device is
     /// quiet and every page of theirs came back.
     private static func runRound(
-        over port: VirtioPort, faultingAt fault: StorageFault, writingTo console: inout Drivers.Console
+        over port: VirtioPort, faultingAt point: CommitPoint, writingTo console: inout Drivers.Console
     ) -> Bool {
         let author = TypedDomain(name: Author.name)
         let reader = TypedDomain(name: Reader.name)
@@ -89,7 +89,7 @@ enum StorageDemonstration {
 
         let round = StorageRound(
             over: port, from: firstBlock, mayMakeStore: true, serving: [writeDocuments, writeDiary, readDocuments],
-            inspectedBy: inspectionRight, faultingAt: fault)
+            inspectedBy: inspectionRight, faultingAt: .committing(point, commit: 1))
         let authorConsole = round.makeConsole(name: Author.name)
         let readerConsole = round.makeConsole(name: Reader.name)
         let authorAccount = PageAccount(pageLimit: Author.allowancePages)

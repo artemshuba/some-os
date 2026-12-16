@@ -135,6 +135,33 @@ struct StoreImageTests {
         try StoreImages.write(disk, as: "pieces", chronicle)
     }
 
+    /// A store of traces, for the replayer to do in the kernel (`make test-storage-replay`). Each goes well here
+    /// first, without a fault.
+    @Test func aStoreOfTraces() async throws {
+        let disk = SimulatedDisk.marked(blockCount: TraceRun.replayedBlockCount)
+        var engine = try await disk.openEngine()
+        var chronicle = StoreChronicle()
+        var entries: [TreeEdit<EntryRow>] = []
+        var descriptions: [StoreName: String] = [:]
+
+        for number in 0..<TraceRun.replayedCount {
+            let trace = TraceRun.replayedTrace(number)
+            try await trace.play()
+            let stored = StoredTrace(trace.steps)
+            let contents = try ObjectContents(encoding: stored)
+            let link = try await engine.put(
+                try ClientObject(StoreEngine.buffer(of: contents)), knowing: KnownObjects(limit: 0)
+            ).link
+            let name = StoreName(stringLiteral: "trace.\(number)")
+            entries.append(.put(EntryRow(name: name, value: link)))
+            descriptions[name] = stored.described
+        }
+
+        _ = try await engine.commit(entries, onto: nil, of: "traces")
+        chronicle.commit(descriptions, to: "traces")
+        try StoreImages.write(disk, as: "traces", chronicle)
+    }
+
     /// A store with holes alone, where the engine itself puts objects in pieces, one of them with links. The
     /// normal kernel boots on this image, too (`make test-storage-pieces`).
     @Test func aStoreWithHolesAlone() async throws {

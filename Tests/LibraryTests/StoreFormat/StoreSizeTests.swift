@@ -33,7 +33,7 @@ struct StoreSizeTests {
             switch event {
             case .write: work.0 += 1
             case .flush: work.1 += 1
-            case .commitAnswered: break
+            case .commitAnswered, .damage: break
             }
         }
     }

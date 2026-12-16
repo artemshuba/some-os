@@ -16,6 +16,9 @@ final class SimulatedDisk: Sendable {
 
         /// The test was told that its commit is done.
         case commitAnswered
+
+        /// One bit of the block went bad.
+        case damage(block: Int)
     }
 
     /// What a loss of power made of one write that was not flushed.
@@ -44,6 +47,9 @@ final class SimulatedDisk: Sendable {
         /// It refuses the request of this number, from 0, and does the others.
         case refuses(request: Int)
 
+        /// It refuses the request of this number after the next flush, from 0, and does the others.
+        case refusesAfterFlush(request: Int)
+
         /// It refuses to write these blocks, and does all else.
         case refusesToWrite(Range<Int>)
 
@@ -55,6 +61,9 @@ final class SimulatedDisk: Sendable {
     private struct State {
         /// The blocks as a read sees them.
         var blocks: SimulatedBlocks
+
+        /// The blocks with a bad bit that were not written since.
+        var damagedBlocks: Set<Int> = []
 
         /// Everything asked so far that changes the disk, one write for each block.
         var events: [Event] = []
@@ -72,6 +81,16 @@ final class SimulatedDisk: Sendable {
     /// The blocks as a read sees them, flushed or not.
     var blocks: SimulatedBlocks { state.withLock { $0.blocks } }
 
+    /// The blocks with a bad bit that were not written since.
+    var damagedBlocks: Set<Int> { state.withLock { $0.damagedBlocks } }
+
+    /// The blocks as they would be read if no bit had gone bad.
+    var soundBlocks: SimulatedBlocks {
+        state.withLock { state in
+            state.damagedBlocks.reduce(into: state.blocks) { $0[$1] = Self.flipped($0[$1], in: $1) }
+        }
+    }
+
     /// How many blocks the disk has.
     var blockCount: Int { state.withLock { $0.blocks.count } }
 
@@ -81,12 +100,15 @@ final class SimulatedDisk: Sendable {
     /// How many blocks were written.
     var writeCount: Int { events.reduce(0) { if case .write = $1 { $0 + 1 } else { $0 } } }
 
+    /// What the disk does besides its work.
+    var manner: Manner { state.withLock { $0.manner } }
+
     /// How many requests came.
     var requestCount: Int { state.withLock { $0.requestCount } }
 
-    /// A disk that holds `blocks`, all durable.
-    init(_ blocks: SimulatedBlocks, manner: Manner = .faithful) {
-        state = Mutex(State(blocks: blocks, manner: manner))
+    /// A disk that holds `blocks`, all durable, of which `damagedBlocks` have a bad bit.
+    init(_ blocks: SimulatedBlocks, damagedBlocks: Set<Int> = [], manner: Manner = .faithful) {
+        state = Mutex(State(blocks: blocks, damagedBlocks: damagedBlocks, manner: manner))
     }
 
     /// A blank disk of `blockCount` blocks.
@@ -97,6 +119,22 @@ final class SimulatedDisk: Sendable {
     /// Has the disk behave as `manner` says from now on.
     func setManner(_ manner: Manner) {
         state.withLock { $0.manner = manner }
+    }
+
+    /// `bytes` of the block `block` with the one bit changed that goes bad there.
+    static func flipped(_ bytes: [UInt8], in block: Int) -> [UInt8] {
+        var bytes = bytes
+        bytes[(block * 37) % StoreGeometry.blockByteCount] ^= 0x10
+        return bytes
+    }
+
+    /// Returns ``events``, and forgets them.
+    func takeEvents() -> [Event] {
+        state.withLock { state in
+            let events = state.events
+            state.events = []
+            return events
+        }
     }
 
     /// Notes that the test was told its commit is done.
@@ -138,19 +176,30 @@ final class SimulatedDisk: Sendable {
                 }
 
                 state.blocks[block + index] = one
+                state.damagedBlocks.remove(block + index)
                 state.events.append(.write(block: block + index, bytes: one))
             }
         }
     }
 
-    /// Changes one bit of the block `block` behind the store's back: no event says so.
+    /// Changes one bit of the block `block` behind the store's back, and changes it back the next time.
     func damage(_ block: Int) {
-        state.withLock { $0.blocks[block][(block * 37) % StoreGeometry.blockByteCount] ^= 0x10 }
+        state.withLock { state in
+            state.blocks[block] = Self.flipped(state.blocks[block], in: block)
+            state.damagedBlocks.formSymmetricDifference([block])
+            state.events.append(.damage(block: block))
+        }
     }
 
     /// Makes everything written before durable.
     func flush() throws(StoreFailure) {
-        try request { $0.events.append(.flush) }
+        try request { state in
+            state.events.append(.flush)
+
+            if case .refusesAfterFlush(let request) = state.manner {
+                state.manner = .refuses(request: state.requestCount + 1 + request)
+            }
+        }
     }
 
     /// Counts a request, and does `work` for it unless it is the one to refuse.

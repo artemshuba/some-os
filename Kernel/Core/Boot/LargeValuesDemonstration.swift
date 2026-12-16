@@ -22,7 +22,10 @@
         /// own bytes; in the commit that renames the film, with the new state on its way to the disk, and, for
         /// the next film, before that.
         private static var faults: [StorageFault?] {
-            [.makingRoom(turn: 20), .superblockQueued, nil, .beforeSuperblock]
+            [
+                .makingRoom(turn: 20), .committing(.superblockQueued, commit: 1), nil,
+                .committing(.beforeSuperblock, commit: 1),
+            ]
         }
 
         /// The streamer's collection.

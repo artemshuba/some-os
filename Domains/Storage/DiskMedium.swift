@@ -88,7 +88,7 @@ struct DiskMedium: ~Copyable, StoreMedium {
     private func transfer(
         _ request: consuming BlockRequest,
         on answers: consuming Receiver<BlockReply>,
-        reaching point: StorageFault? = nil
+        reaching point: CommitPoint? = nil
     ) async throws(StoreFailure) -> DiskBuffer {
         var reply = try await ask(request, on: answers, reaching: point)
 
@@ -104,7 +104,7 @@ struct DiskMedium: ~Copyable, StoreMedium {
     private func ask(
         _ request: consuming BlockRequest,
         on answers: consuming Receiver<BlockReply>,
-        reaching point: StorageFault? = nil
+        reaching point: CommitPoint? = nil
     ) async throws(StoreFailure) -> BlockReply {
         do throws(ChannelError) {
             try await disk.send(request)

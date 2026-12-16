@@ -29,7 +29,7 @@ struct StoreAudit {
             medium: medium, layout: layout,
             blocks: BlockMap(layout: layout, current: publication.map, previous: .initial))
         add(layout.publicationBlocks(slot: publication.slot))
-        try followMap(publication.map, at: layout.topMap, on: disk)
+        try await followMap(publication.map, at: layout.topMap, on: medium)
 
         for state in [publication.state, publication.previousState] {
             if let state {
@@ -93,27 +93,47 @@ struct StoreAudit {
                 for row in try await follow(value.chunks, in: space) {
                     try await add(row.chunk, in: space)
                 }
+            } else {
+                try await followLinks(of: entry.value, in: space)
+            }
+        }
+    }
+
+    /// Adds every value that the value of `link` leads to, which no entry may stand for any more.
+    private mutating func followLinks(
+        of link: StoredLink,
+        in space: borrowing ObjectSpace<SimulatedMedium>
+    ) async throws {
+        var left = [link]
+
+        while let link = left.popLast() {
+            guard link.places.primary.hasLinks else {
+                continue
+            }
+
+            for linked in try await space.walkedObject(of: link).links {
+                try await add(linked, in: space)
+                left.append(linked)
             }
         }
     }
 
     /// Adds the blocks of the version of the map `place` that `entry` stands for, and of those under it.
-    private mutating func followMap(_ entry: MapEntry, at place: MapPlace, on disk: SimulatedDisk) throws {
+    private mutating func followMap(_ entry: MapEntry, at place: MapPlace, on medium: SimulatedMedium) async throws {
         guard let slot = entry.slot else {
             return
         }
 
-        let copies = layout.mapBlocks(place, slot: slot)
-        add(copies)
+        let map = try await medium.allocationMap(entry, at: place, in: layout)
+        add(layout.mapBlocks(place, slot: slot))
 
         guard place.level > 0 else {
             return
         }
 
-        let map = try AllocationMap(disk.blocks[copies.primary].span, at: place, in: layout)
-
         for position in 0..<map.childCount {
-            try followMap(try map.entry(position), at: place.child(position), on: disk)
+            let child = place.child(position)
+            try await followMap(try map.entry(of: child, in: layout), at: child, on: medium)
         }
     }
 

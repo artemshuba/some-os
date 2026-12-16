@@ -50,10 +50,15 @@ struct ScrubbedStore {
 
     /// The store on `disk`.
     init(of disk: SimulatedDisk) async throws {
+        try await self.init(of: try await StoreAudit.pair(on: disk), on: disk)
+    }
+
+    /// What `publications` lead to on `disk`.
+    init(of publications: [Publication], on disk: SimulatedDisk) async throws {
         var copies: [Int: BlockPair] = [:]
         var blocks: Set<Int> = []
 
-        for publication in try await StoreAudit.pair(on: disk) {
+        for publication in publications {
             let audit = try await StoreAudit(of: publication, on: disk)
             blocks.formUnion(audit.blocks)
 

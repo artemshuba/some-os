@@ -132,10 +132,22 @@ final class StorageRound {
     /// Writes where `fault` is.
     private static func writeMoment(of fault: StorageFault, to console: inout Drivers.Console) {
         switch fault {
-        case .beforeFlush: console.write("in a commit, before its first flush")
-        case .beforeSuperblock: console.write("in a commit, before its superblock")
-        case .superblockQueued: console.write("in a commit, with its superblock on its way")
-        case .beforeAnswer: console.write("after a commit, before its answer")
+        case .committing(let point, let commit):
+            console.write(point == .beforeAnswer ? "after " : "in ")
+
+            if commit > 1 {
+                console.write("commit ")
+                console.write(decimal: commit)
+            } else {
+                console.write("a commit")
+            }
+
+            switch point {
+            case .beforeFlush: console.write(", before its first flush")
+            case .beforeSuperblock: console.write(", before its superblock")
+            case .superblockQueued: console.write(", with its superblock on its way")
+            case .beforeAnswer: console.write(", before its answer")
+            }
         case .makingRoom(let turn):
             console.write("at step ")
             console.write(decimal: turn)

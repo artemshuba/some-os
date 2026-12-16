@@ -23,8 +23,9 @@ struct PowerLoss: Sendable {
     /// How many commits were answered.
     private(set) var answeredCommitCount = 0
 
-    /// The moment after `events`, on a disk that held `blocks` before them.
-    init(after events: some Sequence<SimulatedDisk.Event>, on blocks: SimulatedBlocks) {
+    /// The moment after `events`, on a disk that held `blocks` before them. No bit went bad when `seesDamage` is
+    /// false.
+    init(after events: some Sequence<SimulatedDisk.Event>, on blocks: SimulatedBlocks, seesDamage: Bool = true) {
         durable = blocks
 
         for event in events {
@@ -36,6 +37,15 @@ struct PowerLoss: Sendable {
                 unflushed = []
             case .commitAnswered:
                 answeredCommitCount += 1
+            case .damage(let block) where seesDamage:
+                // What a disk returns is bad, wherever it has it.
+                if let index = unflushed.lastIndex(where: { $0.block == block }) {
+                    unflushed[index].bytes = SimulatedDisk.flipped(unflushed[index].bytes, in: block)
+                } else {
+                    durable[block] = SimulatedDisk.flipped(durable[block], in: block)
+                }
+            case .damage:
+                continue
             }
         }
     }

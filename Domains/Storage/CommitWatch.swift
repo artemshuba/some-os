@@ -1,4 +1,4 @@
-/// Faults on purpose where the kernel asked this life to, in its first commit or while it makes room.
+/// Faults on purpose where the kernel asked this life to, in one of its commits or while it makes room.
 ///
 /// An actor: the medium and the store's keeper both tell it how far a commit came. A store's format goes
 /// through the same steps as a commit, so it counts only what comes after a commit began.
@@ -6,8 +6,8 @@ actor CommitWatch {
     /// Where to fault; nil to never do.
     private let fault: StorageFault?
 
-    /// Whether a commit began.
-    private var isWatching = false
+    /// How many commits began.
+    private var commitCount = 0
 
     /// How many steps of making room were begun.
     private var turnCount = 0
@@ -19,7 +19,7 @@ actor CommitWatch {
 
     /// Notes that a commit begins.
     func begin() {
-        isWatching = true
+        commitCount += 1
     }
 
     /// Notes that a step of making room begins, for which a client waits when `isAwaited` is true; does not
@@ -33,8 +33,8 @@ actor CommitWatch {
     }
 
     /// Notes that the commit came to `point`; does not return when that is where to fault.
-    func reach(_ point: StorageFault) {
-        guard isWatching, point == fault else {
+    func reach(_ point: CommitPoint) {
+        guard fault == .committing(point, commit: commitCount) else {
             return
         }
 

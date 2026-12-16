@@ -29,7 +29,7 @@ for image in "$directory"/*.img; do
     count=$((count + 1))
 done
 
-[ "$count" -ge 6 ] || { echo "store-images: only $count images were written" >&2; exit 1; }
+[ "$count" -ge 7 ] || { echo "store-images: only $count images were written" >&2; exit 1; }
 
 # One bit of every block in use, in turn: each is of a superblock, a map or an object, of which the
 # decoder must miss none, the lists of an object's pieces among them. Blocks nothing reaches may hold anything.
