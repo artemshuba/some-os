@@ -2,8 +2,8 @@
 
 @AGENTS.md
 
-## Claude Code only
+## Claude Code
 
-You design, write, review and check the code in this session, with no subagents (owner,
-2026-12-12: the agent team cost too many tokens). The agent definitions in `.claude/agents/` are
-kept but unused; start one only when the owner asks for it.
+Work in a single session by default. Handle design, implementation, review and
+verification directly. Use the role definitions in `.claude/agents/` only when
+the maintainer explicitly requests delegation.

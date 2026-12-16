@@ -1,15 +1,16 @@
 # someOS Architecture
 
-The design of what is built, and where to find it. `VISION.md` says where the system is going;
-this file follows the code and changes in the same commit as the code. Last updated: 2026-12-16.
+This guide describes the current implementation and maps its components to source
+files. Update it alongside the code. [Vision](VISION.md) covers the target architecture.
 
 Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the PL011 manual
 (Arm DDI 0183G), and the Arm ARM (DDI 0487 M.d) for the CPU. The code carries the same citation beside each constant.
 
 ## What exists
 
-The kernel boots on QEMU's `virt` machine, prints from Swift on the serial port, takes three
-timer interrupts and powers the machine off:
+The direct boot profile runs on QEMU's `virt` machine. It initializes the kernel,
+starts secondary cores and exercises drivers, isolation and storage before powering
+off. The serial transcript below shows selected diagnostics from a successful run.
 
 ```
 someOS: running on aarch64 at EL1, kernel image 0x…..<0x…, boot stack 0x…..<0x…
@@ -525,7 +526,7 @@ and nothing is relocated.
   addresses, the 4 KiB granule) at virtual = physical, inside the first 512 GiB, the reach of
   level 0 entry 0. The upper half is closed (`TCR_EL1.EPD1`): any access there faults at level 0.
   The lower half was chosen because Embedded Swift 6.4.3 treats an object whose address has bit
-  63 set as immortal, so retain and release would do nothing (owner, 2026-12-12).
+  63 set as immortal, so retain and release would do nothing.
 - **Kinds of memory.** `MemoryUse` in `Kernel/Support/Translation` names four: code (read-only,
   executable), constants (read-only), data (read-write) and device (Device-nGnRE, read-write).
   Nothing is both writable and executable, and `SCTLR_EL1.WXN` enforces it even if a table bit
@@ -812,7 +813,7 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   box's 512 GiB from `0x80_0000_0000`, mapped with the three box uses of `MemoryUse`: `AP[1]` set,
   so EL0 may reach them, `PXN`, so EL1 never runs them, and `nG`, so their TLB entries carry the
   box's address space identifier, 1 to 255, from `KernelMemory`. The region keeps bit 63 clear,
-  which an Embedded Swift program in a box will need (owner, 2026-12-13).
+  which an Embedded Swift program in a box will need.
 - **Its frames.** A box gets one run of 64 page frames when it is made, and its tables, program,
   stack and heap all come from that run (`BoxFrameBudget`); the whole run goes back when it ends.
   A box that asks for more than its budget is refused; the kernel does not run short.
@@ -1081,8 +1082,8 @@ the domains.
   channels that share one readiness event): it shows whole lines as they come from any of them, so a
   domain that waits for another never waits for its own console to be read. A line longer than a
   channel's buffer is shown in parts as they come; another channel's line may come between them,
-  after the reader ends the part's line. One reader rather than writes that never wait: owner,
-  2026-12-14, M5.
+  after the reader ends the part's line. A single reader drains the channels, allowing writers to wait
+  when their buffers fill.
 
 ## Device registers
 

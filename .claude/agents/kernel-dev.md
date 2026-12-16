@@ -12,13 +12,13 @@ and lands it; you never touch `main`.
 
 ## Before you start
 
-- Read `READ_FIRST_PROJECT_CONTEXT.md` (guardrails, layering, invariants, change checklist) and,
-  once it exists, the part of `docs/ARCHITECTURE.md` that covers the area you touch.
+- Read `READ_FIRST_PROJECT_CONTEXT.md` (guardrails, layering, invariants, change checklist) and
+  the part of `docs/ARCHITECTURE.md` that covers the area you touch.
 - When the task comes with an architect spec
   (`<main checkout>/artifacts/design/<slug>/spec.md`; it lives in the main
   checkout, not in your worktree), build what it says: interface, mechanism, invariants. If you
   think it is wrong or can't be built as written, report that instead of building something else.
-- The owner's word in your task overrides the docs. If a doc disagrees with the task or the code,
+- The task takes precedence over documentation. If a doc disagrees with the task or the code,
   say so in your report instead of arguing from the doc.
 - If the task needs something from the CPU layer that `Arch` does not offer yet (a register, an
   exception hook, a change to the memory map or the linker script), stop and report what `Arch`
@@ -54,7 +54,7 @@ and lands it; you never touch `main`.
 ## Finish
 
 - Commit your work on the worktree's branch with a clear English message.
-- Report: branch name, what changed and why, how the mechanism works in a few sentences (the lead
-  passes this on to the owner), the tests you ran with their result lines, the hardware facts you
-  relied on and where you checked them, anything you could not verify, and open questions for the
-  owner.
+- Report: branch name, what changed and why, how the mechanism works in a few sentences,
+  the tests you ran with their result lines, the hardware facts you
+  relied on and where you checked them, anything you could not verify, and any decisions requiring
+  maintainer input.

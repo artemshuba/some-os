@@ -462,7 +462,7 @@ LINKER_FLAGS := -static -nostdlib --gc-sections -L $(PLATFORM_DIR) -T $(LINKER_S
 # MARK: - Tests
 
 # Seconds a boot that should pass or panic may take before it counts as a hang. It takes from
-# five to nine, and more while the Mac builds something else. A boot that ends does not wait for the rest.
+# five to nine, and more under concurrent builds. A boot that ends does not wait for the rest.
 BOOT_TIMEOUT_SECONDS := 30
 
 # How many seconds the sweeps of stops may take: they run their domains some thousands of times.
@@ -1298,8 +1298,8 @@ SELFTEST_KERNEL_DEFINES_large-values := -DSELFTEST_LARGE_VALUES
 SELFTEST_KERNEL_DEFINES_storage-recovery := -DSELFTEST_STORAGE_RECOVERY
 SELFTEST_KERNEL_DEFINES_storage-replay := -DSELFTEST_STORAGE_REPLAY
 
-# How many self-test kernels `test-kernels` builds at once: the performance cores of the owner's
-# Mac. Each build runs alone inside (`-j1`), as a whole-module compile of Core takes a core.
+# Default to eight concurrent self-test builds. Each build uses
+# `-j1` because whole-module compilation of Core already occupies a core.
 TEST_JOBS ?= 8
 
 # The targets that build one self-test kernel each.
@@ -1854,7 +1854,7 @@ test-storage-replay:
 STORAGE_BOOTS_DIR = $(BUILD_DIR)/boot-test/storage-boots
 STORAGE_BOOTS_IMAGE = $(STORAGE_BOOTS_DIR)/disk.img
 STORAGE_BOOT_COUNT := 300
-# Far more than a boot takes, as the Mac may be busy with something else for so long a time.
+# Far more than a boot takes, to allow for a heavily loaded host.
 STORAGE_BOOTS_TIMEOUT_SECONDS := 60
 test-storage-boots: $(KERNEL)
 	mkdir -p $(STORAGE_BOOTS_DIR)

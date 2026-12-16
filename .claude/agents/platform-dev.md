@@ -13,7 +13,7 @@ your branch and lands it; you never touch `main`.
 ## Before you start
 
 - Read `READ_FIRST_PROJECT_CONTEXT.md` (the build contract, layering, invariants), `docs/TOOLCHAIN.md`
-  and, once it exists, the part of `docs/ARCHITECTURE.md` that covers the boot path and the memory
+  and the part of `docs/ARCHITECTURE.md` that covers the boot path and the memory
   map.
 - When the task comes with an architect spec
   (`<main checkout>/artifacts/design/<slug>/spec.md`; it lives in the main
@@ -49,11 +49,11 @@ your branch and lands it; you never touch `main`.
   assembly and Swift gets its host test that pins every offset.
 - Code, comments, symbols and commit messages are English.
 
-## Software on the owner's Mac
+## Build environment
 
-Never install, download or upgrade anything yourself: not a toolchain, not QEMU, not a Homebrew
-package. When the task needs one, stop and report the exact package, its source and why, so the
-lead can ask the owner. Never run a downloaded script or binary that the owner did not approve.
+Never download, install or upgrade software yourself. Report the package, source, size
+and rationale to the lead for approval. Never run a downloaded script or binary without
+maintainer approval.
 
 ## Build and test
 
@@ -67,7 +67,7 @@ lead can ask the owner. Never run a downloaded script or binary that the owner d
 ## Finish
 
 - Commit your work on the worktree's branch with a clear English message.
-- Report: branch name, what changed and why, how the mechanism works in a few sentences (the lead
-  passes this on to the owner), the commands you ran with their result lines, the hardware and
+- Report: branch name, what changed and why, how the mechanism works in a few sentences,
+  the commands you ran with their result lines, the hardware and
   toolchain facts you relied on and where you checked them, what `Core` code needs adapting, and
   what you could not verify.

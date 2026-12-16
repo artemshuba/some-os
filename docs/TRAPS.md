@@ -1,17 +1,18 @@
-# Traps
+# Known pitfalls
 
-Things that cost someone an afternoon once. Each is a fact about the toolchain, the build or the
-kernel that the code does not make obvious. Read the group your change touches before you start.
+These notes cover behavior that is easy to miss when reading the source.
+Review the relevant sections before changing the build or the kernel.
 
 ## Tools and references
 
-- **A bare `swift-format` on this Mac is Homebrew's 601.0.0,** which cannot parse `unsafe`
-  expressions. Use `make lint`, or the toolchain's binary by its full path.
-- **A bare `swift test` uses Xcode's compiler.** It passes today; `make test` is the reference.
-- **QEMU's source is the hardware reference for the `virt` machine,** at tag `v11.1.4`: a comment
-  cites the file and function that was read. Architectural facts cite Arm's documents in
-  `artifacts/reference/`. The QEMU source is not on this Mac: a fact taken from it is checked
-  against the running machine where possible, for example by dumping its device tree.
+- **Formatter compatibility.** Homebrew's `swift-format` 601.0.0 cannot parse `unsafe`
+  expressions. Use `make lint` or invoke the pinned toolchain's binary by its full path.
+- **Compiler selection.** A bare `swift test` may use Xcode's compiler. Use `make test-host`
+  to reproduce the project's host test configuration.
+- **Hardware references.** For QEMU's `virt` machine, cite the source file and function
+  at tag `v11.1.4`. Check behavior against the running machine where possible, for example
+  by dumping its device tree. For architectural details, cite the Arm manuals listed in
+  [Toolchain](TOOLCHAIN.md).
 - **The toolchain ships an embedded standard library for macOS** (`arm64-apple-macos`, with
   `_Concurrency`, `Synchronization` and `_Volatile`), so `make test-hosted-seam` builds Embedded
   Swift for the host with nothing downloaded; the SDK is Xcode's, which `xcrun` names.
@@ -181,7 +182,7 @@ kernel that the code does not make obvious. Read the group your change touches b
 - **The kernel stays below bit 63.** Embedded Swift 6.4.3 treats an object whose address has bit
   63 set as immortal: retain and release do nothing and copy-on-write breaks. That is why the
   kernel runs in the lower half at virtual = physical, and why any Swift program's heap must lie
-  below bit 63 (owner, 2026-12-12).
+  below bit 63.
 - **No Swift runs with translation off.** `_start` turns on translation and both caches before
   `kernelMain`, so every `Atomic` operation works: exclusive pairs and atomic memory instructions
   are guaranteed on Normal, Write-Back, Shareable memory (Arm ARM B2.12.2), which all of the

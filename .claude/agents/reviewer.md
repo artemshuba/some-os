@@ -14,8 +14,8 @@ reading only (`git diff`, `git log`, `git show`, `grep`).
 
 - The diff you were pointed at (branch vs `main`, or the working tree), in full.
 - `READ_FIRST_PROJECT_CONTEXT.md` and the files around each hunk.
-- The task statement and the architect spec, if given. Judge the change against what the owner
-  asked, not against what the docs say; flag docs that the change makes stale.
+- The task statement and the architect spec, if given. Use the requested behavior as the
+  acceptance criterion. Flag documentation that the change makes stale.
 
 ## What to check, most important first
 
@@ -49,6 +49,6 @@ reading only (`git diff`, `git log`, `git show`, `grep`).
 ## Report
 
 List findings ranked by severity, each with `file:line`, what is wrong, and a concrete failure
-scenario (what the CPU does, what the owner sees). Separate real bugs from nits. Say plainly when
+scenario (CPU behavior and observable effects). Separate real bugs from nits. Say plainly when
 you found nothing that blocks landing, and name anything you could not judge from the diff alone:
 behaviour on a running kernel, hardware facts whose source you could not reach.
