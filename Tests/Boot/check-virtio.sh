@@ -8,8 +8,9 @@
 # Then the chains each device took (`virtqueue_pop`, with its queue in field 3, and how many
 # descriptors the device writes in field 7 and reads in field 9), counted by that shape; the
 # devices are told apart by their queues, in the order they first took a chain:
-# - the entropy domain's first life gives one page whole, 1+0, and its second life each of its three
-#   fills as a chain of the page's two halves, 2+0 (Domains/Entropy/Entropy.swift);
+# - the entropy domain's first life submits one page whole, 1+0 (checked on serial), then faults.
+#   The reset may come before QEMU takes it (virtio 1.3, 3.3). The second life waits for each of
+#   its three fills as a chain of the page's two halves, 2+0 (Domains/Entropy/Entropy.swift);
 # - a chain for the block device is a read, a header, data and a status, 2+1; a write, 1+2; or a flush,
 #   a header and a status alone, 1+1 (Domains/Disk/VirtioBlockRequest.swift). Under the scribe it
 #   takes the disk domain's own read of a sector past the end and the scribe's read, its write and its
@@ -73,8 +74,17 @@ awk '
         if (phase != "checked") fail("unexpected QueueSizeMax")
         phase = "sized"
     }
+    /^Taking exception 7 \[Breakpoint\]/ && setups == 1 && phase == "live" {
+        firstFault = 1
+    }
     $1 == "virtqueue_pop" {
         if (!($3 in device)) device[$3] = ++devices
+        if (setups == 1) {
+            if ($7 != 1 || $9 != 0 || firstPage) fail("unexpected first entropy request")
+            firstPage = 1
+        } else if (device[$3] == 1 && (setups != 2 || $7 != 2 || $9 != 0)) {
+            fail("unexpected request after the entropy restart")
+        }
         chains[device[$3] ":" $7 "+" $9]++
         if (device[$3] == 2) {
             shape = $7 "+" $9
@@ -89,9 +99,10 @@ awk '
     END {
         if (failed) exit 1
         if (setups != 6 || phase != "reset") fail("expected six setups and a final reset")
-        if (devices != 3 || length(chains) != 7) fail("expected three devices to take chains of seven shapes")
-        if (chains["1:1+0"] != 1 || chains["1:2+0"] != 3) {
-            fail("expected the entropy device to take one request of one written descriptor and three chains of two")
+        if (!firstFault) fail("expected the first entropy domain to fault before reset")
+        if (devices != 3 || length(chains) != 6 + firstPage) fail("unexpected devices or chain shapes")
+        if (chains["1:2+0"] != 3) {
+            fail("expected the restarted entropy device to take three chains of two")
         }
         if (blockOrder !~ expectedOrder) {
             fail("expected the block device to take the requests of the scribe, then a new store, a commit cut short, an open and four commits, not " blockOrder)

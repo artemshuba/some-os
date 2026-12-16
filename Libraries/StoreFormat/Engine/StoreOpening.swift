@@ -37,17 +37,26 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
         // What the last life wrote may still be in the medium's cache alone. Nothing may be shown of it
         // that a loss of power could still take back.
         try await medium.flush()
-        try await restoreCopies(of: pair, in: slots, on: medium)
-
-        if pair.current.generation == Publication.firstGeneration && !slots.isFirstBlockBlank {
-            try await clearFreshMark(on: medium)
-        }
-
         let blocks = BlockMap(
             layout: layout, current: pair.current.map, previous: pair.predecessor?.map ?? .initial,
             keepsCopiesTogether: keepsCopiesTogether)
         let space = ObjectSpace(medium: medium, layout: layout, blocks: blocks)
         try await checkRoots(of: pair, in: space)
+
+        // A cut after the first publication can leave its verification unfinished. Check the same
+        // paths as a fresh format before changing anything on the disk.
+        let isFinishingFormat = pair.current.generation == Publication.firstGeneration && !slots.isFirstBlockBlank
+
+        if isFinishingFormat {
+            try await checkAllocation(of: pair.current, in: space)
+        }
+
+        try await restoreCopies(of: pair, in: slots, using: space)
+
+        if isFinishingFormat {
+            try await clearFreshMark(on: space.medium)
+        }
+
         return Opened(space: space, current: pair.current, previous: pair.predecessor)
     }
 
@@ -58,15 +67,15 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
     private static func restoreCopies(
         of pair: PublicationSlots.Pair,
         in slots: PublicationSlots,
-        on medium: borrowing Medium
+        using space: borrowing ObjectSpace<Medium>
     ) async throws(StoreFailure) {
         var isRestored = false
 
         for publication in pair.all {
             for block in slots.blocksWithout(publication) {
-                var buffer = try medium.makeBuffer(blockCount: 1)
+                var buffer = try space.medium.makeBuffer(blockCount: 1)
                 buffer.withMutableBytes { publication.store(into: &$0) }
-                _ = try await medium.write(buffer, at: block)
+                _ = try await space.medium.write(buffer, at: block)
                 isRestored = true
             }
         }
@@ -75,10 +84,12 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
             return
         }
 
-        try await medium.flush()
-        let layout = StoreLayout(blockCount: pair.current.blockCount)
+        try await space.medium.flush()
 
-        guard let layout, try await PublicationSlots(on: medium, layout).pair() == pair else {
+        // Selecting the same pair only proves that one copy of each survived.
+        let restored = try await PublicationSlots(on: space.medium, space.layout)
+
+        guard try restored.pair() == pair, pair.all.allSatisfy({ restored.blocksWithout($0).isEmpty }) else {
             throw .notKept
         }
     }
@@ -156,16 +167,15 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
         try await space.medium.flush()
         space.blocks.settle(map)
 
-        try await check(publication, at: copies, in: space)
+        try await check(publication, in: space)
         try await clearFreshMark(on: space.medium)
         return Opened(space: space, current: publication, previous: nil)
     }
 
-    /// Reads back what a format wrote, its root in `copies`: a medium that forgets what it is given
+    /// Reads back what a format wrote: a medium that forgets what it is given
     /// answers as one that does not.
     private static func check(
         _ publication: Publication,
-        at copies: BlockPair,
         in space: borrowing ObjectSpace<Medium>
     ) async throws(StoreFailure) {
         let slots = try await PublicationSlots(on: space.medium, space.layout)
@@ -175,16 +185,24 @@ enum StoreOpening<Medium: StoreMedium & ~Copyable> {
         }
 
         do throws(StoreFailure) {
-            var blocks = BlockMap(layout: space.layout, current: publication.map, previous: .initial)
             _ = try await space.headsRoot(publication.state.heads)
-
-            for block in [copies.primary, copies.mirror] {
-                guard try await blocks.isTaken(block, on: space.medium) else {
-                    throw .notKept
-                }
-            }
+            try await checkAllocation(of: publication, in: space)
         } catch .damaged {
             throw .notKept
+        }
+    }
+
+    /// Reads the maps from disk, without the formatting engine's cached paths, down to both root copies.
+    private static func checkAllocation(
+        of publication: Publication,
+        in space: borrowing ObjectSpace<Medium>
+    ) async throws(StoreFailure) {
+        var blocks = BlockMap(layout: space.layout, current: publication.map, previous: .initial)
+
+        for copy in publication.state.heads.places.copies {
+            guard try await blocks.isTaken(copy.block, on: space.medium) else {
+                throw .damaged(block: copy.block)
+            }
         }
     }
 

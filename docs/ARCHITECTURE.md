@@ -1,7 +1,7 @@
 # SwiftOS Architecture
 
 The design of what is built, and where to find it. `VISION.md` says where the system is going;
-this file follows the code and changes in the same commit as the code. Last updated: 2026-12-14.
+this file follows the code and changes in the same commit as the code. Last updated: 2026-12-16.
 
 Hardware facts cite the source that was read: QEMU's files at tag `v11.1.4`, the PL011 manual
 (Arm DDI 0183G), and the Arm ARM (DDI 0487 M.d) for the CPU. The code carries the same citation beside each constant.
@@ -685,7 +685,8 @@ holds.
   wait (Cores, item 7).
 - **Events and joining.** An `Event` keeps its waiters and one remembered signal in a `WaitQueue`
   (`Support`): a wait with a signal pending takes it and goes on; otherwise the thread blocks
-  until a `signal()` makes it ready, first come first served. `join()` adds the running thread to
+  until a `signal()` makes it ready, first come first served. `wakeAll()` makes all current waiters
+  ready without saving another signal. `join()` adds the running thread to
   the target's joiners and blocks; when a thread's body returns, the scheduler makes the joiners
   ready before the thread leaves. That exit is private to `Scheduler`: called from inside a body it
   would never return to the body's frames, whose releases and `defer`s would not run. The body
@@ -819,7 +820,9 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   box, so a slot that closed answers `badHandle`; the box's end closes all its slots. The one kind
   today is a console endpoint: a `ConsoleChannel`, a bounded buffer the box's thread fills and the
   console's owner drains, each line under the channel's name. A full channel makes the box's
-  thread wait. The kernel reads the bytes as a `Span<UInt8>` over its own map of the box's frames,
+  thread wait. A drain or stop wakes all waiting writers to recheck the buffer and their own stop
+  requests under the kernel lock. A single wake could strand another writer with room to write,
+  or wake the wrong writer when one stops. The kernel reads the bytes as a `Span<UInt8>` over its own map of the box's frames,
   which cannot outlive the call.
 - **A box's memory, read by the kernel.** The kernel never dereferences a box's address. It
   looks the range up in the box's own record of what it mapped (`BoxMappings`), takes the page
@@ -1233,7 +1236,9 @@ channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is
    own 64 KiB at 512 KiB, has them flushed, asks how large the disk is, and then for a read past its
    end, which the disk refuses. `test-boot` gives the block device a fresh image of 4 MiB from
    `Tools/disk-image.py`, and `make run` the one its last run left, made when there is none: 1 GiB, or
-   `DISK_SIZE`, in a sparse file. After the boot, test-boot checks that its first mebibyte holds the
+   `DISK_SIZE`, in a sparse file. Each creator prepares a separate file beside the image. The
+   `keep` command publishes it with a hard link, so a concurrent launch that finds the name taken
+   checks the existing image's size and leaves its bytes alone. After the boot, test-boot checks that its first mebibyte holds the
    host's bytes and the scribe's, and zeros elsewhere. The rest of a disk, whatever its size, is the
    storage domain's. The other boots keep the null disk of
    `QEMU_MACHINE_FLAGS`, so their scribe finds other bytes and says so. A kernel built with
@@ -1283,10 +1288,11 @@ header names the payload's type and version (`Schema`), and a type writes and re
    histories apart from both, so that letting old revisions go changes neither state.
    `StoreEngine.commit` publishes a new state; `checkpoint` and `removeRevisions` publish the same one.
 6. **Opening** (`StoreOpening`) takes the newest whole publication, requires the one before it to fit,
-   writes again a copy that a loss of power cut short, and checks every root. A store is made only
-   in an extent whose first block bears the mark of a new one (`FreshMark`), which says where the extent
-   starts and how large it is; zeros are not enough. The mark is cleared once the first publication is
-   read back.
+   and checks every root before writing a missing superblock copy. After a repair it flushes and
+   requires both copies of each protected publication on disk. A store is made only in an extent
+   whose first block bears the mark of a new one (`FreshMark`), which says where the extent starts
+   and how large it is. Both a new format and one resumed with its mark still present check the
+   root and the allocation paths to its two copies before clearing the mark.
 
 Nothing that the current publication or the one before it reaches is ever written over. A block becomes
 free only by a cycle that walks over everything reached (`StoreEngine.startReclaiming`, then `reclaim`
@@ -1637,7 +1643,7 @@ apart.
 | The kernel lock also protects the kernel heap. Its hooks refuse exception context. | Measurements show the heap needs its own lock. |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A kernel thread that must run on time. |
 | A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
-| An event remembers one signal, not a count; it wakes one waiter per signal. | A semaphore's count, or a broadcast. |
+| An event remembers at most one signal. A broadcast wakes only current waiters. | A semaphore's count. |
 | One executor thread for every task; no priorities, no task executors, no main actor. A long job without an `await` holds everyone back. | A task that must run on time, or tasks on several CPUs. |
 | A task's deadline is looked at only at switches; no one-shot timer for the nearest one. | A task that must wake on time to less than a tick. |
 | The concurrency runtime's diagnostics panic with a fixed reason; its own message is lost. | Debugging the runtime itself. |
@@ -1651,7 +1657,7 @@ apart.
 | A box has one thread, a fixed budget of 64 frames and a fixed 64 KiB stack; its heap only grows; programs come from the bundle, static executables only. | A C library's `malloc` that wants memory back, threads in a box, programs from storage, shared libraries. |
 | The C library's port gives `_exit`, `sbrk` and one console stream; `stdin` reads nothing; there are no files, no time and no `main` arguments. | A program that opens a file, reads input or asks the time: the POSIX personality. |
 | picolibc is built with no thread-local storage and no locks, as a box has one thread. | Threads in a box. |
-| A stopped box ends at its next interrupt or call; one blocked in a full channel waits for its reader first. | A parent that must end a box at once, whatever it waits for. |
+| A stopped box ends at its next interrupt or call. A stop wakes a writer waiting for room. | A parent that must end a box at once, whatever it waits for. |
 | `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
 | A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |
 | The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
@@ -1663,7 +1669,7 @@ apart.
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
 | Virtio: the modern MMIO transport only, one queue (queue 0), split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, configuration fields of 32 and 64 bits only, read by the kernel. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with several queues, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
-| The disk serves one request at a time, with one header page, and its client is told the disk's size by its own constant. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several clients at once, or a storage model over the blocks (owner's decision 2 of the M6 spec). |
+| The disk serves one request at a time with one header page. Clients ask for its geometry on the same channel. No partitions, no cache, no discard or write-zeroes; a flush reaches the device only when it offers `FLUSH`. | Several requests in flight at once. |
 | A client that waits for room gets none kept for it: another may take it first, and then it waits again. One that gives up keeps its place among the 16 until the cycle ends. Nobody is told when room comes after a wait ended in `.full`. The author waits for none. | Many clients that compete for the last room, or one that must not be overtaken. |
 | An object in pieces stays so until its value is stored again: nothing moves objects to make longer runs. Each piece is read and written by itself, through a buffer it is copied from or into. | A store that has been nearly full for long, whose large values are read often. |
 | A domain whose clients have all left ends only once the cycle under way has: about two seconds on an empty disk of 1 TiB, in QEMU, and longer on a full one. | A machine that must turn off at once. |
@@ -1671,7 +1677,7 @@ apart.
 | The author settles only a commit the storage domain ended in. Ended under any other call, it gives up with a line. | A client that must go on through every end of a service it uses. |
 | The storage domain is trusted to stay in its blocks, as its right to the disk reaches all of it. It keeps 4 sessions at once, whoever opens them, so one client can leave the others none, and serves one request for the store at a time; its clients are queued before it starts. | A second client of the disk that must be safe from it; clients that come later. |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |
-| A newest superblock that went bad after it was written looks like one a loss of power tore, so the store opens at the commit before it and says nothing. | A disk whose bytes go bad: a notice when one of the two superblocks is broken. |
+| Loss of both copies of the newest publication can look like an interrupted write. | Detecting that loss requires an independent record of the latest generation. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The GIC's enable and group bits are left as reset or a loader left them. | The first real board, or a loader that runs before the kernel: then disable every line and put every line in Group 0 first. |
 | The tick rate is a plain number; the deadline is not re-synchronized after a long stall. | Timekeeping finer than a tick, or a wall clock. |

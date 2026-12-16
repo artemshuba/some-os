@@ -139,6 +139,9 @@ public func kernelMain() -> Never {
             ThreadDemonstration.overflowAThreadStack()
         #elseif SELFTEST_TASK_SWITCH
             TaskDemonstration.switchThreadsFromATask()
+        #elseif SELFTEST_CONSOLE_WRITERS
+            ConsoleWritersDemonstration.run(writingTo: &machine.console)
+            endBoot(writingTo: machine.console)
         #elseif SELFTEST_STACK_STARVATION
             StarvationDemonstration.run(writingTo: &machine.console)
             endBoot(writingTo: machine.console)

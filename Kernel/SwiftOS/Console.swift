@@ -23,8 +23,8 @@ public struct Console: ~Copyable, Transferable {
         TransferWitness { console, visit in visit(console.slot) }
     }
 
-    /// Writes `line` and a line ending. The line appears whole, even when it is longer than the
-    /// console's buffer; the domain's thread waits while the buffer is full.
+    /// Writes `line` and a line ending. The domain's thread waits when the buffer fills.
+    /// Another writer's output may appear between parts of a long line.
     public func write(_ line: String) async {
         KernelLink.services.write(line, toConsole: slot)
     }

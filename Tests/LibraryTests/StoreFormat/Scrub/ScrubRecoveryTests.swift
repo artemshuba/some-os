@@ -82,6 +82,24 @@ struct ScrubRecoveryTests {
         #expect(finishedCount > 5 && endedCount > 5 && repairedCount > 0, "\(finishedCount), \(endedCount)")
     }
 
+    /// An idle collector owns neither the marks nor the pins of an inspection in progress.
+    @Test func stoppingAnIdleCollectorLeavesTheScrubAlone() async throws {
+        let store = try await ScrubbedStore()
+        var engine = try await store.disk.openEngine()
+        try #require(engine.startScrubbing() == true)
+
+        while engine.scrub?.walk == nil {
+            try #require(try await engine.goOnScrubbing() == true)
+        }
+
+        engine.stopReclaiming()
+
+        while try await engine.goOnScrubbing() {}
+
+        #expect(engine.scrubReport.isComplete && engine.scrubReport.isStoreWhole)
+        #expect(engine.scrubReport.blockCount == store.copies.count * 2 + store.singleBlocks.count)
+    }
+
     /// A cycle that begins ends the scrub, whose report says that it is not complete; none begins beside a cycle.
     @Test func aCycleComesBeforeAScrub() async throws {
         let store = try await ScrubbedStore()

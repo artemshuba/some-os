@@ -29,6 +29,7 @@ import hashlib
 import os
 import struct
 import sys
+import tempfile
 
 # The size of a new image when none is asked for.
 DEFAULT_BYTE_COUNT = 1 << 30
@@ -103,23 +104,32 @@ def mark(first_block, block_count):
     return (fields + hashlib.sha256(fields).digest()).ljust(BLOCK_BYTE_COUNT, b"\0")
 
 
-def write_image(path, size, pieces):
+def write_image(path, size, pieces, *, replace=True):
     """Makes the image of `size` bytes that holds `pieces`, each at its offset, and zeros elsewhere.
 
     It takes its name only once it is whole: whoever finds an image finds all of it."""
-    unfinished = f"{path}.new"
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path) or ".") as directory:
+        unfinished = os.path.join(directory, "disk.img")
 
-    with open(unfinished, "wb") as file:
-        for offset, piece in pieces:
-            file.seek(offset)
-            file.write(piece)
+        with open(unfinished, "wb") as file:
+            for offset, piece in pieces:
+                file.seek(offset)
+                file.write(piece)
 
-        file.truncate(size)
+            file.truncate(size)
 
-    os.replace(unfinished, path)
+        if replace:
+            os.replace(unfinished, path)
+        else:
+            # Only one creator can give its completed image this name. The caller checks the
+            # winning image's size even if another launch got there first.
+            try:
+                os.link(unfinished, path)
+            except FileExistsError:
+                pass
 
 
-def make(path, size):
+def make(path, size, *, replace=True):
     """Makes the image before the boot: the host's bytes, and the mark of a new store's extent."""
     if size <= CHECKED_BYTE_COUNT:
         sys.exit("DISK: an image has more than 1 MiB: the first is the scribe domain's")
@@ -128,14 +138,13 @@ def make(path, size):
     write_image(path, size, [
         (0, bytes(host_byte(offset) for offset in range(BUFFER_BYTE_COUNT))),
         (CHECKED_BYTE_COUNT, mark(first_block, size // BLOCK_BYTE_COUNT - first_block)),
-    ])
+    ], replace=replace)
 
 
 def keep(path, size):
     """Makes the image unless there is one; returns the process's exit status."""
     if not os.path.exists(path):
-        make(path, size or DEFAULT_BYTE_COUNT)
-        return 0
+        make(path, size or DEFAULT_BYTE_COUNT, replace=False)
 
     found = os.path.getsize(path)
 

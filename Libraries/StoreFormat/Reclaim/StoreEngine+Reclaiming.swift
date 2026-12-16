@@ -73,8 +73,12 @@ extension StoreEngine where Medium: ~Copyable {
         startMarks(limits)
     }
 
-    /// Ends the cycle under way, which frees nothing more.
+    /// Ends the cycle under way, which frees nothing more. A scrub keeps its marks and pins.
     public mutating func stopReclaiming() {
+        guard scrub == nil else {
+            return
+        }
+
         cycle = nil
         space.marks = nil
         pins.endKeeping()

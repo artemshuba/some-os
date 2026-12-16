@@ -48,7 +48,8 @@ final class ConsoleChannel {
     /// together with this one.
     private let filled: Event
 
-    /// Signalled when the reader took bytes.
+    /// Writers waiting for room. One drain may leave room for several partial lines, with no
+    /// further drain until every writer finishes. All must recheck the buffer.
     private let drained = Event()
 
     /// How many bytes the reader may show now: whole lines, or everything when the writer cannot go
@@ -148,9 +149,9 @@ final class ConsoleChannel {
         return chunk.count
     }
 
-    /// Wakes a writer waiting for room, so that it asks again whether to stop.
+    /// Lets every writer check whether to stop. The one being stopped may be last in the queue.
     func interruptWriter() {
-        drained.signal()
+        drained.wakeAll()
     }
 
     /// Counts one more writer: a slot now reaches the channel. Panics once the channel has closed.
@@ -216,7 +217,7 @@ final class ConsoleChannel {
             }
 
             bytes.removeFirst(count)
-            drained.signal()
+            drained.wakeAll()
             unfinished = atLineStart ? nil : self
         }
 

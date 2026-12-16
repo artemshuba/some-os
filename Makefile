@@ -586,6 +586,10 @@ THREAD_EVENT_LINE := SwiftOS: threads: consumer took 1, 2, 3 from the producer
 THREAD_JOIN_LINE := SwiftOS: threads: joined
 THREAD_REGISTER_LINE := SwiftOS: threads: callee-saved registers survived the switch
 
+# The lines of two writers on one full console channel (test-console-writers).
+CONSOLE_DRAIN_LINE := SwiftOS: console: one drain woke both writers
+CONSOLE_STOP_LINE := SwiftOS: console: stop reached the second writer
+
 # The six lines of the tasks' demonstrations, which the normal boot prints after the threads': the
 # text of `lineStart` and the lines' words in Kernel/Core/Boot/TaskDemonstration.swift, whose ten
 # tasks increment an actor a hundred times each and whose group sums 1 to `groupLimit`, 100, and in
@@ -1170,7 +1174,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
-.PHONY: test-task-switch test-stack-starvation
+.PHONY: test-task-switch test-stack-starvation test-console-writers
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-paths test-hosted-seam
@@ -1208,7 +1212,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers task-switch second-owner early-allocation interrupt-allocation disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1221,6 +1225,7 @@ SELFTEST_KERNEL_DEFINES_core-fault := $(DELIBERATE_FAULT_DEFINE) -DSELFTEST_CORE
 SELFTEST_KERNEL_DEFINES_thread-overflow := -DSELFTEST_THREAD_OVERFLOW
 SELFTEST_KERNEL_DEFINES_domain-kernel-trap := -DSELFTEST_DOMAIN_KERNEL_TRAP
 SELFTEST_KERNEL_DEFINES_stack-starvation := -DSELFTEST_STACK_STARVATION
+SELFTEST_KERNEL_DEFINES_console-writers := -DSELFTEST_CONSOLE_WRITERS
 SELFTEST_KERNEL_DEFINES_task-switch := -DSELFTEST_TASK_SWITCH
 SELFTEST_KERNEL_DEFINES_second-owner := -DSELFTEST_SECOND_OWNER
 SELFTEST_KERNEL_DEFINES_early-allocation := -DSELFTEST_EARLY_ALLOCATION
@@ -1303,6 +1308,7 @@ test:
 	@$(MAKE) --no-print-directory test-domain-kernel-trap
 	@$(MAKE) --no-print-directory test-task-switch
 	@$(MAKE) --no-print-directory test-stack-starvation
+	@$(MAKE) --no-print-directory test-console-writers
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
@@ -1554,6 +1560,7 @@ unfit-line-arguments = --expect-line-start '$(UNFIT_LINE_START) $(unfit-reason-$
 # domain must say why it opens none, write nothing, and the boot pass without a store. First, the tool that
 # keeps a disk from run to run must leave one alone that has another size than it is asked for.
 test-unfit-disks: $(KERNEL)
+	python3 -IB Tests/Boot/keep-disk.py
 	mkdir -p $(UNFIT_DISKS_DIR)
 	python3 -I $(DISK_IMAGE_TOOL) make $(UNFIT_STORE_IMAGE) $(TEST_DISK_SIZE)
 	cp $(UNFIT_STORE_IMAGE) $(UNFIT_DISKS_DIR)/disk.img
@@ -1991,6 +1998,16 @@ test-stack-starvation:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-stack-starvation/kernel.elf) \
 		$(BUILD_DIR)/boot-test/stack-starvation/qemu.log
+
+# test-console-writers: checks that one drain of a full console channel wakes both waiting writers.
+test-console-writers:
+	@$(MAKE) --no-print-directory selftest-kernel-console-writers
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--expect-line-start '$(CONSOLE_DRAIN_LINE)' --expect-line-start '$(CONSOLE_STOP_LINE)' \
+		$(BUILD_DIR)/selftest-console-writers/kernel.elf $(BUILD_DIR)/boot-test/console-writers
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-console-writers/kernel.elf) \
+		$(BUILD_DIR)/boot-test/console-writers/qemu.log
 
 # test-task-switch: boots a kernel built to call `Scheduler.yield()` from a task after the
 # demonstrations, and expects the scheduler's panic for a task that switches its thread, raised in

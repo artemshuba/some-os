@@ -150,6 +150,67 @@ struct StoreProvisionTests {
         await Self.requireRefusal(of: blocks, .damaged(block: FreshMark.block))
     }
 
+    /// A valid twin alone selects a publication, but does not prove that the repair was kept.
+    @Test func openingChecksBothCopiesAfterRepair() async throws {
+        let disk = try await Self.usedDisk()
+        let layout = try #require(StoreLayout(blockCount: Self.blockCount))
+
+        for publication in try await StoreAudit.pair(on: disk) {
+            let pair = layout.publicationBlocks(slot: publication.slot)
+            var blocks = disk.blocks
+            blocks[pair.mirror] = SimulatedBlocks.blank
+            let forgetful = SimulatedDisk(blocks, manner: .keepsOnly(block: pair.primary))
+
+            await #expect(throws: StoreFailure.notKept) { try await forgetful.openEngine().publicationCount }
+            forgetful.setManner(.faithful)
+            _ = try await forgetful.openEngine()
+            #expect(forgetful.blocks == disk.blocks)
+        }
+    }
+
+    /// A refused open must leave the evidence of the failure intact, even with a superblock to repair.
+    @Test func aLostRootStopsOpeningBeforeAnyRepair() async throws {
+        let disk = try await Self.usedDisk()
+        let layout = try #require(StoreLayout(blockCount: Self.blockCount))
+        let current = try #require(try await StoreAudit.pair(on: disk).first)
+        var blocks = disk.blocks
+        blocks[layout.publicationBlocks(slot: current.slot).mirror] = SimulatedBlocks.blank
+
+        for copy in current.state.heads.places.copies {
+            blocks[copy.block] = SimulatedBlocks.blank
+        }
+
+        let broken = SimulatedDisk(blocks)
+        await #expect(throws: StoreFailure.damaged(block: current.state.heads.places.primary.block)) {
+            try await broken.openEngine().publicationCount
+        }
+        #expect(broken.writeCount == 0)
+    }
+
+    /// Power went after publication but before verification. Both the root and its map must read back.
+    @Test func anInterruptedFormatKeepsItsMarkUntilTheRootAndMapAreChecked() async throws {
+        let disk = SimulatedDisk.marked(blockCount: Self.blockCount)
+        let mark = disk.blocks[FreshMark.block]
+        let publication = try await disk.openEngine().current
+        let layout = try #require(StoreLayout(blockCount: Self.blockCount))
+        let map = layout.mapBlocks(layout.topMap, slot: try #require(publication.map.slot))
+        let heads = publication.state.heads.places
+        let root = BlockPair(primary: heads.primary.block, mirror: try #require(heads.mirror).block)
+
+        for pair in [root, map] {
+            var blocks = disk.blocks
+            blocks[FreshMark.block] = mark
+            blocks[pair.primary] = SimulatedBlocks.blank
+            blocks[pair.mirror] = SimulatedBlocks.blank
+            let interrupted = SimulatedDisk(blocks)
+
+            await #expect(throws: StoreFailure.damaged(block: pair.primary)) {
+                try await interrupted.openEngine().publicationCount
+            }
+            #expect(interrupted.writeCount == 0)
+        }
+    }
+
     /// The disk behind a null device answers every write, and keeps the mark it never had to be given.
     @Test func aDiskThatForgetsTheFormatIsRefused() async throws {
         let mark = SimulatedDisk.marked(blockCount: Self.blockCount).blocks[FreshMark.block]

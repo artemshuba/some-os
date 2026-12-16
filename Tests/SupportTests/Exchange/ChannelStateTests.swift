@@ -11,7 +11,7 @@ import Testing
     @Test func aSendWakesEveryWaitingReceiverFirstToWaitFirst() {
         var channel = ChannelState<Int, String>(capacity: 2)
         #expect(channel.waitToReceive(ChannelWaiter(id: 1, holder: ponger, waiter: "first")) == nil)
-        channel.waitToReceive(ChannelWaiter(id: 2, holder: ponger, waiter: "second"))
+        #expect(channel.waitToReceive(ChannelWaiter(id: 2, holder: ponger, waiter: "second")) == nil)
 
         guard case .sent(let woken) = channel.send(5) else {
             Issue.record("a send into room is queued")
@@ -27,8 +27,8 @@ import Testing
         // the first, cancelled, never tries again.
         var channel = ChannelState<Int, String>(capacity: 1)
         _ = channel.send(1)
-        channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "cancelled"))
-        channel.waitToSend(ChannelWaiter(id: 2, holder: pinger, waiter: "next"))
+        #expect(channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "cancelled")) == nil)
+        #expect(channel.waitToSend(ChannelWaiter(id: 2, holder: pinger, waiter: "next")) == nil)
 
         guard case .received(_, let woken) = channel.receive() else {
             Issue.record("a queued message is received")
@@ -136,7 +136,7 @@ import Testing
         var channel = ChannelState<Int, String>(capacity: 1)
         _ = channel.send(1)
         #expect(channel.waitToSend(ChannelWaiter(id: 1, holder: pinger, waiter: "pinger")) == nil)
-        channel.waitToSend(ChannelWaiter(id: 2, holder: ponger, waiter: "ponger"))
+        #expect(channel.waitToSend(ChannelWaiter(id: 2, holder: ponger, waiter: "ponger")) == nil)
 
         #expect(channel.dropWaiters(heldBy: pinger) == 1)
 

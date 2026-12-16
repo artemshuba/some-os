@@ -2,7 +2,7 @@
 
 Read this before changing SwiftOS. It is the map: what the project is, the commands, the layers,
 the rules in one line each and where each subject lives in full. It holds no history: git is the
-changelog. Last updated: 2026-12-14.
+changelog. Last updated: 2026-12-16.
 
 ## How to use the documentation
 
@@ -71,18 +71,19 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk the image the last run left in `build/disk.img`, so the store lives from run to run; `DISK_SIZE=64G` says how large a new one is, 1 GiB otherwise, in a sparse file; it powers off at the end, so the command returns. |
 | `make run-fresh` | As `make run`, with a new disk, which later runs then keep. What was on the old one is lost. |
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
-| `make test-quick` | The tests for every day: the host's, the normal kernel's boot, and three boots on one disk. |
-| `make test` | Every check in `docs/TESTING.md`, stopping at the first failure. |
+| `make test-quick` | The tests for every day: the host tests, the store images, the normal kernel's boot, and three boots on one disk. |
+| `make test` | The regular suite in `docs/TESTING.md`, stopping at the first failure. The build-system checks and the long storage traces and boot runs are separate. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |
 | `make lint` | The formatter, then the source tree's rules (`Tests/Lint/source-checks.sh`) and the boot strings' agreement (`Tests/Lint/boot-strings.sh`). |
 | `make help` | Lists the targets with the first sentence of each one's comment in the Makefile. |
 | `make tools` | Prints the path and version of every tool in use. Installs nothing. |
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
+| `make test-console-writers` | Boots a kernel with two writers on one full console channel. Checks that both wake after a drain and that a stop reaches the second. Part of `make test`. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
 | `make test-store-images` | Has the store's engine write stores of up to 1 TiB to sparse images, and reads them with a decoder of the host's own. Part of `make test`. |
 | `make test-store` | Boots the kernel three times on one disk image, has each boot find the document the one before committed, and go back to its first edition and forward again, and reads the store from the host after each. Part of `make test`. |
 | `make test-large-disk` | Boots the kernel twice on one disk of 1 TiB, and reads the store from the host after. Part of `make test`. |
-| `make test-unfit-disks` | Boots the kernel on ten disks that may hold no store, read-only, too short, of another format or damaged, and checks that nothing is written to them. Part of `make test`. |
+| `make test-unfit-disks` | Boots the kernel on ten disks that may hold no store, read-only, too short, of another format or damaged, and checks that the storage domain leaves its extent alone. Part of `make test`. |
 | `make test-storage-faults` | Boots a kernel whose storage domain faults at every point of a commit, and checks that no commit is lost or done twice. Part of `make test`. |
 | `make test-storage-limits` | Boots a kernel whose one client of the store reaches every limit of it, and all at once, and checks that each is an error it gets. Part of `make test`. |
 | `make test-storage-space` | Boots a kernel whose client commits many times what a small store holds, while the storage domain makes room and faults doing it. Part of `make test`. |
@@ -170,6 +171,7 @@ that touches it, and to change.
 28. **A digest is a name, not a right:** a session reaches only what its client was shown or stored.
 29. **A collection's history only grows:** a commit changes no revision before it.
 30. **What is reached is never freed:** only a whole walk over it frees the rest **(default)**.
+31. **A block in use is repaired only from its verified twin:** a scrub leaves content with no whole copy alone.
 
 ## Milestones
 
