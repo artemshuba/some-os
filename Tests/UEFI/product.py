@@ -113,8 +113,10 @@ def interact(port, guarded, broken):
     check(("heartbeat " in log) == guarded, "unexpected heartbeat")
     check(all(text not in log for text in ("BOOT PASS", "PANIC:", "fixture:", "domain author:", "box first:")),
           log[-1200:])
-    for command, response in (("version", banner), ("version", banner),
-                              ("help", "help      List commands\nversion   Show system version\nshutdown  Power off"),
+    summary = log[log.index(banner + "\n"):].split("Type help for commands.")[0].rstrip("\n")
+    check(summary.endswith("Keyboard: Serial only"), summary)
+    for command, response in (("version", banner), ("version", banner), ("about", summary),
+                              ("help", "help      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off"),
                               ("missing", "Unknown command. Type help for commands."), ("version", banner)):
         port.sendall((command + "\r").encode())
         reply = until(prompt)

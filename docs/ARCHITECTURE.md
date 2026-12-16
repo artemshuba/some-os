@@ -54,14 +54,16 @@ See [Firmware handoff v1](architecture/Boot.md#firmware-handoff-v1).
 4. The scheduler, Swift executor and domain services start. The boot core waits for
    timer ticks and starts the other cores. Each secondary core confirms that its own
    timer works.
-5. The firmware profile enters `ProductBoot`. It prints the system version and polls
+5. The firmware profile enters `ProductBoot`. It shows a hardware summary and polls
    the console in bounded batches, sleeping between them so other threads can run.
 
 Typing `version` exercises one of two input paths. The PL011 serial port supplies
 bytes from the host terminal. The optional VirtIO keyboard supplies key events to a
 driver domain, which tracks modifiers and translates key presses into ASCII bytes.
 Both paths share one [line editor](../Kernel/Support/Formatting/ConsoleLine.swift).
-The boot session mirrors output to a terminal domain over a bounded channel.
+The boot session sends output to a terminal domain over a bounded channel. At boot
+and on `about`, a [snapshot](../Domains/Terminal/BootInfo.swift) supplies both the
+plain serial summary and the [text logo panel](../Domains/Terminal/BootPanel.swift).
 The terminal keeps a grid and renders a surface for the compositor. The direct boot
 demonstration uses the same compositor and display with a different painter.
 

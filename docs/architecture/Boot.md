@@ -69,13 +69,14 @@ uses the architectural timer on each core. The clock demonstration, disk clients
 demonstrations stay in the direct profile. No component receives a grant for the boot disk.
 
 `KernelMain` starts the heap, scheduler, executor and domain services and checks that every
-started CPU ticks. The boot thread hands the serial console to `ProductBoot`. It prints the
-version from `SystemIdentity`, reads at most 64 bytes per tick and sleeps through the scheduler
+started CPU ticks. The boot thread hands the serial console to `ProductBoot`. It reports the
+version from `SystemIdentity` and the hardware snapshot, reads at most 64 bytes per tick and sleeps through the scheduler
 between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
 submit a line. Backspace and Delete edit it. A long line is discarded through the next line
-ending. `help` lists commands, `version` repeats the banner and `shutdown` powers off via PSCI.
+ending. `help` lists commands, `about` repeats the boot summary, `version` prints only
+the banner and `shutdown` powers off via PSCI.
 Unknown input leaves a fresh prompt. The [graphical terminal](Display.md#graphical-terminal)
-receives a copy of the output. The store partition remains future work.
+shows the same facts with a text logo. Early diagnostic lines stay on serial. The store partition remains future work.
 
 See [Keyboard input](Drivers.md#keyboard-input) for VirtIO detection, key events
 and the interaction between the two input sources.

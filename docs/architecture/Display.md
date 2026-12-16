@@ -20,14 +20,16 @@ the initial mode. Resizing the host window leaves the guest grid unchanged.
    firmware and kernel. The interactive launcher provides 256 MiB. Driver discovery
    and terminal startup have separate one-second budgets. An absent device, refused
    mode or failed allocation leaves the serial session usable.
-3. [BootSession](../../Kernel/Core/Boot/BootSession.swift) replays up to 1024 bytes
-   of early kernel diagnostics from the PL011 owner's inline storage. Firmware output
-   stays on serial. The terminal removes the repeated system prefix and wraps long
-   fields. The existing command loop sends echo, edits and replies through the same
-   byte sink. Each graphical message holds up to 128 bytes and a role. A final message
-   triggers presentation. Idle ticks drive cursor blinking. If the bounded channel
-   fills or closes, serial continues and the session drops the graphical reader.
-4. [RasterText](../../Libraries/RasterText/) stores printable ASCII cells in a row
+3. [BootSession](../../Kernel/Core/Boot/BootSession.swift) keeps verbose diagnostics
+   on PL011. At boot and on `about`, it prints a plain serial summary and sends a
+   [BootInfo](../../Domains/Terminal/BootInfo.swift) value to the graphical terminal.
+   The snapshot records the target architecture, number of started cores, installed
+   RAM from the boot frame count, active display mode and initial keyboard readiness.
+   A timeout is visible even if the keyboard subsequently recovers.
+4. Echo, edits and command replies travel in packets of up to 128 bytes. A final
+   message triggers presentation. Idle ticks drive cursor blinking. If the bounded
+   channel fills or closes, serial continues and the session drops the graphical reader.
+5. [RasterText](../../Libraries/RasterText/) stores ASCII and internal glyphs in a row
    ring. A full line wraps on the next printable byte. The renderer updates changed
    cells on the retained surface. The compositor copies that surface to the display
    frame and returns it after presentation. Upload and flush still cover the whole frame.
@@ -38,6 +40,16 @@ Cell sizes are 8×16, 10×20, 12×24 and 16×32, with integer doubling at 4K. Th
 retains at least 80 columns and 30 rows. The palette uses a charcoal background,
 muted orange diagnostics, light orange output and a stronger prompt and cursor.
 There is no runtime font parser, shaping, scrollback or live mode switch.
+
+### Text logo
+
+[SwiftBird.txt](../../Fonts/SwiftBird.txt) contains fourteen rows of Unicode block
+elements. The font compiler pads them to 32 columns and maps them to private slots
+after printable ASCII. The fifteen quadrant combinations and a horizontal rule
+come from Terminus. The line editor continues to accept only printable ASCII.
+[BootPanel](../../Domains/Terminal/BootPanel.swift) writes each row beside the
+corresponding summary fields using the ordinary grid. The panel scrolls off with
+the rest of the text. Serial receives the same values without block characters.
 
 ## Direct demonstration
 
@@ -112,6 +124,16 @@ frame drawn into them; and `DisplayLink`, the two channel ends of one life of th
   will not come, and closes the console channels made ahead for lives that never started, so the
   boot never waits for their lines: a display that ends without a fault, refusing the screen it
   found, has only one life.
+
+### Text logo
+
+[SwiftBird.txt](../../Fonts/SwiftBird.txt) contains fourteen rows of Unicode block
+elements. The font compiler pads them to 32 columns and maps them to private slots
+after printable ASCII. The fifteen quadrant combinations and a horizontal rule
+come from Terminus. The line editor continues to accept only printable ASCII.
+[BootPanel](../../Domains/Terminal/BootPanel.swift) writes each row beside the
+corresponding summary fields using the ordinary grid. The panel scrolls off with
+the rest of the text. Serial receives the same values without block characters.
 
 ## Direct demonstration constraints
 

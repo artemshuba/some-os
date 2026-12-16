@@ -13,7 +13,7 @@ each guest, including `BOOT_MEMORY_LINE` and `TIMER_LINE_START`. See the
 
 `make test-keyboard` runs four EFI boots. The first two send QEMU monitor key events
 to the guest, using a file for serial output so PL011 cannot supply input. They check
-Shift, Backspace, an ignored shortcut and all three commands across multiple queue
+Shift, Backspace, an ignored shortcut, `version`, `help` and `shutdown` across multiple queue
 refills. The third boot attaches a tablet alone and requires the serial command suite
 without a keyboard diagnostic. The fourth reverses the order of the two devices,
 corrects a serial typo from the keyboard and shuts down through serial. Host tests
@@ -21,15 +21,17 @@ cover the printable US layout, modifiers, releases, repeats and malformed events
 
 `make test-terminal` compares QEMU screen captures with the original BDF rows and
 the expected RGB palette. It exercises 640×480, 1280×720, 1441×901, 1920×1080
-and 3840×2160, including prompt, boot log, keyboard correction, command output and
-scrolling. Three more boots check serial operation when two 4K buffers cannot fit
+and 3840×2160. It compares all 14 logo rows and the six fields with the selected
+hardware profile, including four CPUs in the odd-sized mode. After editing a
+command and running `help`, the test repeats the panel with `about` and checks
+the new prompt. The 640×480 case scrolls the logo off the screen. Three more boots check serial operation when two 4K buffers cannot fit
 in 128 MiB, when a mode exceeds the supported width and when no GPU is attached.
 The firmware can stop before loader entry for modes below 80×25 firmware cells.
 
 Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard` and `test-terminal`
 and checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
-tick, reads the version and prompt, sends `version` twice, `help`, an unknown command,
+tick, reads the version and prompt, sends `version` twice, `about`, `help`, an unknown command,
 another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
 The machine must shut down via PSCI. The complete disk digest must be unchanged.
 

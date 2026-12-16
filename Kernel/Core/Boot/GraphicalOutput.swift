@@ -8,14 +8,16 @@
     import someOS
 
     /// Connects the optional GPU to a single persistent terminal after device discovery.
-    enum GraphicalOutput {
-        /// Burst capacity in packets, including replay before the first frame.
+    struct GraphicalOutput: ~Copyable {
+        /// Burst capacity in packets, including command responses.
         private static let capacity = 128
 
+        /// The negotiated mode and the sender for the same running terminal.
+        let mode: ScreenMode
+        let stream: Sender<TerminalPacket>
+
         /// Starts a supervised display. A missing or unsuitable scanout leaves serial usable.
-        static func start(_ device: consuming VirtioDomainDevice?, serial: inout Drivers.Console) -> Sender<
-            TerminalPacket
-        >? {
+        static func start(_ device: consuming VirtioDomainDevice?, serial: inout Drivers.Console) -> GraphicalOutput? {
             guard let device else { return nil }
 
             let compositor = TypedDomain(name: Compositor.name)
@@ -46,7 +48,7 @@
             serial.write("x")
             serial.write(decimal: mode.height)
             serial.write("\n")
-            return stream
+            return GraphicalOutput(mode: mode, stream: stream)
         }
 
         /// The persistent compositor returns each presented surface. It has no screenshot hold.

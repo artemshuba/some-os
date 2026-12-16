@@ -39,7 +39,7 @@ struct RasterTextTests {
 
     @Test func cursorIsReversibleAndTheRasterLeavesPagePaddingAlone() throws {
         let view = try #require(Viewport(width: 640, height: 480))
-        var rows = [UInt16](repeating: 0, count: 16 * 95)
+        var rows = [UInt16](repeating: 0, count: 16 * RasterFont.glyphCount)
         rows[(65 - 32) * 16] = 0x8000
         var raster = TextRaster(view: view, font: RasterFont(height: 16, rows: rows))
         var grid = TextGrid(columns: view.columns, rows: view.rows)
@@ -56,21 +56,22 @@ struct RasterTextTests {
 }
 
 extension RasterTextTests {
-    @Test func aSplitDiagnosticKeepsEveryFieldAndDropsOnlyItsPrefix() {
-        var grid = TextGrid(columns: 14, rows: 4)
-        var log = BootLog(prefix: Array("os: ".utf8))
-        for byte in "os: a, 1234567890, abc".utf8 {
-            log.receive(byte, into: &grid)
-        }
-        log.flush(into: &grid)
-        #expect((0..<13).map { grid[$0, 0].byte } == Array("a, 1234567890".utf8))
-        #expect((0..<7).map { grid[$0, 1].byte } == Array("    abc".utf8))
-        #expect(grid[0, 0].tone == .log)
+    @Test func internalGlyphsScrollWithTheirColorButCannotBeTyped() {
+        var grid = TextGrid(columns: 3, rows: 2)
+        grid.write(10, tone: .text)
+        grid.write(142, tone: .text)
+        #expect(grid.column == 0)
+        grid.put(141, tone: .bird)
+        grid.put(142, tone: .rule)
+        grid.write(10, tone: .text)
+        #expect(grid[0, 0].byte == 141 && grid[0, 0].tone == .bird)
+        #expect(grid[1, 0].byte == 142 && grid[1, 0].tone == .rule)
+        #expect(grid[0, 1].byte == 32)
     }
 
     @Test func translucentInkBlendsEachChannelOnce() throws {
         let view = try #require(Viewport(width: 640, height: 480))
-        let masks = [UInt8](repeating: 128, count: 8 * 16 * 95)
+        let masks = [UInt8](repeating: 128, count: 8 * 16 * RasterFont.glyphCount)
         var raster = TextRaster(view: view, font: RasterFont(width: 8, height: 16, coverage: masks))
         var grid = TextGrid(columns: view.columns, rows: view.rows)
         grid.write(65, tone: .text)

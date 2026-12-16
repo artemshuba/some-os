@@ -13,7 +13,6 @@ public enum Terminal: DomainProgram {
         let font = RasterFont(height: view.fontHeight, rows: ConsoleBitmap.rows(height: view.fontHeight))
         var raster = TextRaster(view: view, font: font)
         var grid = TextGrid(columns: view.columns, rows: view.rows)
-        var log = BootLog(prefix: Array((SystemIdentity.name.description + ": ").utf8))
         var cursor = true
         var surface: Surface
 
@@ -28,24 +27,17 @@ public enum Terminal: DomainProgram {
             try await grant.ready.send(true)
             while true {
                 let packet = try await grant.input.receive()
-                if packet.kind == .blink {
-                    cursor.toggle()
-                } else if packet.kind == .diagnostic {
-                    for index in 0..<packet.count {
-                        log.receive(packet.bytes[index], into: &grid)
-                    }
-                } else {
-                    if packet.kind == .welcome {
-                        log.flush(into: &grid)
-                        grid.write(10, tone: .text)
-                    }
+                switch packet.kind {
+                case .blink: cursor.toggle()
+                case .summary(let info):
                     cursor = true
-                    let tone: TextGrid.Tone = packet.kind == .prompt ? .prompt : .text
+                    BootPanel.write(info, to: &grid)
+                case .prompt, .output:
+                    let tone: TextGrid.Tone
+                    if case .prompt = packet.kind { tone = .prompt } else { tone = .text }
+                    if packet.count > 0 { cursor = true }
                     for index in 0..<packet.count {
                         grid.write(packet.bytes[index], tone: tone)
-                    }
-                    if packet.kind == .welcome {
-                        grid.write(10, tone: .text)
                     }
                 }
 

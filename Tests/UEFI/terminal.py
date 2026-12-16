@@ -13,7 +13,10 @@ keyboard = runpy.run_path("Tests/UEFI/keyboard.py")
 product = keyboard["product"]
 check = product["check"]
 prompt = product["prompt"]
-background, log, text, accent = (bytes.fromhex(value) for value in ("151619", "eca577", "ffbd8c", "ff824e"))
+background, log, text, accent, orange, rule = (
+    bytes.fromhex(value) for value in ("151619", "eca577", "ffbd8c", "ff824e", "ff713e", "955238")
+)
+bird = Path("Fonts/SwiftBird.txt").read_text(encoding="utf-8").splitlines()
 
 
 @functools.cache
@@ -23,13 +26,13 @@ def glyphs(height):
     patterns = {}
     for entry in entries:
         code = int(entry.split("ENCODING ")[1].splitlines()[0])
-        if 32 <= code <= 126:
+        if 32 <= code <= 126 or 0x2580 <= code <= 0x259F or code == 0x2500:
             lines = entry.split("\nBITMAP\n")[1].split("\nENDCHAR")[0].splitlines()
             patterns[chr(code)] = [int(line, 16) for line in lines]
     return patterns
 
 
-def find_line(image, mode, size, string, color, first=0):
+def find_line(image, mode, size, string, color, first=0, column=0):
     """Match complete cells including blank pixels. Return the row or None while a frame is pending."""
     width, height = mode
     scale = 2 if size == 64 else 1
@@ -48,7 +51,7 @@ def find_line(image, mode, size, string, color, first=0):
     expected = [b"".join(color if font[c][y // scale] & (1 << (bits - 1 - x // scale)) else background
                          for c in string for x in range(cw)) for y in range(size)]
     for row in range(first, rows):
-        offset = len(header) + (top + row * size) * stride + left * 3
+        offset = len(header) + (top + row * size) * stride + (left + column * cw) * 3
         for line in expected:
             if not image.startswith(line, offset):
                 break
@@ -58,9 +61,31 @@ def find_line(image, mode, size, string, color, first=0):
     return None
 
 
+def check_panel(image, mode, size, top, fields):
+    """Match the actual characters at fixed offsets, including all the blank cells around the wings."""
+    def cells(row, column, string, color):
+        at = top + row
+        check(find_line(image, mode, size, string, color, at, column) == at,
+              f"{mode}: wrong row {at}, column {column}: {string!r}")
+
+    for row, line in enumerate(bird):
+        cells(row, 2, line.ljust(32), orange)
+    cells(2, 40, product["banner"], accent)
+    cells(3, 40, "─" * 30, rule)
+    for row, (label, value) in enumerate(fields, 5):
+        cells(row, 40, label, log)
+        cells(row, 56, value, text)
+
+
 def exercise(root, disk, mode, size, ram):
     cmd = product["fixture"]["machine"](root, disk, ram, serial="unix:serial,server=on,wait=on",
                                          monitor="stdio", keyboard=True, resolution=mode)
+    cores = 4 if mode == (1441, 901) else 2
+    cmd[cmd.index("-smp") + 1] = str(cores)
+    display = f"{mode[0]}x{mode[1]}" if size else "Serial only"
+    fields = [("Architecture", "AArch64"), ("CPU cores", str(cores)), ("Memory", f"{ram} MiB"),
+              ("Display", display), ("Graphics", "VirtIO GPU" if size else "Unavailable"), ("Keyboard", "VirtIO")]
+    summary = product["banner"] + "\n" + "".join(f"{key}: {value}\n" for key, value in fields)
     with (root / "monitor").open("wb") as output, subprocess.Popen(
         cmd, cwd=root, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT
     ) as vm:
@@ -77,7 +102,7 @@ def exercise(root, disk, mode, size, ram):
                 data.extend(chunk)
             return data.decode(errors="replace").replace("\r\n", "\n")
 
-        def screen(string, color, first=0):
+        def screen(string, color, first=0, column=0):
             limit = time.monotonic() + 12
             path = root / "frame.ppm"
             while time.monotonic() < limit:
@@ -86,7 +111,7 @@ def exercise(root, disk, mode, size, ram):
                 time.sleep(0.15)
                 if path.exists():
                     image = path.read_bytes()
-                    row = find_line(image, mode, size, string, color, first)
+                    row = find_line(image, mode, size, string, color, first, column)
                     if row is not None:
                         return image, row
             raise RuntimeError(f"{mode}: no pixels matching {string!r}")
@@ -94,12 +119,14 @@ def exercise(root, disk, mode, size, ram):
         try:
             with product["connect"](vm, root / "serial") as port:
                 boot = until(prompt)
+                check(summary in boot and "page frames:" in boot, boot[-900:])
                 if size:
                     label = f"display online {mode[0]}x{mode[1]}"
                     check(label in boot, boot[-900:])
                     image, row = screen(prompt, accent)
-                    check(find_line(image, mode, size, label, log) is not None, "missing boot replay")
-                    check(find_line(image, mode, size, "running on aarch64 at EL1", log) == 0, "early log")
+                    check(row == 17, "unexpected prompt row")
+                    check_panel(image, mode, size, 1, fields)
+                    check(find_line(image, mode, size, "Type help for commands.", text) == 16, "hint")
                 else:
                     check("display online" not in boot, boot[-900:])
                     if mode:
@@ -108,13 +135,23 @@ def exercise(root, disk, mode, size, ram):
                 keyboard["type_keys"](vm, [*"versiox", "backspace", "n", "ret"])
                 check(until(prompt) == f"versiox\b \bn\n{product['banner']}\n{prompt}", "keyboard edit")
                 if size:
-                    # Skip the initial version banner. The answer must be right below the typed line.
+                    # The answer must be right below the typed line.
                     image, reply = screen(product["banner"], text, row + 1)
                     check(reply == row + 1, "version reply row")
                 port.sendall(b"help\r")
                 check("List commands" in until(prompt), "help")
                 if size:
                     screen("shutdown  Power off", text)
+                # Exercise the real key queue as well as serial-only fallback.
+                if mode == (1280, 720):
+                    keyboard["type_keys"](vm, [*"about", "ret"])
+                else:
+                    port.sendall(b"about\r")
+                check(until(prompt) == "about\n" + summary + prompt, "about reply")
+                if size:
+                    image, title = screen(product["banner"], accent, first=4, column=40)
+                    check_panel(image, mode, size, title - 2, fields)
+                    check(find_line(image, mode, size, prompt, accent, title + 13) == title + 13, "new prompt")
                 if mode == (640, 480):
                     for _ in range(10):
                         port.sendall(b"help\r")
@@ -122,7 +159,7 @@ def exercise(root, disk, mode, size, ram):
                     port.sendall(b"missing\r")
                     until(prompt)
                     image, row = screen("Unknown command. Type help for commands.", text)
-                    check(row == 28 and find_line(image, mode, size, "running on", log) is None, "scroll")
+                    check(row == 28 and orange not in image, "scroll")
                 port.sendall(b"shutdown\r")
                 until("Powering off\r\n")
                 check(vm.wait(timeout=8) == 0, "shutdown")

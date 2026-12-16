@@ -2313,9 +2313,9 @@ $(PROTOCOL_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Protocols/$(1)/*.swif
 endef
 $(foreach protocol,$(PROTOCOLS),$(eval $(call protocol-rule,$(protocol))))
 
-# Keep the font outside the kernel sources and generate only the printable characters.
+# Keep the font outside the kernel sources and compile the console glyphs and text logo.
 CONSOLE_BITMAP := $(BUILD_DIR)/generated/ConsoleBitmap.swift
-$(CONSOLE_BITMAP): Tools/console-font.py $(wildcard Fonts/Terminus/*.bdf.gz)
+$(CONSOLE_BITMAP): Tools/console-font.py Fonts/SwiftBird.txt $(wildcard Fonts/Terminus/*.bdf.gz)
 	@mkdir -p $(@D)
 	python3 -I Tools/console-font.py $@
 

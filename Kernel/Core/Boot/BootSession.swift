@@ -1,14 +1,16 @@
 #if EFI_KERNEL
     import Drivers
+    import Screen
     import Support
     import Terminal
     import someOS
 
     /// One serial stream with an optional graphical reader. Never wait for a frame under the kernel lock.
     struct BootSession: ~Copyable, ByteSink {
+        private let info: BootInfo
         private var serial: Drivers.Console
         private var output: Sender<TerminalPacket>?
-        private var packet = TerminalPacket(.diagnostic)
+        private var packet = TerminalPacket(.output)
         private var dirty = false
         private var idleTicks: UInt64 = 0
 
@@ -17,15 +19,40 @@
         /// Limit the number of prompt changes during a large paste.
         var needsFlush: Bool { queued >= 16 }
 
-        /// Replay early kernel bytes to the new reader without echoing them to serial a second time.
-        init(_ port: consuming Drivers.Console, gpu: consuming VirtioDomainDevice?) {
+        /// Capture the negotiated mode and the boot facts once for both forms of the summary.
+        init(
+            _ port: consuming Drivers.Console, cores: Int, memoryMiB: UInt64,
+            keyboard: BootInfo.Keyboard, gpu: consuming VirtioDomainDevice?
+        ) {
             var port = port
-            let output = GraphicalOutput.start(gpu, serial: &port)
-            var history: [UInt8] = []
-            port.replayBoot { history.append($0) }
+            let mode: ScreenMode?
+            if let display = GraphicalOutput.start(gpu, serial: &port) {
+                mode = display.mode
+                output = consume display.stream
+            } else {
+                mode = nil
+                output = nil
+            }
             serial = port
-            self.output = consume output
-            for byte in history { append(byte) }
+            info = BootInfo(cores: cores, memoryMiB: memoryMiB, mode: mode, keyboard: keyboard)
+        }
+
+        /// Preserve earlier echo before the panel. Keep serial output plain ASCII.
+        mutating func summary() {
+            begin(.summary(info))
+            if output != nil {
+                send(present: false)
+                dirty = true
+            }
+            begin(.output)
+            for byte in info.title.utf8 { serial.write(byte) }
+            serial.write("\n")
+            for (label, value) in info.fields {
+                for byte in label.utf8 { serial.write(byte) }
+                serial.write(": ")
+                for byte in value.utf8 { serial.write(byte) }
+                serial.write("\n")
+            }
         }
 
         /// Serial input remains available even when the display is offline.

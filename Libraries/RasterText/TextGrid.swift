@@ -5,6 +5,8 @@ public struct TextGrid {
         case log
         case text
         case prompt
+        case bird
+        case rule
     }
 
     /// One printable character and its palette entry.
@@ -45,11 +47,17 @@ public struct TextGrid {
         case 10: advance()
         case 13: column = 0
         case 32...126:
-            if column == columns { advance() }
-            cells[index(column, row)] = Cell(byte: byte, tone: tone)
-            column += 1
+            put(byte, tone: tone)
         default: break
         }
+    }
+
+    /// Places a compiled font slot. Raw input bytes above ASCII never enter this path.
+    public mutating func put(_ glyph: UInt8, tone: Tone) {
+        precondition(glyph >= 32 && Int(glyph) < 32 + RasterFont.glyphCount)
+        if column == columns { advance() }
+        cells[index(column, row)] = Cell(byte: glyph, tone: tone)
+        column += 1
     }
 
     /// The cell at visible coordinates.

@@ -23,9 +23,12 @@ make tools
 make run-keyboard
 ```
 
-Focus the QEMU window. After the boot diagnostics, try `version` or `help` at the
-`someOS>` prompt. Type `shutdown` to power off. The [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input)
-uses the US ASCII layout. The launching terminal mirrors the session over serial.
+Focus the QEMU window. The boot screen shows a text logo alongside the system
+version, CPU count, memory and device information. At the `someOS>` prompt,
+type `about` to print the summary again, `version` for the short banner, `help`
+for the command list or `shutdown` to power off. The [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input)
+uses the US ASCII layout. The launching terminal shows detailed boot diagnostics
+and an ASCII version of the session over serial.
 
 The [graphical terminal](docs/architecture/Display.md#graphical-terminal) starts at
 1280×720. Use `make run-keyboard RESOLUTION=1920x1080` to select another boot resolution.

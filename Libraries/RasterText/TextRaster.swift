@@ -1,9 +1,11 @@
 /// Paints a single retained B8G8R8X8 surface. Only changed cells and the cursor need redrawing.
 public struct TextRaster {
-    /// A warm, dark canvas and three ink levels, in RGB order.
+    /// A warm, dark canvas and role-specific ink colors, in RGB order.
     static let background: UInt32 = 0x151619
     static let log: UInt32 = 0xECA577
     static let text: UInt32 = 0xFFBD8C
+    static let bird: UInt32 = 0xFF713E
+    static let rule: UInt32 = 0x955238
     static let prompt: UInt32 = 0xFF824E
 
     private let view: Viewport
@@ -51,6 +53,8 @@ public struct TextRaster {
         case .log: color = Self.log
         case .text: color = Self.text
         case .prompt: color = Self.prompt
+        case .bird: color = Self.bird
+        case .rule: color = Self.rule
         }
 
         let left = view.left + column * view.cellWidth

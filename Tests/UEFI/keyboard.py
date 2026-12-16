@@ -82,7 +82,7 @@ def exercise(root, disk, keyboard, tablet, mixed=False):
                 type_keys(vm, ["shift-a", "backspace", "ctrl-c", *"version", "ret"])
                 until(f"{prompt}A\b \bversion\n{banner}\n{prompt}")
                 type_keys(vm, [*"help", "ret"])
-                until(f"{prompt}help\nhelp      List commands\nversion   Show system version\nshutdown  Power off\n{prompt}")
+                until(f"{prompt}help\nhelp      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off\n{prompt}")
                 type_keys(vm, [*"shutdown", "ret"])
                 until(f"{prompt}shutdown\nPowering off\n")
             else:

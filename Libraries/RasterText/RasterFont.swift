@@ -1,15 +1,18 @@
 /// One fixed-pitch face. Ink is a linear coverage byte, independent of screen colors.
 public struct RasterFont {
+    /// Printable ASCII, fifteen block elements and one horizontal rule.
+    public static let glyphCount = 111
+
     /// Cell dimensions in source pixels.
     public let width: Int
     public let height: Int
 
-    /// Row-major alpha masks, one per printable ASCII code starting at space.
+    /// Row-major alpha masks, starting at space, followed by the internal symbols.
     private let coverage: [UInt8]
 
     /// Expands the build's left-aligned masks once, before the first frame.
     public init(height: Int, rows: [UInt16]) {
-        precondition((2...32).contains(height) && rows.count == 95 * height)
+        precondition((2...32).contains(height) && rows.count == Self.glyphCount * height)
         let width = height / 2
         var pixels: [UInt8] = []
         pixels.reserveCapacity(rows.count * width)
@@ -26,7 +29,7 @@ public struct RasterFont {
     /// Accepts pre-rendered masks including antialiased glyphs.
     public init(width: Int, height: Int, coverage: [UInt8]) {
         precondition((1...64).contains(width) && (1...64).contains(height))
-        precondition(coverage.count == width * height * 95)
+        precondition(coverage.count == width * height * Self.glyphCount)
         self.width = width
         self.height = height
         self.coverage = coverage

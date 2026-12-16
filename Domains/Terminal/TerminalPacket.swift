@@ -2,10 +2,9 @@ import someOS
 
 /// A bounded piece of the console stream. The last packet of a batch requests presentation.
 public struct TerminalPacket: BitwiseCopyable, Transferable {
-    /// Distinguishes diagnostics and the prompt without interpreting their text.
+    /// Distinguishes boot facts and the prompt without interpreting their text.
     public enum Kind: BitwiseCopyable, Sendable {
-        case diagnostic
-        case welcome
+        case summary(BootInfo)
         case output
         case prompt
         case blink

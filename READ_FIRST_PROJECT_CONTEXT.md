@@ -60,8 +60,8 @@ Run Make targets from the repository root. The standard interface includes `buil
 | Command | What it does |
 |---|---|
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
-| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `version` or `shutdown`. |
-| `make run-keyboard` | Boots the graphical terminal with a serial mirror. Override the initial mode with `RESOLUTION=1920x1080`. |
+| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. |
+| `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
 | `make test-terminal` | Checks EFI terminal pixels at five resolutions, scrolling, command editing and three fallback paths. |
 | `make test-keyboard` | Exercises keyboard-only input, both input device orders, the serial fallback and switching sources while editing a line. |
 | `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
@@ -204,7 +204,7 @@ objects addressed by digest, snapshots and transactions.
 
 The [UEFI boot path](docs/architecture/Boot.md#uefi-disk-boot) loads the persistent
 kernel from a GPT disk and transfers the firmware memory map (stages 1–5).
-The [graphical terminal](docs/architecture/Display.md#graphical-terminal) mirrors the serial session. The console accepts commands from PL011 and an optional
+The [graphical terminal](docs/architecture/Display.md#graphical-terminal) renders the boot summary and `about` as text cells. The console accepts commands from PL011 and an optional
 [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input). The direct boot profile
 retains the demonstrations and storage tests.
 
