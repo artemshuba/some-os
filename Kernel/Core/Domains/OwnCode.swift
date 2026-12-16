@@ -185,6 +185,11 @@ enum OwnCode {
         Machine.enterKernel()
         Machine.unmaskInterrupts()
         takeKernelLock()
+
+        #if SELFTEST_EXCEPTION_MIGRATION
+            ExceptionMigration.beforeYield()
+        #endif
+
         Scheduler.yield()
 
         guard TypedDomain.isRunningDomainStopping else {

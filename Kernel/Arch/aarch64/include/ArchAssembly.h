@@ -35,6 +35,9 @@ uint64_t arch_smc(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3
 /// Masks D, A, I and F, then loops on WFI. Uses no stack. Never returns.
 _Noreturn void arch_halt(void);
 
+/// Returns DAIF.I as zero or one, without changing it.
+uint64_t arch_irqs_masked(void);
+
 /// Masks D, A, I and F. Uses no stack.
 void arch_mask_interrupts(void);
 

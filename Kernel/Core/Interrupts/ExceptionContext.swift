@@ -6,8 +6,8 @@ import Synchronization
 ///
 /// The kernel heap refuses to allocate or free while the calling core's is set: an interrupt
 /// handler cannot wait for the kernel lock, which its own core may hold. A fault or a panic may
-/// have stopped the heap half-way through a change. The interrupt entry point sets it
-/// for the interrupt's duration; `kernelFault` and `panic` set it for good, as they never return.
+/// have stopped the heap half-way through a change. The bit stays set until the interrupt returns
+/// or a contained fault abandons the job. A panic leaves it set for good.
 enum ExceptionContext {
     /// One bit for each core, ``Support/CoreIndex/bit``, set while that core handles an exception.
     ///
@@ -28,7 +28,18 @@ enum ExceptionContext {
     ///
     /// - Context: Any.
     static var isActive: Bool {
-        active.load(ordering: .relaxed) & callingCoreBits != 0
+        let snapshot = active.load(ordering: .relaxed)
+
+        #if SELFTEST_EXCEPTION_MIGRATION
+            ExceptionMigration.afterSnapshot(snapshot)
+        #endif
+
+        // An IRQ can move a domain job to a different core after the load. A bit from that
+        // earlier snapshot cannot identify its new core. IRQ, fault and panic paths all keep
+        // IRQs masked while their bit is set. Only then is the caller pinned for both reads.
+        guard snapshot != 0, Machine.interruptsAreMasked else { return false }
+
+        return snapshot & callingCoreBits != 0
     }
 
     /// Marks the start of an exception's handling on the calling core.
@@ -38,9 +49,9 @@ enum ExceptionContext {
         active.bitwiseOr(callingCoreBits, ordering: .relaxed)
     }
 
-    /// Marks the end of an interrupt's handling on the calling core, just before it returns.
+    /// Clears the calling core's bit before execution leaves the handler.
     ///
-    /// - Context: Interrupt, as its last step.
+    /// - Context: Interrupt before return, or contained fault before abandoning a job.
     static func leave() {
         active.bitwiseAnd(~callingCoreBits, ordering: .relaxed)
     }

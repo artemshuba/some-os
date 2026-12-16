@@ -35,7 +35,7 @@ So the seam has not rotted in the build's sense. What has piled up is in the sha
 | `ThreadStack`, `ThreadContext`, `makeContext`, `adoptBootContext`, `switchContext` | `Scheduler`, `KernelThread` | A stack from the host's memory and a context switch: `ucontext`, or a host thread per kernel thread with a hand-off. |
 | `calleeSavedRegistersSurvive` | `ThreadDemonstration` | The switch's own check; the hosted switch has its own. |
 | `counterFrequency`, `readCounter` | `KernelClock`, `TaskSleepDemonstration` | `mach_absolute_time` and its timebase. |
-| `maskInterrupts`, `unmaskInterrupts`, `waitForInterrupt` | `OwnCode`, `InterruptPath`, `KernelLock`, `CoreStartup`, `Panic` | Blocking and unblocking the host's signals; `sigsuspend`. |
+| `interruptsAreMasked`, `maskInterrupts`, `unmaskInterrupts`, `waitForInterrupt` | `ExceptionContext`, `OwnCode`, `InterruptPath`, `KernelLock`, `CoreStartup`, `Panic` | Reading and changing the host thread's signal mask and waiting with `sigsuspend`. |
 | `pauseWhileSpinning` | `KernelLock`, `DomainArena`, `CoresDemonstration` (through `pauseOrHaltForPanic`) | `sched_yield`, or nothing. |
 | `powerOff`, `halt` | `KernelMain`, `Panic` | Leaving the process. |
 | `coreIndex`, `Timer.startOnThisCore` (M5.5, 2026-12-14) | `InterruptPath`, `ExceptionContext` | The calling host thread's number among the kernel's, and a tick timer per host thread. |

@@ -519,7 +519,7 @@ it uses from below:
 | `InterruptController(discoveredIn:mappingInto:)`, `enable(_:)` | `Drivers` | claims, maps and brings up the GICv2, enables one line |
 | `InterruptLine(discoveredIn:ofDeviceCompatibleWith:at:)` | `Drivers` | a device's interrupt, taken once |
 | `Timer`, given the timer grant | `Arch` | the EL1 virtual timer |
-| `Machine.maskInterrupts()`, `unmaskInterrupts()`, `waitForInterrupt()` | `Arch` | `DAIF` and `wfi` |
+| `Machine.interruptsAreMasked`, `maskInterrupts()`, `unmaskInterrupts()`, `waitForInterrupt()` | `Arch` | `DAIF` and `wfi` |
 | `Fault`, `Fault.writeDetails(to:)` | `Arch` | a decoded CPU exception, printed by `panic` |
 | `Machine.verifyStartState()` | `Arch` | checks for EL1, cleared `.bss`, working memory routines, translation and the image's protection |
 | `Machine.writeDescription(to:)`, `writeTranslation(to:)` | `Arch` | architecture, level, image, stack; how code, constants and data are mapped |
@@ -626,10 +626,13 @@ order is the same on every boot. Kernel code never calls them: it writes Swift.
   fits, the hook takes `max(64, what the request needs)` pages more; when the frames are gone it
   panics. Pages are never given back.
 - **Who may allocate.** Thread context after `KernelHeap.start`. Before it, the hook panics with
-  `allocation before the kernel heap exists`. While `ExceptionContext` is set, by
-  `kernelInterrupt` for the interrupt's duration and by `kernelFault` and `panic` for good, it
-  panics with `allocation in exception context` (`memory freed in exception context` from
-  `free`). `make test-exception-paths` proves the second at build time:
+  `allocation before the kernel heap exists`. In an interrupt, fault or panic it stops with
+  `allocation in exception context` (`memory freed in exception context` from `free`).
+  `ExceptionContext` keeps one bit per core. All handlers keep IRQs masked until they clear
+  their bit or halt. With IRQs enabled, a domain may move between the mask load and the core
+  lookup, so the guard ignores the snapshot. With IRQs masked, it checks the calling core's
+  bit, since an ordinary thread can also mask IRQs. `make test-exception-migration` exercises
+  the move in a domain allocation. `make test-exception-paths` checks the handlers at build time:
   `Tests/Build/exception-paths.sh` walks the direct branches of the disassembly from
   `fault_entry` and `interrupt_entry`, and fails, printing the chain of callers, if it reaches
   `posix_memalign`, `free`, the scheduler (see Threads), or a function that calls through a

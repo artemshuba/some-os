@@ -23,7 +23,17 @@ enum DriverDemonstration {
 
         let entropyGaveBack = EntropyDemonstration.run(over: entropy, writingTo: &console)
         let diskGaveBack = DiskDemonstration.run(over: block, writingTo: &console)
+
+        #if SELFTEST_EXCEPTION_MIGRATION
+            ExceptionMigration.arm()
+        #endif
+
         let displayGaveBack = DisplayDemonstration.run(over: gpu, writingTo: &console)
+
+        #if SELFTEST_EXCEPTION_MIGRATION
+            ExceptionMigration.report(to: &console)
+        #endif
+
         let returned =
             entropyGaveBack && diskGaveBack && displayGaveBack && DomainRegistry.everyLineIsAtRest
             && KernelHeap.bufferPagesInUse == bufferPagesBefore && DomainRegistry.openSlotCount == openSlotsBefore
