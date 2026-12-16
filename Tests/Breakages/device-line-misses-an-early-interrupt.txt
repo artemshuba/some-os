@@ -1,0 +1,14 @@
+why: A driver that starts to wait after its interrupt came waits for one that never comes.
+file: Kernel/Core/Devices/DeviceLine.swift
+build: build
+test: test-boot
+sign: BOOT TEST: hang (expected pass)
+--- old
+        guard state != .fired else {
+            waker.wake()
+            return
+        }
+
+        // Another task woken by the same interrupt may have taken it first.
+--- new
+        // Another task woken by the same interrupt may have taken it first.

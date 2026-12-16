@@ -32,7 +32,7 @@ through the monitor. A timeout is always a failure.
 
 | Step | What it proves | How it fails |
 |---|---|---|
-| `test-harness` | The boot test and the exception-log check tell every outcome apart: each is run against a fake QEMU (`Tests/Boot/fake-qemu.sh`) fed chosen output. | The self-test names the case it misjudged. |
+| `test-harness` | The boot test and the exception-log check tell every outcome apart: each is run against a fake QEMU (`Tests/Boot/fake-qemu.sh`) fed chosen output. So does the tool of `make test-breakages` (below), on a small tree of its own (`Tests/Build/breakages-test.py`). | The self-test names the case it misjudged. |
 | `test-host` | The pure logic in `Support` and in the libraries works, on macOS, with the pinned toolchain (rule 10 of `docs/INVARIANTS.md`). For the store's format (`Tests/LibraryTests/StoreFormat`) that includes a disk that loses its power after every write and every flush, with choices of which unflushed blocks it kept, whole, torn or not at all, and one that refuses each request in turn: the store must open with the last answered commit or the one in progress (rules 26 and 27). Opening also checks a forgotten repair, a missing superblock copy beside a lost root, and an interrupted format with a lost root or map. Its power is lost up to three times over, with all cuts of the two copies of a superblock and samples of seeded ones of the rest, and it is tried on disks of 1 MiB to 2^48 blocks that take memory only where they were written. Large values (`LargeValues` there) are held against arrays of bytes under seeded writes, cuts, renames, snapshots, commits and steps of making room, and one of 1 GiB is written, read whole and edited. Making room (`Reclaim` there) is held against sets of blocks found in the disk's raw bytes by code that shares nothing with the library: nothing reached is free after any call, and exactly what is reached is in use after a quiet cycle. Every kind of call comes between every two steps of a cycle, sessions go on at random beside cycles, the power goes during them and during the cycle of the life after, the disk refuses each request, and a chain of 100,000 objects must be read in at most two reads an object. Objects in pieces are stored where no two free blocks lie side by side: at random beside cycles, with the power lost after every write, without room for the list of the pieces, and with lists that are broken or name other blocks. Last, 24 short traces of random steps (`Trace` there) go the way of `test-storage-trace` below, and a disk that forgets what it was told to flush must be found out by them, in a few steps. | A failed expectation with its file and line. |
 | `test-store-images` | The bytes that the store's engine writes are the format's. The library's tests write six stores to sparse disk images, up to 1 TiB, with trees of several levels, removed revisions, a thousand publications that make room, objects in pieces, made by hand and by the engine, and large values, one of them changed, cut off and renamed; `Tools/read-store.py`, which shares no code with the library, reads all they reach and must find what each test says. A wrong bit in any block in use must be found. | What the reader found wrong, or the image whose contents differ. |
 | `test-hosted-seam` | Everything above `Arch`, the libraries and the protocols included, builds for macOS as Embedded Swift, against the stub `Arch` in `Kernel/Arch/host-stub` (rule 15). Objects only: nothing is linked or run. | A compile error in a module above `Arch`. |
@@ -87,6 +87,26 @@ exception-log check sets aside, is in `docs/ARCHITECTURE.md`, "How a boot is jud
   builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the
   link; `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
+
+## Breakages: do the tests notice?
+
+A test that passes says little until it has been seen to fail. `make test-breakages` breaks a copy of the
+tree in `build/breakages`, in one place at a time, and requires that a test notices. Each file of
+`Tests/Breakages/` is one breakage: what would go wrong, the lines it changes, what builds them, the test
+that must fail, and a text that only this failure prints. `Tools/check-breakages.py` says how to write one,
+and how each may end:
+
+- **caught:** the test failed for that reason. Every breakage must end so.
+- **survived:** the test passed. Either it needs a scenario, or the breakage does no harm: another part
+  of the code already does the same, or what it breaks cannot be reached. Find out which before writing a
+  test, and do not keep a harmless one.
+- **wrong sign:** the test failed for another reason, which says nothing about this one.
+- **stale**, **not built:** the code has changed, and the breakage must follow it.
+
+The intact copy must pass first. A breakage of `Support` or of a library names a host test, with
+`FILTER=`, and takes some 15 seconds; one that needs a kernel takes about 30, and more when it hangs the
+boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step printed. It is not part of
+`make test`: run it when a stage ends, and for the breakages of a mechanism that changes.
 
 ## The self-test kernels
 

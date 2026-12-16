@@ -29,7 +29,8 @@ TOOLCHAIN_BIN := $(TOOLCHAIN)/usr/bin
 SWIFTC := $(TOOLCHAIN_BIN)/swiftc
 SWIFT := $(TOOLCHAIN_BIN)/swift
 # The host's unit tests, optimized as modules: see Package.swift.
-HOST_TESTS := $(SWIFT) test -c release -Xswiftc -enable-testing
+HOST_TESTS_FLAGS := -c release -Xswiftc -enable-testing
+HOST_TESTS := $(SWIFT) test $(HOST_TESTS_FLAGS)
 SWIFT_FORMAT := $(TOOLCHAIN_BIN)/swift-format
 CLANG := $(TOOLCHAIN_BIN)/clang
 LINKER := $(TOOLCHAIN_BIN)/ld.lld
@@ -466,6 +467,7 @@ BOOT_TEST := Tests/Boot/boot-test.sh
 EXCEPTION_LOG_CHECK := Tests/Boot/check-exception-log.sh --cores $(QEMU_CORES)
 HARNESS_SELF_TEST := Tests/Boot/harness-self-test.sh
 BUILD_SYSTEM_TEST := Tests/Build/build-system-test.sh
+BREAKAGES_TEST := Tests/Build/breakages-test.py
 EXCEPTION_PATHS_CHECK := Tests/Build/exception-paths.sh
 HOSTED_SEAM_CHECK := Tests/Build/hosted-seam.sh
 SOURCE_CHECKS := Tests/Lint/source-checks.sh
@@ -1185,7 +1187,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
-.PHONY: test-build-system concurrency picolibc
+.PHONY: test-build-system test-breakages build-host-tests concurrency picolibc
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -1384,13 +1386,23 @@ clean:
 # MARK: - Test steps
 
 # test-harness: runs the boot test and the exception-log check against a fake QEMU, to show that
-# they tell every outcome apart.
+# they tell every outcome apart, and the tool of test-breakages on a small tree of its own.
 test-harness:
 	sh $(HARNESS_SELF_TEST) $(BUILD_DIR)/harness-self-test
+	python3 -I $(BREAKAGES_TEST)
+
+# Which of the host tests run: all when empty.
+FILTER :=
 
 # test-host: runs the unit tests of Support and of the libraries on macOS with the pinned toolchain.
+# `FILTER=SupportTests` runs those of one module, and `FILTER=<suite>` or `FILTER=<suite>.<test>` fewer.
 test-host: check-tools
-	$(HOST_TESTS)
+	$(HOST_TESTS) $(if $(FILTER),--filter $(FILTER))
+
+# build-host-tests: builds what test-host runs, and only lists the tests. Not `swift build --build-tests`, whose
+# settings differ: each of the two would build everything again after the other.
+build-host-tests: check-tools
+	$(SWIFT) test list $(HOST_TESTS_FLAGS)
 
 # test-store-images: has the store library write stores of up to 1 TiB to sparse disk images, and
 # reads them with a decoder that shares no code with it.
@@ -2139,6 +2151,17 @@ test-hosted-seam: | check-tools
 # Not part of `test`: it builds the kernel several times.
 test-build-system:
 	sh $(BUILD_SYSTEM_TEST)
+
+# What test-breakages reads and runs, and the breakages it tries: all when empty.
+BREAKAGES_DIR := Tests/Breakages
+BREAKAGES_TOOL := Tools/check-breakages.py
+ONLY :=
+
+# test-breakages: breaks a copy of the tree in one place at a time, as each file of $(BREAKAGES_DIR) says, and
+# requires that the test it names fails, and for that reason. `ONLY=<name>` tries one, or several in quotes. Not
+# part of `test`: it looks at the tests, not at the code, and takes minutes.
+test-breakages: check-tools
+	python3 -I $(BREAKAGES_TOOL) $(BREAKAGES_DIR) $(BUILD_DIR)/breakages $(ONLY)
 
 # concurrency: builds the embedded concurrency runtime, which every kernel build does first.
 concurrency: $(CONCURRENCY_LIBRARY)

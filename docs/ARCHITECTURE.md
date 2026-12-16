@@ -1847,6 +1847,8 @@ Built:
   and `Accepted/Domain/`, sources that must build as one; `exception-paths.sh`, the call-graph check of the exception
   handlers; `hosted-seam.sh`, the build of everything above `Arch` for macOS; and the test of the
   build itself.
+- `Tests/Breakages` — one file for each place `make test-breakages` breaks in a copy of the tree, and the test
+  that must notice.
 - `Tests/Lint` — the source checks `make lint` runs.
 - `Tools` — `build-step.sh`, which runs one build step only when its command or the contents of
   its inputs changed; `build-concurrency.sh`, which builds the embedded concurrency runtime;
@@ -1930,4 +1932,5 @@ Planned **(default)**:
 | Host tests | `Tests/SupportTests`, `Tests/LibraryTests` | `Package.swift` |
 | Boot test | `Tests/Boot` | `boot-test.sh`, `check-exception-log.sh`, `harness-self-test.sh` |
 | Sources that must not compile, the exception paths' check, the build's own test | `Tests/Build` | `Rejected/`, `exception-paths.sh`, `build-system-test.sh` |
+| Breakages the tests must notice, the tool that tries them, its own test | `Tests/Breakages`, `Tools`, `Tests/Build` | `check-breakages.py`, `breakages-test.py` |
 | Mechanical checks | `Tests/Lint` | `source-checks.sh` |

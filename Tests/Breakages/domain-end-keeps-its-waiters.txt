@@ -1,0 +1,9 @@
+why: A channel wakes a task of a domain that has ended, whose arena is gone.
+file: Kernel/Core/Domains/Channel.swift
+build: build
+test: test-boot
+sign: SwiftOS: domains ping and pong: something was not given back
+--- old
+        state.dropWaiters(heldBy: holder)
+--- new
+        _ = holder

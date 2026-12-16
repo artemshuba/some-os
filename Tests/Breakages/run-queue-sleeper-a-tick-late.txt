@@ -1,0 +1,9 @@
+why: A sleeping thread wakes a tick after the one it asked for.
+file: Kernel/Support/Threads/RunQueue.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test sleepersWakeInTheOrderTheyAreDueAndNotBefore() recorded an issue
+--- old
+        let dueCount = sleeping.prefix { $0.tick <= now }.count
+--- new
+        let dueCount = sleeping.prefix { $0.tick < now }.count

@@ -1,0 +1,9 @@
+why: The thread that waited longest for its turn may never get one.
+file: Kernel/Support/Threads/RunQueue.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aWaitingThreadRunsOnlyOnceMadeReady() recorded an issue
+--- old
+            return ready.removeFirst()
+--- new
+            return ready.removeLast()
