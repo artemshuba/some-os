@@ -150,7 +150,7 @@ enum Scheduler {
     }
 
     /// Blocks the running thread until another makes it ready with ``makeReady(_:)``. For
-    /// ``Event`` and ``KernelThread/join()``, which first record who waits for what.
+    /// ``Event``, ``KernelThread/join()`` and ``ConsoleChannel``, which first record who waits for what.
     ///
     /// Panics in a task's code, as ``requireMaySwitch()`` says.
     static func block() {

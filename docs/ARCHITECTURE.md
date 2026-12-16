@@ -874,7 +874,8 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   console's owner drains, each line under the channel's name. A full channel makes the box's
   thread wait. A drain or stop wakes all waiting writers to recheck the buffer and their own stop
   requests under the kernel lock. A single wake could strand another writer with room to write,
-  or wake the wrong writer when one stops. The kernel reads the bytes as a `Span<UInt8>` over its own map of the box's frames,
+  or wake the wrong writer when one stops. `ConsoleChannelState` (`Support/Console`) holds the bytes
+  and the waiting writers and says whom to wake. The kernel reads the bytes as a `Span<UInt8>` over its own map of the box's frames,
   which cannot outlive the call.
 - **A box's memory, read by the kernel.** The kernel never dereferences a box's address. It
   looks the range up in the box's own record of what it mapped (`BoxMappings`), takes the page
@@ -1021,12 +1022,13 @@ the domains.
   sparing:)`), and `restart()` starts a new life, on a new thread and arena, lent the same grant.
   `dismiss()` closes the lent slots and lets the grant go. A `Supervisor` watches one domain from a
   kernel thread: it restarts it after a fault while its `RestartBudget` (`Support/Supervision`, 3
-  restarts within 100 ticks) allows, and otherwise, or after a finish or a stop, dismisses it. A
+  restarts within 100 ticks) allows, and otherwise, or after a finish or a stop, dismisses it:
+  `SupervisionState`, beside the budget, gives that one answer after every life. A
   driver is supervised on a fresh grant instead (`start(_:grantingEachLife:)`, invariant 25): each
   life is a new `TypedDomain` of the same name, started plainly, so its end closes every slot it
   held, a device's included, and the supervisor calls the composition root's closure for the next
-  life's grant only after that; there is nothing lent to dismiss. A stop that comes between two
-  lives reaches the next before its first job. It
+  life's grant only after that; there is nothing lent to dismiss. After a stop no life starts; one
+  that comes while the next life's grant is made ends that life before its first job. It
   counts the lives and keeps the endings of the last four only, so a domain that faults now and then
   for ever does not grow the kernel's heap. Messages queued in a lent channel are held by the
   kernel, so the next life receives them; a reply sender the dead life had received closes with it,
@@ -1125,7 +1127,7 @@ PL031 so.
 4. **An interrupt, delivered.** `next()` arms an idle line, then takes the interrupt or waits for it
    as a channel wait (`WaitSide.interrupt`). Cancellation removes the waiter. A retry reuses an
    outstanding arming or takes an already delivered interrupt with the line still disabled.
-   `DeviceLineState` tracks these three states under the kernel lock. The handler disables the
+   `DeviceLineState` tracks these three states and the waiting tasks under the kernel lock. The handler disables the
    line, sets its bit in the pending set and completes it, and returns "preempt", as a tick does.
    At the next switch on any core, `DeviceLine.deliverPending()` takes the set, beside
    `KernelClock.wakeDue`, and an armed line is marked fired and wakes its waiters. A level line the
@@ -1923,6 +1925,8 @@ Planned **(default)**:
 | Claiming devices from the device tree | `Kernel/Drivers/Discovery` | `DeviceInventory.swift`, `Device.swift` |
 | Reading the device tree from RAM, the firmware conduit | `Kernel/Arch/aarch64/Machine` | `DeviceTreeBlob.swift`, `PSCI.swift` |
 | Console | `Kernel/Drivers/Serial` | `EarlyConsole.swift`, `Console.swift`, `PL011.swift` |
+| What domains write to the console: the buffer, its writers and its reader | `Kernel/Core/Domains`, `Kernel/Support/Console` | `ConsoleChannel.swift`, `ConsoleChannelState.swift` |
+| Random steps of the kernel's bookkeeping beside a model, on the host | `Tests/SupportTests/RandomSteps` | `StepModel.swift`, `RandomSteps.swift`, `ConsoleChannelModel.swift`, `SupervisionModel.swift`, `DeviceLineModel.swift` |
 | First Swift code, fault entry, the boot's ticks, the demonstrations | `Kernel/Core/Boot` | `KernelMain.swift`, `KernelFault.swift`, `BootTicks.swift`, `HeapDemonstration.swift`, `ThreadDemonstration.swift`, `DomainDemonstration.swift` |
 | Threads, the scheduler, events | `Kernel/Core/Threads`, `Kernel/Support/Threads` | `Scheduler.swift`, `KernelThread.swift`, `Event.swift`, `RunQueue.swift`, `WaitQueue.swift` |
 | Tasks: the executor, the clock, the runtime's C names | `Kernel/Core/Concurrency`, `Kernel/Support/Threads`, `Kernel/Support/Time`, `Kernel/Arch/aarch64/Timer` | `KernelExecutor.swift`, `KernelClock.swift`, `Task+KernelClock.swift`, `RuntimeSupport.swift`, `TaskSleepers.swift`, `CounterSpan.swift`, `Machine+Counter.swift` |
@@ -1932,7 +1936,7 @@ Planned **(default)**:
 | The C library: its build, its port, a program on it | `Tools`, `Programs/libc`, `Programs/standard` | `build-picolibc.sh`, `start.c`, `system.c`, `console.c`, `primes.c` |
 | Typed domains: the thread, the arena, the routing, the services, the rules | `Kernel/Core/Domains`, `Kernel/someOS`, `Domains`, `Tools` | `TypedDomain.swift`, `TypedDomain+KernelEntry.swift`, `DomainArena.swift`, `DomainRegistry.swift`, `DomainServices.swift`, `Console.swift`, `Greeter/Greeter.swift`, `check-domain.sh` |
 | Typed domains: faults contained, the resume point, the own-code stack, thread-local words | `Kernel/Core/Domains`, `Kernel/Core/Boot`, `Kernel/Arch/aarch64/Threads`, `Domains` | `OwnCode.swift`, `DomainFault.swift`, `KernelFault.swift`, `abandon.S`, `Machine+Abandon.swift`, `TypedDomain.swift`, `ContainmentDemonstration.swift`, `Faulter/Faulter.swift` |
-| Typed domains: preemption, stop, restart and supervision | `Kernel/Arch/aarch64/Exceptions`, `Kernel/Core/Interrupts`, `Kernel/Core/Domains`, `Kernel/Support/Supervision`, `Kernel/Core/Boot`, `Domains` | `Vectors.S`, `InterruptPath.swift`, `KernelPreempted.swift`, `OwnCode.swift`, `TypedDomain.swift`, `Supervisor.swift`, `RestartBudget.swift`, `SupervisionDemonstration.swift`, `PlannedStop.swift`, `DomainStops/StopSweep.swift`, `Spinner/Spinner.swift`, `Counter/Counter.swift`, `Client/Client.swift` |
+| Typed domains: preemption, stop, restart and supervision | `Kernel/Arch/aarch64/Exceptions`, `Kernel/Core/Interrupts`, `Kernel/Core/Domains`, `Kernel/Support/Supervision`, `Kernel/Core/Boot`, `Domains` | `Vectors.S`, `InterruptPath.swift`, `KernelPreempted.swift`, `OwnCode.swift`, `TypedDomain.swift`, `Supervisor.swift`, `SupervisionState.swift`, `RestartBudget.swift`, `SupervisionDemonstration.swift`, `PlannedStop.swift`, `DomainStops/StopSweep.swift`, `Spinner/Spinner.swift`, `Counter/Counter.swift`, `Client/Client.swift` |
 | Typed domains: slots, channels, moving capabilities | `Kernel/Support/Exchange`, `Kernel/Core/Domains`, `Kernel/someOS`, `Domains` | `SlotTable.swift`, `ChannelState.swift`, `Channel.swift`, `DomainRegistry.swift`, `Sender.swift`, `Receiver.swift`, `ChannelWait.swift`, `Transferable.swift`, `Ping/Ping.swift`, `Pong/Pong.swift` |
 | Loading an ELF executable | `Kernel/Support/Box`, `Kernel/Core/Domains` | `ELFImage.swift`, `ELFSegment.swift`, `HardwareDomain.swift` |
 | Thread stacks and the switch | `Kernel/Support/Threads`, `Kernel/Arch/aarch64/Threads` | `ThreadStackLayout.swift`, `ThreadStackRegion.swift`, `context.S`, `Machine+Threads.swift` |

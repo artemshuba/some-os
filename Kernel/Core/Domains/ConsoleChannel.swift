@@ -23,7 +23,7 @@ final class ConsoleChannel {
     private static let capacity = 256
 
     /// The byte that ends a line.
-    static let lineFeed = UInt8(ascii: "\n")
+    static var lineFeed: UInt8 { ConsoleChannelState<KernelThread>.lineFeed }
 
     private static let reopenedReason: StaticString = "a console channel was given a writer after it closed"
     private static let unsharedReason: StaticString = "console channels drained together do not share their readiness"
@@ -31,14 +31,9 @@ final class ConsoleChannel {
     /// The channel's name, which starts every line written to it.
     let name: StaticString
 
-    /// Bytes written and not yet drained, oldest first.
-    private var bytes: [UInt8] = []
-
-    /// How many slots reach the channel: its writers.
-    private var writerCount = 0
-
-    /// Whether the last writer is gone: once the bytes are drained, the reader stops. Never cleared.
-    private var isClosed = false
+    /// The bytes not yet drained, the count of the slots that reach the channel, and the threads that wait
+    /// for room.
+    private var state = ConsoleChannelState<KernelThread>(capacity: ConsoleChannel.capacity)
 
     /// Whether the next byte shown starts a line on the console.
     private var atLineStart = true
@@ -46,24 +41,6 @@ final class ConsoleChannel {
     /// Signalled when bytes were added, or the channel closed; shared with the channels drained
     /// together with this one.
     private let filled: Event
-
-    /// Writers waiting for room. One drain may leave room for several partial lines, with no
-    /// further drain until every writer finishes. All must recheck the buffer.
-    private let drained = Event()
-
-    /// How many bytes the reader may show now: whole lines, or everything when the writer cannot go
-    /// on until the reader takes some, or has closed.
-    private var readyByteCount: Int {
-        guard !isClosed, bytes.count < Self.capacity else {
-            return bytes.count
-        }
-
-        guard let lastLineFeed = bytes.lastIndex(of: Self.lineFeed) else {
-            return 0
-        }
-
-        return lastLineFeed + 1
-    }
 
     /// A channel named `name`, drained alone.
     convenience init(name: StaticString) {
@@ -111,7 +88,7 @@ final class ConsoleChannel {
                 showed = true
             }
 
-            open.removeAll { $0.isClosed && $0.bytes.isEmpty }
+            open.removeAll { $0.state.isFinished }
 
             // Nothing was ready: wait for a writer. Writers are kernel code, never preempted, so none
             // can add bytes between the look above and the wait.
@@ -134,63 +111,68 @@ final class ConsoleChannel {
     /// when it says so.
     @discardableResult
     func write(_ chunk: Span<UInt8>, stoppingWhen shouldStop: () -> Bool = { false }) -> Int {
-        for offset in chunk.indices {
-            while bytes.count == Self.capacity {
-                filled.signal()
+        var writtenCount = 0
 
-                guard !shouldStop() else {
-                    return offset
-                }
+        while true {
+            writtenCount += state.write(chunk, from: writtenCount)
+            filled.signal()
 
-                drained.wait()
+            guard writtenCount < chunk.count, !shouldStop() else {
+                return writtenCount
             }
 
-            bytes.append(chunk[offset])
+            waitForRoom()
         }
-
-        filled.signal()
-        return chunk.count
     }
 
     /// Lets every writer check whether to stop. The one being stopped may be last in the queue.
     func interruptWriter() {
-        drained.wakeAll()
+        Self.wake(state.interruptWriters())
     }
 
     /// Counts one more writer: a slot now reaches the channel. Panics once the channel has closed.
     func openWriter() {
-        guard !isClosed else {
+        guard state.openWriter() else {
             panic(Self.reopenedReason)
         }
-
-        writerCount += 1
     }
 
     /// Counts one writer fewer; with the last one gone nothing more will be written, and the reader
     /// drains what is left and stops.
     func closeWriter() {
-        writerCount -= 1
-
-        guard writerCount == 0 else {
-            return
+        if state.closeWriter() {
+            filled.signal()
         }
-
-        isClosed = true
-        filled.signal()
     }
 
     /// Closes the channel when no writer ever reached it, so that its reader stops waiting for one:
     /// for a channel made for a domain that will never start. One with a writer is left as it is.
     func closeUnused() {
-        guard writerCount == 0, !isClosed else {
-            return
+        if state.closeUnused() {
+            filled.signal()
         }
-
-        isClosed = true
-        filled.signal()
     }
 
     // MARK: - Private
+
+    /// Makes each of `writers` ready to run.
+    private static func wake(_ writers: [KernelThread]) {
+        for writer in writers {
+            Scheduler.makeReady(writer)
+        }
+    }
+
+    /// Blocks the running thread until the reader makes room, or the writers are interrupted.
+    ///
+    /// Panics in a task's code, which must not block its thread.
+    private func waitForRoom() {
+        // Both check the context before anything changes.
+        let writer = Scheduler.current
+        Scheduler.requireMaySwitch()
+
+        state.waitForRoom(writer)
+        Scheduler.block()
+    }
 
     /// Shows the bytes ready on `console`, ending first the line `unfinished` left open if it is
     /// another channel's; ends the channel's own last line once it has closed. Returns whether it
@@ -200,15 +182,15 @@ final class ConsoleChannel {
         lineStart: StaticString,
         unfinished: inout ConsoleChannel?
     ) -> Bool {
-        let count = readyByteCount
+        let ready = state.takeReady()
 
-        if count > 0 {
+        if !ready.bytes.isEmpty {
             if let other = unfinished, other !== self {
                 console.write(Self.lineFeed)
                 other.atLineStart = true
             }
 
-            for byte in bytes[..<count] {
+            for byte in ready.bytes {
                 if atLineStart {
                     console.writeDiagnostic(lineStart)
                     console.write(name)
@@ -219,17 +201,16 @@ final class ConsoleChannel {
                 atLineStart = byte == Self.lineFeed
             }
 
-            bytes.removeFirst(count)
-            drained.wakeAll()
+            Self.wake(ready.waking)
             unfinished = atLineStart ? nil : self
         }
 
-        if isClosed && bytes.isEmpty && !atLineStart {
+        if state.isFinished && !atLineStart {
             console.write(Self.lineFeed)
             atLineStart = true
             unfinished = nil
         }
 
-        return count > 0
+        return !ready.bytes.isEmpty
     }
 }

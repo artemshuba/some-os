@@ -1,0 +1,11 @@
+why: A second task waiting for a device's interrupt sleeps on when it comes.
+file: Kernel/Support/Interrupts/DeviceLineState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test randomUseLosesNoInterruptAndStrandsNoTask() recorded an issue
+--- old
+        phase = .fired
+        return takeWaiters()
+--- new
+        phase = .fired
+        return waiters.isEmpty ? [] : [waiters.removeFirst().waiter]

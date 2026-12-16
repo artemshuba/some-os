@@ -1,0 +1,9 @@
+why: A life that faults after a stop was asked is followed by another.
+file: Kernel/Support/Supervision/SupervisionState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test randomLivesEndAsTheModelSays() recorded an issue
+--- old
+        guard isFault, !isStopping else {
+--- new
+        guard isFault else {

@@ -4,6 +4,5 @@ build: selftest-kernel-domain-stops
 test: test-domain-stops
 sign: a life started after a stop
 --- old
-            guard case .faultedInCode = ending, !isStopping else {
+        state.askToStop()
 --- new
-            guard case .faultedInCode = ending else {

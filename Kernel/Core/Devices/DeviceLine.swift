@@ -25,16 +25,13 @@ final class DeviceLine {
     /// The line.
     private let line: InterruptLine
 
-    /// What the driver has asked for and the scheduler has delivered.
-    private var state = DeviceLineState.idle
-
-    /// The tasks waiting for the interrupt, first to wait first.
-    private var waiters: [ChannelWaiter<TaskWaker>] = []
+    /// What the driver has asked for, what the scheduler has delivered, and the tasks that wait.
+    private var state = DeviceLineState<TaskWaker>()
 
     /// Whether the line is at rest: disabled at the controller, not armed, nothing fired and nobody
     /// waiting. Every line is when no domain holds it.
     var isAtRest: Bool {
-        state == .idle && waiters.isEmpty && !InterruptPath.isEnabled(line)
+        state.isAtRest && !InterruptPath.isEnabled(line)
     }
 
     /// Adopts `line` for driver domains: routed to the boot core, disabled.
@@ -79,23 +76,14 @@ final class DeviceLine {
     /// Registers a task of `holder` waiting for the interrupt, or wakes it at once when it fired
     /// meanwhile.
     func wait(_ waker: TaskWaker, id: UInt64, heldBy holder: SlotHolder) {
-        guard state != .fired else {
-            waker.wake()
-            return
-        }
-
         // Another task woken by the same interrupt may have taken it first.
         arm()
-        waiters.append(ChannelWaiter(id: id, holder: holder, waiter: waker))
+        state.wait(ChannelWaiter(id: id, holder: holder, waiter: waker))?.wake()
     }
 
     /// Wakes the waiting task `id`, taken out of the queue; does nothing when it was woken already.
     func cancelWait(id: UInt64) {
-        guard let index = waiters.firstIndex(where: { $0.id == id }) else {
-            return
-        }
-
-        waiters.remove(at: index).waiter.wake()
+        state.cancelWait(id: id)?.wake()
     }
 
     // MARK: - The kernel's
@@ -104,39 +92,24 @@ final class DeviceLine {
     /// without waking them, as their arena is about to go, and disables the line, so no interrupt
     /// comes until the next life arms it.
     func reset(droppingWaitersOf holder: SlotHolder) {
-        waiters.removeAll { $0.holder == holder }
-        quiet()
+        InterruptPath.disable(line)
+        state.reset(droppingWaitersOf: holder)
     }
 
     /// Returns the line to rest as its slot closes: disables it and wakes its waiting tasks, which
     /// then find the slot closed.
     func close() {
-        let waking = waiters
-        waiters = []
-        quiet()
+        InterruptPath.disable(line)
 
-        for waiter in waking {
-            waiter.waiter.wake()
+        for waiter in state.close() {
+            waiter.wake()
         }
     }
 
     /// Marks the armed line fired and wakes its waiters; does nothing for a line nobody armed.
     private func deliver() {
-        guard state.deliver() else {
-            return
+        for waiter in state.deliver() {
+            waiter.wake()
         }
-
-        let waking = waiters
-        waiters = []
-
-        for waiter in waking {
-            waiter.waiter.wake()
-        }
-    }
-
-    /// Disables the line and forgets that it was armed or fired.
-    private func quiet() {
-        InterruptPath.disable(line)
-        state = .idle
     }
 }

@@ -1,5 +1,5 @@
-/// A task waiting on one side of a channel: how to wake it, the id its cancellation names, and the
-/// holder it waits for, whose end drops it.
+/// A task waiting on one side of a channel, or for a device's interrupt: how to wake it, the id its
+/// cancellation names, and the holder it waits for, whose end drops it.
 public struct ChannelWaiter<Waiter> {
     /// The id a cancellation finds the waiter by.
     public let id: UInt64

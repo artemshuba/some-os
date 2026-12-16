@@ -1,0 +1,9 @@
+why: A second writer waiting on a full console is never woken, though the reader made room for both.
+file: Kernel/Support/Console/ConsoleChannelState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test randomUseLosesNoByteAndStrandsNoWriter() recorded an issue
+--- old
+        return (ready, takeWaitingWriters())
+--- new
+        return (ready, waitingWriters.isEmpty ? [] : [waitingWriters.removeFirst()])

@@ -52,11 +52,9 @@ final class Supervisor {
     /// Set before the start.
     var whenLetGo: (() -> Void)?
 
-    /// The restarts it may still make.
-    private var budget = RestartBudget(limit: Supervisor.restartLimit, windowTicks: Supervisor.restartWindowTicks)
-
-    /// Whether it was asked to stop the domain, which it then never restarts.
-    private var isStopping = false
+    /// Whether it was asked to stop the domain, the restarts it may still make, and so what follows a life.
+    private var state = SupervisionState(
+        budget: RestartBudget(limit: Supervisor.restartLimit, windowTicks: Supervisor.restartWindowTicks))
 
     /// The supervising thread, from the start on.
     private var thread: KernelThread?
@@ -116,7 +114,7 @@ final class Supervisor {
 
     /// Stops the domain for good: its life ends ``DomainEnd/stopped``, and no other starts.
     func stop() {
-        isStopping = true
+        state.askToStop()
         domain.stop()
     }
 
@@ -128,19 +126,7 @@ final class Supervisor {
     /// Joins each life; restarts the domain after a fault while the budget allows, and dismisses it
     /// otherwise.
     private func watch() {
-        while true {
-            let ending = domain.join()
-            record(ending)
-
-            guard case .faultedInCode = ending, !isStopping else {
-                break
-            }
-
-            guard budget.allowsRestart(atTick: InterruptPath.tickCount) else {
-                gaveUp = true
-                break
-            }
-
+        while endsALifeThatHasANext() {
             startNextLife()
         }
 
@@ -152,7 +138,28 @@ final class Supervisor {
         whenLetGo?()
     }
 
+    /// Joins the domain's life, records its ending, and returns whether another is to follow.
+    private func endsALifeThatHasANext() -> Bool {
+        let ending = domain.join()
+        record(ending)
+
+        switch state.nextStep(afterFault: ending.isFaultInCode, atTick: InterruptPath.tickCount) {
+        case .startNextLife:
+            return true
+
+        case .letGo:
+            return false
+
+        case .giveUp:
+            gaveUp = true
+            return false
+        }
+    }
+
     /// Starts the life after a fault: on the same grant, or as a new domain on a fresh one.
+    ///
+    /// No thread switch lies between the answer that there is to be one and the new domain being the one
+    /// ``stop()`` reaches, so no stop is lost between them.
     private func startNextLife() {
         guard let startOnFreshGrant else {
             domain.restart()
@@ -161,13 +168,6 @@ final class Supervisor {
 
         let next = TypedDomain(name: domain.name)
         domain = next
-
-        // A stop asked since the check in `watch` reached the last life; this one stops before its
-        // first job.
-        if isStopping {
-            next.stop()
-        }
-
         startOnFreshGrant(next)
     }
 

@@ -1,0 +1,9 @@
+why: A domain stopped while it waits behind another for room in a console never learns of its stop.
+file: Kernel/Support/Console/ConsoleChannelState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test randomUseLosesNoByteAndStrandsNoWriter() recorded an issue
+--- old
+        return takeWaitingWriters()
+--- new
+        return Array(takeWaitingWriters().prefix(1))
