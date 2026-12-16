@@ -1,0 +1,9 @@
+why: A task cancelled while it waits for a message goes on waiting.
+file: Kernel/Support/Exchange/ChannelState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aCancelledWaiterIsTakenOutOnce() recorded an issue
+--- old
+        if let index = receiveWaiters.firstIndex(where: { $0.id == id }) {
+--- new
+        if let index = receiveWaiters.firstIndex(where: { _ in false }) {

@@ -80,6 +80,7 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
 | `make test-console-writers` | Boots a kernel with two writers on one full console channel. Checks that both wake after a drain and that a stop reaches the second. Part of `make test`. |
 | `make test-build-system` | Checks the build itself in a scratch copy of the tree. Not part of `make test`. |
+| `make test-breakages` | Breaks a copy of the tree in one place at a time, as `Tests/Breakages/` says, and requires that the tests notice. `ONLY=<name>` tries one. Not part of `make test`. |
 | `make test-store-images` | Has the store's engine write stores of up to 1 TiB to sparse images, and reads them with a decoder of the host's own. Part of `make test`. |
 | `make test-store` | Boots the kernel three times on one disk image, has each boot find the document the one before committed, and go back to its first edition and forward again, and reads the store from the host after each. Part of `make test`. |
 | `make test-large-disk` | Boots the kernel twice on one disk of 1 TiB, and reads the store from the host after. Part of `make test`. |

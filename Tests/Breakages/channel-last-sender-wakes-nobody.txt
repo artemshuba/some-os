@@ -1,0 +1,9 @@
+why: A receiver already waiting never finds out that its last sender closed.
+file: Kernel/Support/Exchange/ChannelState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test theLastSenderLeavingWakesTheWaitingReceiver() recorded an issue
+--- old
+        return Self.takeAll(&receiveWaiters)
+--- new
+        return []

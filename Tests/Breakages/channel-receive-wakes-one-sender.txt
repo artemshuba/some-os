@@ -1,0 +1,9 @@
+why: A sender waiting behind a cancelled one is never woken, though the channel has room.
+file: Kernel/Support/Exchange/ChannelState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aWokenSenderThatNeverTriesAgainDoesNotStrandTheNext() recorded an issue
+--- old
+        return .received(message, waking: Self.takeAll(&sendWaiters))
+--- new
+        return .received(message, waking: sendWaiters.isEmpty ? [] : [sendWaiters.removeFirst().waiter])

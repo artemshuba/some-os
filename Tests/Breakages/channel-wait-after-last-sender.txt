@@ -1,0 +1,9 @@
+why: A receiver that starts to wait after the last sender closed waits for ever.
+file: Kernel/Support/Exchange/ChannelState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aWaitOnAClosedSideIsHandedBack() recorded an issue
+--- old
+        guard ring.isEmpty, senderCount > 0 else {
+--- new
+        guard ring.isEmpty else {

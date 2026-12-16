@@ -1,0 +1,9 @@
+why: Threads due at the same tick wake in the opposite order to the one they fell asleep in.
+file: Kernel/Support/Threads/RunQueue.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test sleepersWakeInTheOrderTheyAreDueAndNotBefore() recorded an issue
+--- old
+        let position = sleeping.firstIndex { $0.tick > tick } ?? sleeping.endIndex
+--- new
+        let position = sleeping.firstIndex { $0.tick >= tick } ?? sleeping.endIndex
