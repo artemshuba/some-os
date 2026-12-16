@@ -23,6 +23,15 @@ final class DisplayLives {
     /// How many frames each channel of a life's frame holds: its one frame.
     private static let frameCapacity = 1
 
+    /// The direct profile fixes the mode and exercises a restart. EFI negotiates once.
+    private let demonstration: Bool
+
+    /// After startup, require every new display to accept the current surface size.
+    private(set) var mode: ScreenMode?
+
+    /// The current driver's one-shot response during discovery.
+    private var ready: Receiver<ScreenMode>?
+
     /// The GPU's port, which every life drives.
     let port: VirtioPort
 
@@ -47,12 +56,29 @@ final class DisplayLives {
 
     /// The lives of a display over `port`, each linked to the compositor on `links`, whose expected
     /// lives write to console channels drained together with `console`.
-    init(over port: VirtioPort, linkingOn links: consuming Sender<DisplayLink>, drainedWith console: ConsoleChannel) {
+    init(
+        over port: VirtioPort, linkingOn links: consuming Sender<DisplayLink>, drainedWith console: ConsoleChannel,
+        demonstration: Bool = true
+    ) {
+        self.demonstration = demonstration
+        mode = demonstration ? .demo : nil
         self.port = port
         consoles = (0..<Self.expectedCount).map { _ in
             ConsoleChannel(name: Display.name, sharingReadinessWith: console)
         }
         self.links = consume links
+    }
+
+    /// Gives the supervised driver a bounded startup window. Serial remains independent.
+    func waitForMode() -> ScreenMode? {
+        for _ in 0..<BootTicks.ticksPerSecond {
+            if let detected = ready?.receiveWithoutWaiting() {
+                mode = detected
+                return detected
+            }
+            Scheduler.sleep(ticks: 1)
+        }
+        return nil
     }
 
     /// The grant of the next life, `domain`: its console, the port, an allowance on an account of its
@@ -65,7 +91,14 @@ final class DisplayLives {
             laterLivesStartedQuiet = laterLivesStartedQuiet && port.isQuiet
         }
 
-        let account = PageAccount(pageLimit: Display.allowancePages)
+        let account = PageAccount(pageLimit: demonstration ? Display.allowancePages : ScreenMode.maximumPages + 1)
+        var notify: Sender<ScreenMode>?
+        if mode == nil {
+            let channel = DomainServices.makeChannel(
+                of: ScreenMode.self, capacity: 1, senderHeldBy: domain.holder, receiverHeldBy: .kernel)
+            ready = consume channel.second
+            notify = consume channel.first
+        }
         accounts.append(account)
 
         let frames = DomainServices.makeChannel(
@@ -85,7 +118,8 @@ final class DisplayLives {
             allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
             frames: frames.first,
             drawn: drawn.second,
-            faultsAfterFrames: life == 1 ? Self.firstLifeFrameCount : nil)
+            faultsAfterFrames: demonstration && life == 1 ? Self.firstLifeFrameCount : nil,
+            requiredMode: mode, ready: consume notify)
     }
 
     /// Ends the lives once the supervisor let the domain go: closes the channel of links, so that

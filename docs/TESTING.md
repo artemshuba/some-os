@@ -19,7 +19,14 @@ without a keyboard diagnostic. The fourth reverses the order of the two devices,
 corrects a serial typo from the keyboard and shuts down through serial. Host tests
 cover the printable US layout, modifiers, releases, repeats and malformed events.
 
-Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard`
+`make test-terminal` compares QEMU screen captures with the original BDF rows and
+the expected RGB palette. It exercises 640×480, 1280×720, 1441×901, 1920×1080
+and 3840×2160, including prompt, boot log, keyboard correction, command output and
+scrolling. Three more boots check serial operation when two 4K buffers cannot fit
+in 128 MiB, when a mode exceeds the supported width and when no GPU is attached.
+The firmware can stop before loader entry for modes below 80×25 firmware cells.
+
+Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard` and `test-terminal`
 and checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `help`, an unknown command,

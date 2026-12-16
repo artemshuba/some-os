@@ -11,6 +11,9 @@ struct DiscoveredMachine: ~Copyable {
     #if EFI_KERNEL
         /// The first keyboard, when present. Serial-only machines need no input device.
         let keyboard: VirtioDomainDevice?
+
+        /// Optional monitor for the persistent console.
+        let gpu: VirtioDomainDevice?
     #else
         /// The real-time clock, claimed for the clock domain, which drives it
         /// (``ClockDemonstration``).

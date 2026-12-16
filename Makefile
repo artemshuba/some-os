@@ -273,7 +273,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := StoreFormat StoreTrace KeyboardLayout
+SWIFT_LIBRARIES := StoreFormat StoreTrace KeyboardLayout RasterText
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -282,7 +282,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # only Core sees: a domain's own search path holds someOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
 DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
-	Painter Compositor Display Storage Author Reader Hoarder Churner Streamer Inspector Replayer
+	Painter Compositor Display Terminal Storage Author Reader Hoarder Churner Streamer Inspector Replayer
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
 DOMAIN_CHECK := Tools/check-domain.sh
@@ -1236,8 +1236,13 @@ image: efi-kernel
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
-# run-keyboard: sends keys from the QEMU window to the serial console through VirtIO.
+# run-keyboard: boots the graphical terminal with a serial mirror. Override RESOLUTION=1280x720.
 run-keyboard: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: test-terminal
+# test-terminal: verifies rendered EFI console pixels, keyboard editing, scrolling and serial fallback.
+test-terminal: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # test-keyboard: checks VirtIO keyboard input, pointer detection and the serial fallback.
@@ -2308,15 +2313,23 @@ $(PROTOCOL_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Protocols/$(1)/*.swif
 endef
 $(foreach protocol,$(PROTOCOLS),$(eval $(call protocol-rule,$(protocol))))
 
+# Keep the font outside the kernel sources and generate only the printable characters.
+CONSOLE_BITMAP := $(BUILD_DIR)/generated/ConsoleBitmap.swift
+$(CONSOLE_BITMAP): Tools/console-font.py $(wildcard Fonts/Terminus/*.bdf.gz)
+	@mkdir -p $(@D)
+	python3 -I Tools/console-font.py $@
+
+domain-sources = $(sort $(wildcard Domains/$(1)/*.swift)) $(if $(filter Terminal,$(1)),$(CONSOLE_BITMAP))
+
 # Each domain: its sources must pass the domain rules, importing someOS, the protocols and the
 # libraries alone, then compile without the kernel's package name. One step does both, so a refused source never
 # leaves a module behind.
 define domain-rule
-$(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Domains/$(1)/*.swift)) $(SOMEOS_MODULE) $(PROTOCOL_MODULES) \
+$(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(call domain-sources,$(1)) $(SOMEOS_MODULE) $(PROTOCOL_MODULES) \
 		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
-	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES) $(PROTOCOLS)' $(SWIFTC) $(sort $(wildcard Domains/$(1)/*.swift)) -- \
+	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES) $(PROTOCOLS)' $(SWIFTC) $(call domain-sources,$(1)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
-		$(sort $(wildcard Domains/$(1)/*.swift))
+		$(call domain-sources,$(1))
 endef
 $(foreach domain,$(DOMAINS),$(eval $(call domain-rule,$(domain))))
 

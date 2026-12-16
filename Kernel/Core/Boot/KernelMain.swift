@@ -123,7 +123,7 @@ public func kernelMain() -> Never {
         let coreCount = CoreStartup.run(writingTo: &machine.console)
 
         #if EFI_KERNEL
-            ProductBoot.run(writingTo: machine.console, keyboard: KeyboardInput(machine.keyboard))
+            ProductBoot.run(writingTo: machine.console, keyboard: KeyboardInput(machine.keyboard), gpu: machine.gpu)
         #elseif SELFTEST_DOMAIN_STOPS
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
@@ -229,6 +229,13 @@ private func discoverMachine(
         // EDK II disables the PL031 in the tree. Product boot needs the architectural timer alone.
         // Discover and quiesce inherited queues, without granting anyone access to the boot disk.
         var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+        let gpu: VirtioDomainDevice?
+        if virtio.address(of: .gpu) != nil {
+            gpu = VirtioDiscovery.take(.gpu, from: &virtio)
+        } else {
+            gpu = nil
+        }
+
         let keyboard: VirtioDomainDevice?
         if virtio.address(of: .input) != nil {
             keyboard = VirtioDiscovery.take(.input, from: &virtio)
@@ -247,7 +254,7 @@ private func discoverMachine(
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
     #if EFI_KERNEL
-        return DiscoveredMachine(console: console, keyboard: keyboard)
+        return DiscoveredMachine(console: console, keyboard: keyboard, gpu: gpu)
     #else
         return DiscoveredMachine(console: console, clock: clock, entropy: entropy, block: block, gpu: gpu)
     #endif

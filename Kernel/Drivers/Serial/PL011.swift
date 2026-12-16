@@ -102,6 +102,20 @@ public struct PL011: ~Copyable {
     /// The port's registers, owned for the life of the driver.
     private let registers: MMIORegion
 
+    #if EFI_KERNEL
+        /// A bounded pre-heap transcript carried across discovery and replayed once.
+        var transcript = InlineArray<1024, UInt8>(repeating: 0)
+        var recorded = 0
+
+        /// Stops recording even if no monitor was discovered.
+        public mutating func replayBoot(to body: (UInt8) -> Void) {
+            for index in 0..<recorded {
+                body(transcript[index])
+            }
+            recorded = transcript.count
+        }
+    #endif
+
     private var data: Register<Data> {
         registers.register(at: Self.dataOffset)
     }
@@ -192,6 +206,13 @@ public struct PL011: ~Copyable {
 extension PL011: ByteSink {
     /// Sends one byte of text, with a carriage return before every line feed.
     public mutating func write(_ byte: UInt8) {
+        #if EFI_KERNEL
+            if recorded < transcript.count {
+                transcript[recorded] = byte
+                recorded += 1
+            }
+        #endif
+
         if byte == Self.lineFeed {
             transmit(Self.carriageReturn)
         }

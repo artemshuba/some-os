@@ -38,7 +38,9 @@ public enum Compositor: DomainProgram {
                 return
             }
 
-            record(surface.frame, shownBy: connection.life, in: &runs)
+            if grant.lastShown != nil {
+                record(surface.frame, shownBy: connection.life, in: &runs)
+            }
 
             guard await giveBack(surface, grant) else {
                 return
@@ -46,10 +48,11 @@ public enum Compositor: DomainProgram {
         }
 
         // The device keeps the frame's pages until its reset; the screen shows what it was given.
+        guard grant.lastShown != nil else { return }
         connection.frame = nil
         await grant.console.write("showed frames \(describe(runs)), each run through one life of the display")
-        try? await grant.lastShown.send(true)
-        _ = try? await grant.hold.receive()
+        try? await grant.lastShown?.send(true)
+        _ = try? await grant.hold?.receive()
     }
 
     /// Waits for the link to the next life of the display after life `life`, and for that life's

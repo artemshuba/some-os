@@ -16,17 +16,20 @@ the Swift 6.4.3 release toolchain, Xcode's SDK, QEMU 11.1.4, CMake and Python 3.
 Follow the [toolchain guide](docs/TOOLCHAIN.md) to prepare the Swift and picolibc
 source archives in `artifacts/downloads/`. The build checks their hashes locally.
 
-From the repository root, start an interactive serial console.
+From the repository root, boot the graphical terminal.
 
 ```sh
 make tools
-make run-uefi
+make run-keyboard
 ```
 
-After the boot diagnostics, try `version` or `help` at the `someOS>` prompt.
-Type `shutdown` to power off. For [VirtIO keyboard input](docs/architecture/Drivers.md#keyboard-input),
-use `make run-keyboard`. Focus the QEMU window and type there. The prompt, echo and
-command output remain in the launching terminal. The current layout is US ASCII.
+Focus the QEMU window. After the boot diagnostics, try `version` or `help` at the
+`someOS>` prompt. Type `shutdown` to power off. The [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input)
+uses the US ASCII layout. The launching terminal mirrors the session over serial.
+
+The [graphical terminal](docs/architecture/Display.md#graphical-terminal) starts at
+1280×720. Use `make run-keyboard RESOLUTION=1920x1080` to select another boot resolution.
+Resizing the window scales the picture. Use `make run-uefi` for a headless session.
 
 ## Boot profiles
 
@@ -47,7 +50,8 @@ and the loader's contract with the kernel.
 | --- | --- |
 | `make test-quick` | Host tests, storage images, direct boot and persistence across reboots |
 | `make test` | Full direct-boot suite, including fault handling and recovery |
-| `make test-uefi-kernel` | Persistent kernel, firmware memory map, serial console and VirtIO keyboard |
+| `make test-terminal` | Screenshots, console interaction and serial fallback |
+| `make test-uefi-kernel` | Firmware memory map, persistent kernel, serial commands, keyboard and terminal |
 | `make test-uefi` | Disk layout, loader and firmware handoff |
 | `make lint` | Swift formatting, source rules and boot diagnostics |
 | `make help` | All build, run and test targets |

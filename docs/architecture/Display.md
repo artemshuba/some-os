@@ -2,10 +2,46 @@
 
 [Architecture](../ARCHITECTURE.md) · [Invariants](../INVARIANTS.md) · [Testing](../TESTING.md)
 
-The direct boot demonstration separates drawing, composition and device access.
-`make run-display` keeps the final frame visible for thirty seconds. The UEFI
-console currently sends text to the serial port, including when a QEMU window
-captures [keyboard input](Drivers.md#keyboard-input).
+## Graphical terminal
+
+`make run-keyboard` boots the persistent EFI kernel on a disposable disk. QEMU opens
+a 1280×720 scanout. Set `RESOLUTION=1920x1080` on the make command line to change
+the initial mode. Resizing the host window leaves the guest grid unchanged.
+
+1. [GraphicalOutput](../../Kernel/Core/Boot/GraphicalOutput.swift) starts a supervised
+   [Display](../../Domains/Display/Display.swift) if the device tree contains a GPU.
+   The first enabled output must be scanout zero. The driver validates its size before
+   calculating memory requirements, then reports it after attaching the frame and
+   setting the scanout. Each axis is bounded independently, from 640×480 to 3840×2160.
+   A restart requires the same mode. Only the direct demo requests a deliberate fault.
+2. [Terminal](../../Domains/Terminal/Terminal.swift) reserves a second, equal-sized
+   surface under its own page allowance and reports readiness. Each buffer is one
+   contiguous run of pages. Two 4K buffers need about 63.3 MiB in addition to the
+   firmware and kernel. The interactive launcher provides 256 MiB. Driver discovery
+   and terminal startup have separate one-second budgets. An absent device, refused
+   mode or failed allocation leaves the serial session usable.
+3. [BootSession](../../Kernel/Core/Boot/BootSession.swift) replays up to 1024 bytes
+   of early kernel diagnostics from the PL011 owner's inline storage. Firmware output
+   stays on serial. The terminal removes the repeated system prefix and wraps long
+   fields. The existing command loop sends echo, edits and replies through the same
+   byte sink. Each graphical message holds up to 128 bytes and a role. A final message
+   triggers presentation. Idle ticks drive cursor blinking. If the bounded channel
+   fills or closes, serial continues and the session drops the graphical reader.
+4. [RasterText](../../Libraries/RasterText/) stores printable ASCII cells in a row
+   ring. A full line wraps on the next printable byte. The renderer updates changed
+   cells on the retained surface. The compositor copies that surface to the display
+   frame and returns it after presentation. Upload and flush still cover the whole frame.
+
+[The font compiler](../../Tools/console-font.py) reads four [Terminus](../../Fonts/Terminus/)
+BDF strikes at build time. The runtime expands the selected strike into coverage bytes.
+Cell sizes are 8×16, 10×20, 12×24 and 16×32, with integer doubling at 4K. The grid
+retains at least 80 columns and 30 rows. The palette uses a charcoal background,
+muted orange diagnostics, light orange output and a stronger prompt and cursor.
+There is no runtime font parser, shaping, scrollback or live mode switch.
+
+## Direct demonstration
+
+`make run-display` keeps the final frame visible for thirty seconds.
 
 ```text
 Painter ─── Surface ──→ Compositor ─── drawn frame ──→ Display ──→ VirtIO GPU
@@ -37,7 +73,7 @@ frame drawn into them; and `DisplayLink`, the two channel ends of one life of th
    short of the words a command asks for, `GET_DISPLAY_INFO`'s six of the first scanout, it has
    none; either stops the domain with a line.
 2. **Setup, in each life of the display.** `GET_DISPLAY_INFO` gives the first scanout's size,
-   which must be the screen's, 640x480 from the machine flags; `RESOURCE_CREATE_2D` makes resource
+   which the demo fixes at 640x480; `RESOURCE_CREATE_2D` makes resource
    1 of that size; the domain takes a frame of 300 pages, attaches it to the device and sends
    `RESOURCE_ATTACH_BACKING` with its memory entry, which the kernel writes; `SET_SCANOUT` puts the
    resource on the screen (5.7.6.1, 5.7.6.2). Then it hands the frame over to the compositor on
@@ -77,13 +113,16 @@ frame drawn into them; and `DisplayLink`, the two channel ends of one life of th
   boot never waits for their lines: a display that ends without a fault, refusing the screen it
   found, has only one life.
 
-## Current constraints
+## Direct demonstration constraints
 
 | Design choice | When to revisit it |
 | --- | --- |
 | The screen is one size, 640x480, which the display requires of its first scanout. The compositor brings one painter's surfaces to one resource, copying the whole surface into the display's frame each time, and the display transfers the whole screen; no damage list, no page flips, no blending of several surfaces. The painter draws one picture, filled outlines and rectangles in solid colours, with no gradients, text or images; white and gray on black, so the screenshot does not show the order of the colour channels. The painter has no timer: its 120 frames go by as fast as the machine draws them, in under a second in QEMU. No cursor, no 3D, no EDID, no blob resources; an attached buffer is one run of frames, so one memory entry, and stays attached until its slot closes or its device is reset; no `DETACH_BACKING`. | Several screens or windows, damage rectangles, page flips between resources, or frames paced by a clock. |
 
 ## Verification
+
+Run [the terminal tests](../TESTING.md#efi-image-and-handoff) with `make test-terminal`.
+The remaining checks exercise the direct demonstration.
 
 **Frame capture.** After the last frame the compositor drops the display's frame, while the device
 could still read it: the port keeps its pages until the device's reset, as required for attached buffers. It says the

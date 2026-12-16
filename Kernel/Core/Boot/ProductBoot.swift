@@ -2,6 +2,7 @@
     import Arch
     import Drivers
     import Support
+    import Terminal
     import someOS
 
     /// The persistent boot thread. Runs after both timers and the scheduler are live.
@@ -10,8 +11,10 @@
         private static let bytesPerTick = 64
 
         /// The boot console remains owned by this thread for the life of the system.
-        static func run(writingTo port: consuming Drivers.Console, keyboard: KeyboardInput?) -> Never {
-            var console = port
+        static func run(
+            writingTo port: consuming Drivers.Console, keyboard: KeyboardInput?, gpu: consuming VirtioDomainDevice?
+        ) -> Never {
+            var console = BootSession(port, gpu: gpu)
             console.writeDiagnostic("scheduler online\n")
             if let keyboard {
                 console.writeDiagnostic(keyboard.waitUntilReady() ? "keyboard online\n" : "keyboard timeout\n")
@@ -24,9 +27,11 @@
                     console.write("\n")
                 }
             #endif
+            console.begin(.welcome)
             version(to: &console)
             console.write("Type help for commands.\n")
             prompt(to: &console)
+            console.flush()
             var line = ConsoleLine()
             // Alternate the preferred source so neither can monopolize a tick.
             var preferKeyboard = true
@@ -47,13 +52,17 @@
                         execute(command, on: &console)
                         prompt(to: &console)
                     }
+
+                    // Bound the number of prompt transitions queued in a single tick.
+                    if console.needsFlush { break }
                 }
+                console.flush()
                 Scheduler.sleep(ticks: 1)
             }
         }
 
         /// A command never gets the raw disk or a reference to the loader.
-        private static func execute(_ command: ConsoleLine.Action, on console: inout Drivers.Console) {
+        private static func execute(_ command: ConsoleLine.Action, on console: inout BootSession) {
             switch command {
             case .version: version(to: &console)
             case .help: console.write("help      List commands\nversion   Show system version\nshutdown  Power off\n")
@@ -68,7 +77,7 @@
         }
 
         /// The boot banner and version command use the same text.
-        private static func version(to console: inout Drivers.Console) {
+        private static func version(to console: inout BootSession) {
             console.write(SystemIdentity.name)
             console.write(" ")
             console.write(SystemIdentity.version)
@@ -76,9 +85,11 @@
         }
 
         /// One prompt for each input line.
-        private static func prompt(to console: inout Drivers.Console) {
+        private static func prompt(to console: inout BootSession) {
+            console.begin(.prompt)
             console.write(SystemIdentity.name)
             console.write("> ")
+            console.begin(.output)
         }
     }
 #endif

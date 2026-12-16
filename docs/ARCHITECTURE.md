@@ -18,6 +18,7 @@ implementation in this revision.
 | Interrupts, cores, threads and tasks | [Scheduling](architecture/Scheduling.md) | [InterruptPath.swift](../Kernel/Core/Interrupts/InterruptPath.swift), [Scheduler.swift](../Kernel/Core/Threads/Scheduler.swift), [KernelExecutor.swift](../Kernel/Core/Concurrency/KernelExecutor.swift) |
 | Isolation, channels and supervision | [Domains](architecture/Domains.md) | [TypedDomain.swift](../Kernel/Core/Domains/TypedDomain.swift), [Supervisor.swift](../Kernel/Core/Domains/Supervisor.swift), [Box](../Kernel/Arch/aarch64/Box/) |
 | Device discovery, interrupts and queues | [Drivers](architecture/Drivers.md) | [DeviceInventory.swift](../Kernel/Drivers/Discovery/DeviceInventory.swift), [VirtioPort.swift](../Kernel/Core/Devices/VirtioPort.swift) |
+| Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../Kernel/Core/Boot/BootSession.swift), [Terminal](../Domains/Terminal/), [RasterText](../Libraries/RasterText/) |
 | Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Storage/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Domains/Painter/), [Compositor](../Domains/Compositor/), [Display.swift](../Domains/Display/Display.swift) |
@@ -60,8 +61,9 @@ Typing `version` exercises one of two input paths. The PL011 serial port supplie
 bytes from the host terminal. The optional VirtIO keyboard supplies key events to a
 driver domain, which tracks modifiers and translates key presses into ASCII bytes.
 Both paths share one [line editor](../Kernel/Support/Formatting/ConsoleLine.swift).
-Output goes to the serial terminal in either case. The graphics demonstration
-runs separately under direct boot.
+The boot session mirrors output to a terminal domain over a bounded channel.
+The terminal keeps a grid and renders a surface for the compositor. The direct boot
+demonstration uses the same compositor and display with a different painter.
 
 ## Isolation and ownership
 

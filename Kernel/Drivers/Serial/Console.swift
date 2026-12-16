@@ -37,6 +37,10 @@ extension PL011 {
         replacing early: consuming PL011
     ) throws(DiscoveryError) {
         // The early console's owner is gone from here on, so its registers may be handed out again.
+        #if EFI_KERNEL
+            let history = early.transcript
+            let count = early.recorded
+        #endif
         _ = consume early
         inventory.releaseEarlyConsoleRegisters()
 
@@ -50,6 +54,10 @@ extension PL011 {
             throw .registers(error)
         }
 
+        #if EFI_KERNEL
+            transcript = history
+            recorded = count
+        #endif
         EarlyConsole.consoleMoved(to: addresses)
     }
 }

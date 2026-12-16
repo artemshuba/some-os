@@ -24,13 +24,21 @@ public struct DisplayGrant: ~Copyable, Sendable {
     /// a life that never does.
     public let faultsAfterFrames: Int?
 
+    /// Nil for discovery. A restarted display must use its predecessor's dimensions.
+    public let requiredMode: ScreenMode?
+
+    /// One notification after the first successful attachment.
+    public let ready: Sender<ScreenMode>?
+
     public init(
         console: consuming Console,
         device: consuming VirtioDevice,
         allowance: consuming PageAllowance,
         frames: consuming Sender<AttachedBuffer>,
         drawn: consuming Receiver<AttachedBuffer>,
-        faultsAfterFrames: Int?
+        faultsAfterFrames: Int?,
+        requiredMode: ScreenMode? = .demo,
+        ready: consuming Sender<ScreenMode>? = nil
     ) {
         self.console = console
         self.device = device
@@ -38,5 +46,7 @@ public struct DisplayGrant: ~Copyable, Sendable {
         self.frames = frames
         self.drawn = drawn
         self.faultsAfterFrames = faultsAfterFrames
+        self.requiredMode = requiredMode
+        self.ready = consume ready
     }
 }

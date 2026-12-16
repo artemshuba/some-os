@@ -74,7 +74,8 @@ version from `SystemIdentity`, reads at most 64 bytes per tick and sleeps throug
 between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
 submit a line. Backspace and Delete edit it. A long line is discarded through the next line
 ending. `help` lists commands, `version` repeats the banner and `shutdown` powers off via PSCI.
-Unknown input leaves a fresh prompt. A graphical terminal and the store partition remain future work.
+Unknown input leaves a fresh prompt. The [graphical terminal](Display.md#graphical-terminal)
+receives a copy of the output. The store partition remains future work.
 
 See [Keyboard input](Drivers.md#keyboard-input) for VirtIO detection, key events
 and the interaction between the two input sources.
