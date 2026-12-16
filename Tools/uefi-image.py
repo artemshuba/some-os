@@ -7,6 +7,8 @@ import tempfile
 import uuid
 from zlib import crc32
 
+# Volume.readKernel caps the complete file, including debug sections outside PT_LOAD.
+MAX_KERNEL_BYTES = 16 << 20
 SECTOR = 512
 SECTORS = (1 << 30) // SECTOR
 ESP = 2048
@@ -102,12 +104,17 @@ def main():
     for name in ("loader", "kernel", "output"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
+    with args.kernel.open("rb") as source:
+        kernel = source.read(MAX_KERNEL_BYTES + 1)
+    if not kernel or len(kernel) > MAX_KERNEL_BYTES:
+        parser.error("kernel file must be nonempty and at most 16 MiB")
+
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         path = Path(temp) / "image"
         with path.open("xb") as disk:
             disk.truncate(SECTORS * SECTOR)
             partitions(disk)
-            volume(disk, args.loader.read_bytes(), args.kernel.read_bytes())
+            volume(disk, args.loader.read_bytes(), kernel)
         # Publish exactly once. Even a concurrent creator or a dangling symlink wins.
         try:
             os.link(path, args.output)

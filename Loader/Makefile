@@ -22,7 +22,7 @@ VARIANTS := DIRTY SKIP_ZERO BAD_HEADER BUSY STALE ALWAYS_STALE SMALL_MAP SMALL_T
 FAULTS := $(foreach name,$(VARIANTS),$(OUT)/$(name)/BOOTAA64.EFI)
 IMAGE := $(OUT)/someOS.img
 
-.PHONY: image run-uefi test-uefi uefi-files
+.PHONY: image run-uefi test-uefi test-uefi-direct uefi-files
 .DELETE_ON_ERROR:
 
 # Create a new image. An existing image belongs to the user.
@@ -37,6 +37,10 @@ run-uefi: uefi-files
 test-uefi: uefi-files $(FAULTS)
 	$(T)/swift test --package-path Loader --scratch-path $(OUT)/host
 	python3 -I Tests/UEFI/boot.py test $(OUT)
+
+# The root build supplies its direct ELF only to this integration test.
+test-uefi-direct: uefi-files
+	python3 -I Tests/UEFI/boot.py direct $(OUT) "$(DIRECT_KERNEL)"
 
 # Build both files on the ESP.
 uefi-files: $(APP) $(FIXTURE)

@@ -127,7 +127,7 @@ def inspect_tree(vm, root, ram, layout):
     print(f"Verified the copied FDT after shutdown ({ram} MiB)", flush=True)
 
 
-def boot(disk, ram, outcome, layout=None):
+def boot(disk, ram, outcome, layout=None, *, writable=False):
     """Normal cases require a clean PSCI shutdown. Refusals require their exact marker."""
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -141,7 +141,7 @@ def boot(disk, ram, outcome, layout=None):
             "-global", "virtio-mmio.force-legacy=false",
             "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={FIRMWARE}/edk2-aarch64-code.fd",
             "-drive", "if=pflash,unit=1,format=raw,file=vars.fd",
-            "-drive", f"file={disk},format=raw,readonly=on,if=none,id=esp",
+            "-drive", f"file={disk},format=raw,readonly={'off' if writable else 'on'},if=none,id=esp",
             "-device", "virtio-rng-device", "-device", "virtio-blk-device,drive=esp",
             "-device", "virtio-gpu-device,xres=640,yres=480", "-no-reboot",
         ]
@@ -198,8 +198,30 @@ def boot(disk, ram, outcome, layout=None):
     return log
 
 
+def check_kernel_size(root, loader, fixture):
+    """ELF debug data counts toward the 16 MiB file limit, independent of PT_LOAD sizes."""
+    kernel = root / "limit.elf"
+    image = root / "limit.img"
+    with kernel.open("wb") as stream:
+        stream.write(fixture.read_bytes())
+        stream.truncate(16 << 20)
+
+    command = [sys.executable, "-I", "Tools/uefi-image.py", loader, kernel, image]
+    subprocess.run(command, check=True)
+    verify(image, loader, kernel)
+    print("Testing the 16 MiB kernel file limit", flush=True)
+    boot(image, 128, PASS)
+
+    with kernel.open("ab") as stream:
+        stream.write(b"\0")
+    oversized = root / "oversized.img"
+    result = subprocess.run(command[:-1] + [oversized], capture_output=True)
+    check(result.returncode != 0 and b"16 MiB" in result.stderr and not oversized.exists(),
+          "published an image with an oversized kernel")
+
+
 def main():
-    mode, directory = sys.argv[1:]
+    mode, directory, *extra = sys.argv[1:]
     out = Path(directory).resolve()
     fixture = out / "kernel.elf"
     normal = out / "normal" / "BOOTAA64.EFI"
@@ -210,6 +232,15 @@ def main():
             image = root / (name + ".img")
             subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", loader, kernel, image], check=True)
             return image
+
+        if mode == "direct":
+            kernel, = extra
+            direct = Path(kernel)
+            disk = create("direct", kernel=direct)
+            verify(disk, normal, direct)
+            boot(disk, 128, "loader: incompatible kernel")
+            print(f"UEFI refused the direct kernel ({direct.stat().st_size} bytes) before handoff")
+            return
 
         disk = create("someOS")
         files = verify(disk, normal, fixture)
@@ -228,8 +259,12 @@ def main():
         check(result.returncode != 0 and b"already exists" in result.stderr, "overwrite allowed")
         for ram in (128, 256):
             print(f"Fresh UEFI boot, {ram} MiB", flush=True)
-            boot(disk, ram, PASS, layout)
-        check(digest(disk) == before, "disk changed")
+            # Only this disposable image is writable. Compare every byte after each shutdown.
+            boot(disk, ram, PASS, layout, writable=ram == 256)
+            check(digest(disk) == before, "disk changed")
+            print("Disk unchanged", "writable" if ram == 256 else "read-only", flush=True)
+
+        check_kernel_size(root, normal, fixture)
         for index, expected in enumerate(("no application", "loader: kernel missing or unreadable")):
             print("Testing", expected, flush=True)
             image = create("missing" + str(index))
@@ -240,7 +275,7 @@ def main():
 
         data = bytearray(fixture.read_bytes())
         note = data.index(b"someOS\0\0", data.index(b"\x07\0\0\0\x0c\0\0\0\x01\0\0\0someOS\0"))
-        for name, offset in (("abi", note + 8), ("direct", 56)):
+        for name, offset in (("abi", note + 8), ("missing note", 56)):
             print("Testing incompatible ELF", name, flush=True)
             changed = bytearray(data)
             changed[offset] = 2 if name == "abi" else 3

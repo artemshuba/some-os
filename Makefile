@@ -1193,7 +1193,7 @@ export QEMU QEMU_MACHINE_FLAGS
 build: $(KERNEL)
 
 # Keep the firmware build independent of the direct kernel graph.
-.PHONY: image run-uefi test-uefi
+.PHONY: image run-uefi test-uefi test-uefi-direct
 
 # image: writes a new build/uefi/someOS.img containing the EFI loader and handoff fixture.
 image:
@@ -1206,6 +1206,10 @@ run-uefi:
 # test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.
 test-uefi:
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-uefi-direct: verifies that the firmware loader refuses the actual direct-boot kernel.
+test-uefi-direct: $(KERNEL) | check-tools
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" DIRECT_KERNEL="$(KERNEL)" $@
 
 # run: boots the kernel in QEMU with its serial port on this terminal, its disk the image the last run
 # left in $(RUN_DISK_IMAGE). The first run makes it, of DISK_SIZE; `run-fresh` and `clean` start over.

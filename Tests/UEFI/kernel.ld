@@ -11,6 +11,7 @@ SECTIONS {
     /* First instruction at the kernel's physical entry. */
     . = KERNEL_BASE;
     .text : { *(.text*) } :code
+    CODE_END = ADDR(.text) + SIZEOF(.text);
     /* Two RW loads share one page, with eight bytes of padding between them. */
     .data ALIGN(PAGE_SIZE) : { *(.data*) } :data
     .bss ALIGN(16) (NOLOAD) : { *(.bss*) } :zero

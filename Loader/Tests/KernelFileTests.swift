@@ -59,6 +59,47 @@ struct KernelFileTests {
         #expect(lengths == [8, 8, 0])
     }
 
+    /// Move the program header table past the data and append the annotations in kernel.ld.
+    @Test
+    func zeroInitializedTLSRelroAndStackDescribeMemoryWithoutAddingLoads() {
+        var bytes = file
+        let first = bytes.count
+        let stride = 56
+        bytes.append(contentsOf: bytes[64..<288])
+        let tls = bytes.count
+        let relro = tls + stride
+        let stack = relro + stride
+        bytes.append(contentsOf: repeatElement(0, count: 3 * stride))
+        write(UInt(first), at: 32, in: &bytes)
+        write(7, at: 56, in: &bytes)
+
+        // PT_TLS, PT_GNU_RELRO and PT_GNU_STACK, with the permissions of the direct kernel.
+        write(0x400000007, at: tls, in: &bytes)
+        write(336, at: tls + 8, in: &bytes)
+        write(board.entry + 4104, at: tls + 16, in: &bytes)
+        write(board.entry + 4104, at: tls + 24, in: &bytes)
+        write(64, at: tls + 40, in: &bytes)
+        write(8, at: tls + 48, in: &bytes)
+        write(0x46474e552, at: relro, in: &bytes)
+        write(328, at: relro + 8, in: &bytes)
+        write(board.entry + 4096, at: relro + 16, in: &bytes)
+        write(board.entry + 4096, at: relro + 24, in: &bytes)
+        write(8, at: relro + 32, in: &bytes)
+        write(8, at: relro + 40, in: &bytes)
+        write(0x66474e551, at: stack, in: &bytes)
+
+        var lengths: [Int] = []
+        let accepted = KernelFile.plan(bytes.span.bytes, for: board) { lengths.append($0.fileBytes) }
+        #expect(accepted)
+        #expect(lengths == [8, 8, 0])
+
+        write(1, at: tls + 32, in: &bytes)
+        #expect(rejectedWithoutWrites(bytes))
+        write(0, at: tls + 32, in: &bytes)
+        write(0x76474e551, at: stack, in: &bytes)
+        #expect(rejectedWithoutWrites(bytes))
+    }
+
     @Test
     func everyTruncationBeforeTheLastFileByteIsRefused() {
         let bytes = file

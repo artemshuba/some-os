@@ -117,7 +117,8 @@ boots directly through the path below. The two disks have different layouts and 
    Partition at 1 MiB. The rest of the usable space is unassigned. On a fresh QEMU virt VM,
    EDK II finds `\EFI\BOOT\BOOTAA64.EFI` and enters its Embedded Swift thunk.
 2. `Loader/EFI/Volume.swift` opens `\SOMEOS\KERNEL.ELF` on the same device through the
-   loaded image and simple filesystem protocols. File pages are temporary. `KernelFile.plan`
+   loaded image and simple filesystem protocols. Both the image writer and the loader limit
+   the complete kernel file to 16 MiB, including debug data. File pages are temporary. `KernelFile.plan`
    validates the whole ELF before any copy. The loader reserves both 2 MiB windows at their
    link addresses, zeros the image slot, copies the exact PT_LOAD bytes and frees file pages.
    All addresses come from linker symbols through `Tools/uefi-layout.py`.

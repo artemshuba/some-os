@@ -16,17 +16,29 @@ of `make test` is for a stage that is done (`AGENTS.md`).
 
 Run `make test-uefi` separately. It builds in `build/uefi` with the same Swift toolchain.
 Host Swift tests cover short reads, early EOF, invalid ELF fields, truncation, a shared RW
-page and late errors before any destination write. The image reader checks both GPTs, the
-FAT copies, cluster chains and file bytes. A second creation must refuse the existing disk.
+page and late errors before any destination write. The direct kernel's zero-initialized TLS,
+RELRO and stack annotations must add no loads. Initialized TLS and an executable stack are
+refused. The image reader checks both GPTs, the FAT copies, cluster chains and file bytes.
+A second creation must refuse the existing disk. A file padded to 16 MiB must boot. One
+more byte must make the image writer refuse the file before publishing the disk.
 
-The guest tests use fresh EDK II variables, an immutable disk and a deadline for each boot.
-The normal runs require ordered loader and kernel diagnostics, PSCI shutdown, the copied
-FDT's device and memory properties at both RAM sizes, and an unchanged disk digest.
+The guest tests use fresh EDK II variables, a disposable disk and a deadline for each boot.
+The normal runs require ordered loader and kernel diagnostics, PSCI shutdown and the copied
+FDT's device and memory properties. The complete disk digest must stay the same after each
+boot, read-only at 128 MiB of RAM and writable at 256 MiB. The fixture checks the gap after
+code, all bytes following its data word to the end of the image slot, and all 4064 reserved
+header bytes. Run `make test-breakages ONLY="uefi-header-padding uefi-partial-zero"` to
+prove that the fixture catches a nonzero reserved word and a partially cleared slot.
+
 Other runs omit the application or kernel, change the note version, omit the note, occupy a
 slot, reduce map or FDT capacity, damage the handoff header, poison memory, check adjacent
 pages and deliberately skip zeroing. One stale exit key must recover on the next attempt.
 Continual stale keys must stop with the expected reason at the expected instruction, checked
 through the monitor. A timeout is always a failure.
+
+Run `make test-uefi-direct` to build the actual direct-boot kernel, put it on a temporary
+EFI disk and check for the loader's incompatible-kernel refusal before handoff. This separate
+check keeps the normal firmware suite independent of the direct build.
 
 ## The steps of `make test`
 

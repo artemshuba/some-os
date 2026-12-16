@@ -36,14 +36,24 @@ _start:
     adr x0, state_ok
     bl print
 
-    // A file-backed word, the alignment gap and all 4096 bytes of a zero-file-size segment.
+    // No PT_LOAD covers the gap up to the data page. Code can end on any byte.
+    ldr x1, =CODE_END
+    adr x2, pattern
+.Lgap:
+    cmp x1, x2
+    b.hs .Ldata
+    ldrb w3, [x1], #1
+    cbnz w3, .Limage
+    b .Lgap
+
+    // The data word is followed by the shared-page gap, BSS and the unused slot tail.
+.Ldata:
     adr x1, pattern
     ldr x2, [x1], #8
     ldr x3, =0x123456789abcdef0
     cmp x2, x3
     b.ne .Limage
-    adr x2, zeroes
-    add x2, x2, #4096
+    ldr x2, =SLOT_END
 1:  ldr x3, [x1], #8
     cbnz x3, .Limage
     cmp x1, x2
@@ -93,8 +103,16 @@ _start:
     msub w4, w4, w2, w3
     cbnz w4, .Lheader
 
-    // Every reserved page must still be EfiLoaderData in the final map, in any descriptor order.
+    // The v1 fields end at byte 32. The rest of the header page must be zero.
+    add x4, x1, #32
     add x1, x1, #4096
+.Lreserved:
+    ldr x5, [x4], #8
+    cbnz x5, .Lheader
+    cmp x4, x1
+    b.lo .Lreserved
+
+    // Every reserved page must still be EfiLoaderData in the final map, in any descriptor order.
     add x3, x1, x3
     ldr x4, =DEVICE_TREE_BASE
     ldr x5, =SLOT_END
