@@ -1,0 +1,17 @@
+why: A domain that guesses a slot's name uses a capability it was never given.
+file: Kernel/Support/Exchange/SlotTable.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aSlotAnswersOnlyItsHolder() recorded an issue
+--- old
+        guard let index = openIndex(of: slot), entries[index].holder == holder else {
+            return nil
+        }
+
+        return entries[index].content
+--- new
+        guard let index = openIndex(of: slot) else {
+            return nil
+        }
+
+        return entries[index].content

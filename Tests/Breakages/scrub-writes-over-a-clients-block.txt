@@ -1,0 +1,11 @@
+why: A scrub writes a copy over what a client stored there since.
+file: Libraries/StoreFormat/Scrub/ObjectSpace+Examining.swift
+build: build-host-tests
+test: test-host FILTER=ScrubRecoveryTests
+sign: Test aBlockThatSomebodyElseHasIsNotWrittenOver() recorded an issue
+--- old
+        guard mayRepair else {
+            return
+        }
+--- new
+        _ = mayRepair

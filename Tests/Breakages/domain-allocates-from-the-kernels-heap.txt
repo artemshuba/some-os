@@ -1,0 +1,10 @@
+why: A domain's objects lie in the kernel's heap, and outlive it there.
+file: Kernel/Core/Memory/KernelHeap.swift
+build: build
+test: test-boot
+sign: PANIC: kernel code ran without the kernel lock
+--- old
+        if OwnCode.isRunning {
+            return unsafe OwnCode.allocate(byteCount: byteCount, alignment: max(alignment, smallestAlignment))
+        }
+--- new

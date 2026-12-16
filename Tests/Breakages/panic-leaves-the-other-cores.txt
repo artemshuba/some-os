@@ -1,0 +1,12 @@
+why: The other cores go on while one panics.
+file: Kernel/Core/Interrupts/InterruptPath+Devices.swift
+build: selftest-kernel-core-fault
+test: test-core-fault
+sign: requirement failed: a line starts with "someOS: a core did not stop before the panic
+--- old
+                // Never completed: the core takes nothing more.
+                stopped.bitwiseOr(core.bit, ordering: .releasing)
+                Machine.halt()
+--- new
+                controller.complete(interrupt)
+                return .other

@@ -1,0 +1,14 @@
+why: Two cores that take a lock at the same moment both get it.
+file: Kernel/Support/Cores/SpinLock.swift
+build: build-host-tests
+test: test-host FILTER=SpinLockTests
+sign: Test "keeps a counter exact under contention from host threads" recorded an issue
+--- old
+        !held.exchange(true, ordering: .acquiring)
+--- new
+        guard !held.load(ordering: .acquiring) else {
+            return false
+        }
+
+        held.store(true, ordering: .relaxed)
+        return true

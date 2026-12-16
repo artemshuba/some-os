@@ -1,0 +1,10 @@
+why: A driver's end leaves its device running, with the buffers it was given.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: the device was not reset, or a buffer stayed with it
+--- old
+        line.close()
+        transport.reset()
+--- new
+        line.close()

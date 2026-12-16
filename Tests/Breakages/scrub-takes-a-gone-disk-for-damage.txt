@@ -1,0 +1,10 @@
+why: A disk that answers nothing counts as a store that lost everything.
+file: Libraries/StoreFormat/Scrub/ObjectSpace+Examining.swift
+build: build-host-tests
+test: test-host FILTER=ScrubRecoveryTests
+sign: Test aDiskThatIsGoneEndsTheScrub() recorded an issue
+--- old
+        throw failure
+    }
+--- new
+    }

@@ -1,0 +1,10 @@
+why: The next driver of a device takes an interrupt that came for the last one.
+file: Kernel/Support/Interrupts/DeviceLineState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test anInterruptAfterCloseDoesNotReachTheNextHolder() recorded an issue
+--- old
+    public mutating func close() -> [Waiter] {
+        phase = .idle
+--- new
+    public mutating func close() -> [Waiter] {

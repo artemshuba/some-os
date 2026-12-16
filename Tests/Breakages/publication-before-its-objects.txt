@@ -1,0 +1,10 @@
+why: A publication is durable before what it leads to.
+file: Libraries/StoreFormat/Engine/StoreEngine.swift
+build: build-host-tests
+test: test-host FILTER=EngineRecoveryTests
+sign: Test aLossOfPowerLeavesTheLastAnsweredCommitOrTheOneInProgress() recorded an issue
+--- old
+        try await space.medium.flush()
+        try await space.write(next)
+--- new
+        try await space.write(next)

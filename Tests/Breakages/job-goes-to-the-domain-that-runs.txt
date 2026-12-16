@@ -1,0 +1,9 @@
+why: A task of one domain that another wakes runs on the other's thread, over the other's heap.
+file: Kernel/Core/Concurrency/KernelExecutor.swift
+build: build
+test: test-boot
+sign: BOOT TEST: hang (expected pass)
+--- old
+            if let domain = DomainRegistry.owner(ofAddress: unsafe unsafeBitCast(job, to: UInt.self)) {
+--- new
+            if let domain = Scheduler.current.domain {

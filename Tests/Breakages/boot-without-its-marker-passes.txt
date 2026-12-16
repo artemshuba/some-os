@@ -1,0 +1,9 @@
+why: A boot that ends early, without its marker, counts as a pass.
+file: Tests/Boot/boot-test.sh
+build: check-tools
+test: test-harness
+sign: HARNESS SELF-TEST: FAIL marker-inside-a-line-is-no-marker
+--- old
+    outcome=no-marker
+--- new
+    outcome=pass

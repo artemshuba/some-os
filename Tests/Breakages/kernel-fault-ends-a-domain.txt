@@ -1,0 +1,9 @@
+why: A fault in kernel code that a domain called ends the domain, and the kernel goes on broken.
+file: Kernel/Core/Domains/OwnCode.swift
+build: selftest-kernel-domain-kernel-trap
+test: test-domain-kernel-trap
+sign: FAULT CHECK: expected one panic at the deliberate fault site and no PASS
+--- old
+        guard fault.isFromOwnCode, isRunning, Machine.canAbandon, let domainFault = DomainFault(fault) else {
+--- new
+        guard Machine.canAbandon, let domainFault = DomainFault(fault) else {

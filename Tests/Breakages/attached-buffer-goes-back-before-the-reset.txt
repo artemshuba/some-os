@@ -1,0 +1,15 @@
+why: The frames of a closed buffer are given out again while its device still reads them.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: build
+test: test-boot
+sign: no line starts with "someOS: display: the frame the compositor let go of
+--- old
+        if transport.isReset {
+            detach(frames)
+        } else {
+            lettingGo.append(frames)
+        }
+--- new
+        frames.attachment = nil
+        frames.isInFlight = false
+        frames.release()

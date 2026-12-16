@@ -1,0 +1,11 @@
+why: What a scrub kept for its walk stays after it is stopped.
+file: Libraries/StoreFormat/Scrub/StoreEngine+Scrubbing.swift
+build: build-host-tests
+test: test-host FILTER=ScrubRecoveryTests
+sign: Test aStoppedScrubKeepsNothing() recorded an issue
+--- old
+        scrub = nil
+        space.marks = nil
+        pins.endKeeping()
+--- new
+        scrub = nil

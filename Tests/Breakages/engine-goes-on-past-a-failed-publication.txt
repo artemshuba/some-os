@@ -1,0 +1,8 @@
+why: An engine that does not know which publication the disk holds takes more commits.
+file: Libraries/StoreFormat/Engine/StoreEngine.swift
+build: build-host-tests
+test: test-host FILTER=EngineRecoveryTests
+sign: Test anEngineWhosePublicationFailedTakesNothingMore() recorded an issue
+--- old
+        hasEnded = true
+--- new

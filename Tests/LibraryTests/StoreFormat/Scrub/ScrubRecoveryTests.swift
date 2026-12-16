@@ -100,6 +100,26 @@ struct ScrubRecoveryTests {
         #expect(engine.scrubReport.blockCount == store.copies.count * 2 + store.singleBlocks.count)
     }
 
+    /// A session ends while a scrub walks, and the scrub is stopped. What only that session had goes with the
+    /// next cycle.
+    @Test func aStoppedScrubKeepsNothing() async throws {
+        let store = try await ScrubbedStore()
+        var engine = try await store.disk.openEngine()
+        let holder = engine.makePinHolder()
+        engine.pin(try await engine.put(SampleDocument(title: "in no revision")), for: holder)
+        #expect(engine.startScrubbing() == true)
+
+        while engine.scrub?.walk == nil {
+            _ = try await engine.goOnScrubbing()
+        }
+
+        engine.release(holder)
+        engine.stopScrubbing()
+        #expect(engine.isScrubbing == false && engine.space.marks == nil)
+        try await engine.reclaimAll()
+        try await engine.checkNothingElseIsTaken(on: store.disk, "after a scrub that was stopped")
+    }
+
     /// A cycle that begins ends the scrub, whose report says that it is not complete; none begins beside a cycle.
     @Test func aCycleComesBeforeAScrub() async throws {
         let store = try await ScrubbedStore()

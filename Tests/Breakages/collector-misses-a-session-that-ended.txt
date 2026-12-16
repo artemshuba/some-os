@@ -1,0 +1,13 @@
+why: What a session made reachable as it ended is freed by the walk under way.
+file: Libraries/StoreFormat/Reclaim/Pins.swift
+build: build-host-tests
+test: test-host FILTER=ReclaimInterleavingTests
+sign: Test aCallBetweenAnyTwoStepsLosesNothing(call:limits:) recorded an issue
+--- old
+        if keepsReleased {
+            held[index].isReleased = true
+        } else {
+            held.remove(at: index)
+        }
+--- new
+        held.remove(at: index)

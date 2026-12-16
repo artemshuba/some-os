@@ -1,0 +1,10 @@
+why: A domain that ended leaves the page frames of its heap behind.
+file: Kernel/Core/Domains/TypedDomain.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: filler stopped at each kernel entry: round
+--- old
+        arenaBytesAtEnd = ended.bytesInUse
+        KernelHeap.endArena(ended)
+--- new
+        arenaBytesAtEnd = ended.bytesInUse

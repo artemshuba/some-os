@@ -1,0 +1,9 @@
+why: The next life of a driver counts on from where the last one's queue was.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: PANIC: a virtio device returned a buffer it was not given
+--- old
+            (queue, features) = Self.bringUp(transport, ringsAt: queue.base)
+--- new
+            features = Self.bringUp(transport, ringsAt: queue.base).features

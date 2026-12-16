@@ -1,0 +1,8 @@
+why: A revision somebody reads is freed under them.
+file: Libraries/StoreFormat/Reclaim/StoreEngine+Reclaiming.swift
+build: build-host-tests
+test: test-host FILTER=aRevisionSomebodyHasOpenStaysUntilTheyLetGo
+sign: Test aRevisionSomebodyHasOpenStaysUntilTheyLetGo() recorded an issue
+--- old
+        pins.pin(link, for: holder)
+--- new

@@ -1,0 +1,9 @@
+why: An object stored while the collector walks is freed by it.
+file: Libraries/StoreFormat/Space/ObjectSpace.swift
+build: build-host-tests
+test: test-host FILTER=ReclaimInterleavingTests
+sign: Test aCallBetweenAnyTwoStepsLosesNothing(call:limits:) recorded an issue
+--- old
+            try await marks?.set(.protected, for: run, on: medium)
+--- new
+            try await marks?.set(.unseen, for: run, on: medium)

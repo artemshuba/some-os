@@ -1,0 +1,11 @@
+why: Code that gives a run of page frames back twice compiles.
+file: Kernel/Support/Memory/PageFrameAllocator.swift
+build: build
+test: test-fixture
+sign: CopiesPageFrameRun.swift compiled, but the kernel's flags must reject it
+--- old
+    public mutating func free(_ run: consuming PageFrameRun) {
+        free(frames: run.relinquish())
+--- new
+    public mutating func free(_ run: borrowing PageFrameRun) {
+        free(frames: run.addresses)

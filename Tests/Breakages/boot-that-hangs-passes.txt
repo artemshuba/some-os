@@ -1,0 +1,9 @@
+why: A boot that its time limit ended counts as a pass.
+file: Tests/Boot/boot-test.sh
+build: check-tools
+test: test-harness
+sign: HARNESS SELF-TEST: FAIL deliberate-hang-passes
+--- old
+    outcome=hang
+--- new
+    outcome=pass

@@ -1,0 +1,10 @@
+why: After a domain's fault its thread still counts as handling an exception, and the kernel stops.
+file: Kernel/Core/Domains/OwnCode.swift
+build: build
+test: test-boot
+sign: , syndrome 0x
+--- old
+        recordAbandon(.faultedInCode(domainFault))
+        ExceptionContext.leave()
+--- new
+        recordAbandon(.faultedInCode(domainFault))

@@ -1,0 +1,9 @@
+why: A domain that finished is started again.
+file: Kernel/Support/Supervision/SupervisionState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aLifeThatFinishedIsTheLast() recorded an issue
+--- old
+        guard isFault, !isStopping else {
+--- new
+        guard !isStopping else {

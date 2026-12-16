@@ -1,0 +1,9 @@
+why: A domain that never awaits can not be stopped.
+file: Kernel/Core/Domains/OwnCode.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: a typed domain went on past its stop
+--- old
+        guard TypedDomain.isRunningDomainStopping else {
+--- new
+        guard TypedDomain.isRunningDomainStopping && Scheduler.current.domain == nil else {

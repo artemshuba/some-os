@@ -1,0 +1,10 @@
+why: A domain that calls the kernel changes its state beside another core.
+file: Kernel/Core/Domains/OwnCode.swift
+build: build
+test: test-boot
+sign: PANIC: kernel code ran without the kernel lock
+--- old
+        InterruptPath.noteKernelCode()
+        KernelLock.acquire()
+--- new
+        InterruptPath.noteKernelCode()

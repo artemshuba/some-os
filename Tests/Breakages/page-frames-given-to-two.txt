@@ -1,0 +1,11 @@
+why: A run of page frames is handed out over frames that somebody else has.
+file: Kernel/Support/Memory/PageFrameAllocator.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test randomUseMatchesAModel() recorded an issue
+--- old
+            if isTaken(frame) {
+                runLength = 0
+            } else {
+--- new
+            if !isTaken(frame) {

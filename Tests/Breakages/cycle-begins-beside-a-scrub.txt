@@ -1,0 +1,10 @@
+why: A cycle that makes room and a scrub share one set of marks.
+file: Libraries/StoreFormat/Reclaim/StoreEngine+Reclaiming.swift
+build: build-host-tests
+test: test-host FILTER=ScrubRecoveryTests
+sign: Test aCycleComesBeforeAScrub() recorded an issue
+--- old
+        stopScrubbing()
+        var next = ReclaimCycle(limits: limits)
+--- new
+        var next = ReclaimCycle(limits: limits)

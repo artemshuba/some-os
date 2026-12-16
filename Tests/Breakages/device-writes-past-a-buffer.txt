@@ -1,0 +1,9 @@
+why: A driver has its device write past the end of a buffer it gave up.
+file: Kernel/Support/Virtio/ChainLayout.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aSegmentOutsideItsBufferIsRefused() recorded an issue
+--- old
+            guard segment.offset >= 0, segment.byteCount <= bufferByteCounts[segment.buffer] - segment.offset else {
+--- new
+            guard segment.offset >= 0 else {

@@ -1,0 +1,9 @@
+why: A domain makes the kernel keep as many channels as it likes, by sending them away in messages.
+file: Kernel/Core/Domains/DomainRegistry.swift
+build: build
+test: test-boot
+sign: no line starts with "someOS: domain ping: channels sent away inside messages
+--- old
+        return open(content, heldBy: holder, chargedTo: holder)
+--- new
+        return open(content, heldBy: holder, chargedTo: .kernel)

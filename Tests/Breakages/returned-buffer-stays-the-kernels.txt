@@ -1,0 +1,8 @@
+why: A buffer the device returned is not its driver's again, and never comes back.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: entropy stopped at each kernel entry: round
+--- old
+            DomainRegistry.move(buffer.slot, from: .kernel, to: holder)
+--- new

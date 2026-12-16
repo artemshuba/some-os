@@ -1,0 +1,9 @@
+why: A scrub writes the copy that is whole again, and leaves the bad one.
+file: Libraries/StoreFormat/Scrub/ObjectSpace+Examining.swift
+build: build-host-tests
+test: test-host FILTER=ScrubTests
+sign: Test everyBadCopyIsFoundAndWrittenAgain() recorded an issue
+--- old
+            let bad = isFirstWhole ? blocks.mirror : blocks.primary
+--- new
+            let bad = isFirstWhole ? blocks.primary : blocks.mirror

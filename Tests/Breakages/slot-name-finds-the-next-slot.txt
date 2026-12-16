@@ -1,0 +1,8 @@
+why: The name of a closed capability finds whatever took its place.
+file: Kernel/Support/Exchange/SlotTable.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aStaleNameFindsNothingAfterItsIndexIsReused() recorded an issue
+--- old
+        entries[index].generation &+= 1
+--- new

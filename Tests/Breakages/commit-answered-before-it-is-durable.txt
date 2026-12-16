@@ -1,0 +1,10 @@
+why: A commit that was answered is gone after a loss of power.
+file: Libraries/StoreFormat/Engine/StoreEngine.swift
+build: build-host-tests
+test: test-host FILTER=EngineRecoveryTests
+sign: Test aLossOfPowerLeavesTheLastAnsweredCommitOrTheOneInProgress() recorded an issue
+--- old
+        try await space.write(next)
+        try await space.medium.flush()
+--- new
+        try await space.write(next)

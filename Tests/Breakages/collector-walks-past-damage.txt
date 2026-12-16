@@ -1,0 +1,13 @@
+why: What lies under an object that cannot be read is freed.
+file: Libraries/StoreFormat/Reclaim/StoreWalk.swift
+build: build-host-tests
+test: test-host FILTER=ReclaimRecoveryTests
+sign: Test aBrokenValueWithLinksEndsTheCycle() recorded an issue
+--- old
+        guard report != nil else {
+            throw failure
+        }
+--- new
+        guard report != nil else {
+            return
+        }

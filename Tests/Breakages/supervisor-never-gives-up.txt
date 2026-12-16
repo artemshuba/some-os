@@ -1,0 +1,10 @@
+why: A domain that faults at once is started again for ever.
+file: Kernel/Support/Supervision/RestartBudget.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aFaultPastTheBudgetIsGivenUpOn() recorded an issue
+--- old
+        guard restartTicks.count < limit else {
+            return false
+        }
+--- new

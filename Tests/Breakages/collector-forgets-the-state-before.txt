@@ -1,0 +1,9 @@
+why: The state before the last commit, which a store can fall back on, is freed.
+file: Libraries/StoreFormat/Reclaim/RootWalk.swift
+build: build-host-tests
+test: test-host FILTER=theStateBeforeTheLastCommitOutlivesEveryCycle
+sign: Test theStateBeforeTheLastCommitOutlivesEveryCycle() recorded an issue
+--- old
+            roots.append(Root(link: previous.heads, kind: .heads))
+--- new
+            _ = previous

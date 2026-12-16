@@ -1,0 +1,15 @@
+why: A kernel that panics after it printed its marker counts as a pass.
+file: Tests/Boot/boot-test.sh
+build: check-tools
+test: test-harness
+sign: HARNESS SELF-TEST: FAIL panic-after-the-pass-marker-is-panic
+--- old
+elif grep -qF "$PANIC_PREFIX" "$serial_log"; then
+    outcome=panic
+elif grep -qxF "$PASS_MARKER" "$serial_log"; then
+    outcome=pass
+--- new
+elif grep -qxF "$PASS_MARKER" "$serial_log"; then
+    outcome=pass
+elif grep -qF "$PANIC_PREFIX" "$serial_log"; then
+    outcome=panic

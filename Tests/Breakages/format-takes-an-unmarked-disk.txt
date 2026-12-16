@@ -1,0 +1,14 @@
+why: A disk that nobody marked as new is formatted.
+file: Libraries/StoreFormat/Engine/StoreOpening.swift
+build: build-host-tests
+test: test-host FILTER=StoreProvisionTests
+sign: Test onlyAnExtentWithItsOwnMarkIsFormattedAndOnlyWhenItsGrantSaysSo() recorded an issue
+--- old
+        let mark = FreshMark(firstBlock: firstBlock, blockCount: layout.blockCount)
+        let first = try await medium.read(FreshMark.block, into: try medium.makeBuffer(blockCount: 1))
+
+        guard first.withBytes({ mark.isIn($0) }) else {
+            throw .notProvisioned
+        }
+--- new
+        _ = firstBlock

@@ -1,0 +1,9 @@
+why: Blocks a cycle freed are given out again before their release is durable.
+file: Libraries/StoreFormat/Reclaim/StoreEngine+Reclaiming.swift
+build: build-host-tests
+test: test-host FILTER=ReclaimRecoveryTests
+sign: Test aLargeStoreIsSweptSixteenZonesAtATime() recorded an issue
+--- old
+        if freedCount > 0 || isLast && failure == nil {
+--- new
+        if isLast && failure == nil {

@@ -1,0 +1,11 @@
+why: A copy that the disk did not keep counts as repaired.
+file: Libraries/StoreFormat/Scrub/ObjectSpace+Examining.swift
+build: build-host-tests
+test: test-host FILTER=Opening
+sign: Test aWriteThatIsNotKeptIsNoticed() recorded an issue
+--- old
+        if try await wholeCopy(at: block, where: isWhole) != nil {
+            report.repairedCopyCount += 1
+        }
+--- new
+        report.repairedCopyCount += 1

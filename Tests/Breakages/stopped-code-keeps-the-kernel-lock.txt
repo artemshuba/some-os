@@ -1,0 +1,10 @@
+why: A domain stopped where a tick preempted it leaves the kernel lock taken.
+file: Kernel/Core/Domains/OwnCode.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: PANIC: the kernel lock was taken twice by one core
+--- old
+        KernelLock.release()
+        recordAbandon(.stopped)
+--- new
+        recordAbandon(.stopped)

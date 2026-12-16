@@ -1,0 +1,10 @@
+why: What a store shows after its owner's end is gone after a loss of power.
+file: Libraries/StoreFormat/Engine/StoreOpening.swift
+build: build-host-tests
+test: test-host FILTER=EngineRecoveryTests
+sign: Test whatAnOpenStoreShowsSurvivesALossOfPower() recorded an issue
+--- old
+        try await medium.flush()
+        let blocks = BlockMap(
+--- new
+        let blocks = BlockMap(

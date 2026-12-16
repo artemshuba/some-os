@@ -29,9 +29,11 @@ to find the relevant subsystem guide. Read that guide and the applicable
 3. Work in stages on a branch. During development, run `make test-quick` and the targets
    covering the change. Reserve the full suite for stage completion.
 4. Review the diff against the specification, invariants, hardware references and coding
-   conventions. Verify every acceptance criterion. Then run `make test` once in the background
-   and run `make lint`. If a failure is unrelated to the change, repeat that step, continue
-   from there and report it.
+   conventions. Verify every acceptance criterion. A new mechanism comes with two or three
+   [breakages](docs/TESTING.md#regression-checks-with-deliberate-breakages) of its own in
+   `Tests/Breakages/`, at least one of its stop or error path, and `make test-breakages` shows
+   each caught. Then run `make test` once in the background and run `make lint`. If a failure
+   is unrelated to the change, repeat that step, continue from there and report it.
 5. Follow the handover procedure below.
 
 If a guest hangs, faults or prints unexpected output, establish the cause before editing

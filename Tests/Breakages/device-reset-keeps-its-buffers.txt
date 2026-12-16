@@ -1,0 +1,11 @@
+why: The buffers a device held when its driver ended never come back.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: entropy stopped at each kernel entry: round
+--- old
+        for request in held {
+            takeBack(request)
+        }
+--- new
+        _ = held

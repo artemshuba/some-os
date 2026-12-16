@@ -1,0 +1,9 @@
+why: The maps of the publication to fall back on are written over.
+file: Libraries/StoreFormat/Space/LoadedMap.swift
+build: build-host-tests
+test: test-host FILTER=StoreEngineTests
+sign: Test noWriteTouchesWhatTwoPublicationsReach(blockCount:) recorded an issue
+--- old
+        while slot == current.slot || slot == previous.slot {
+--- new
+        while slot == current.slot {
