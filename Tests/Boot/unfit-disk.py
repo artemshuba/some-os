@@ -4,6 +4,7 @@ to one.
 Usage:
     python3 -I Tests/Boot/unfit-disk.py make <kind> <store's image> <image>
     python3 -I Tests/Boot/unfit-disk.py check <image as made> <image> <QEMU's log>
+    python3 -I Tests/Boot/unfit-disk.py trace <QEMU's log>
 
 `make` copies the store's image, which a boot left whole, and breaks the copy as <kind> says:
 
@@ -14,9 +15,9 @@ Usage:
 - `torn-mark`: no store, and a mark of a new one with a wrong bit;
 - `other-mark`: no store, and the whole mark of an extent of one block less.
 
-`check` requires every byte after the first mebibyte, which is the scribe domain's, to be as it was made,
-and the block device to have taken one write at most, the scribe's: one of the same bytes would not show
-in the image. Prints "UNFIT DISK: ..." and exits 0, or 1 with what differs.
+`check` compares the entire image. Both `check` and `trace` require one active block queue
+with the driver's initial read and no writes, even ones that leave the same bytes on disk.
+The null device has no backing file, so it uses `trace` alone.
 """
 
 import hashlib
@@ -44,8 +45,12 @@ LAST_SUM_OFFSET = READER["LAST_CHECKED"]
 # its root; then the SHA-256 of all that.
 FIRST_VERSION = struct.Struct("<8sIIQII32s")
 
-# A chain of the block device that writes the disk, in QEMU's trace: one descriptor it writes, two it reads.
-WRITE_CHAIN = re.compile(r"^virtqueue_pop .*\bin_num 1 out_num 2\b")
+# QEMU 11.1.4 virtqueue_pop. The only active queue belongs to the disk in this profile.
+# A read has two device-writable buffers (data and status) and one header. A flush
+# has only status and header. A write supplies its data in a second outgoing buffer.
+CHAIN = re.compile(r"virtqueue_pop vq (\S+) elem \S+ in_num (\d+) out_num (\d+)")
+READ = ("2", "1")
+FLUSH = ("1", "1")
 
 
 def first_version(file, blocks):
@@ -113,31 +118,36 @@ def make(kind, store, path):
         KINDS[kind](file, READER["blocks_after"](FIRST_BLOCK, file))
 
 
-def check(made, path, log):
-    """Checks the image `path`, which was `made`; returns the process's exit status."""
-    with open(made, "rb") as file:
-        expected = file.read()
-
-    with open(path, "rb") as file:
-        found = file.read()
-
-    if found[STORE_OFFSET:] != expected[STORE_OFFSET:] or len(found) != len(expected):
-        print(f"UNFIT DISK: {path}: something was written after the first mebibyte")
-        return 1
-
+def check_trace(log):
+    """Reject missing evidence, unexpected queues, writes and unknown request shapes."""
+    queue = None
     with open(log, encoding="utf-8", errors="replace") as file:
-        chains = [line for line in file if line.startswith("virtqueue_pop ")]
+        for line in file:
+            if not line.startswith("virtqueue_pop"):
+                continue
+            match = CHAIN.fullmatch(line.rstrip())
+            if not match:
+                raise ValueError("malformed virtqueue_pop record")
+            current, incoming, outgoing = match.groups()
+            shape = (incoming, outgoing)
+            if queue is None:
+                if shape != READ:
+                    raise ValueError("the disk must probe its status with a read")
+                queue = current
+            if queue != current:
+                raise ValueError("more than one active queue in the storage profile")
+            if shape not in (READ, FLUSH):
+                raise ValueError(f"write or unexpected request: {line.strip()}")
+    if queue is None:
+        raise ValueError("missing disk trace")
 
-    # The block device's queue is the second that took a chain (`check-virtio.sh`).
-    queues = list(dict.fromkeys(line.split()[2] for line in chains))
-    writes = sum(1 for line in chains if line.split()[2] == queues[1] and WRITE_CHAIN.match(line))
 
-    if writes > 1:
-        print(f"UNFIT DISK: {path}: the block device took {writes} writes, not the scribe's alone")
-        return 1
-
-    print(f"UNFIT DISK: {path}: nothing was written after the first mebibyte")
-    return 0
+def check(made, path, log):
+    """The storage-only profile makes no changes, even before the store's first block."""
+    with open(made, "rb") as original, open(path, "rb") as after:
+        if original.read() != after.read():
+            raise ValueError("disk contents changed")
+    check_trace(log)
 
 
 def main(arguments):
@@ -146,11 +156,21 @@ def main(arguments):
         make(*arguments[1:])
         return 0
 
-    if len(arguments) == 4 and arguments[0] == "check":
-        return check(*arguments[1:])
+    try:
+        if len(arguments) == 4 and arguments[0] == "check":
+            check(*arguments[1:])
+            print(f"UNFIT DISK: {arguments[2]}: unchanged, no writes")
+            return 0
+        if len(arguments) == 2 and arguments[0] == "trace":
+            check_trace(arguments[1])
+            print("UNFIT DISK: no writes")
+            return 0
+    except ValueError as error:
+        print(f"UNFIT DISK: {error}")
+        return 1
 
     print(f"usage: unfit-disk.py make {'|'.join(KINDS)} <store's image> <image> | "
-          "check <image as made> <image> <QEMU's log>", file=sys.stderr)
+          "check <image as made> <image> <QEMU's log> | trace <QEMU's log>", file=sys.stderr)
     return 2
 
 

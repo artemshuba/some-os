@@ -1451,6 +1451,7 @@ clean:
 test-harness:
 	sh $(HARNESS_SELF_TEST) $(BUILD_DIR)/harness-self-test
 	python3 -I $(BREAKAGES_TEST)
+	python3 -I Tests/Boot/unfit-disk-test.py
 
 # Which of the host tests run: all when empty.
 FILTER :=
@@ -1628,13 +1629,24 @@ UNFIT_STORE_IMAGE = $(UNFIT_DISKS_DIR)/store.img
 SHORT_DISK_SIZE := 1424K
 DIFFERENT_DISK_SIZE := 8M
 
+# Use the same direct image for the refusal cases and the valid store they start from.
+# Only the disk queue is active. The valid store restarts once during its first commit.
+STORAGE_PROFILE_LINE := $(SYSTEM_NAME): storage test: disk reset, buffers, slots and interrupt lines returned
+storage-profile-arguments = --qemu-arg -append --qemu-arg test=storage \
+	--expect-line-start '$(CORES_LINE)' --expect-line-start '$(DOMAIN_DISK_STATUS_LINE)' \
+	--expect-line-start '$(DOMAIN_DISK_END_LINE)' --expect-line-start '$(STORAGE_PROFILE_LINE)' \
+	--reject-line-start '$(BOX_TURNOVER_LINE)' --reject-line-start '$(DOMAIN_PAINTER_END_LINE)'
+storage-profile-log = sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) \
+	$(call preemption-point,$(KERNEL)) $(if $(filter store,$(1)),--domain-faults 1) $(UNFIT_DISKS_DIR)/$(1)/qemu.log
+
 # unfit-boot: the recipe lines that boot on a disk unfit as $(1) says, $(UNFIT_DISKS_DIR)/$(1).img, with the
 # machine flags $(2), and require the storage domain's reason, and that it wrote nothing there.
 define unfit-boot
 	cp $(UNFIT_DISKS_DIR)/$(1).img $(UNFIT_DISKS_DIR)/disk.img
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(2),$(UNFIT_DISKS_DIR)/disk.img)' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,$(1)) \
-		--qemu-arg -trace --qemu-arg enable=virtqueue_pop $(KERNEL) $(UNFIT_DISKS_DIR)/$(1)
+		$(KERNEL) $(UNFIT_DISKS_DIR)/$(1)
+	$(call storage-profile-log,$(1))
 	python3 -I $(UNFIT_DISK_TOOL) check $(UNFIT_DISKS_DIR)/$(1).img $(UNFIT_DISKS_DIR)/disk.img \
 		$(UNFIT_DISKS_DIR)/$(1)/qemu.log
 
@@ -1647,11 +1659,13 @@ define unfit-store-boot
 endef
 
 # The boot test's arguments for a disk unfit as $(1) says.
-unfit-line-arguments = --expect-line-start '$(UNFIT_LINE_START) $(unfit-reason-$(1))' \
+unfit-line-arguments = $(storage-profile-arguments) --qemu-arg -trace --qemu-arg enable=virtqueue_pop \
+	--expect-line-start '$(UNFIT_LINE_START) $(unfit-reason-$(1))' \
 	--expect-line-start '$(STORE_LOST_LINE)' --expect-line-start '$(STORE_UNSENT_LINE)' \
-	--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)'
+	--expect-line-start '$(STORE_AUTHOR_END_LINE)' --expect-line-start '$(STORE_READER_END_LINE)' \
+	--expect-line-start '$(STORE_STORAGE_END_LINE)'
 
-# test-unfit-disks: boots the normal kernel on disks that may hold no store: the null disk, which forgets
+# test-unfit-disks: boots the storage profile on disks that may hold no store: the null disk, which forgets
 # what it is given; one that is read-only, one that cannot make a write durable and one too short, each
 # marked as new; and, from the store of a boot before, those that $(UNFIT_DISK_TOOL) breaks. The storage
 # domain must say why it opens none, write nothing, and the boot pass without a store. First, the tool that
@@ -1668,12 +1682,16 @@ test-unfit-disks: $(KERNEL)
 	python3 -I $(DISK_IMAGE_TOOL) make $(UNFIT_DISKS_DIR)/short.img $(SHORT_DISK_SIZE)
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,null) \
 		$(KERNEL) $(UNFIT_DISKS_DIR)/null
+	$(call storage-profile-log,null)
+	python3 -I $(UNFIT_DISK_TOOL) trace $(UNFIT_DISKS_DIR)/null/qemu.log
 	$(call unfit-boot,read-only,$(subst $(NULL_DISK),$(NULL_DISK)$(comma)read-only=on,$(QEMU_MACHINE_FLAGS)))
 	$(call unfit-boot,no-flush,$(subst drive=disk,drive=disk$(comma)config-wce=off$(comma)write-cache=off,$(QEMU_MACHINE_FLAGS)))
 	$(call unfit-boot,short,$(QEMU_MACHINE_FLAGS))
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(UNFIT_STORE_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
-		$(KERNEL) $(UNFIT_DISKS_DIR)/store
+		$(storage-profile-arguments) $(KERNEL) $(UNFIT_DISKS_DIR)/store
+	$(call storage-profile-log,store)
+	python3 -I $(STORE_CHECK) author $(UNFIT_STORE_IMAGE) 1
 	$(foreach kind,first-version later-version two-stores grown torn-mark other-mark,$(call unfit-store-boot,$(kind)))
 
 # test-storage-faults: boots a kernel whose storage domain, after the boot's own round, faults in the
