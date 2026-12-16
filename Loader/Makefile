@@ -42,11 +42,15 @@ run-uefi: $(APP) $(PRODUCT)
 run-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) --keyboard
 
+.PHONY: test-terminal
+test-terminal: $(APP) $(PRODUCT)
+	python3 -I Tests/UEFI/terminal.py $(APP) $(PRODUCT)
+
 test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Exercise the product on two RAM sizes, a reserved page and a broken handoff.
-test-uefi-kernel: uefi-files test-keyboard $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI
+test-uefi-kernel: uefi-files test-terminal test-keyboard $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI
 	python3 -I Tests/UEFI/product.py $(OUT) $(PRODUCT) build/efi-test/kernel.elf
 
 # Only the handoff recipient. Breakage tests need the fixture's exact rejection markers.

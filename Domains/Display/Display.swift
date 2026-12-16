@@ -46,8 +46,8 @@ public enum Display: DomainProgram {
     private static let enabledWord = 4
 
     /// The whole screen, as a command's `virtio_gpu_rect`: x, y, width and height.
-    private static var wholeScreen: [UInt32] {
-        [0, 0, UInt32(Screen.width), UInt32(Screen.height)]
+    private static func wholeScreen(_ mode: ScreenMode) -> [UInt32] {
+        [0, 0, UInt32(mode.width), UInt32(mode.height)]
     }
 
     public static func run(_ grant: borrowing DisplayGrant) async {
@@ -60,48 +60,50 @@ public enum Display: DomainProgram {
             return
         }
 
-        guard await findScreen(&control, grant), let frame = await attachFrame(&control, grant) else {
+        guard let mode = await findScreen(&control, grant), let frame = await attachFrame(mode, &control, grant) else {
             return
         }
 
-        await grant.console.write("attached a frame of \(Screen.framePages) pages, and hands it to the compositor")
-        await showFrames(handingOver: frame, &control, grant)
+        await grant.console.write("attached a frame of \(mode.pages) pages, and hands it to the compositor")
+        try? await grant.ready?.send(mode)
+        await showFrames(handingOver: frame, mode, &control, grant)
     }
 
     /// Asks the GPU for its first scanout's size; returns whether it is the screen's, after a line
     /// either way.
-    private static func findScreen(_ control: inout GPUControl, _ grant: borrowing DisplayGrant) async -> Bool {
+    private static func findScreen(_ control: inout GPUControl, _ grant: borrowing DisplayGrant) async -> ScreenMode? {
         guard
             let reply = await command(
                 .getDisplayInfo, [], replyWordCount: scanoutWordCount, &control, grant)
         else {
-            return false
+            return nil
         }
 
         guard reply.words[enabledWord] != 0 else {
             await grant.console.write("found its first scanout disabled")
-            return false
+            return nil
         }
 
         let width = Int(reply.words[widthWord])
         let height = Int(reply.words[heightWord])
         await grant.console.write("found a \(width)x\(height) screen on its first scanout")
 
-        guard width == Screen.width, height == Screen.height else {
-            await grant.console.write("shows only a \(Screen.width)x\(Screen.height) screen")
-            return false
+        if let required = grant.requiredMode, width != required.width || height != required.height {
+            await grant.console.write("shows only a \(required.width)x\(required.height) screen")
+            return nil
         }
 
-        return true
+        return ScreenMode(width: width, height: height)
     }
 
     /// Makes the resource, takes a frame, attaches it as the resource's backing, and has the first
     /// scanout show the resource; returns the frame, or nil after a line.
     private static func attachFrame(
+        _ mode: ScreenMode,
         _ control: inout GPUControl,
         _ grant: borrowing DisplayGrant
     ) async -> AttachedBuffer? {
-        let size = [resourceID, pixelFormat, UInt32(Screen.width), UInt32(Screen.height)]
+        let size = [resourceID, pixelFormat, UInt32(mode.width), UInt32(mode.height)]
 
         guard await command(.createResource, size, &control, grant) != nil else {
             return nil
@@ -110,7 +112,7 @@ public enum Display: DomainProgram {
         let pages: PageBuffer
 
         do throws(PageError) {
-            pages = try grant.allowance.take(pages: Screen.framePages)
+            pages = try grant.allowance.take(pages: mode.pages)
         } catch {
             await grant.console.write("could not take the pages of a frame")
             return nil
@@ -126,7 +128,7 @@ public enum Display: DomainProgram {
         }
 
         guard await attach(frame, &control, grant),
-            await command(.setScanout, wholeScreen + [scanoutID, resourceID], &control, grant) != nil
+            await command(.setScanout, wholeScreen(mode) + [scanoutID, resourceID], &control, grant) != nil
         else {
             return nil
         }
@@ -138,6 +140,7 @@ public enum Display: DomainProgram {
     /// until the compositor ends; faults on purpose after the frame the grant names.
     private static func showFrames(
         handingOver frame: consuming AttachedBuffer,
+        _ mode: ScreenMode,
         _ control: inout GPUControl,
         _ grant: borrowing DisplayGrant
     ) async {
@@ -154,7 +157,7 @@ public enum Display: DomainProgram {
                 break
             }
 
-            guard await present(&control, grant) else {
+            guard await present(mode, &control, grant) else {
                 return
             }
 
@@ -181,10 +184,12 @@ public enum Display: DomainProgram {
     }
 
     /// Has the device copy the frame into the resource and show the resource on the screen.
-    private static func present(_ control: inout GPUControl, _ grant: borrowing DisplayGrant) async -> Bool {
+    private static func present(_ mode: ScreenMode, _ control: inout GPUControl, _ grant: borrowing DisplayGrant) async
+        -> Bool
+    {
         // `TRANSFER_TO_HOST_2D` takes a 64-bit offset into the resource, zero, then the resource.
-        let transfer = wholeScreen + [0, 0, resourceID, 0]
-        let flush = wholeScreen + [resourceID, 0]
+        let transfer = wholeScreen(mode) + [0, 0, resourceID, 0]
+        let flush = wholeScreen(mode) + [resourceID, 0]
 
         guard await command(.transferToHost, transfer, &control, grant) != nil else {
             return false

@@ -91,6 +91,7 @@ def verify(disk, loader, kernel):
         efi = find(root, b"EFI        ")[1]
         directory = find(efi, b"BOOT       ")[1]
         system = find(root, b"SOMEOS     ")[1]
+        extract(find(system, b"OFL     TXT"), Path("Fonts/Terminus/OFL.txt"))
         return (extract(find(directory, b"BOOTAA64EFI"), loader),
                 extract(find(system, b"KERNEL  ELF"), kernel))
 

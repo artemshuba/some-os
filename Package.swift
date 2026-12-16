@@ -42,6 +42,19 @@ let package = Package(
             ]
         ),
         .target(
+            name: "RasterText",
+            path: "Libraries/RasterText",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "RasterTextTests",
+            dependencies: ["RasterText"],
+            path: "Tests/LibraryTests/RasterText"
+        ),
+        .target(
             name: "KeyboardLayout",
             path: "Libraries/KeyboardLayout",
             swiftSettings: [

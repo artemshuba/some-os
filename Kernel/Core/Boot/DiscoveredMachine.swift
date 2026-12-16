@@ -9,8 +9,14 @@ struct DiscoveredMachine: ~Copyable {
     var console: Console
 
     #if EFI_KERNEL
+        /// Total physical RAM described by the board, including reserved pages.
+        let memoryMiB: UInt64
+
         /// The first keyboard, when present. Serial-only machines need no input device.
         let keyboard: VirtioDomainDevice?
+
+        /// Optional monitor for the persistent console.
+        let gpu: VirtioDomainDevice?
     #else
         /// The real-time clock, claimed for the clock domain, which drives it
         /// (``ClockDemonstration``).

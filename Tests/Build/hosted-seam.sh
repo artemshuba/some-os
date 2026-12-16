@@ -44,12 +44,17 @@ build() {
     paths=$2
     directory=$3
     log=$build/$name.log
+    extra=""
+    if [ "$name" = Terminal ]; then
+        extra="$build/ConsoleBitmap.swift"
+        python3 -I Tools/console-font.py "$extra"
+    fi
 
     # Word splitting of the flags and paths is meant: each is a list of arguments.
     # shellcheck disable=SC2086
     if ! "$swiftc" $FLAGS $PACKAGE $paths -module-name "$name" \
         -emit-module -emit-module-path "$modules/$name.swiftmodule" -c -o "$build/$name.o" \
-        $(find "$directory" -name '*.swift' | sort) > "$log" 2>&1; then
+        $(find "$directory" -name '*.swift' | sort) $extra > "$log" 2>&1; then
         grep 'error:' "$log" >&2 || cat "$log" >&2
         echo "HOSTED SEAM: $name does not build for $HOST_TARGET against the stub Arch" >&2
         exit 1

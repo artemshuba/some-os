@@ -68,7 +68,11 @@ device tree tools.
 `Tools/run-uefi.py` defines the common test and interactive VM. The serial console is on
 the terminal for `make run-uefi`. The optional `make run-keyboard` profile also uses
 QEMU's Cocoa display backend and `-device virtio-keyboard-device` for input. Serial
-output stays in the launching terminal. Type `shutdown` to end the guest. The standalone raw disk
+output stays in the launching terminal. The window shows the guest terminal using
+`virtio-gpu-device,xres=1280,yres=720` by default. Both launchers provide 256 MiB.
+The build reads [Terminus data](../Fonts/Terminus/) locally using Python's standard
+library. The EFI partition includes its copyright and license in `SOMEOS/OFL.TXT`.
+Type `shutdown` to end the guest. The standalone raw disk
 from `make image` needs the same AArch64 virt profile with GICv2, ACPI off, two Cortex-A72
 cores, modern VirtIO MMIO and a PL011 serial terminal. Attach it as a block device.
 

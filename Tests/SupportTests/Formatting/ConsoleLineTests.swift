@@ -14,6 +14,10 @@ struct ConsoleLineTests {
         #expect(actions("nothing\rversion\r") == [.unknown, .version])
     }
 
+    @Test func aboutAcceptsEditingAndRequiresTheEntireLine() {
+        #expect(actions("abouu\u{8}t\r\nabout!\nabout\n") == [.erase, .about, .unknown, .about])
+    }
+
     @Test func overflowDiscardsThroughNextTerminator() {
         let full = String(repeating: "x", count: 80)
         #expect(actions(full + "\n" + full + "shutdown\r\nversion\n") == [.unknown, .tooLong, .version])

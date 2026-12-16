@@ -148,7 +148,7 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    not, so `VirtioInventory` (`Kernel/Drivers/Virtio/`) claims every one, maps each window and
    reads its `MagicValue`, `Version` and `DeviceID` (virtio 1.3, 4.2.3.1.1). It keeps the first
    modern (version 2) entropy, block and GPU devices with their interrupt lines.
-   The firmware profile also retains the first [keyboard](Drivers.md#keyboard-input).
+   The firmware profile retains the optional GPU and first [keyboard](Drivers.md#keyboard-input).
    Each retained device is a `VirtioDomainDevice`. Other slots remain claimed and idle.
    No search for one device can lose another's slot, whatever order QEMU's `-device` flags put
    them in. `VirtioDiscovery` (`Kernel/Core/Boot/`) reports the entropy, block and GPU locations. The console reports keyboard readiness separately.
@@ -225,7 +225,8 @@ drivers use the same port lifetime rules.
 ## Keyboard input
 
 `make run-keyboard` adds `virtio-keyboard-device` and opens a QEMU window. Give that
-window focus to type. The serial terminal displays the prompt, echo and command results.
+window focus to type. The [graphical terminal](Display.md#graphical-terminal) and the serial
+terminal show the same prompt, echo and command results.
 `make run-uefi` keeps the headless serial configuration. Both use the same kernel.
 
 1. `VirtioInventory` scans the firmware device tree. Device ID 18 covers keyboards and
