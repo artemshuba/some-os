@@ -121,7 +121,7 @@ enum DiskDemonstration {
                 let gaveBack = runRound(over: port, departure: departure, writingTo: &console)
                 everyGaveBack = everyGaveBack && gaveBack
 
-                console.write("someOS: disk: left ")
+                console.writeDiagnostic("disk: left ")
                 writeMoment(of: departure, to: &console)
                 console.write(
                     gaveBack

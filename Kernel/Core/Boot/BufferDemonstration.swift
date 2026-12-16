@@ -56,19 +56,19 @@ enum BufferDemonstration {
         TypedDomainDemonstration.writeEnding(of: filler, to: &console)
         TypedDomainDemonstration.writeEnding(of: checker, to: &console)
 
-        console.write(
+        console.writeDiagnostic(
             isFirstBuffer(returned.receiveWithoutWaiting(), of: fillerAccount)
-                ? "someOS: domains filler and checker: passed one 16 KiB buffer 100 times, and the kernel got it back on the frames it took for it\n"
-                : "someOS: domains filler and checker: the kernel did not get the filler's first buffer back\n")
+                ? "domains filler and checker: passed one 16 KiB buffer 100 times, and the kernel got it back on the frames it took for it\n"
+                : "domains filler and checker: the kernel did not get the filler's first buffer back\n")
         _ = consume returned
 
         let gaveAllBack =
             KernelHeap.bufferPagesInUse == bufferPagesBefore && DomainRegistry.openSlotCount == openSlotsBefore
             && fillerAccount.pagesInUse == 0 && checkerAccount.pagesInUse == 0
-        console.write(
+        console.writeDiagnostic(
             gaveAllBack
-                ? "someOS: domains filler and checker: every page frame and slot came back, from a queued buffer and a fault\n"
-                : "someOS: domains filler and checker: a page frame or a slot was not given back\n")
+                ? "domains filler and checker: every page frame and slot came back, from a queued buffer and a fault\n"
+                : "domains filler and checker: a page frame or a slot was not given back\n")
     }
 
     /// Whether `buffer`, which the kernel holds, is the first taken from `account`: the same kernel

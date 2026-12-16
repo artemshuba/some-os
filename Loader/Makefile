@@ -12,7 +12,12 @@ TREE := $(SUPPORT)/Formatting/ByteSink.swift $(SUPPORT)/Memory/ByteSource.swift 
         $(SUPPORT)/Memory/PhysicalAddress.swift $(SUPPORT)/DeviceTree/DeviceTree.swift \
         $(SUPPORT)/DeviceTree/DeviceTreeError.swift $(SUPPORT)/DeviceTree/DeviceTree+Text.swift \
         $(SUPPORT)/DeviceTree/DeviceTree+Node.swift
-SWIFT := $(wildcard Loader/Support/*.swift) $(wildcard $(EFI)/*.swift) $(TREE) $(OUT)/Board.swift
+IDENTITY := Kernel/someOS/SystemIdentity.swift
+SYSTEM_NAME := $(shell sh Tools/system-name.sh)
+ifeq ($(SYSTEM_NAME),)
+$(error Cannot read the system name)
+endif
+SWIFT := $(IDENTITY) $(wildcard Loader/Support/*.swift) $(wildcard $(EFI)/*.swift) $(TREE) $(OUT)/Board.swift
 FLAGS := -target aarch64-none-none-elf -parse-as-library -enable-experimental-feature Embedded \
          -swift-version 6 -import-objc-header $(EFI)/Entry.h -strict-memory-safety -Werror StrictMemorySafety -warnings-as-errors \
          -Osize -wmo -Xfrontend -disable-stack-protector -Xfrontend -function-sections
@@ -20,7 +25,7 @@ FIXTURE := $(OUT)/kernel.elf
 APP := $(OUT)/normal/BOOTAA64.EFI
 VARIANTS := DIRTY SKIP_ZERO BAD_HEADER BUSY STALE ALWAYS_STALE SMALL_MAP SMALL_TREE
 FAULTS := $(foreach name,$(VARIANTS),$(OUT)/$(name)/BOOTAA64.EFI)
-IMAGE := $(OUT)/someOS.img
+IMAGE := $(OUT)/$(SYSTEM_NAME).img
 
 .PHONY: image run-uefi test-uefi test-uefi-direct uefi-files
 .DELETE_ON_ERROR:
@@ -51,8 +56,8 @@ $(OUT)/layout.ld: $(BOARD) $(KERNEL) $(EFI)/layout.ld Loader/Makefile
 	@{ cat $(BOARD); sed -n '/^PAGE_SIZE =/p; /^IMAGE_SLOT_SIZE =/p' $(KERNEL); cat $(EFI)/layout.ld; } >$@
 
 # Assemble and link the independent test kernel.
-$(FIXTURE): Tests/UEFI/kernel.S Tests/UEFI/kernel.ld $(OUT)/layout.ld $(PLATFORM)
-	$(T)/clang -target aarch64-none-none-elf -DBOARD_UART=$(UART) -c $< -o $(OUT)/kernel.o
+$(FIXTURE): Tests/UEFI/kernel.S Tests/UEFI/kernel.ld $(OUT)/layout.ld $(PLATFORM) $(IDENTITY) Tools/system-name.sh
+	$(T)/clang -target aarch64-none-none-elf -DBOARD_UART=$(UART) -DSYSTEM_NAME='"$(SYSTEM_NAME)"' -c $< -o $(OUT)/kernel.o
 	$(T)/ld.lld -static -nostdlib -L $(OUT) -T Tests/UEFI/kernel.ld $(OUT)/kernel.o -o $@
 
 # Swift gets addresses from the actual fixture ELF.

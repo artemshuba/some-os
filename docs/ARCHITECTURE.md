@@ -108,6 +108,18 @@ in a heap of its own, kept to its capabilities by the compiler, ended alone when
 preempted when it does not await, and restarted by a supervisor with the capabilities it was
 granted.
 
+## System name
+
+`SystemIdentity.name` in `Kernel/someOS/SystemIdentity.swift` is the display name. Change its
+literal once, using an ASCII letter followed by letters or digits. Core's `writeDiagnostic`
+writes the name, separator and message as static bytes, even before the heap exists and in a
+panic. The EFI loader compiles the same Swift file and writes to ConOut. Author converts the
+name to a String when making a new document. Stored revisions keep their original titles.
+
+`Tools/system-name.sh` reads that declaration for the image filename, the assembly fixture and
+test expectations. The Swift module and package identifiers, the EFI directory and ELF note
+owner, and the storage format signatures are independent of the display name.
+
 ## UEFI disk boot
 
 The firmware path currently ends in an independent EL1 test kernel. The normal kernel still

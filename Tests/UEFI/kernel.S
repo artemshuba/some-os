@@ -168,7 +168,9 @@ print:
 3:  ret
 state_ok: .asciz "fixture: entry EL1, DAIF masked, MMU and caches off\r\n"
 image_ok: .asciz "fixture: shared page and zero fill verified\r\n"
-passed: .asciz "fixture: FDT and EFI map verified\r\nsomeOS: UEFI HANDOFF PASS\r\n"
+passed: .ascii "fixture: FDT and EFI map verified\r\n"
+        .ascii SYSTEM_NAME
+        .asciz ": UEFI HANDOFF PASS\r\n"
 bad_state: .asciz "fixture: bad entry\r\n"
 bad_image: .asciz "fixture: bad image\r\n"
 bad_header: .asciz "fixture: bad handoff\r\n"

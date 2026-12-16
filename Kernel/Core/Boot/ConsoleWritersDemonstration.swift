@@ -34,13 +34,13 @@
                 }
             }
 
-            channel.drain(into: &console, lineStart: "someOS: ")
+            channel.drain(into: &console, lineStart: "")
             observer.join()
             second.join()
-            console.write(
+            console.writeDiagnostic(
                 observation.neededAnotherWake
-                    ? "someOS: console: second writer still waiting after the first finished\n"
-                    : "someOS: console: one drain woke both writers\n")
+                    ? "console: second writer still waiting after the first finished\n"
+                    : "console: one drain woke both writers\n")
             stopSecond(writingTo: &console)
         }
 
@@ -55,14 +55,14 @@
             channel.interruptWriter()
 
             if second.state == .waiting {
-                console.write("someOS: console: stop missed the second writer\n")
+                console.writeDiagnostic("console: stop missed the second writer\n")
                 channel.interruptWriter()
             } else {
-                console.write("someOS: console: stop reached the second writer\n")
+                console.writeDiagnostic("console: stop reached the second writer\n")
             }
 
             second.join()
-            channel.drain(into: &console, lineStart: "someOS: ")
+            channel.drain(into: &console, lineStart: "")
             first.join()
         }
 

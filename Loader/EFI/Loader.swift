@@ -5,7 +5,7 @@ public func start(_ image: UInt, _ system: UInt) -> UInt {
     let loadError: UInt = (1 << 63) | 1
     guard let firmware = Firmware(image: image, system: system) else { return loadError }
 
-    firmware.line("someOS: Swift UEFI loader")
+    firmware.line(": Swift UEFI loader", prefix: SystemIdentity.name)
     let reason = Loader(firmware: firmware, board: .board).boot()
     firmware.line(reason)
     return loadError

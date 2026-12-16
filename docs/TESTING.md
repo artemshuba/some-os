@@ -94,7 +94,9 @@ exception-log check sets aside, is in `docs/ARCHITECTURE.md`, "How a boot is jud
 
 - **`make lint`:** the formatter, `Tests/Lint/source-checks.sh` (layering, who may say `unsafe`,
   single owners, banned words, file length) and `Tests/Lint/boot-strings.sh`, which checks that the
-  strings the kernel prints and the tests expect agree.
+  strings the kernel prints and the tests expect agree. It also rejects a hard-coded system
+  prefix in diagnostics or their expectations. To exercise a display name change, edit only
+  `SystemIdentity.name` in a scratch copy and run `make test-quick test-panic test-fault run-uefi`.
 - **`make test-build-system`:** checks the build in a scratch copy of the tree: an up-to-date tree
   builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the

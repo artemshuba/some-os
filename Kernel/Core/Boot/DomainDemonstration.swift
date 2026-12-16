@@ -27,7 +27,7 @@ enum DomainDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires the `BOX_…_LINE`s in the Makefile.
     /// Change them with this text, the programs' lines and the endings' words (`DomainEnd`).
-    static let lineStart: StaticString = "someOS: box "
+    static let lineStart: StaticString = "box "
 
     /// How many ticks the spinner's parent sleeps before it stops the spinner.
     private static let spinnerTicks: UInt64 = 5
@@ -63,7 +63,7 @@ enum DomainDemonstration {
     /// Joins `box` and writes how it ended.
     static func writeEnding(of box: HardwareDomain, to console: inout Console) {
         let ending = box.join()
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(box.name)
         console.write(": ")
         ending.write(to: &console)
@@ -111,7 +111,7 @@ enum DomainDemonstration {
         writeEnding(of: flooder, to: &console)
 
         let endedInTime = flooder.endTick.map { $0 - stopTick <= stopLatencyTicks } ?? false
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(flooder.name)
         console.write(
             flooder.wasWritingWhenStopped && endedInTime

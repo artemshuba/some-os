@@ -3,33 +3,33 @@ import Clock
 import Drivers
 import Support
 
-/// The line the kernel prints when it has booted as far as it can: the boot test's pass marker.
+/// The message the kernel prints when it has booted as far as it can.
 ///
-/// Part of the boot-test interface: `Tests/Boot/boot-test.sh` matches this exact line as its
-/// `PASS_MARKER`. Change both together.
-private let bootPassMarker: StaticString = "someOS: BOOT PASS"
+/// Part of the boot-test interface: `Tests/Boot/boot-test.sh` matches the system prefix and
+/// this message together as its `PASS_MARKER`.
+private let bootPassMarker: StaticString = "BOOT PASS"
 
 /// The start of the banner line, which every kernel prints once Swift runs, before the line says
 /// where the kernel runs.
 ///
-/// Part of the boot-test interface: the hang test requires a line that starts with this text,
+/// Part of the boot-test interface: the hang test requires this text after the system prefix,
 /// `BANNER_LINE_START` in the Makefile, so a kernel that hangs before Swift runs does not pass for
 /// the deliberate halt. Change both together.
-private let bannerLineStart: StaticString = "someOS: running on "
+private let bannerLineStart: StaticString = "running on "
 
 /// The start of the translation line, which follows the banner and says how the kernel's image is
 /// mapped.
 ///
 /// Part of the boot-test interface: the boot test requires a line that starts with this text and
 /// the image's first address, `TRANSLATION_LINE_START` in the Makefile. Change both together.
-private let translationLineStart: StaticString = "someOS: translation on: "
+private let translationLineStart: StaticString = "translation on: "
 
 /// The start of the memory line, before the stretch of RAM the device tree describes.
 ///
 /// Part of the boot-test interface: the boot and memory tests require a line that starts with this
 /// text and the stretch, `BOOT_MEMORY_LINE` and `LARGER_MEMORY_LINE` in the Makefile. Change them
 /// together.
-private let memoryLineStart: StaticString = "someOS: memory "
+private let memoryLineStart: StaticString = "memory "
 
 /// What the memory line says when the device tree describes no memory.
 private let memoryNotDescribed: StaticString = "not described"
@@ -39,7 +39,7 @@ private let memoryNotDescribed: StaticString = "not described"
 ///
 /// Part of the boot-test interface: the boot and memory tests require the whole line, `page-line`
 /// in the Makefile, with the counts computed from the image. Change both together.
-private let pageLineStart: StaticString = "someOS: page frames: "
+private let pageLineStart: StaticString = "page frames: "
 
 /// The reason the kernel built with `-D SELFTEST_PANIC` gives for its deliberate panic.
 ///
@@ -94,7 +94,7 @@ public func kernelMain() -> Never {
     #elseif SELFTEST_FAULT
         // Half a line, then a CPU fault: the fault test requires this exact text as a line of its
         // own, then the fault line of a data abort.
-        console.write("someOS: about to read ")
+        console.writeDiagnostic("about to read ")
         Machine.faultOnPurpose(.readUnmapped)
     #elseif SELFTEST_EARLY_ALLOCATION
         // An array whose size the compiler cannot know, before the heap exists: the early-allocation
@@ -169,10 +169,10 @@ private func verifyStartState() {
 ///
 /// - Context: Early boot.
 private func writeBanner(to console: inout Console) {
-    console.write(bannerLineStart)
+    console.writeDiagnostic(bannerLineStart)
     Machine.writeDescription(to: &console)
     console.write("\n")
-    console.write(translationLineStart)
+    console.writeDiagnostic(translationLineStart)
     Machine.writeTranslation(to: &console)
     console.write("\n")
 }
@@ -232,7 +232,7 @@ private func endBoot(writingTo console: consuming Console) -> Never {
     #if SELFTEST_PANIC
         panic(deliberatePanicReason)
     #else
-        console.write(bootPassMarker)
+        console.writeDiagnostic(bootPassMarker)
         console.write("\n")
         Machine.powerOff()
     #endif
@@ -311,7 +311,7 @@ private func discoverDomainDevice(
 ///
 /// - Context: Early boot.
 private func writeMemoryLine(_ memory: Range<PhysicalAddress>?, to console: inout Console) {
-    console.write(memoryLineStart)
+    console.writeDiagnostic(memoryLineStart)
 
     if let memory {
         console.write(hex: memory.lowerBound.rawValue)
@@ -328,7 +328,7 @@ private func writeMemoryLine(_ memory: Range<PhysicalAddress>?, to console: inou
 ///
 /// - Context: Early boot.
 private func writePageLine(of memory: borrowing KernelMemory, to console: inout Console) {
-    console.write(pageLineStart)
+    console.writeDiagnostic(pageLineStart)
     console.write(decimal: UInt64(memory.pageCount))
     console.write(", free ")
     console.write(decimal: UInt64(memory.freePageCount))

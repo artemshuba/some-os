@@ -63,7 +63,7 @@ enum SupervisionDemonstration {
     /// Part of the boot-test interface: the boot test requires `DOMAIN_SUPERVISED_LINE` in the
     /// Makefile.
     private static let returnedLine: StaticString =
-        "someOS: domains under supervision: every capability and thread stack came back\n"
+        "domains under supervision: every capability and thread stack came back\n"
 
     private static let keptReason: StaticString = "supervised typed domains kept capabilities or thread stacks"
 
@@ -89,7 +89,7 @@ enum SupervisionDemonstration {
             panic(keptReason)
         }
 
-        console.write(returnedLine)
+        console.writeDiagnostic(returnedLine)
     }
 
     // MARK: - Starting
@@ -185,7 +185,7 @@ enum SupervisionDemonstration {
 
     /// Writes the start of a line about `supervisor`'s domain, up to its name, a colon and a space.
     private static func writeLineStart(of supervisor: Supervisor, to console: inout Drivers.Console) {
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(supervisor.domain.name)
         console.write(": ")
     }

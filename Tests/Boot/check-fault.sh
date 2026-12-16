@@ -5,6 +5,8 @@
 # Usage: check-fault.sh trap|fault|fault-null|fault-write|fault-execute|fault-overflow|thread-overflow|
 #        domain-kernel-trap|core-fault log-directory kernel.elf llvm-nm llvm-symbolizer [cores for thread-overflow]
 set -eu
+
+SYSTEM_NAME=$(sh "$(dirname "$0")/../../Tools/system-name.sh") || exit 1
 export LC_ALL=C
 
 kind=$1
@@ -112,7 +114,7 @@ case "$kind" in
         address=$(field FAR)
         [ "$address" = ffff000000000000 ] || fail "unexpected fault address 0x$address"
         [ "$pc" = "$(symbol arch_selftest_load)" ] || fail "0x$pc does not point to arch_selftest_load"
-        previous='someOS: about to read '
+        previous="${SYSTEM_NAME}: about to read "
         reason="read of unmapped memory: address 0x$address,"
         ;;
     fault-null)
@@ -187,10 +189,10 @@ case "$kind" in
     *) fail "unknown test $kind" ;;
 esac
 
-expected="someOS: PANIC: $reason core $core, pc 0x$pc, syndrome 0x$syndrome"
-awk -v expected="$expected" -v previous="$previous" '
-    /^someOS: PANIC:/ { panics++ }
-    /^someOS: BOOT PASS/ { passed = 1 }
+expected="${SYSTEM_NAME}: PANIC: $reason core $core, pc 0x$pc, syndrome 0x$syndrome"
+awk -v system_name="$SYSTEM_NAME" -v expected="$expected" -v previous="$previous" '
+    index($0, system_name ": PANIC:") == 1 { panics++ }
+    index($0, system_name ": BOOT PASS") == 1 { passed = 1 }
     $0 == expected && (previous == "" || last == previous) { matched = 1 }
     { last = $0 }
     END { exit !(matched && panics == 1 && !passed) }

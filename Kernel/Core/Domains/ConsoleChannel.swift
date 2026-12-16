@@ -84,9 +84,9 @@ final class ConsoleChannel {
     // MARK: - Reading
 
     /// Writes everything written to `channels` to `console`, whichever has lines ready, until every
-    /// one is closed and empty. Each line starts with `lineStart`, its channel's name and a colon. A
-    /// line one channel had to show unfinished, as its writer filled the buffer, is ended before
-    /// another channel's line, and a last line without an end gets one.
+    /// one is closed and empty. Each line starts with the system name, `lineStart`, the channel name
+    /// and a colon. If a writer filled the buffer mid-line, finish that line before printing another
+    /// channel's line. End the last line too, even if its writer did not.
     ///
     /// - Precondition: the channels share their readiness (``init(name:sharingReadinessWith:)``).
     static func drain(_ channels: [ConsoleChannel], into console: inout Console, lineStart: StaticString) {
@@ -207,7 +207,7 @@ final class ConsoleChannel {
 
             for byte in bytes[..<count] {
                 if atLineStart {
-                    console.write(lineStart)
+                    console.writeDiagnostic(lineStart)
                     console.write(name)
                     console.write(": ")
                 }

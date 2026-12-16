@@ -163,9 +163,9 @@ struct ByteSinkTests {
     @Test func aStringLiteralIsWrittenByteForByte() {
         var sink = Recorder()
 
-        sink.write("someOS: ")
+        sink.write("test: ")
 
-        #expect(sink.text == "someOS: ", "the literal's bytes, with nothing added")
+        #expect(sink.text == "test: ", "the literal's bytes, with nothing added")
     }
 
     @Test func aNonASCIILiteralIsWrittenAsItsUTF8Bytes() {

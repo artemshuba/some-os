@@ -51,7 +51,7 @@ enum StarvationDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires `DOMAIN_STARVATION_LINE` in the
     /// Makefile.
-    private static let summaryLineStart: StaticString = "someOS: domains without stacks: "
+    private static let summaryLineStart: StaticString = "domains without stacks: "
 
     private static let keptReason: StaticString = "typed domains that never started kept thread stacks or capabilities"
     private static let noStackHeldReason: StaticString = "no thread stack was free to hold"
@@ -83,7 +83,7 @@ enum StarvationDemonstration {
             panic(keptReason)
         }
 
-        console.write(summaryLineStart)
+        console.writeDiagnostic(summaryLineStart)
         console.write("ended not started, and every thread stack and capability came back\n")
     }
 
@@ -145,7 +145,7 @@ enum StarvationDemonstration {
 
     /// Writes how the last life of `supervisor`'s domain ended.
     private static func writeLastEnding(of supervisor: Supervisor, to console: inout Drivers.Console) {
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(supervisor.domain.name)
         console.write(": ")
         supervisor.recentEndings.last?.write(to: &console)

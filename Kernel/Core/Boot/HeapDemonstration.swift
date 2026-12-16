@@ -34,7 +34,7 @@ enum HeapDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires the four lines whole, `HEAP_LINES` in
     /// the Makefile. Change them with this text and with the lines' words below.
-    private static let lineStart: StaticString = "someOS: heap: "
+    private static let lineStart: StaticString = "heap: "
 
     private static let sharedStorageReason: StaticString = "a copied array shared its storage"
     private static let leakReason: StaticString = "the heap demonstration leaked"
@@ -51,14 +51,14 @@ enum HeapDemonstration {
             panic(leakReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("all memory of the demonstration was returned\n")
     }
 
     /// Writes how many regions the heap has, and their bytes.
     private static func writeRegions(to console: inout Console) {
         let statistics = KernelHeap.statistics
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(decimal: UInt64(statistics.regionCount))
         console.write(statistics.regionCount == 1 ? " region of " : " regions of ")
         console.write(decimal: UInt64(statistics.byteCount))
@@ -83,7 +83,7 @@ enum HeapDemonstration {
             squares[number] = number * number
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("list sum ")
         console.write(decimal: UInt64(sum(of: list)))
         console.write(", array count ")
@@ -107,7 +107,7 @@ enum HeapDemonstration {
             panic(sharedStorageReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("a changed copy left its original alone\n")
     }
 

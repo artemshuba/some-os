@@ -59,7 +59,7 @@ enum ContainmentDemonstration {
     /// The start of the turnover's line.
     ///
     /// Part of the boot-test interface: the boot test requires `DOMAIN_TURNOVER_LINE` in the Makefile.
-    private static let turnoverLineStart: StaticString = "someOS: domains: "
+    private static let turnoverLineStart: StaticString = "domains: "
 
     private static let keptReason: StaticString =
         "faulted typed domains kept page frames, heap, stacks or capabilities after they ended"
@@ -124,7 +124,7 @@ enum ContainmentDemonstration {
             panic(taskLeakedReason)
         }
 
-        console.write(turnoverLineStart)
+        console.writeDiagnostic(turnoverLineStart)
         console.write(decimal: turnoverCount)
         console.write(
             " faulted in turn; every page frame, heap byte, thread stack and capability came back, and no task leaked into another thread\n"

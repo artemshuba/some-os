@@ -52,10 +52,10 @@ enum ChannelDemonstration {
         let gaveAllBack =
             DomainRegistry.openSlotCount == openSlotsBefore && pong.arenaBytesAtEnd == 0 && ping.arenaBytesAtEnd > 0
             && ping.droppedJobCount + pong.droppedJobCount + ping.lateJobCount + pong.lateJobCount == 0
-        console.write(
+        console.writeDiagnostic(
             gaveAllBack
-                ? "someOS: domains ping and pong: every capability closed, no job left or woken late, and the task ping left waiting forgotten with its heap\n"
-                : "someOS: domains ping and pong: something was not given back, or a task was woken after its domain\n"
+                ? "domains ping and pong: every capability closed, no job left or woken late, and the task ping left waiting forgotten with its heap\n"
+                : "domains ping and pong: something was not given back, or a task was woken after its domain\n"
         )
     }
 

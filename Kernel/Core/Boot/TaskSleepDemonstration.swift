@@ -63,7 +63,7 @@ enum TaskSleepDemonstration {
     /// Part of the boot-test interface: the boot test requires the three lines whole,
     /// `TASK_SLEEP_LINE`, `TASK_DURATION_LINE` and `TASK_CANCEL_LINE` in the Makefile. Change them
     /// with this text and with the lines' words below.
-    private static let lineStart: StaticString = "someOS: tasks: "
+    private static let lineStart: StaticString = "tasks: "
 
     private static let earlyWakeReason: StaticString = "a sleeping task woke early"
     private static let shortSleepReason: StaticString = "a task's sleep ended early"
@@ -98,7 +98,7 @@ enum TaskSleepDemonstration {
             panic(earlyWakeReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("slept ")
         console.write(decimal: sleepTicks)
         console.write(" ticks\n")
@@ -131,7 +131,7 @@ enum TaskSleepDemonstration {
             panic(shortSleepReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("slept ")
         console.write(decimal: UInt64(sleepMilliseconds))
         console.write(" ms from three points of a tick\n")
@@ -173,7 +173,7 @@ enum TaskSleepDemonstration {
             panic(cancellationReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("cancelled ")
         console.write(decimal: UInt64(findings.cancelledCount))
         console.write(" sleepers\n")

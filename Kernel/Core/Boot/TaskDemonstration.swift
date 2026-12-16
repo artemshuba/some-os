@@ -63,7 +63,7 @@ enum TaskDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires the three lines whole,
     /// `TASK_ACTOR_LINE`, `TASK_GROUP_LINE` and `TASK_QUEUE_LINE` in the Makefile. Change them with this text and with the lines' words below.
-    private static let lineStart: StaticString = "someOS: tasks: "
+    private static let lineStart: StaticString = "tasks: "
 
     private static let countReason: StaticString = "the actor counted wrong"
     private static let sumReason: StaticString = "the task group summed wrong"
@@ -116,7 +116,7 @@ enum TaskDemonstration {
             panic(countReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("actor counted ")
         console.write(decimal: UInt64(findings.counted))
         console.write("\n")
@@ -147,7 +147,7 @@ enum TaskDemonstration {
             panic(sumReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("group sum ")
         console.write(decimal: UInt64(findings.groupSum))
         console.write("\n")
@@ -181,7 +181,7 @@ enum TaskDemonstration {
             panic(starvedReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("a sleeper woke while the queue stayed full\n")
     }
 

@@ -79,7 +79,7 @@ enum ClockDemonstration {
 
     /// Writes the start of a line about the clock, up to its name, a colon and a space.
     private static func writeLineStart(to console: inout Drivers.Console) {
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(Clock.name)
         console.write(": ")
     }

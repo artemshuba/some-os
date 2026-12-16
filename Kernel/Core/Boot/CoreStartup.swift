@@ -10,7 +10,7 @@ import Support
 /// code without the lock.
 enum CoreStartup {
     /// The start of the line that says how many cores run.
-    private static let lineStart: StaticString = "someOS: cpus: "
+    private static let lineStart: StaticString = "cpus: "
 
     /// The rest of that line.
     private static let lineEnd: StaticString = " started, each ticking on its own timer\n"
@@ -33,7 +33,7 @@ enum CoreStartup {
         waitForTicks(of: started)
 
         let coreCount = started.count + 1
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(decimal: UInt64(coreCount))
         console.write(lineEnd)
         return coreCount

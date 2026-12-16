@@ -135,7 +135,7 @@ enum DisplayDemonstration {
         let endings = supervisor.recentEndings
 
         for ending in endings {
-            console.write(lineStart)
+            console.writeDiagnostic(lineStart)
             console.write(Display.name)
             console.write(": ")
             ending.write(to: &console)
@@ -146,22 +146,22 @@ enum DisplayDemonstration {
             lives.accounts.count == DisplayLives.expectedCount && endings.count == DisplayLives.expectedCount
             && endings[0].isFaultInCode && endings[1].isFinish
 
-        console.write(
+        console.writeDiagnostic(
             faultedThenFinished && lives.laterLivesStartedQuiet
-                ? "someOS: display: its first life faulted, and its next life started on a fresh grant over a reset device\n"
-                : "someOS: display: its first life did not fault, or its next life started on what the first left\n")
+                ? "display: its first life faulted, and its next life started on a fresh grant over a reset device\n"
+                : "display: its first life did not fault, or its next life started on what the first left\n")
     }
 
     /// Writes what the kernel saw of the frames attached to the device behind `port`.
     private static func writeFrames(of port: VirtioPort, to console: inout Drivers.Console) {
-        console.write(
+        console.writeDiagnostic(
             port.attachmentsEndedByReset == attachmentsEndedByReset
-                ? "someOS: display: the frame the first life handed over stopped being attached when the device was reset\n"
-                : "someOS: display: the resets of the device did not end exactly one attachment, that of the frame of the first life\n"
+                ? "display: the frame the first life handed over stopped being attached when the device was reset\n"
+                : "display: the resets of the device did not end exactly one attachment, that of the frame of the first life\n"
         )
-        console.write(
+        console.writeDiagnostic(
             port.attachmentsKeptUntilReset == framesLetGo
-                ? "someOS: display: the frame the compositor let go of went back only after its device was reset\n"
-                : "someOS: display: the frame the compositor let go of did not wait for its device to be reset\n")
+                ? "display: the frame the compositor let go of went back only after its device was reset\n"
+                : "display: the frame the compositor let go of did not wait for its device to be reset\n")
     }
 }

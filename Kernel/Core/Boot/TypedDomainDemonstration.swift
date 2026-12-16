@@ -15,7 +15,7 @@ enum TypedDomainDemonstration {
     /// The start of every line about one typed domain.
     ///
     /// Part of the boot-test interface: the boot test requires the `DOMAIN_…_LINE`s in the Makefile.
-    static let lineStart: StaticString = "someOS: domain "
+    static let lineStart: StaticString = "domain "
 
     /// The bytes greeter's numbers take in its arena, without the block's header.
     private static let greeterNumberBytes = Greeter.numberCount * MemoryLayout<Int>.stride
@@ -35,7 +35,7 @@ enum TypedDomainDemonstration {
         let keptOwn =
             greeter.peakArenaBytes >= greeterNumberBytes && greeter.arenaBytesAtEnd == 0
             && greeter.jobCount >= greeterMinimumJobs && greeter.droppedJobCount == 0
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(greeter.name)
         console.write(
             keptOwn
@@ -47,7 +47,7 @@ enum TypedDomainDemonstration {
     /// domains.
     static func writeEnding(of domain: TypedDomain, to console: inout Drivers.Console) {
         let ending = domain.join()
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(domain.name)
         console.write(": ")
         ending.write(to: &console)

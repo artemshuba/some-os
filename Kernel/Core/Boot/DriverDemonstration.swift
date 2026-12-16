@@ -38,9 +38,9 @@ enum DriverDemonstration {
             entropyGaveBack && diskGaveBack && displayGaveBack && DomainRegistry.everyLineIsAtRest
             && KernelHeap.bufferPagesInUse == bufferPagesBefore && DomainRegistry.openSlotCount == openSlotsBefore
 
-        console.write(
+        console.writeDiagnostic(
             returned
-                ? "someOS: domains under drivers: every page frame, buffer and interrupt line came back\n"
-                : "someOS: domains under drivers: a page frame, buffer or interrupt line was not given back\n")
+                ? "domains under drivers: every page frame, buffer and interrupt line came back\n"
+                : "domains under drivers: a page frame, buffer or interrupt line was not given back\n")
     }
 }

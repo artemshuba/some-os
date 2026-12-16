@@ -111,7 +111,7 @@ final class StorageRound {
         let endings = supervisor.recentEndings
 
         for ending in endings {
-            console.write(Self.lineStart)
+            console.writeDiagnostic(Self.lineStart)
             console.write(Storage.name)
             console.write(": ")
             ending.write(to: &console)
@@ -119,12 +119,12 @@ final class StorageRound {
         }
 
         if let fault, endings.count == StorageLives.expectedCount, endings[0].isFaultInCode, endings[1].isFinish {
-            console.write("someOS: storage: its first life faulted ")
+            console.writeDiagnostic("storage: its first life faulted ")
             Self.writeMoment(of: fault, to: &console)
             console.write(", and the next opened the store through the same disk domain\n")
         }
 
-        console.write("someOS: storage: its heap held ")
+        console.writeDiagnostic("storage: its heap held ")
         console.write(decimal: (supervisor.domain.peakArenaBytes + Self.kibibyte - 1) / Self.kibibyte)
         console.write(" KiB at most\n")
     }

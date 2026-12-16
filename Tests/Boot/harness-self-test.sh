@@ -23,6 +23,8 @@
 
 set -u
 
+SYSTEM_NAME=$(sh "$(dirname "$0")/../../Tools/system-name.sh") || exit 1
+
 # MARK: - Constants
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -44,17 +46,17 @@ EXIT_TIMEOUT_SECONDS=10
 # What the kernel prints, as printf formats with the kernel's \r\n line ends. The texts the boot
 # test matches (the pass marker, the panic prefix, the banner's start, the deliberate reason) are
 # the ones the Makefile and boot-test.sh use.
-BANNER='someOS: running on aarch64 at EL1\r\n'
-BANNER_START='someOS: running on'
-PASS='someOS: BOOT PASS\r\n'
+BANNER="${SYSTEM_NAME}: running on aarch64 at EL1\r\n"
+BANNER_START="${SYSTEM_NAME}: running on"
+PASS="${SYSTEM_NAME}: BOOT PASS\r\n"
 REASON='deliberate panic for the boot test'
-DELIBERATE_PANIC="\r\nsomeOS: PANIC: $REASON (Core/KernelMain.swift:38)\r\n"
-LATE_PANIC='someOS: PANIC: late panic (Core/KernelMain.swift:42)\r\n'
+DELIBERATE_PANIC="\r\n${SYSTEM_NAME}: PANIC: $REASON (Core/KernelMain.swift:38)\r\n"
+LATE_PANIC="${SYSTEM_NAME}: PANIC: late panic (Core/KernelMain.swift:42)\r\n"
 
 # A second line the deliberately faulting kernel prints, and its start, for the cases that require
 # more than one line.
-HALF_LINE='someOS: about to read \r\n'
-HALF_LINE_START='someOS: about to read'
+HALF_LINE="${SYSTEM_NAME}: about to read \r\n"
+HALF_LINE_START="${SYSTEM_NAME}: about to read"
 
 # Extra QEMU arguments, one with a space and commas in it, and the stretch of QEMU's command line
 # they must form, as the fake QEMU reports it: after the last machine flag (the GPU's
@@ -181,7 +183,7 @@ boot_case panic-after-the-pass-marker-is-panic 1 'BOOT TEST: panic (expected pas
 boot_case panic-in-the-middle-of-a-line-is-panic 1 'BOOT TEST: panic (expected pass)' \
     "$BANNER${PASS}late output $LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case panic-on-the-marker-line-is-panic 1 'BOOT TEST: panic (expected pass)' \
-    "${BANNER}someOS: BOOT PASS$LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+    "${BANNER}${SYSTEM_NAME}: BOOT PASS$LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case panic-after-a-high-byte-is-panic 1 'BOOT TEST: panic (expected pass)' \
     "$BANNER$PASS\377$LATE_PANIC" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case panic-after-a-nul-byte-is-panic 1 'BOOT TEST: panic (expected pass)' \
@@ -189,7 +191,7 @@ boot_case panic-after-a-nul-byte-is-panic 1 'BOOT TEST: panic (expected pass)' \
 boot_case marker-inside-a-line-is-no-marker 1 'BOOT TEST: no-marker (expected pass)' \
     "${BANNER}booted: $PASS" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case marker-with-more-text-is-no-marker 1 'BOOT TEST: no-marker (expected pass)' \
-    "${BANNER}someOS: BOOT PASSED\r\n" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
+    "${BANNER}${SYSTEM_NAME}: BOOT PASSED\r\n" '' 'exit 0' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case qemu-failure-is-qemu-error 1 'BOOT TEST: qemu-error (expected pass)' \
     "$BANNER" '' 'exit 1' --expect pass --timeout "$EXIT_TIMEOUT_SECONDS"
 
@@ -213,10 +215,10 @@ boot_case wrong-panic-reason-fails 1 'requirement failed: the panic reason is "l
     "$BANNER\r\n$LATE_PANIC" '' 'exit 0' \
     --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case panic-reason-without-location-fails 1 'requirement failed: the panic line has no' \
-    "$BANNER\r\nsomeOS: PANIC: $REASON\r\n" '' 'exit 0' \
+    "$BANNER\r\n${SYSTEM_NAME}: PANIC: $REASON\r\n" '' 'exit 0' \
     --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
 boot_case panic-reason-with-more-text-fails 1 'requirement failed: the panic reason is' \
-    "$BANNER\r\nsomeOS: PANIC: $REASON, and more (Core/KernelMain.swift:38)\r\n" '' 'exit 0' \
+    "$BANNER\r\n${SYSTEM_NAME}: PANIC: $REASON, and more (Core/KernelMain.swift:38)\r\n" '' 'exit 0' \
     --expect panic --expect-reason "$REASON" --timeout "$EXIT_TIMEOUT_SECONDS"
 
 # More than one required line start: every one must match.

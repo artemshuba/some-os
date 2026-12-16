@@ -44,15 +44,19 @@ swift_integer() {
     sed -n "s/^.*let $2: U*Int[0-9]* = \([0-9a-fA-Fx_]*\)\$/\1/p" "$1" | head -n 1
 }
 
-# The text after `<name> := ` in the Makefile, as written, references to other variables included.
+# Read the value as written, preserving references to other variables.
 make_value() {
     sed -n "s/^$1 := //p" "$MAKEFILE" | head -n 1
 }
 
-# The first text that is not empty of `<name>='<text>'` in a shell script, indented or not: a
-# script may clear a variable before it sets it.
+# A diagnostic must start with the shared prefix. Compare the rest with the kernel.
+make_line() {
+    make_value "$1" | sed -n 's/^$(SYSTEM_NAME): //p'
+}
+
+# The message following the shared system prefix in a shell assignment.
 shell_value() {
-    sed -n "s/^ *$2='\(..*\)'\$/\1/p" "$1" | head -n 1
+    sed -n 's/^ *'"$2"'="${SYSTEM_NAME}: \(..*\)"$/\1/p' "$1" | head -n 1
 }
 
 # A hexadecimal literal as 16 lower-case digits: `0xffff_0000_0000_0000` becomes ffff000000000000.
@@ -95,6 +99,15 @@ require_literal() {
     fi
 }
 
+# MARK: - The system name
+
+# A literal prefix in either the producers or the expectations would survive a rename.
+system_name=$(sh Tools/system-name.sh) || exit 1
+if grep -rnF -e "$system_name: " -e "Welcome to $system_name" \
+    Kernel/Core Loader/EFI Domains Tests/Boot Tests/UEFI "$MAKEFILE" Loader/Makefile; then
+    report "$THIS_FILE" "use the shared system name for diagnostics, document titles and expectations"
+fi
+
 # MARK: - The markers
 
 require_equal "$BOOT_TEST" "$(swift_string "$KERNEL_MAIN" bootPassMarker)" \
@@ -107,22 +120,22 @@ require_equal "$BOOT_TEST" "$(swift_string "$PANIC" panicPrefix)" \
 require_equal "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" deliberatePanicReason)" \
     "$(make_value SELFTEST_PANIC_REASON)" "the deliberate panic's reason (SELFTEST_PANIC_REASON)"
 require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" bannerLineStart)" \
-    "$(make_value BANNER_LINE_START)" "the banner line (BANNER_LINE_START)"
+    "$(make_line BANNER_LINE_START)" "the banner line (BANNER_LINE_START)"
 require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" translationLineStart)" \
-    "$(make_value TRANSLATION_LINE_START)" "the translation line (TRANSLATION_LINE_START)"
+    "$(make_line TRANSLATION_LINE_START)" "the translation line (TRANSLATION_LINE_START)"
 require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
-    "$(make_value BOOT_MEMORY_LINE)" "the memory line (BOOT_MEMORY_LINE)"
+    "$(make_line BOOT_MEMORY_LINE)" "the memory line (BOOT_MEMORY_LINE)"
 require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
-    "$(make_value LARGER_MEMORY_LINE)" "the larger memory line (LARGER_MEMORY_LINE)"
+    "$(make_line LARGER_MEMORY_LINE)" "the larger memory line (LARGER_MEMORY_LINE)"
 require_literal "$DISCOVERY_ERROR" "$(make_value SECOND_OWNER_PANIC_REASON)" \
     "the second owner's reason (SECOND_OWNER_PANIC_REASON)"
 
-require_literal Tests/Boot/ExceptionMigration.swift "$(make_value EXCEPTION_MIGRATION_LINE)\n" \
+require_literal Tests/Boot/ExceptionMigration.swift "$(make_line EXCEPTION_MIGRATION_LINE)\n" \
     "the migration line (EXCEPTION_MIGRATION_LINE)"
 
 # The timer line is the kernel's start, the timer's interrupt ID from QEMU's device tree, then the
 # words the kernel writes after the ID.
-timer_line=$(make_value TIMER_LINE_START)
+timer_line=$(make_line TIMER_LINE_START)
 require_start "$MAKEFILE" "$(swift_string "$BOOT_TICKS" timerLineStart)" "$timer_line" \
     "the timer line (TIMER_LINE_START)"
 timer_words=$(echo "$timer_line" | sed -n 's/^.*[0-9]\(, [a-z ]*\)$/\1/p')
@@ -131,7 +144,7 @@ require_literal "$BOOT_TICKS" "$timer_words " \
 
 # The last tick's line is the kernel's start and the number of ticks it waits for.
 require_start "$MAKEFILE" "$(swift_string "$BOOT_TICKS" tickLineStart)" \
-    "$(make_value LAST_TICK_LINE)" \
+    "$(make_line LAST_TICK_LINE)" \
     "the last tick's line (LAST_TICK_LINE)"
 require_equal "$MAKEFILE" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
     "$(make_value TICK_INTERRUPTS)" \
@@ -140,18 +153,18 @@ require_equal "$MAKEFILE" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
 # The cores' demonstration's lines, and the line a panic prints when a core did not stop, are the
 # kernel's literals without their line feed.
 CORES_DEMONSTRATION=Kernel/Core/Boot/CoresDemonstration.swift
-require_literal "$CORES_DEMONSTRATION" "$(make_value CORES_AT_ONCE_LINE)\\n" \
+require_literal "$CORES_DEMONSTRATION" "$(make_line CORES_AT_ONCE_LINE)\\n" \
     "the line of two domains at once (spinnersLine, CORES_AT_ONCE_LINE)"
-require_literal "$CORES_DEMONSTRATION" "$(make_value CORES_WAKE_LINE)\\n" \
+require_literal "$CORES_DEMONSTRATION" "$(make_line CORES_WAKE_LINE)\\n" \
     "the line of the idle core woken (wakeLine, CORES_WAKE_LINE)"
-require_literal Kernel/Core/Boot/TwinDemonstration.swift "$(make_value BOX_TWINS_AT_ONCE_LINE)\\n" \
+require_literal Kernel/Core/Boot/TwinDemonstration.swift "$(make_line BOX_TWINS_AT_ONCE_LINE)\\n" \
     "the line of the twins at once (atOnceLine, BOX_TWINS_AT_ONCE_LINE)"
-require_literal "$PANIC" "$(make_value CORES_NOT_STOPPED_LINE)\\n" \
+require_literal "$PANIC" "$(make_line CORES_NOT_STOPPED_LINE)\\n" \
     "the line of a core that did not stop (coresNotStoppedLine, CORES_NOT_STOPPED_LINE)"
 
 # The cores' line is the kernel's start, the number of cores, then the kernel's end without its line
 # feed.
-cores_line=$(make_value CORES_LINE)
+cores_line=$(make_line CORES_LINE)
 require_start "$MAKEFILE" "$(swift_string "$CORE_STARTUP" lineStart)" "$cores_line" \
     "the cores' line (CORES_LINE)"
 cores_line_end=$(swift_string "$CORE_STARTUP" lineEnd | sed 's/\\n$//')

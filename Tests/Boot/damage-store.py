@@ -18,15 +18,17 @@ Both print "DAMAGE: ..." and exit 0, or 1 with what differs.
 import io
 import os
 import runpy
+import subprocess
 import sys
 
 TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../Tools")
+SYSTEM_NAME = subprocess.check_output(["sh", os.path.join(TOOLS, "system-name.sh")], text=True).strip()
 READER = runpy.run_path(os.path.join(TOOLS, "read-store.py"))
 BLOCK = READER["BLOCK"]
 FIRST_BLOCK = READER["FIRST_BLOCK"]
 
 # The start of the inspector's lines.
-LINE_START = "someOS: domain inspector: "
+LINE_START = f"{SYSTEM_NAME}: domain inspector: "
 
 # The lines of one report that the damage decides.
 REPORT_LINE_COUNT = 2

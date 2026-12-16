@@ -10,12 +10,14 @@
 #
 # Usage: check-storage-lives.sh <serial log>
 set -eu
+
+SYSTEM_NAME=$(sh "$(dirname "$0")/../../Tools/system-name.sh") || exit 1
 export LC_ALL=C
 
-awk '
-    /^someOS: domain author: found its commit not done / { outcome = outcome "repeated " }
-    /^someOS: domain author: found its commit done / { outcome = outcome "done " }
-    /^someOS: storage: its first life faulted / {
+awk -v system_name="$SYSTEM_NAME" '
+    index($0, system_name ": domain author: found its commit not done ") == 1 { outcome = outcome "repeated " }
+    index($0, system_name ": domain author: found its commit done ") == 1 { outcome = outcome "done " }
+    index($0, system_name ": storage: its first life faulted ") == 1 {
         where = "elsewhere"
         if (/before its superblock/) where = "superblock"
         if (/before its first flush/) where = "flush"

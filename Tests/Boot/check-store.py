@@ -31,14 +31,17 @@ import os
 import re
 import runpy
 import struct
+import subprocess
 import sys
 
-READER = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../Tools/read-store.py"))
+TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../Tools")
+SYSTEM_NAME = subprocess.check_output(["sh", os.path.join(TOOLS, "system-name.sh")], text=True).strip()
+READER = runpy.run_path(os.path.join(TOOLS, "read-store.py"))
 require = READER["require"]
 name_in = READER["name_in"]
 
 # What the author writes: its document, with the passage it links to, which it changes by the edition alone.
-TITLE = "Welcome to someOS"
+TITLE = f"Welcome to {SYSTEM_NAME}"
 TEXT = "What is kept is named by its own bytes, and nothing kept is ever changed.\n" * 120
 
 # What the author keeps from the reader, in a collection of its own, which keeps no history.
@@ -70,7 +73,7 @@ PAGE_SIZE = 9_000
 
 # The collection that the replayer's traces lie in, and the line in which it says where it left those of one.
 TRACES = "traces"
-TRACE_LEFT = re.compile(r"^someOS: domain replayer: left trace (\d+) at revisions((?: \d+)+)$", re.MULTILINE)
+TRACE_LEFT = re.compile(rf"^{re.escape(SYSTEM_NAME)}: domain replayer: left trace (\d+) at revisions((?: \d+)+)$", re.MULTILINE)
 
 # The streamer's collection, and its films (`Domains/Streamer/Film.swift`): the bytes of a piece, of a film as it was
 # shot and of what a cut keeps of it, changes in it and puts at its end; and how its bytes are made.

@@ -25,7 +25,9 @@ public enum Author: DomainProgram {
     public static let allowancePages = 4
 
     /// The document's title.
-    private static let title = "Welcome to someOS"
+    private static func title() -> String {
+        "Welcome to " + SystemIdentity.name.description
+    }
 
     /// The line its text repeats.
     private static let textLine = "What is kept is named by its own bytes, and nothing kept is ever changed.\n"
@@ -181,7 +183,7 @@ public enum Author: DomainProgram {
 
         let restored = try await transaction.read(Keys.welcome, using: grant.allowance)
         let textID = try await transaction.put(text(), using: grant.allowance)
-        let next = Document(title: title, edition: (restored?.edition ?? 0) + 1, text: textID)
+        let next = Document(title: title(), edition: (restored?.edition ?? 0) + 1, text: textID)
         let nextID = try await transaction.put(next, using: grant.allowance)
         let isSameObject = try await transaction.put(next, using: grant.allowance) == nextID
         try await transaction.set(Keys.welcome, to: nextID)
@@ -262,7 +264,7 @@ public enum Author: DomainProgram {
         ofLinkTo page: ObjectID<Passage>, in transaction: inout Transaction, _ grant: borrowing AuthorGrant
     ) async -> StoreError? {
         do throws(StoreError) {
-            let link = Document(title: title, edition: 0, text: page)
+            let link = Document(title: title(), edition: 0, text: page)
             let linkID = try await transaction.put(link, using: grant.allowance)
             let stored = try await transaction.read(linkID, using: grant.allowance)
             _ = try await transaction.read(stored.text, using: grant.allowance)
@@ -306,7 +308,7 @@ public enum Author: DomainProgram {
         let kept = try await transaction.read(Keys.welcome, using: grant.allowance)
         let scrap = try await transaction.put(Passage("Never committed."), using: grant.allowance)
         try await transaction.set(
-            Keys.welcome, to: Document(title: title, edition: 0, text: scrap), using: grant.allowance)
+            Keys.welcome, to: Document(title: title(), edition: 0, text: scrap), using: grant.allowance)
 
         do throws(StoreError) {
             _ = try await store.begin()

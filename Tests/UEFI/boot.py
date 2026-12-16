@@ -12,9 +12,10 @@ import uuid
 from zlib import crc32
 
 FIRMWARE = Path("/opt/homebrew/share/qemu")
-APPLICATION = "someOS: Swift UEFI loader"
+SYSTEM_NAME = subprocess.check_output(["sh", "Tools/system-name.sh"], text=True).strip()
+APPLICATION = f"{SYSTEM_NAME}: Swift UEFI loader"
 LOADED = "loader: ELF loaded, preparing final memory map"
-PASS = "someOS: UEFI HANDOFF PASS"
+PASS = f"{SYSTEM_NAME}: UEFI HANDOFF PASS"
 EXPECTED = [APPLICATION, LOADED, "fixture: entry EL1, DAIF masked, MMU and caches off",
             "fixture: shared page and zero fill verified", "fixture: FDT and EFI map verified", PASS]
 
@@ -187,7 +188,7 @@ def boot(disk, ram, outcome, layout=None, *, writable=False):
     elif outcome == "stop":
         check(stopped and LOADED in lines and "fixture:" not in log, log[:1600])
     elif outcome == PASS:
-        relevant = [line for line in lines if line.startswith(("someOS:", "fixture:", "loader:"))]
+        relevant = [line for line in lines if line.startswith((f"{SYSTEM_NAME}:", "fixture:", "loader:"))]
         check([line for line in relevant if line != "loader: guards intact"] == EXPECTED, log[-1800:])
         print("\n".join(relevant), flush=True)
     else:
@@ -242,7 +243,7 @@ def main():
             print(f"UEFI refused the direct kernel ({direct.stat().st_size} bytes) before handoff")
             return
 
-        disk = create("someOS")
+        disk = create(SYSTEM_NAME)
         files = verify(disk, normal, fixture)
         if mode == "run":
             boot(disk, 128, PASS)
@@ -274,8 +275,10 @@ def main():
             boot(image, 128, expected)
 
         data = bytearray(fixture.read_bytes())
-        note = data.index(b"someOS\0\0", data.index(b"\x07\0\0\0\x0c\0\0\0\x01\0\0\0someOS\0"))
-        for name, offset in (("abi", note + 8), ("missing note", 56)):
+        # The ELF note owner belongs to the handoff ABI, independent of the display name.
+        note = struct.pack("<III8s", 7, 12, 1, b"someOS")
+        version = data.index(note) + len(note)
+        for name, offset in (("abi", version), ("missing note", 56)):
             print("Testing incompatible ELF", name, flush=True)
             changed = bytearray(data)
             changed[offset] = 2 if name == "abi" else 3

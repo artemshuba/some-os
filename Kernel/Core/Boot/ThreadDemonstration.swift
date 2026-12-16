@@ -81,7 +81,7 @@ enum ThreadDemonstration {
     /// `THREAD_ORDER_LINE`, `THREAD_END_LINE`, `THREAD_SLEEP_LINE`, `THREAD_EVENT_LINE`,
     /// `THREAD_JOIN_LINE` and `THREAD_REGISTER_LINE` in the Makefile. Change them with this text and with the lines' words
     /// below.
-    private static let lineStart: StaticString = "someOS: threads: "
+    private static let lineStart: StaticString = "threads: "
 
     private static let stacksKeptReason: StaticString = "finished threads kept their stacks"
     private static let earlyWakeReason: StaticString = "a sleeping thread woke early"
@@ -139,7 +139,7 @@ enum ThreadDemonstration {
             panic(stacksKeptReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("both finished, stacks returned\n")
     }
 
@@ -152,7 +152,7 @@ enum ThreadDemonstration {
             panic(earlyWakeReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("slept ")
         console.write(decimal: sleepTicks)
         console.write(" ticks, woke at tick ")
@@ -173,7 +173,7 @@ enum ThreadDemonstration {
             panic(handoverReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("consumer took ")
         writeList(handover.taken, to: &console)
         console.write(" from the producer\n")
@@ -186,7 +186,7 @@ enum ThreadDemonstration {
             panic(bodyKeptReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("joined\n")
     }
 
@@ -202,7 +202,7 @@ enum ThreadDemonstration {
             panic(registerReason)
         }
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write("callee-saved registers survived the switch\n")
     }
 
@@ -268,7 +268,7 @@ enum ThreadDemonstration {
 
     /// Writes the log as one line: "ping 1, pong 1, …".
     private static func writeOrder(of log: Log, to console: inout Console) {
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
 
         for (index, entry) in log.entries.enumerated() {
             if index > 0 {

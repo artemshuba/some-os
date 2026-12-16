@@ -72,7 +72,7 @@ struct Firmware {
     }
 
     /// Writes a bounded ASCII diagnostic to ConOut (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL).
-    func line(_ message: StaticString) {
+    func line(_ message: StaticString, prefix: StaticString? = nil) {
         let console = Self.word(table, 64)
         guard console != 0 else { return }
 
@@ -84,12 +84,17 @@ struct Firmware {
             _ = withUnsafePointer(to: &pair) { send(console, UInt(bitPattern: $0)) }
         }
 
-        message.withUTF8Buffer { bytes in
-            for index in 0..<bytes.count {
-                // A static literal is live and immutable for the whole call.
-                emit(unsafe bytes[index])
+        func write(_ text: StaticString) {
+            text.withUTF8Buffer { bytes in
+                for index in 0..<bytes.count {
+                    // A static literal is live and immutable for the whole call.
+                    emit(unsafe bytes[index])
+                }
             }
         }
+
+        if let prefix { write(prefix) }
+        write(message)
         emit(13)
         emit(10)
     }

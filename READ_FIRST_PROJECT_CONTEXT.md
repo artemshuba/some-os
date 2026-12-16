@@ -127,6 +127,9 @@ search path. `docs/ARCHITECTURE.md`, "Repository map", says what each folder hol
 Outside `Kernel/`: `Programs` (what boxes run), `Tests`, `Tools` (build steps and the domain rules)
 and `artifacts/` (specs, logs, downloads; git-ignored).
 
+The [system name](docs/ARCHITECTURE.md#system-name) used in diagnostics, new documents and
+the disk image filename lives in `Kernel/someOS/SystemIdentity.swift`.
+
 ## Stable invariants
 
 One line each; `docs/INVARIANTS.md` holds each rule in full and is the one to read before a change

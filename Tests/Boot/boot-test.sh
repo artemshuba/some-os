@@ -59,6 +59,8 @@
 
 set -u
 
+SYSTEM_NAME=$(sh "$(dirname "$0")/../../Tools/system-name.sh") || exit 1
+
 LC_ALL=C
 export LC_ALL
 
@@ -66,13 +68,13 @@ export LC_ALL
 
 # The exact line a kernel prints when its boot test passed: `bootPassMarker` in
 # Kernel/Core/Boot/KernelMain.swift. Part of the boot-test interface; change both together.
-PASS_MARKER='someOS: BOOT PASS'
+PASS_MARKER="${SYSTEM_NAME}: BOOT PASS"
 
 # The text a kernel prints when it panics, before the reason: `panicPrefix` in
 # Kernel/Core/Panic/Panic.swift. Part of the boot-test interface; change both together. It is
 # searched for anywhere in the output, not only at the start of a line: a panic can interrupt a
 # line, or follow other output on the same line.
-PANIC_PREFIX='someOS: PANIC: '
+PANIC_PREFIX="${SYSTEM_NAME}: PANIC: "
 
 # Seconds QEMU gets to exit after the timeout's TERM before it is killed.
 KILL_GRACE_SECONDS=2

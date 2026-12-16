@@ -102,7 +102,7 @@ enum EntropyDemonstration {
 
     /// Writes the start of a line about the entropy domains, up to their name, a colon and a space.
     private static func writeLineStart(to console: inout Drivers.Console) {
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
         console.write(Entropy.name)
         console.write(": ")
     }

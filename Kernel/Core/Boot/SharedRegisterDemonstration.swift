@@ -16,7 +16,7 @@ enum SharedRegisterDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires `BOX_SHARED_REGISTERS_LINE` in the
     /// Makefile.
-    private static let lineStart: StaticString = "someOS: box fpstate: "
+    private static let lineStart: StaticString = "box fpstate: "
 
     /// The FPSR flags the box sets and nothing in the kernel does: the saturation flag (QC, bit 27)
     /// and the invalid-operation flag (IOC, bit 0), as `Programs/fpstate.c` names them. The kernel's
@@ -43,7 +43,7 @@ enum SharedRegisterDemonstration {
         DomainDemonstration.writeEnding(of: box, to: &console)
         kept = kept && isKernels(SharedRegisters.current, comparedWith: kernelRegisters)
 
-        console.write(lineStart)
+        console.writeDiagnostic(lineStart)
 
         if kept && box.interruptionCount > 0 {
             console.write("the kernel kept its own floating-point control, flags and thread word\n")
