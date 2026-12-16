@@ -28,9 +28,6 @@ public enum Ping: DomainProgram {
 
     public static let name: StaticString = "ping"
 
-    /// How many round trips ping makes.
-    public static let roundTrips = 1000
-
     /// How many requests the request channel holds.
     public static let requestCapacity = 4
 
@@ -41,10 +38,6 @@ public enum Ping: DomainProgram {
     /// that ping waits for room as well as for answers.
     private static let window = 6
 
-    /// Pong answers a number with its double; the doubles of 0 to ``roundTrips`` - 1 sum to this,
-    /// 1000 × 999. A literal: a domain's constants are.
-    private static let expectedSum = 999_000
-
     /// How many times ping gives way before it gives up on a woken sender: far more turns than a
     /// sender needs to retry and send.
     private static let settlingYields = 20
@@ -54,10 +47,12 @@ public enum Ping: DomainProgram {
             let forPong = try await grant.consoles.receive()
             try await grant.handoff.send(forPong)
 
-            let sum = try await makeRoundTrips(over: grant.requests)
+            let sum = try await makeRoundTrips(grant.roundTrips, over: grant.requests)
+
+            // Pong answers a number with its double; the doubles of 0 to n - 1 sum to n × (n - 1).
             await grant.console.write(
-                sum == expectedSum
-                    ? "\(roundTrips) round trips with pong over a channel of \(requestCapacity), each answered on the sender it carried"
+                sum == grant.roundTrips * (grant.roundTrips - 1)
+                    ? "\(grant.roundTrips) round trips with pong over a channel of \(requestCapacity), each answered on the sender it carried"
                     : "the answers did not add up")
         } catch {
             await grant.console.write("a channel failed before the round trips ended")
@@ -78,9 +73,9 @@ public enum Ping: DomainProgram {
         await leaveATaskWaiting()
     }
 
-    /// Sends the numbers 0 to ``roundTrips`` - 1, each with a duplicate of the answer channel's
+    /// Sends the numbers 0 to `roundTrips` - 1, each with a duplicate of the answer channel's
     /// sender, keeping ``window`` of them ahead of their answers; returns the sum of the answers.
-    private static func makeRoundTrips(over requests: borrowing Sender<Pair<Int, Sender<Int>>>)
+    private static func makeRoundTrips(_ roundTrips: Int, over requests: borrowing Sender<Pair<Int, Sender<Int>>>)
         async throws(ChannelError)
         -> Int
     {

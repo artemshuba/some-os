@@ -87,6 +87,6 @@ public struct VirtioDevice: ~Copyable, Transferable {
     /// buffers' slots are the kernel's then, or go back when the kernel refused them.
     private func submit(_ parts: ChainParts) throws(VirtioError) -> VirtioRequest {
         let number = try KernelLink.services.submit(parts, to: slot)
-        return VirtioRequest(device: slot, number: number)
+        return VirtioRequest(device: slot, number: number, bufferCount: parts.entries.count)
     }
 }

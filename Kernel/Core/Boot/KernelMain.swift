@@ -62,6 +62,7 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// check or fault the CPU after the banner, and `-D SELFTEST_FAULT_NULL`, `_WRITE`, `_EXECUTE` and
 /// `_OVERFLOW` take the other faults the kernel's mappings make; `-D SELFTEST_SECOND_OWNER` claims
 /// the console a second time; `-D SELFTEST_THREAD_OVERFLOW` overflows a thread's stack after the
+/// demonstrations; `-D SELFTEST_DOMAIN_STOPS` sweeps stops of typed domains in place of the
 /// demonstrations; `-D SELFTEST_PANIC` panics in place of the pass marker.
 ///
 /// - Context: Early boot. Never returns.
@@ -119,11 +120,14 @@ public func kernelMain() -> Never {
         // capabilities included, whether or not a domain has started.
         DomainServices.install()
         BootTicks.wait(writingTo: &machine.console)
+        let coreCount = CoreStartup.run(writingTo: &machine.console)
+
         #if EFI_KERNEL
-            _ = CoreStartup.run(writingTo: &machine.console)
             ProductBoot.run(writingTo: machine.console)
+        #elseif SELFTEST_DOMAIN_STOPS
+            DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
+            endBoot(writingTo: machine.console)
         #else
-            let coreCount = CoreStartup.run(writingTo: &machine.console)
             CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
             HeapDemonstration.run(writingTo: &machine.console)
             ThreadDemonstration.run(writingTo: &machine.console)

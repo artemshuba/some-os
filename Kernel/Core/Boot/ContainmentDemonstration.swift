@@ -16,21 +16,6 @@ import someOS
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum ContainmentDemonstration {
-    /// What the kernel holds that a domain takes a share of.
-    private struct Holdings: Equatable {
-        let freePageCount: Int
-        let heap: HeapStatistics
-        let threadStacksInUse: Int
-        let openSlotCount: Int
-
-        /// What the kernel holds now.
-        static var now: Holdings {
-            Holdings(
-                freePageCount: KernelHeap.freePageCount, heap: KernelHeap.statistics,
-                threadStacksInUse: KernelHeap.threadStacksInUse, openSlotCount: DomainRegistry.openSlotCount)
-        }
-    }
-
     /// One way to fail, with the number that makes it happen and the name of the domain that shows
     /// it.
     private struct Failure {
@@ -110,13 +95,13 @@ enum ContainmentDemonstration {
             runOneFaulter(failure)
         }
 
-        let before = Holdings.now
+        let before = KernelHoldings.now
 
         for round in 0..<turnoverCount {
             runOneFaulter(failures[round % failures.count])
         }
 
-        guard Holdings.now == before else {
+        guard KernelHoldings.now == before else {
             panic(keptReason)
         }
 

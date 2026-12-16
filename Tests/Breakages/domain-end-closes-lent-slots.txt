@@ -1,0 +1,9 @@
+why: A domain's end closes the slots lent to its next life, which then serves nobody.
+file: Kernel/Core/Domains/DomainRegistry.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: its next life did not serve what was lent to it
+--- old
+        let closed = unsafe state.slots.closeAll(heldBy: holder, sparing: lent)
+--- new
+        let closed = unsafe state.slots.closeAll(heldBy: holder, sparing: [])

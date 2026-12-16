@@ -15,15 +15,20 @@ public struct PingGrant: ~Copyable, Sendable {
     /// Where ping hands pong a console.
     public let handoff: Sender<Console>
 
+    /// How many round trips it makes with pong.
+    public let roundTrips: Int
+
     public init(
         console: consuming Console,
         consoles: consuming Receiver<Console>,
         requests: consuming Sender<Pair<Int, Sender<Int>>>,
-        handoff: consuming Sender<Console>
+        handoff: consuming Sender<Console>,
+        roundTrips: Int
     ) {
         self.console = console
         self.consoles = consoles
         self.requests = requests
         self.handoff = handoff
+        self.roundTrips = roundTrips
     }
 }

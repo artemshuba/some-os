@@ -10,10 +10,15 @@ public struct VirtioRequest: ~Copyable {
     /// The kernel's number for the request, unique on its device.
     private let number: UInt64
 
-    /// The request `number` on the device of `device`. Only ``VirtioDevice`` makes one.
-    package init(device: SlotName, number: UInt64) {
+    /// How many buffers the request gave the device.
+    private let bufferCount: Int
+
+    /// The request `number` of `bufferCount` buffers on the device of `device`. Only ``VirtioDevice``
+    /// makes one.
+    package init(device: SlotName, number: UInt64, bufferCount: Int) {
         self.device = device
         self.number = number
+        self.bufferCount = bufferCount
     }
 
     /// Waits until the device returns the request, and returns its buffers.
@@ -22,10 +27,13 @@ public struct VirtioRequest: ~Copyable {
     ///   ``VirtioError/cancelled`` when the task was cancelled while it waited.
     public consuming func completion() async throws(VirtioError) -> UsedChain {
         let services = KernelLink.services
+        var buffers = [ChainEntry?](repeating: nil, count: bufferCount)
 
         while true {
-            switch services.collect(number, from: device) {
-            case .used(let buffers, let writtenByteCount):
+            var places = buffers.mutableSpan
+
+            switch services.collect(number, from: device, into: &places) {
+            case .used(let writtenByteCount):
                 return UsedChain(entries: buffers, writtenByteCount: writtenByteCount)
 
             case .closed:

@@ -1,4 +1,3 @@
-import Drivers
 import Support
 
 /// The way a domain's writes reach the console: a bounded buffer the writer's thread fills and the
@@ -89,7 +88,11 @@ final class ConsoleChannel {
     /// channel's line. End the last line too, even if its writer did not.
     ///
     /// - Precondition: the channels share their readiness (``init(name:sharingReadinessWith:)``).
-    static func drain(_ channels: [ConsoleChannel], into console: inout Console, lineStart: StaticString) {
+    static func drain<Sink: ByteSink & ~Copyable>(
+        _ channels: [ConsoleChannel],
+        into console: inout Sink,
+        lineStart: StaticString
+    ) {
         guard let first = channels.first else {
             return
         }
@@ -120,7 +123,7 @@ final class ConsoleChannel {
 
     /// Writes everything written to the channel to `console` until it is closed and empty, as
     /// ``drain(_:into:lineStart:)`` does for one channel.
-    func drain(into console: inout Console, lineStart: StaticString) {
+    func drain<Sink: ByteSink & ~Copyable>(into console: inout Sink, lineStart: StaticString) {
         Self.drain([self], into: &console, lineStart: lineStart)
     }
 
@@ -192,8 +195,8 @@ final class ConsoleChannel {
     /// Shows the bytes ready on `console`, ending first the line `unfinished` left open if it is
     /// another channel's; ends the channel's own last line once it has closed. Returns whether it
     /// showed any byte.
-    private func show(
-        into console: inout Console,
+    private func show<Sink: ByteSink & ~Copyable>(
+        into console: inout Sink,
         lineStart: StaticString,
         unfinished: inout ConsoleChannel?
     ) -> Bool {

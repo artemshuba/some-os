@@ -85,8 +85,11 @@ package protocol KernelServices: AnyObject, Sendable {
     func submit(_ parts: ChainParts, to device: SlotName) throws(VirtioError) -> UInt64
 
     /// Takes the buffers of request `request` back from the virtio device of `device`, the caller's,
-    /// if the device has returned them; when it has not, arms the device's line, for the caller to wait.
-    func collect(_ request: UInt64, from device: SlotName) -> VirtioCollect
+    /// if the device has returned them, and writes them to `buffers` in the request's order; when it
+    /// has not, arms the device's line, for the caller to wait. `buffers` has a place for each: the
+    /// caller's memory, as an array of the kernel's would leak with a domain that ends holding it.
+    func collect(_ request: UInt64, from device: SlotName, into buffers: inout MutableSpan<ChainEntry?>)
+        -> VirtioCollect
 
     /// Closes `slot` when the caller holds it: a dropped capability.
     func close(_ slot: SlotName)
