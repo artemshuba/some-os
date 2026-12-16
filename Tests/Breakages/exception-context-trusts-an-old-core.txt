@@ -1,0 +1,9 @@
+why: A domain moved to another core takes that core's interrupt for its own, and its allocation stops the kernel.
+file: Kernel/Core/Interrupts/ExceptionContext.swift
+build: selftest-kernel-exception-migration
+test: test-exception-migration
+sign: PANIC: allocation in exception context
+--- old
+        guard snapshot != 0, Machine.interruptsAreMasked else { return false }
+--- new
+        guard snapshot != 0 else { return false }

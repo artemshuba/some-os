@@ -1,0 +1,9 @@
+why: The heap does not see that a handler allocates; only the kernel lock, when nobody holds it, still stops that.
+file: Kernel/Core/Interrupts/ExceptionContext.swift
+build: selftest-kernel-interrupt-allocation
+test: test-interrupt-allocation
+sign: the panic reason is "kernel code ran without the kernel lock"
+--- old
+        guard snapshot != 0, Machine.interruptsAreMasked else { return false }
+--- new
+        guard snapshot != 0, !Machine.interruptsAreMasked else { return false }
