@@ -211,6 +211,19 @@ The intact copy must pass first. A breakage of `Support` or of a library names a
 boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step printed. It is not part of
 `make test`: run it when a stage ends, and for the breakages of a mechanism that changes.
 
+## Runs on another Mac
+
+`make test-remote` copies the tree, uncommitted changes too, to the Mac that ssh knows as `someos-mini` and has
+`make test` run there. The output and the exit code come back. `RUN="test-breakages ONLY=<name>"` runs something
+else, and `REMOTE_HOST=<name>` names another Mac. Use it for the whole suite, the breakages and the long traces, and
+keep short, targeted checks on the machine you work on.
+
+Each tree has a folder of its own in `~/someos-runs` there, whose build stays from one run to the next. The runs of
+all trees wait for one another. Stopping the command stops the run.
+
+The other Mac needs Apple silicon, the [build tools](TOOLCHAIN.md#build-tools) and a user for this alone, who is no
+administrator and is reached by key. The source archives are copied along.
+
 ## The self-test kernels
 
 The kernels that panic, halt, trap or fault on purpose are compile-time variants of the normal
