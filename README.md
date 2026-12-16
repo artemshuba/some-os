@@ -4,6 +4,8 @@ someOS is an experimental operating system for AArch64, written in Embedded Swif
 It runs on QEMU's `virt` machine. The kernel schedules Swift tasks across multiple
 cores and runs device drivers as supervised services.
 
+![someOS boot screen in QEMU with the Swift logo, system information and command prompt](docs/images/boot.png)
+
 The project explores how much isolation Swift can provide within a shared address
 space. Native services communicate over typed channels and transfer capabilities
 by moving values. Programs that need hardware isolation run at EL0 with separate
