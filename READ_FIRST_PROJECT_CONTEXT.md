@@ -67,6 +67,9 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 
 | Command | What it does |
 |---|---|
+| `make image` | Creates a new `build/uefi/someOS.img` with the EFI loader and an independent handoff test kernel. Refuses an existing file. |
+| `make run-uefi` | Boots a disposable image of that pair with AArch64 EDK II and fresh firmware variables. The test kernel verifies the handoff and powers off. |
+| `make test-uefi` | Runs the loader's Swift tests, disk checks and firmware boots, including refusals. Separate from the direct kernel suite. |
 | `make build` | Builds `build/kernel.elf`: the kernel's Swift modules, one per typed domain, and the assembly of `Arch` and the program bundle. |
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk the image the last run left in `build/disk.img`, so the store lives from run to run; `DISK_SIZE=64G` says how large a new one is, 1 GiB otherwise, in a sparse file; it powers off at the end, so the command returns. |
 | `make run-fresh` | As `make run`, with a new disk, which later runs then keep. What was on the old one is lost. |
@@ -97,6 +100,10 @@ Everything goes through the Makefile in the repository root. `build`, `run`, `te
 | `make test-hosted-seam` | Builds everything above `Arch` for macOS against a stub `Arch` (invariant 15). Part of `make test`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
 | `make host` | Not defined until the hosted track. |
+
+The independent `Loader/` build uses a separate makefile and the production board layout.
+See [the firmware path](docs/ARCHITECTURE.md#uefi-disk-boot) before changing either entry.
+The regular kernel and the storage test images still use direct boot.
 
 ## Layers
 

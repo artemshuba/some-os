@@ -108,6 +108,42 @@ in a heap of its own, kept to its capabilities by the compiler, ended alone when
 preempted when it does not await, and restarted by a supervisor with the capabilities it was
 granted.
 
+## UEFI disk boot
+
+The firmware path currently ends in an independent EL1 test kernel. The normal kernel still
+boots directly through the path below. The two disks have different layouts and purposes.
+
+1. `Tools/uefi-image.py` creates a sparse, 1 GiB raw GPT disk with a 64 MiB FAT32 EFI System
+   Partition at 1 MiB. The rest of the usable space is unassigned. On a fresh QEMU virt VM,
+   EDK II finds `\EFI\BOOT\BOOTAA64.EFI` and enters its Embedded Swift thunk.
+2. `Loader/EFI/Volume.swift` opens `\SOMEOS\KERNEL.ELF` on the same device through the
+   loaded image and simple filesystem protocols. File pages are temporary. `KernelFile.plan`
+   validates the whole ELF before any copy. The loader reserves both 2 MiB windows at their
+   link addresses, zeros the image slot, copies the exact PT_LOAD bytes and frees file pages.
+   All addresses come from linker symbols through `Tools/uefi-layout.py`.
+3. `MemoryMap.swift` locates the firmware tree in a readable descriptor. `Pages.swift` uses the
+   kernel's own DeviceTree parser and checks reservations. The FDT is copied to the start of
+   RAM. The final quarter MiB of the existing tree window holds the handoff page and EFI map.
+4. `Loader.swift` refreshes the map and retries ExitBootServices on a stale key, at most three
+   attempts. Only that call pair may run after the first attempt. On a permanent failure
+   `exit_stop` preserves the reason in x0. On success `start.S` masks exceptions and stops the
+   timers, cleans and invalidates caches, turns translation off, invalidates the TLB and branches
+   to the checked entry. The fixture prints through PL011 and issues PSCI SYSTEM_OFF.
+
+### Firmware handoff v1
+
+The EFI profile requires one PT_NOTE with type 1, seven name bytes (`someOS` and NUL), padded
+to eight, and three little-endian 32-bit words. They are the version 1, header offset from
+the FDT base, and image slot length. A direct kernel without this contract is refused.
+
+The read-only window begins at 0x40000000. Its first 1792 KiB hold the big-endian FDT.
+At offset 0x1C0000 a 4 KiB page begins with ASCII `SOMEBOOT`, then six little-endian UInt32
+fields at offsets 8 through 28. They give version 1, header page size, FDT byte count,
+descriptor version 1, stride and map byte count. The remainder is zero. The following
+252 KiB hold the final descriptors at firmware stride. There are no input registers to
+preserve. The image begins at 0x40200000. An integrating kernel must check this contract
+and exclude firmware-owned pages before placing its frame bitmap or releasing any RAM.
+
 ## The boot path
 
 1. **QEMU is the bootloader.** `make run` gives QEMU the kernel as an ELF file. QEMU treats an
@@ -1699,6 +1735,8 @@ which way dependencies point **(default)**; the table below, "Where is X", finds
 
 Built:
 
+- `Loader/EFI` — firmware interfaces and machine transition. `Loader/Support` holds pure
+  byte readers and validation. `Tests/UEFI` owns the independent recipient and VM harness.
 - `Kernel/Platforms/QEMUVirt` — module `Platform`, imports `Support`. What the kernel assumes
   about the board before it has read the device tree (`Platform.swift`: the early console's
   registers and the firmware conduit), and the board's part of the linker script
@@ -1834,6 +1872,8 @@ Planned **(default)**:
 | Concern | Folder | Entry file |
 | --- | --- | --- |
 | Build and every entry point | repository root | `Makefile` |
+| EFI loader and boot disk | `Loader/EFI`, `Loader/Support`, `Tools` | `Loader.swift`, `KernelFile.swift`, `uefi-image.py` |
+| EFI handoff fixture | `Tests/UEFI` | `kernel.S`, `boot.py` |
 | Memory map | `Kernel/Platforms/QEMUVirt`, `Kernel/Arch/aarch64/Boot`, `Machine` | `memory-map.ld`, `kernel.ld`, `MemoryMap.swift` |
 | Turning translation on, the boot tables | `Kernel/Arch/aarch64/Boot` | `boot.S` |
 | Descriptors and tables as pure logic | `Kernel/Support/Translation` | `TranslationDescriptor.swift`, `TranslationTables.swift` |

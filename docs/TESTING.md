@@ -12,6 +12,22 @@ of `test-boot`. This file says what each step is for and how it fails; it does n
 `test-store`. It builds the normal kernel alone. Beside it, run the steps that cover what changed; the whole
 of `make test` is for a stage that is done (`AGENTS.md`).
 
+## EFI image and handoff
+
+Run `make test-uefi` separately. It builds in `build/uefi` with the same Swift toolchain.
+Host Swift tests cover short reads, early EOF, invalid ELF fields, truncation, a shared RW
+page and late errors before any destination write. The image reader checks both GPTs, the
+FAT copies, cluster chains and file bytes. A second creation must refuse the existing disk.
+
+The guest tests use fresh EDK II variables, an immutable disk and a deadline for each boot.
+The normal runs require ordered loader and kernel diagnostics, PSCI shutdown, the copied
+FDT's device and memory properties at both RAM sizes, and an unchanged disk digest.
+Other runs omit the application or kernel, change the note version, omit the note, occupy a
+slot, reduce map or FDT capacity, damage the handoff header, poison memory, check adjacent
+pages and deliberately skip zeroing. One stale exit key must recover on the next attempt.
+Continual stale keys must stop with the expected reason at the expected instruction, checked
+through the monitor. A timeout is always a failure.
+
 ## The steps of `make test`
 
 | Step | What it proves | How it fails |
