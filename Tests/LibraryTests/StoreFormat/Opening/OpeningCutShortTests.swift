@@ -8,6 +8,38 @@ struct OpeningCutShortTests {
     /// How many times in a row the power goes.
     private static let lossCount = 2
 
+    /// With two zones the top map leads to a separate map for each root copy. A transient failure
+    /// reading both copies of a parent must never let a missing child copy pass unchecked.
+    @Test func aFormatKeepsItsMarkUntilBothZoneMapsAreWhole() async throws {
+        let count = 2 * StoreLayout.zoneBlockCount
+        let layout = try #require(StoreLayout(blockCount: count))
+        let whole = SimulatedDisk.marked(blockCount: count)
+        let mark = whole.blocks[FreshMark.block]
+        _ = try await whole.openEngine().publicationCount
+        let zone = MapPlace(level: 0, index: 0)
+        let copies = (0..<StoreLayout.slotCount).map { layout.mapBlocks(zone, slot: $0) }
+        let mirror = try #require(copies.first { whole.blocks[$0.mirror] != SimulatedBlocks.blank }?.mirror)
+        var unfinished = whole.blocks
+        unfinished[FreshMark.block] = mark
+        unfinished[mirror] = SimulatedBlocks.blank
+        let repaired = SimulatedDisk(unfinished)
+        _ = try await repaired.openEngine().publicationCount
+        #expect(repaired.blocks.difference(from: whole.blocks) == nil)
+
+        for start in 0..<repaired.requestCount {
+            let disk = SimulatedDisk(unfinished, manner: .refusesDuring(start..<start + 2))
+            let opened = try? await disk.openEngine().publicationCount
+
+            if opened != nil || disk.blocks[FreshMark.block] != mark {
+                #expect(disk.blocks[mirror] == whole.blocks[mirror], "requests from \(start)")
+            }
+
+            disk.setManner(.faithful)
+            _ = try await disk.openEngine().publicationCount
+            #expect(disk.blocks.difference(from: whole.blocks) == nil, "retry after requests from \(start)")
+        }
+    }
+
     /// Every disk that opening writes to: a new extent, a store whose mark is still there, and all stores without
     /// any copies of their publications that leave one of each.
     private static func disksToFinish() async throws -> [SimulatedBlocks] {
@@ -48,7 +80,7 @@ struct OpeningCutShortTests {
     ) async throws -> Int {
         let disk = SimulatedDisk(blocks)
         _ = try await disk.openEngine().publicationCount
-        #expect(disk.blocks == finished, what)
+        #expect(disk.blocks.difference(from: finished) == nil, what)
 
         guard lossCount > 0 else {
             return 0
@@ -111,14 +143,15 @@ struct OpeningCutShortTests {
 
                 do throws(StoreFailure) {
                     _ = try await disk.openEngine().publicationCount
-                    #expect(disk.blocks == finished.blocks, "write \(write) to disk \(index) was missed")
+                    let difference = disk.blocks.difference(from: finished.blocks)
+                    #expect(difference == nil, "write \(write) to disk \(index) was missed")
                 } catch {
                     #expect(error == .notKept, "write \(write) to disk \(index)")
                     refusedCount += 1
                 }
 
                 _ = try await disk.openEngine().publicationCount
-                #expect(disk.blocks == finished.blocks, "write \(write) to disk \(index)")
+                #expect(disk.blocks.difference(from: finished.blocks) == nil, "write \(write) to disk \(index)")
             }
         }
 

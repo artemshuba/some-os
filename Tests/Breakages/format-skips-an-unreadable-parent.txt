@@ -1,0 +1,13 @@
+why: A transient failure reading a parent lets formatting clear the mark with one copy of a zone map.
+file: Libraries/StoreFormat/Scrub/MapScrub.swift
+build: build-host-tests
+test: test-host FILTER=Opening
+sign: Test aFormatKeepsItsMarkUntilBothZoneMapsAreWhole() recorded an issue
+--- old
+                entry = try parent.entry(of: place, in: layout)
+            } catch .damaged {
+--- new
+                entry = try parent.entry(of: place, in: layout)
+            } catch .medium {
+                return
+            } catch .damaged {

@@ -29,6 +29,18 @@ struct SimulatedBlocks: Equatable, Sendable {
         }
     }
 
+    /// Compares the full images. A failed expectation prints the differing block numbers alone
+    /// because printing both disks for each damaged block can take gigabytes.
+    func difference(from expected: SimulatedBlocks) -> String? {
+        guard self != expected else {
+            return nil
+        }
+
+        let all = Set(written.keys).union(expected.written.keys)
+        let changed = all.filter { written[$0] != expected.written[$0] }.sorted()
+        return "\(count) blocks, expected \(expected.count), differing blocks \(changed)"
+    }
+
     /// The first `count` blocks alone.
     func cut(to count: Int) -> SimulatedBlocks {
         var blocks = SimulatedBlocks(count: count)

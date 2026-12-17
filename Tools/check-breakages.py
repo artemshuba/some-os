@@ -26,7 +26,7 @@ says anything. Then each breakage has one of these ends:
     caught      the test failed, and printed the sign
     stale       the old lines are not in the file exactly once: the code has changed under the breakage
     not built   the broken copy does not build, so no test looked at it
-    wrong sign  the test failed without the sign: for another reason, or it hung
+    wrong sign  the test failed without the sign, or the runner had to stop it even if it printed the sign
     survived    the test passed
 
 It prints a line for each, and exits 0 only when every one is caught. The working tree is only read, and
@@ -149,6 +149,7 @@ class Copy:
         self.root = work / "tree"
         self.logs = work / "logs"
         self.manifest = work / "files.txt"
+        self.sources = set()
         self.root.mkdir(parents=True, exist_ok=True)
         self.logs.mkdir(exist_ok=True)
 
@@ -157,9 +158,9 @@ class Copy:
 
         What a run that was killed left broken differs too, and is put right here.
         """
-        files = self.files_of_tree()
+        self.sources = self.files_of_tree()
         known = set(self.manifest.read_text().splitlines()) if self.manifest.exists() else set()
-        gone = sorted(file for file in known - set(files) if (self.root / file).exists())
+        gone = sorted(file for file in known - self.sources if (self.root / file).exists())
 
         if gone:
             raise Refused(
@@ -168,9 +169,9 @@ class Copy:
             )
 
         # Before the files, so that a run stopped among them leaves none unknown.
-        self.manifest.write_text("".join(file + "\n" for file in sorted(known | set(files))))
+        self.manifest.write_text("".join(file + "\n" for file in sorted(known | self.sources)))
 
-        for file in files:
+        for file in sorted(self.sources):
             self.copy(file)
 
         self.link_downloads()
@@ -179,7 +180,7 @@ class Copy:
         """Every file git tracks, or would, that is there."""
         command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
         listed = subprocess.run(command, cwd=self.tree, stdout=subprocess.PIPE, check=True).stdout.decode()
-        return sorted({file for file in listed.split("\0") if file and (self.tree / file).is_file()})
+        return {file for file in listed.split("\0") if file and (self.tree / file).is_file()}
 
     def copy(self, file):
         """Copies `file`, unless the copy has the same bytes."""
@@ -201,29 +202,33 @@ class Copy:
             link.symlink_to(source.resolve(), target_is_directory=True)
 
     def occurrences(self, breakage):
-        """How many times the copy has the old lines, each starting where a line does."""
+        """Where the old lines start, including overlapping matches. Ignore files left by the build."""
         path = self.root / breakage.file
-        text = "\n" + path.read_text() if path.is_file() else ""
-        sought = "\n" + breakage.old
 
-        # Not `str.count`, which misses the second of two equal lines in a row: they share a line's end.
-        return sum(text.startswith(sought, start) for start in range(len(text)))
+        if breakage.file not in self.sources or not path.is_file():
+            return []
+
+        lines = path.read_text().splitlines(keepends=True)
+        old = breakage.old.splitlines(keepends=True)
+        return [start for start in range(len(lines)) if lines[start:start + len(old)] == old]
 
     @contextlib.contextmanager
-    def broken(self, breakage):
+    def broken(self, breakage, start):
         """Breaks the copy for the body, and puts it back however the body ends."""
         path = self.root / breakage.file
-        intact = path.read_text()
-        text = ("\n" + intact).replace("\n" + breakage.old, "\n" + breakage.new)
-        path.write_text(text[1:])
+        intact = path.read_bytes()
+        lines = intact.decode().splitlines(keepends=True)
+        ending = "\r\n" if lines[start].endswith("\r\n") else "\n"
+        lines[start:start + len(breakage.old.splitlines())] = [breakage.new.replace("\n", ending)]
 
         try:
+            path.write_bytes("".join(lines).encode())
             yield
         finally:
-            path.write_text(intact)
+            path.write_bytes(intact)
 
     def make(self, arguments, log_name):
-        """Runs `make` with `arguments` in the copy: whether it succeeded, and what it printed, kept in a log."""
+        """Returns whether make succeeded (None on timeout) and its output, kept in a log."""
         environment = {key: value for key, value in os.environ.items() if key not in OUTER_MAKE_VARIABLES}
         command = ["make", "--no-print-directory", *shlex.split(arguments)]
         log = self.logs / f"{log_name}.log"
@@ -238,7 +243,7 @@ class Copy:
             try:
                 succeeded = process.wait(timeout=STEP_TIMEOUT_SECONDS) == 0
             except subprocess.TimeoutExpired:
-                succeeded = False
+                succeeded = None
                 output.write(f"\nstopped after {STEP_TIMEOUT_SECONDS} seconds\n")
             finally:
                 if process.poll() is None:
@@ -273,12 +278,12 @@ def check_intact(copy, breakages):
 
 def verdict(copy, breakage):
     """How `breakage` ends, and what the step that decided it printed."""
-    count = copy.occurrences(breakage)
+    starts = copy.occurrences(breakage)
 
-    if count != 1:
-        return STALE, f"{breakage.file} has the old lines {count} times"
+    if len(starts) != 1:
+        return STALE, f"{breakage.file} has the old lines {len(starts)} times"
 
-    with copy.broken(breakage):
+    with copy.broken(breakage, starts[0]):
         succeeded, output = copy.make(breakage.build, f"{breakage.name}-build")
 
         if not succeeded:
@@ -288,6 +293,9 @@ def verdict(copy, breakage):
 
     if succeeded:
         return SURVIVED, breakage.why
+
+    if succeeded is None:
+        return WRONG_SIGN, output
 
     return (CAUGHT if breakage.sign in output else WRONG_SIGN), output
 

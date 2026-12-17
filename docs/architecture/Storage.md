@@ -95,6 +95,8 @@ header names the payload's type and version (`Schema`), and a type writes and re
    and how large it is. Both a new format and one resumed with its mark still present check the
    root and the allocation paths to its two copies before clearing the mark, each in both its copies: one
    that is not there is written again, and the disk is refused when it does not keep that either.
+   If a parent map cannot be read again on the way to a zone, opening fails with the mark still
+   present. The next open checks the whole path again.
 
 ## Reclamation
 
