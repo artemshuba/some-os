@@ -11,6 +11,24 @@ space. Native services communicate over typed channels and transfer capabilities
 by moving values. Programs that need hardware isolation run at EL0 with separate
 page tables. Both use the same model of resource ownership.
 
+## Development
+
+someOS is a personal research project. I use AI coding agents to explore
+designs, implement features, write tests and review changes. One question
+behind the project is how to check the code these agents produce.
+
+For example, [the display test](docs/TESTING.md#the-steps-of-make-test)
+deliberately crashes the display driver after 40 frames. The kernel resets
+the device before releasing its buffers, and a supervisor starts a new driver.
+The test captures the QEMU screen and checks that frame 120 reached the display.
+I also use [deliberate breakages](docs/TESTING.md#regression-checks-with-deliberate-breakages)
+to check whether the tests catch specific mistakes.
+
+The project targets QEMU's AArch64 `virt` machine. Physical hardware and
+long-running workloads remain unverified. The interactive shell runs one bundled application,
+`version`. The storage and driver recovery demonstrations run in a separate
+[boot profile](#boot-profiles).
+
 ## Run someOS
 
 The tested development environment is macOS on Apple silicon. The build uses
@@ -80,3 +98,13 @@ and the loader's contract with the kernel.
 - [Invariants](docs/INVARIANTS.md) lists the guarantees each change must preserve.
 - [Testing](docs/TESTING.md) explains what each test establishes and how to reproduce failures.
 - [Project guide](READ_FIRST_PROJECT_CONTEXT.md) covers the development workflow and milestones.
+
+## License
+
+someOS is licensed under the [Apache License 2.0](LICENSE).
+
+The [Swift bird artwork](Fonts/README.md) is adapted from Swift-DocC-Render
+and carries its [license and runtime library exception](Fonts/SwiftDocC-Render/LICENSE.txt)
+and [copyright notice](Fonts/SwiftDocC-Render/NOTICE.txt).
+The [Terminus font data](Fonts/Terminus/) is licensed under the
+[SIL Open Font License 1.1](Fonts/Terminus/OFL.txt).
