@@ -243,10 +243,11 @@ Review the relevant sections before changing the build or the kernel.
   runs every core on one host thread in turn, so a core spinning for a lock spends emulated time the
   holder needs; the stack-starvation test passed its ten seconds without the `YIELD` in every lock
   wait (`Machine.pauseWhileSpinning`).
-- **Two cores' ticks keep the same phase.** Each core's timer runs at the same rate from its own
-  start, so a check made just after one core's tick finds the other's at the same point every time,
-  and a retry at that point fails as the first did. A test that another core's tick might spoil
-  starts just after another core's tick (`CoresDemonstration.waitForIdleCores`).
+- **Each core's timer has its own phase.** With four cores, a tick on CPU 2 can arrive just
+  before CPU 1's next tick. A probe that starts on either tick can miss the deadline on CPU 1
+  repeatedly even when CPU 1 receives the signal. `CoresDemonstration.waitForIdleCores` waits
+  for the timer on the peer that will receive the signal. Keep `IdleWakeProbe` in sync with
+  the order in which `Scheduler.wakeIdleCores` selects peers.
 - **An idle core is not always asleep.** A core whose tick woke it while another held the kernel
   lock spins for the lock, still running its idle thread; given the lock, it takes a ready thread
   without any signal. The wake test waits for every other core to set its idle mark

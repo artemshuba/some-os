@@ -1,0 +1,15 @@
+why: Another peer's timer starts the wake measurement just before the signaled core's next tick.
+file: Kernel/Support/Cores/IdleWakeProbe.swift
+build: build-host-tests
+test: test-host FILTER=IdleWakeProbeTests
+sign: Test aTickOnAnotherPeerDoesNotStartTheMeasurement() recorded an issue
+--- old
+        return hasTicked(target) ? target : nil
+--- new
+        for number in 0..<CoreIndex.limit {
+            if let peer = CoreIndex(rawValue: number), waiting & peer.bit != 0, hasTicked(peer) {
+                return target
+            }
+        }
+
+        return nil
