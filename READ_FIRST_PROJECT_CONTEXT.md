@@ -38,8 +38,8 @@ Include a short explanation of the mechanism with each completed change **(defau
 
 ## Working choices
 
-- **Language** — Embedded Swift with a freestanding runtime, without Foundation or
-  reflection **(default)**.
+- **Language** — [Swift first](docs/INVARIANTS.md#swift-first). Use Embedded Swift
+  with a freestanding runtime, without Foundation or reflection **(default)**.
 - **Architecture** — AArch64 **(default)**. QEMU's `virt` machine supports direct ELF boot.
 - **Hardware** — QEMU is the current test platform. Physical boards are out of scope
   **(default)**.

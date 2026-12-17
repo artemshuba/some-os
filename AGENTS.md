@@ -86,6 +86,9 @@ not verify.
 
 ## Conventions
 
+- Follow the [Swift first rule](docs/INVARIANTS.md#swift-first). Before adding C,
+  C++ or assembly to native code, check what the pinned Embedded Swift toolchain
+  can do. Record the constraint and the smallest boundary in the design or commit.
 - Use English for code, comments, symbols, filenames and commits. Communicate in Russian.
 - Follow [Code style](docs/CODE_STYLE.md) and `.swift-format`. If the maintainer's global
   `CLAUDE.md` specifies different formatting rules, those take precedence. Update the

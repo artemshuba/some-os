@@ -354,10 +354,14 @@ cases without starting a guest.
 | `test-storage-boots` | What `make run` keeps never fills up. Not part of `make test`: it takes about half an hour. The normal kernel boots `STORAGE_BOOT_COUNT` times, 300, on one image of 4 MiB, each a boot that must pass; then `Tests/Boot/check-store.py old-author` requires 900 commits, fewer revisions than that, and each of those whole. | A boot that fails, or a commit too few. |
 
 - **`make lint`:** the formatter, `Tests/Lint/source-checks.sh` (layering, who may say `unsafe`,
-  single owners, banned words, file length) and `Tests/Lint/boot-strings.sh`, which checks that the
+  single owners, banned words, file length, [Swift first](INVARIANTS.md#swift-first))
+  and `Tests/Lint/boot-strings.sh`, which checks that the
   strings the kernel prints and the tests expect agree. It also rejects a hard-coded system
   prefix in diagnostics or their expectations. To exercise a display name change, edit only
   `SystemIdentity.name` in a scratch copy and run `make test-quick test-panic test-fault test-uefi-kernel`.
+  The language check lists individual exceptions for C and C++ source files in
+  the kernel, EFI loader, domains, protocols, libraries and bundled programs.
+  Reviewers check assembly, headers and the reason for each exception.
 - **`make test-build-system`:** checks the build in a scratch copy of the tree: an up-to-date tree
   builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the
