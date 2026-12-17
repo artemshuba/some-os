@@ -71,13 +71,19 @@ RULES = {
     "Documentation": set(),
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
+    "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
+    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers"},
+    "Layers": {"test-layers"},
+    "Display lives": DISPLAY | {"test-layers"},
+    "Graphics capture": {"test-graphics"},
+    "Shared capture": {"test-display", "test-graphics", "test-layers"},
     "Terminal": CONSOLE | DOMAIN,
     "Network link": DOMAIN | {"test-host", "test-net"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
-    "Display and console": DISPLAY | {"test-console-host", "test-uefi-kernel"},
+    "Display and console": DISPLAY | {"test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
     "Storage": STORE,
@@ -104,7 +110,24 @@ def classify(path):
     # The license is packaged on the EFI disk. The glyphs are compiled into the terminal.
     if path == "Fonts/Terminus/OFL.txt":
         return "Firmware loader and handoff"
-    if path in ("Fonts/SwiftBird.txt", "Tools/console-font.py", "Tests/UEFI/terminal.py") or (
+    if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
+        return "Shared glyphs"
+    if path.startswith(("Libraries/SomeGraphics/", "Domains/GraphicsDemo/")) or path == "Kernel/Core/Boot/GraphicsBoot.swift":
+        return "Graphics"
+    if path.startswith("Tools/LayerViewer/") or path in (
+        "Tests/Boot/check-layers.py", "Tests/Boot/motion-metrics.py",
+        "Kernel/Core/Boot/LayerBoot.swift", "Kernel/Core/Boot/FrameTimer.swift",
+    ):
+        return "Layers"
+    if path == "Kernel/Core/Boot/DisplayLives.swift":
+        return "Display lives"
+    if path.startswith("Tests/LibraryTests/SomeGraphics/"):
+        return "Host unit tests"
+    if path == "Tests/Boot/check-graphics.py":
+        return "Graphics capture"
+    if path in ("Tests/Boot/check-display.py", "Kernel/Core/Boot/ScreenHold.swift", "Tests/Boot/graphics-reference.py"):
+        return "Shared capture"
+    if path in ("Fonts/SwiftBird.txt", "Tests/UEFI/terminal.py") or (
         path.startswith("Fonts/Terminus/") and path.endswith(".bdf.gz")
     ):
         return "Text rendering"
@@ -140,10 +163,7 @@ def classify(path):
         return "Swift application tests"
     if path.startswith(("Domains/Compositor/", "Domains/Display/", "Protocols/Screen/")):
         return "Display and console"
-    if path.startswith("Domains/Painter/") or path in (
-        "Kernel/Core/Boot/DisplayDemonstration.swift", "Kernel/Core/Boot/DisplayLives.swift",
-        "Tests/Boot/check-display.py"
-    ):
+    if path.startswith("Domains/Painter/") or path == "Kernel/Core/Boot/DisplayDemonstration.swift":
         return "Direct display"
     if path.startswith("Loader/") or path in (
         "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py", "Tools/check-payload.py",

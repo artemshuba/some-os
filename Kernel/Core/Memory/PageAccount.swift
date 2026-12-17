@@ -14,6 +14,9 @@ final class PageAccount {
         quota.pagesInUse
     }
 
+    /// Lifetime reservations, including buffers already returned to the account.
+    var reservationsGranted: Int { quota.reservationsGranted }
+
     /// An account whose buffers may hold up to `pageLimit` pages.
     init(pageLimit: Int) {
         quota = PageQuota(pageLimit: pageLimit)

@@ -1,0 +1,9 @@
+why: Overlapping rows overwrite the previous row's last channel.
+file: Libraries/SomeGraphics/RasterTarget.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test shortPitchIsRejectedBeforeAnyWrite() recorded an issue
+--- old
+        guard pitch >= visible else { return false }
+--- new
+        guard pitch > 0, pitch >= visible - 1 else { return false }

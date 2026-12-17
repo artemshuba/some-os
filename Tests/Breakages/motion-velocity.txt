@@ -1,0 +1,9 @@
+why: A redirect erases the instantaneous speed.
+file: Libraries/SomeGraphics/Motion/Motion.swift
+build: build-host-tests
+test: test-host FILTER=MotionTests
+sign: Test reversalKeepsBothDerivatives() recorded an issue
+--- old
+        velocity = reduced ? Point(0, 0) : current.velocity
+--- new
+        velocity = Point(0, 0)

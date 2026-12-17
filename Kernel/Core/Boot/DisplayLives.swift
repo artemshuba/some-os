@@ -26,6 +26,9 @@ final class DisplayLives {
     /// The direct profile fixes the mode and exercises a restart. EFI negotiates once.
     private let demonstration: Bool
 
+    /// Number of frames before the direct profile's deliberate restart.
+    private let faultAfter: Int
+
     /// After startup, require every new display to accept the current surface size.
     private(set) var mode: ScreenMode?
 
@@ -58,9 +61,10 @@ final class DisplayLives {
     /// lives write to console channels drained together with `console`.
     init(
         over port: VirtioPort, linkingOn links: consuming Sender<DisplayLink>, drainedWith console: ConsoleChannel,
-        demonstration: Bool = true
+        demonstration: Bool = true, faultAfter: Int = DisplayLives.firstLifeFrameCount
     ) {
         self.demonstration = demonstration
+        self.faultAfter = faultAfter
         mode = demonstration ? .demo : nil
         self.port = port
         consoles = (0..<Self.expectedCount).map { _ in
@@ -83,7 +87,7 @@ final class DisplayLives {
 
     /// The grant of the next life, `domain`: its console, the port, an allowance on an account of its
     /// own, and its frame's two channels, whose other ends the compositor gets in a link. The first
-    /// life faults on purpose after ``firstLifeFrameCount`` frames.
+    /// life faults on purpose after the configured frame count.
     func grant(for domain: TypedDomain) -> DisplayGrant {
         let life = accounts.count + 1
 
@@ -118,7 +122,7 @@ final class DisplayLives {
             allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
             frames: frames.first,
             drawn: drawn.second,
-            faultsAfterFrames: demonstration && life == 1 ? Self.firstLifeFrameCount : nil,
+            faultsAfterFrames: demonstration && life == 1 ? faultAfter : nil,
             requiredMode: mode, ready: consume notify)
     }
 
