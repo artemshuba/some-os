@@ -87,6 +87,10 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
 | `make host` | Not defined until the hosted track. |
 
+When several branches are ready together, follow the
+[shared integration workflow](docs/TESTING.md#shared-integration).
+One integrator checks the exact combined commit before updating main.
+
 The independent `Loader/` build uses a separate makefile and the production board layout.
 See [the firmware path](docs/architecture/Boot.md#uefi-disk-boot) before changing either entry.
 Regular storage tests use [focused direct boots](docs/architecture/Boot.md#focused-storage-boots) and a separate data disk.

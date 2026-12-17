@@ -72,7 +72,7 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
-| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | 89 |
+| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | See `make test-plan` |
 
 These are base inventory examples. A branch can register additional consumers
 such as a network or graphics test. The preview uses its own inventory.
@@ -118,6 +118,35 @@ recognized test commands keeps the focused recipe checks.
 Path rules describe known consumers. A new dependency can require more checks.
 Keep the [selection tests](../Tests/Build/test-plan-test.py) in step with the
 source tree and run `make test-selection` without QEMU.
+
+For a new direct test, add its target to the Makefile suite and put its number
+of QEMU starts in `Tests/Build/guests/<target>.txt`. For example,
+[`test-swift-apps.txt`](../Tests/Build/guests/test-swift-apps.txt) declares one.
+Keep ordered boots together in one target. Register the affected paths and
+check selection for each consumer. The planner sums the direct and EFI groups
+separately. The inventory test compares the direct group with the Makefile and
+rejects missing and duplicate registrations.
+
+## Shared integration
+
+The commands above also work for a single branch. A team using an external
+queue can share acceptance across a small group of compatible changes.
+
+1. Each author submits a clean commit, its comparison base, any parent submissions,
+   review notes, focused results and required extra targets or cases. Later edits
+   need a new submission. Review all commits that would enter main.
+2. One integrator records the current main SHA and assembles the proposed commits
+   in an isolated checkout. Resolve conflicts and review the resolution before
+   starting tests. A blocked change can wait while independent work proceeds.
+3. Check the combined diff against that SHA and each feature against its own base.
+   Include the union of required checks, including explicit cases and indirect
+   consumers. Share a run only when the target, options and inputs agree.
+   A missing check or failed run blocks the candidate. Keep the logs when
+   investigating a failure. Check any reduced group separately before merging.
+4. With maintainer approval for that exact result, fast-forward main to the
+   tested commit and run the integration phase against the saved SHA. If main
+   moved first, prepare a new candidate. Resolve a failed integration before
+   advancing main again. Publishing is a separate decision.
 
 ## EFI image and handoff
 

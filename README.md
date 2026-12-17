@@ -95,6 +95,9 @@ and the loader's contract with the kernel.
 | `make lint` | Swift formatting, source rules and boot diagnostics |
 | `make help` | All build, run and test targets |
 
+For parallel work, see [shared integration](docs/TESTING.md#shared-integration)
+for how to check several changes together before merging.
+
 ## Explore the system
 
 - [Architecture](docs/ARCHITECTURE.md) traces the implementation and maps features to source files.

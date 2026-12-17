@@ -24,6 +24,10 @@ to find the relevant subsystem guide. Read that guide and the applicable
   `make test-affected PHASE=dev BASE=HEAD` for uncommitted changes. Omit `BASE=HEAD`
   to include the whole branch. Aim for feedback in one to three minutes. Use a focused
   target for a specific failure. Keep the original failure and report the retry.
+- When using a [shared integration queue](docs/TESTING.md#shared-integration), submit
+  the reviewed commit, its dependencies, focused results and extra required checks.
+  The integrator performs the acceptance and integration steps below once on the
+  combined candidate. Authors can continue on a new commit after submission.
 - Before handover, review `make test-plan` against the specification and run
   `make test-affected` against the integration branch. It includes lint, affected
   checks, relevant build checks and focused breakages. Add any indirect consumers
