@@ -266,19 +266,6 @@ row covers it. A breakage that comes, goes or finds another test changes its cel
 | 30, reachable blocks | [`ReclaimTests`](../Tests/Breakages/collector-forgets-the-state-before.txt), [`ReclaimRecoveryTests`](../Tests/Breakages/freed-blocks-taken-before-they-are-durable.txt) | [`ReclaimRecoveryTests`](../Tests/Breakages/collector-walks-past-damage.txt) | [`TraceTests`](../Tests/Breakages/collector-stop-takes-a-scrubs-marks.txt) | [`ReclaimTests`](../Tests/Breakages/collector-misses-an-open-revision.txt), [`ReclaimInterleavingTests`](../Tests/Breakages/collector-misses-a-session-that-ended.txt), [`ReclaimInterleavingTests`](../Tests/Breakages/collector-frees-what-was-just-stored.txt) | — |
 | 31, repair | [`ScrubTests`](../Tests/Breakages/scrub-writes-over-the-whole-copy.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-takes-a-gone-disk-for-damage.txt), [`OpeningCutShortTests`](../Tests/Breakages/scrub-trusts-a-lost-repair.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-stop-keeps-its-marks.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-writes-over-a-clients-block.txt), [`ScrubRecoveryTests`](../Tests/Breakages/cycle-begins-beside-a-scrub.txt) | — |
 
-## Runs on another Mac
-
-`make test-remote` copies the tree, uncommitted changes too, to the Mac that ssh knows as `someos-mini` and has
-`make test` run there. The output and the exit code come back. `RUN="test-breakages ONLY=<name>"` runs something
-else, and `REMOTE_HOST=<name>` names another Mac. Use it for the whole suite, the breakages and the long traces, and
-keep short, targeted checks on the machine you work on.
-
-Each tree has a folder of its own in `~/someos-runs` there, whose build stays from one run to the next. The runs of
-all trees wait for one another. Stopping the command stops the run.
-
-The other Mac needs Apple silicon, the [build tools](TOOLCHAIN.md#build-tools) and a user for this alone, who is no
-administrator and is reached by key. The source archives are copied along.
-
 ## The self-test kernels
 
 The kernels that panic, halt, trap or fault on purpose are compile-time variants of the normal

@@ -1220,7 +1220,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
-.PHONY: test-build-system test-breakages test-remote build-host-tests concurrency picolibc
+.PHONY: test-build-system test-breakages build-host-tests concurrency picolibc
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -2261,15 +2261,6 @@ ONLY :=
 # part of `test`: it looks at the tests, not at the code, and takes minutes.
 test-breakages: check-tools
 	python3 -I $(BREAKAGES_TOOL) $(BREAKAGES_DIR) $(BUILD_DIR)/breakages $(ONLY)
-
-# The Mac that test-remote uses, as ssh knows it, and what make does there.
-REMOTE_HOST ?= someos-mini
-RUN ?= test
-
-# test-remote: copies the tree to another Mac, uncommitted changes too, and runs the tests there. `RUN="test-host
-# FILTER=TraceTests"` has make do something else, and `REMOTE_HOST=<name>` names another Mac.
-test-remote:
-	@sh Tools/test-remote.sh '$(REMOTE_HOST)' '$(RUN)'
 
 # concurrency: builds the embedded concurrency runtime, which every kernel build does first.
 concurrency: $(CONCURRENCY_LIBRARY)
