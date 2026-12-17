@@ -43,7 +43,23 @@ areas are combined once. The final list removes checks already covered by
 | Console session | All EFI product tests | 17 |
 | Display driver or screen protocol | Direct display, short replies and EFI product | 21 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
+| Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
+| Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
 | Shared code, root build or unknown path | Direct suite, EFI product, loader and direct-kernel refusal | 88 |
+
+For the root `Makefile`, Git comparisons can narrow the plan to individual
+test recipes. The [planner](../Tools/test-plan.py) recognizes a fixed set
+of single-target rules with one-line headers and tab-indented commands.
+Only those commands may differ between the merge base, `HEAD`, the index
+and the working tree. Changes to prerequisites, common flags, helper
+definitions, other rules or even surrounding comments keep the full suite.
+A preview with just the path `Makefile` also keeps the full suite.
+
+For these recipe-only changes, the planner keeps a changed rule even when
+another target covers the same cases.
+For example, `test-uefi-kernel` calls the terminal tests in `Loader/Makefile`.
+If the root `test-terminal` recipe changed too, the plan includes both.
+Boot counts assume each recipe still starts its usual number of guests.
 
 Every nonempty plan includes lint. `test-console-host` runs the raster text,
 keyboard layout and console line suites. Changes to domain code can also

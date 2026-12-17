@@ -18,6 +18,8 @@ plan = planner["plan"]
 class SelectionTests(unittest.TestCase):
     def test_inventory(self):
         makefile = (ROOT / "Makefile").read_text()
+        _, recipes = planner["split_recipes"](makefile.encode())
+        self.assertEqual(set(recipes), planner["RECIPES"])
         rules = re.findall(r"^([a-z][a-z0-9-]*(?: [a-z0-9-]+)*):(?: |$)", makefile, re.M)
         available = {name for rule in rules for name in rule.split()}
         self.assertFalse(set(planner["GUESTS"]) - available)
@@ -26,10 +28,8 @@ class SelectionTests(unittest.TestCase):
 
         steps = makefile.split("\ntest:\n")[1].split("\n\n")[0]
         direct = re.findall(r"--no-print-directory (test[\w-]+)", steps)
-        self.assertFalse(planner["DIRECT"] - set(direct) - {"test-console-host"})
-        no_guest = {"test-harness", "test-host", "test-fixture", "test-store-images", "test-hosted-seam",
-                    "test-kernels", "test-exception-paths", "test-boot-stub-exclusives"}
-        self.assertEqual(sum(planner["STORAGE"].get(goal, 1) for goal in direct if goal not in no_guest),
+        self.assertEqual(planner["DIRECT"] - {"test-console-host"}, set(direct) - {"test-kernels"})
+        self.assertEqual(sum(planner["GUESTS"][goal] for goal in direct if goal != "test-kernels"),
                          planner["GUESTS"]["test"])
         self.assertEqual(sum(planner["STORAGE"].values()), 27)
         loader = (ROOT / "Loader/Makefile").read_text()
@@ -61,6 +61,21 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(count, 48)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
+
+    def test_aggregate_must_invoke_the_changed_rule(self):
+        edits = {"test-store", "test-console-host", "test-terminal", "test-keyboard"}
+        _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
+        extra = {"test-console-host", "test-terminal", "test-keyboard"}
+        self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
+        self.assertEqual(count, 100)
+
+    def test_rule_lookalikes_are_not_recipes(self):
+        body = b"test-store: $(KERNEL)\n\t@echo disk\n"
+        for data in (b"define block\n" + body + b"endef\n", b"ifdef FLAG\n" + body + b"endif\n",
+                     b"VALUE = \\\n" + body, b"test-unknown:\n\t@echo disk\n"):
+            with self.subTest(data=data):
+                _, commands = planner["split_recipes"](data)
+                self.assertEqual(commands, {})
 
     def test_storage_and_disk_cover_their_consumers(self):
         _, storage, count = plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])
@@ -95,7 +110,7 @@ class SelectionTests(unittest.TestCase):
                          "test-boot", "test-uefi-kernel"} <= set(targets))
 
 
-class CheckoutTests(unittest.TestCase):
+class TemporaryCheckout(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -126,6 +141,8 @@ class CheckoutTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", str(TOOL), *args], cwd=self.root, env=self.env,
                               capture_output=True, text=True, timeout=15)
 
+
+class CheckoutTests(TemporaryCheckout):
     def test_rename_index_worktree_and_untracked(self):
         self.git("mv", "Makefile", "AGENTS.md")
         self.git("commit", "-qm", "rename")
@@ -135,7 +152,7 @@ class CheckoutTests(unittest.TestCase):
         (self.root / "ignored").mkdir()
         (self.root / "ignored/file").touch()
         self.assertEqual(planner["changes"]("main", self.root),
-                         {"Makefile", "AGENTS.md", "record.py", "README.md", "line\nbreak"})
+                         ({"Makefile", "AGENTS.md", "record.py", "README.md", "line\nbreak"}, set()))
 
     def test_upstream_only_changes_do_not_count(self):
         self.git("switch", "-q", "main")
@@ -150,7 +167,7 @@ class CheckoutTests(unittest.TestCase):
         file.write_text("staged")
         self.git("add", "README.md")
         file.write_text("initial")
-        self.assertEqual(planner["changes"]("main", self.root), {"README.md"})
+        self.assertEqual(planner["changes"]("main", self.root), ({"README.md"}, set()))
         self.assertEqual(self.invoke("--run").returncode, 0)
         self.assertEqual(self.log.read_text().strip(), "lint")
 
@@ -202,6 +219,59 @@ class CheckoutTests(unittest.TestCase):
         (self.root / "-n strange\nname").touch()
         self.assertEqual(self.invoke("--run").returncode, 19)
         self.assertEqual(self.log.read_text(), "lint test test-uefi-kernel test-uefi test-uefi-direct")
+
+
+class RecipeTests(TemporaryCheckout):
+    def setUp(self):
+        super().setUp()
+        self.file = self.root / "Makefile"
+        self.original = (ROOT / "Makefile").read_text()
+        self.file.write_text(self.original)
+        self.git("commit", "-qam", "test rules")
+        self.git("branch", "-f", "main")
+
+    def check_plan(self, targets, boots):
+        result = self.invoke("--run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Expected QEMU boots: {boots}\n", result.stdout)
+        self.assertEqual(self.log.read_text(), "lint " + targets)
+
+    def test_store_commands_only(self):
+        self.file.write_text(self.original.replace("$(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/second",
+                                                   "$(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/retry"))
+        self.check_plan("test-store", 3)
+
+    def test_boot_recipe_includes_four_core_caller(self):
+        self.file.write_text(self.original.replace("test-boot: $(KERNEL)\n", "test-boot: $(KERNEL)\n\t@echo boot\n"))
+        self.check_plan("test-boot test-boot-smp4", 2)
+
+    def test_committed_staged_and_reverted_commands(self):
+        host = self.original.replace("test-host: check-tools\n", "test-host: check-tools\n\t@echo host\n")
+        self.file.write_text(host)
+        self.git("commit", "-qam", "host")
+        self.check_plan("test-host", 0)
+        self.file.write_text(host.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
+        self.git("add", "Makefile")
+        self.file.write_text(host.replace("test-terminal: efi-kernel\n", "test-terminal: efi-kernel\n\t@echo console\n"))
+        (self.root / "Fonts").mkdir()
+        (self.root / "Fonts/SwiftBird.txt").touch()
+        self.check_plan("test-host test-terminal test-uefi", 23)
+
+    def test_reverted_shared_setting_requires_full_coverage(self):
+        self.file.write_text("FLAGS := changed\n" + self.original)
+        self.git("add", "Makefile")
+        self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 88)
+
+    def test_ambiguous_edits_keep_full_coverage(self):
+        for edit in ["test-store: new-dependency\n", "test-store: $(KERNEL)\n\t@echo disk\nGLOBAL := x\n",
+                     "test-store: $(KERNEL)\n\t@echo one\n\ntest-store: $(KERNEL)\n",
+                     "test-store: $(KERNEL)\n\t@echo one\\\nnext\n", "test-store: $(KERNEL)\n\t@echo \0\n"]:
+            with self.subTest(edit=edit):
+                self.file.write_text(self.original.replace("test-store: $(KERNEL)\n", edit))
+                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 88)
+        self.file.unlink()
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 88)
 
 
 if __name__ == "__main__":

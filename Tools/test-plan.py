@@ -1,7 +1,10 @@
 """Select development checks from a local Git checkout. Explicit paths only preview a plan."""
 import argparse
 import os
+from pathlib import Path
+import re
 import shlex
+import stat
 import subprocess
 import sys
 from collections import defaultdict
@@ -17,13 +20,24 @@ GUESTS = {
     "lint": 0, "test-console-host": 0, "test-host": 0, "test-store-images": 0,
     "test-harness": 0, "test-fixture": 0, "test-hosted-seam": 0, "test-boot": 1,
     "test-display": 1, "test-display-refused": 1, "test-disk-departures": 1, "test-short-replies": 1,
-    **STORAGE, "test": 55, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    **STORAGE,
+    "test-boot-smp4": 1, "test-boot-max": 1, "test-panic": 1, "test-hang": 1, "test-trap": 1,
+    "test-fault": 1, "test-fault-null": 1, "test-fault-write": 1, "test-fault-execute": 1,
+    "test-fault-overflow": 1, "test-core-fault": 1, "test-thread-overflow": 1, "test-domain-kernel-trap": 1,
+    "test-stack-starvation": 1, "test-console-writers": 1, "test-domain-stops": 1, "test-task-switch": 1,
+    "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
+    "test-interrupt-allocation": 1, "test-exception-migration": 1,
+    "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
+    "test": 55, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
     "test-uefi-kernel": 17, "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
 DIRECT = set(GUESTS) - FULL - PRODUCT - {"lint"}
+# Only standalone test rules with a single-line header. The EFI kernel and
+# memory tests share a rule, and the fixture has multiline prerequisites.
+RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-uefi", "test-uefi-direct"}
 DOMAIN = {"test-fixture", "test-hosted-seam"}
 CONSOLE = {"test-console-host", "test-terminal"}
 STORE = DOMAIN | {"test-host", "test-store-images", "test-boot", *STORAGE}
@@ -49,6 +63,9 @@ RULES = {
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
     "Host unit tests": {"test-host"},
     "Test harness": {"test-harness"},
+    **{f"Recipe for {target}": {target} for target in RECIPES},
+    # The four-core run invokes the ordinary boot recipe with different flags.
+    "Recipe for test-boot": {"test-boot", "test-boot-smp4"},
     FALLBACK: FULL,
 }
 
@@ -124,6 +141,75 @@ def classify(path):
     return FALLBACK
 
 
+def split_recipes(data):
+    """Keep every byte outside simple, top-level test command blocks."""
+    if any(token in data for token in (b"\0", b"\r", b".RECIPEPREFIX")):
+        return None
+    fixed, commands = [], {}
+    depth = 0
+    continued = False
+    target = None
+    for line in data.split(b"\n"):
+        continuation, continued = continued, line.endswith(b"\\")
+        if target and line.startswith(b"\t"):
+            commands[target].append(line)
+            continue
+        if target and (continuation or not commands[target]):
+            return None
+        target = None
+        fixed.append(line)
+        if continuation or line.startswith(b"\t"):
+            continue
+        if re.match(rb"^ *(?:(?:override|export|private) +)*(?:define|ifeq|ifneq|ifdef|ifndef)\b", line):
+            depth += 1
+        elif re.match(rb"^ *(?:endef|endif)\b", line):
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and line.startswith(b"test-"):
+            header = re.fullmatch(rb"(test-[a-z0-9-]+):[ a-zA-Z0-9_$()|-]*", line)
+            if header and header[1].decode() in RECIPES:
+                target = header[1].decode()
+                if target in commands:
+                    return None
+                commands[target] = []
+    if depth or target or continued:
+        return None
+    return fixed, commands
+
+
+def changed_recipes(git, ancestor, cwd):
+    """Require the same regular file and rule structure at every Git boundary."""
+    path = Path(cwd) / "Makefile"
+    if not path.exists():
+        return set()
+    mode = path.lstat().st_mode
+    if not stat.S_ISREG(mode) or mode & stat.S_IXUSR:
+        return set()
+    entries = [git("ls-tree", rev, "--", "Makefile") for rev in (ancestor, "HEAD")]
+    entries.append(git("ls-files", "--stage", "--", "Makefile"))
+    if any(not entry.startswith(b"100644 ") for entry in entries):
+        return set()
+    snapshots = [git("show", rev + ":Makefile") for rev in (ancestor, "HEAD", "")]
+    snapshots.append(path.read_bytes())
+    changed = set()
+    original = split_recipes(snapshots[0])
+    if original is None:
+        return set()
+    fixed, commands = original
+    for data in snapshots[1:]:
+        if data == snapshots[0]:
+            continue
+        parts = split_recipes(data)
+        if parts is None:
+            return set()
+        other_fixed, other_commands = parts
+        if fixed != other_fixed or commands.keys() != other_commands.keys():
+            return set()
+        changed.update(goal for goal in commands if commands[goal] != other_commands[goal])
+    return changed
+
+
 def changes(base, cwd="."):
     """Read each delta separately so reverting a staged edit cannot hide the path."""
     def git(*args):
@@ -141,14 +227,19 @@ def changes(base, cwd="."):
     revision = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip().decode()
     ancestor = git("merge-base", revision, "HEAD").strip().decode()
     diff = ("diff", "--no-renames", "--name-only", "-z")
-    return (names(*diff, ancestor, "HEAD", "--") | names(*diff, "--cached", "HEAD", "--")
+    paths = (names(*diff, ancestor, "HEAD", "--") | names(*diff, "--cached", "HEAD", "--")
             | names(*diff, "--") | names("ls-files", "-z", "--others", "--exclude-standard"))
+    return paths, changed_recipes(git, ancestor, cwd) if "Makefile" in paths else set()
 
 
-def plan(paths):
+def plan(paths, recipes=frozenset()):
     by_area = defaultdict(list)
     for path in sorted(set(paths)):
-        by_area[classify(path)].append(path)
+        if path == "Makefile" and recipes:
+            for target in sorted(recipes):
+                by_area[f"Recipe for {target}"].append(path)
+        else:
+            by_area[classify(path)].append(path)
     selected = {"lint"} if by_area else set()
     for area in by_area:
         selected.update(RULES[area])
@@ -158,6 +249,9 @@ def plan(paths):
         selected.discard("test-console-host")
     if "test-uefi-kernel" in selected:
         selected -= PRODUCT
+    # The loader runs its own keyboard and terminal rules. Likewise the
+    # unfiltered host suite never executes the console filter in the root file.
+    selected.update(recipes & {"test-keyboard", "test-terminal", "test-console-host"})
     ordered = [target for target in GUESTS if target in selected]
     if set(ordered) != selected:
         raise ValueError("a selected target has no entry in the test inventory")
@@ -186,7 +280,7 @@ def main():
     if args.run and args.paths:
         parser.error("explicit paths are for previews only")
     try:
-        by_area, targets, count = plan(args.paths or changes(args.base))
+        by_area, targets, count = plan(args.paths) if args.paths else plan(*changes(args.base))
         print("Simulated paths" if args.paths else f"Changes since the merge base with {ascii(args.base)}")
         for area, files in by_area.items():
             print(f"{area}: {', '.join(map(ascii, files))}")
