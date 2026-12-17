@@ -1,5 +1,5 @@
 /// Half-open bounds. The bottom and right edges belong to the next rectangle.
-public struct Rect {
+public struct Rect: BitwiseCopyable, Equatable, Sendable {
     /// Top left corner.
     public let origin: Point
 

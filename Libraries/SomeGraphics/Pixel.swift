@@ -29,6 +29,15 @@ struct Pixel {
         alpha = channel(start.alpha, end.alpha)
     }
 
+    /// Untrusted image channels cannot exceed alpha, even if a client supplies malformed pixels.
+    init(image: Span<UInt8>, at offset: Int, opacity: Int) {
+        let a = Int(image[offset + 3])
+        alpha = Self.multiply(a, opacity)
+        red = Self.multiply(min(a, Int(image[offset + 2])), opacity)
+        green = Self.multiply(min(a, Int(image[offset + 1])), opacity)
+        blue = Self.multiply(min(a, Int(image[offset])), opacity)
+    }
+
     /// Source over an opaque display or a translucent layer.
     func blend(at offset: Int, in bytes: inout MutableSpan<UInt8>, format: RasterTarget.Format) {
         let remaining = 255 - alpha

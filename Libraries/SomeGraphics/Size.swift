@@ -1,5 +1,5 @@
 /// Logical extents. A nonpositive extent makes a shape empty.
-public struct Size {
+public struct Size: BitwiseCopyable, Equatable, Sendable {
     /// Horizontal extent.
     public let width: Float
 

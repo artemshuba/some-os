@@ -19,7 +19,8 @@ STORAGE = {
 GUESTS = {
     "lint": 0, "test-console-host": 0, "test-host": 0, "test-store-images": 0,
     "test-harness": 0, "test-fixture": 0, "test-hosted-seam": 0, "test-boot": 1,
-    "test-graphics": 5, "test-display": 1, "test-display-refused": 1, "test-disk-departures": 1, "test-short-replies": 1,
+    "test-graphics": 5, "test-layers": 1,
+    "test-display": 1, "test-display-refused": 1, "test-disk-departures": 1, "test-short-replies": 1,
     **STORAGE,
     "test-boot-smp4": 1, "test-boot-max": 1, "test-panic": 1, "test-hang": 1, "test-trap": 1,
     "test-fault": 1, "test-fault-null": 1, "test-fault-write": 1, "test-fault-execute": 1,
@@ -28,7 +29,7 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test": 60, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    "test": 61, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
     "test-uefi-kernel": 17, "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
@@ -51,14 +52,16 @@ RULES = {
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
     "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
-    "Graphics": DOMAIN | {"test-host", "test-graphics"},
+    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers"},
+    "Layers": {"test-layers"},
+    "Display lives": DISPLAY | {"test-layers"},
     "Graphics capture": {"test-graphics"},
-    "Shared capture": {"test-display", "test-graphics"},
+    "Shared capture": {"test-display", "test-graphics", "test-layers"},
     "Terminal": CONSOLE | DOMAIN,
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-uefi-kernel"},
-    "Display and console": DISPLAY | {"test-graphics", "test-console-host", "test-uefi-kernel"},
+    "Display and console": DISPLAY | {"test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
     "Storage": STORE,
@@ -87,11 +90,15 @@ def classify(path):
         return "Shared glyphs"
     if path.startswith(("Libraries/SomeGraphics/", "Domains/GraphicsDemo/")) or path == "Kernel/Core/Boot/GraphicsBoot.swift":
         return "Graphics"
+    if path.startswith("Tools/LayerViewer/") or path in ("Tests/Boot/check-layers.py", "Kernel/Core/Boot/LayerBoot.swift"):
+        return "Layers"
+    if path == "Kernel/Core/Boot/DisplayLives.swift":
+        return "Display lives"
     if path.startswith("Tests/LibraryTests/SomeGraphics/"):
         return "Host unit tests"
-    if path in ("Tests/Boot/check-graphics.py", "Tests/Boot/graphics-reference.py"):
+    if path == "Tests/Boot/check-graphics.py":
         return "Graphics capture"
-    if path in ("Tests/Boot/check-display.py", "Kernel/Core/Boot/ScreenHold.swift"):
+    if path in ("Tests/Boot/check-display.py", "Kernel/Core/Boot/ScreenHold.swift", "Tests/Boot/graphics-reference.py"):
         return "Shared capture"
     if path in ("Fonts/SwiftBird.txt", "Tests/UEFI/terminal.py") or (
         path.startswith("Fonts/Terminus/") and path.endswith(".bdf.gz")
@@ -118,9 +125,7 @@ def classify(path):
         return "Foreground application"
     if path.startswith(("Domains/Compositor/", "Domains/Display/", "Protocols/Screen/")):
         return "Display and console"
-    if path.startswith("Domains/Painter/") or path in (
-        "Kernel/Core/Boot/DisplayDemonstration.swift", "Kernel/Core/Boot/DisplayLives.swift",
-    ):
+    if path.startswith("Domains/Painter/") or path == "Kernel/Core/Boot/DisplayDemonstration.swift":
         return "Direct display"
     if path.startswith("Loader/") or path in (
         "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py",

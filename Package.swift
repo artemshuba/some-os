@@ -49,6 +49,11 @@ let package = Package(
                 .treatWarning("StrictMemorySafety", as: .error),
             ]
         ),
+        .executableTarget(
+            name: "LayerViewer",
+            dependencies: ["SomeGraphics"],
+            path: "Tools/LayerViewer"
+        ),
         .testTarget(
             name: "SomeGraphicsTests",
             dependencies: ["SomeGraphics"],

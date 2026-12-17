@@ -48,7 +48,7 @@ class SelectionTests(unittest.TestCase):
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
             _, targets, count = plan([path, "Domains/Storage/Storage.swift", "Fonts/SwiftBird.txt"])
-            self.assertEqual(count, 93)
+            self.assertEqual(count, 94)
             self.assertEqual(set(targets), {"lint", "test", "test-uefi", "test-uefi-direct", "test-uefi-kernel"})
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
@@ -58,7 +58,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(count, 17)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Storage/Storage.swift", "Domains/Display/Display.swift"])
-        self.assertEqual(count, 53)
+        self.assertEqual(count, 54)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -67,7 +67,7 @@ class SelectionTests(unittest.TestCase):
         _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
         extra = {"test-console-host", "test-terminal", "test-keyboard"}
         self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
-        self.assertEqual(count, 105)
+        self.assertEqual(count, 106)
 
     def test_rule_lookalikes_are_not_recipes(self):
         body = b"test-store: $(KERNEL)\n\t@echo disk\n"
@@ -94,12 +94,13 @@ class SelectionTests(unittest.TestCase):
         for path in ["Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
                      "Kernel/Core/Boot/GraphicsBoot.swift"]:
             _, targets, count = plan([path])
-            self.assertEqual(count, 5)
-            self.assertTrue({"test-host", "test-hosted-seam", "test-graphics"} <= set(targets))
+            self.assertEqual(count, 6)
+            self.assertTrue({"test-host", "test-hosted-seam", "test-graphics", "test-layers"} <= set(targets))
         for path in ["Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"]:
             self.assertEqual(plan([path])[2], 13)
         self.assertEqual(plan(["Tests/Boot/check-graphics.py"])[2], 5)
-        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 6)
+        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 7)
+        self.assertEqual(plan(["Tools/LayerViewer/Canvas.swift"])[2], 1)
         self.assertNotIn("test-graphics", plan(["Domains/Painter/Painter.swift"])[1])
 
     def test_console_imports_have_corresponding_checks(self):
@@ -116,9 +117,10 @@ class SelectionTests(unittest.TestCase):
             "Terminal", "Display", "Compositor", "Painter", "Kernel/Core/Boot/BootSession.swift",
             "Kernel/Core/Boot/GraphicalOutput.swift", "Kernel/Core/Boot/DisplayDemonstration.swift",
             "Kernel/Core/Boot/DisplayLives.swift", "GraphicsDemo", "Kernel/Core/Boot/GraphicsBoot.swift",
+            "Kernel/Core/Boot/LayerBoot.swift",
         })
         _, targets, _ = plan(["Protocols/Screen/Screen.swift"])
-        self.assertTrue({"test-graphics", "test-display", "test-display-refused", "test-short-replies",
+        self.assertTrue({"test-graphics", "test-layers", "test-display", "test-display-refused", "test-short-replies",
                          "test-boot", "test-uefi-kernel"} <= set(targets))
 
 
@@ -273,7 +275,7 @@ class RecipeTests(TemporaryCheckout):
         self.file.write_text("FLAGS := changed\n" + self.original)
         self.git("add", "Makefile")
         self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 93)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 94)
 
     def test_ambiguous_edits_keep_full_coverage(self):
         for edit in ["test-store: new-dependency\n", "test-store: $(KERNEL)\n\t@echo disk\nGLOBAL := x\n",
@@ -281,9 +283,9 @@ class RecipeTests(TemporaryCheckout):
                      "test-store: $(KERNEL)\n\t@echo one\\\nnext\n", "test-store: $(KERNEL)\n\t@echo \0\n"]:
             with self.subTest(edit=edit):
                 self.file.write_text(self.original.replace("test-store: $(KERNEL)\n", edit))
-                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 93)
+                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 94)
         self.file.unlink()
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 93)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 94)
 
 
 if __name__ == "__main__":

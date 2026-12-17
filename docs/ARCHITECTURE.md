@@ -23,6 +23,7 @@ implementation in this revision.
 | Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Domains/GraphicsDemo/), [GraphicsBoot](../Kernel/Core/Boot/GraphicsBoot.swift) |
+| Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Domains/Painter/), [Compositor](../Domains/Compositor/), [Display.swift](../Domains/Display/Display.swift) |
 
 ## Boot profiles
@@ -45,7 +46,7 @@ The independent handoff fixture exercises the loader without starting the full k
 See [Firmware handoff v1](architecture/Boot.md#firmware-handoff-v1).
 
 The focused [graphics profile](architecture/Graphics.md) also boots directly,
-with just the graphics client and its display path. It uses a null disk and
+with a sample sheet or two independent clients. It uses a null disk and
 accepts a missing GPU. The normal direct profile still requires all three devices.
 
 ## From reset to a command

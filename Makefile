@@ -1204,7 +1204,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: run-graphics test-graphics graphics-kernel
+.PHONY: run-graphics test-graphics graphics-kernel run-layers test-layers run-layer-viewer layer-reference
 .PHONY: build run run-fresh run-display test test-quick test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
@@ -1393,6 +1393,7 @@ test:
 	@$(MAKE) --no-print-directory test-storage-replay
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-graphics
+	@$(MAKE) --no-print-directory test-layers
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
 	@$(MAKE) --no-print-directory test-short-replies
@@ -1437,7 +1438,7 @@ debug: $(KERNEL)
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Programs/swift \
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Programs/swift Tools/LayerViewer \
 		Package.swift
 	sh $(SOURCE_CHECKS)
 	sh $(BOOT_STRINGS_CHECK)
@@ -1956,6 +1957,25 @@ graphics-kernel:
 run-graphics: graphics-kernel
 	timeout -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
 		-kernel $(GRAPHICS_KERNEL) -append graphics=watch
+
+# run-layers: holds the overlapping postcards in a QEMU window for thirty seconds.
+run-layers: graphics-kernel
+	timeout -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
+		-kernel $(GRAPHICS_KERNEL) -append graphics=watch-layers
+
+# run-layer-viewer: opens the common scene in a single AppKit window. Click to move the front card.
+run-layer-viewer: check-tools
+	$(SWIFT) run $(HOST_TESTS_FLAGS) LayerViewer
+
+# layer-reference: compares incremental and complete software frames before color conversion.
+layer-reference: check-tools
+	mkdir -p $(GRAPHICS_DIR)
+	$(SWIFT) run $(HOST_TESTS_FLAGS) LayerViewer --verify $(GRAPHICS_DIR)
+
+# test-layers: compares the two clients' frames and display recovery with the hosted viewer.
+test-layers: graphics-kernel layer-reference
+	python3 -I Tests/Boot/check-layers.py $(GRAPHICS_KERNEL) $(BOOT_TIMEOUT_SECONDS) \
+		$(call preemption-point,$(GRAPHICS_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)
 
 # test-graphics: captures the acknowledged graphics frame and checks pixels and resource returns.
 test-graphics: graphics-kernel

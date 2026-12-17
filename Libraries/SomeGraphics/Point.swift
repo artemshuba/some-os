@@ -1,5 +1,5 @@
 /// A position in logical or device coordinates, with positive y down.
-public struct Point: Equatable {
+public struct Point: BitwiseCopyable, Equatable, Sendable {
     /// Largest accepted coordinate, keeping subpixel centers exactly representable.
     static let limit: Float = 65_536
 

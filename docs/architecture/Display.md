@@ -62,6 +62,11 @@ The compositor reports a last frame only if it actually showed at least one.
 The focused profile and its [five boots](../TESTING.md#graphics) are independent
 of both the EFI terminal and the 120-frame restart demonstration.
 
+The [layer profile](Graphics.md#retained-layers) reuses the same attached frame,
+full transfer and flush, and the same supervisor. Each client owns a private session.
+The compositor reserves its own copies and can repaint while both clients are idle.
+A display restart wakes it even if neither client sends a new transaction.
+
 ## Direct demonstration
 
 `make run-display` keeps the final frame visible for thirty seconds.

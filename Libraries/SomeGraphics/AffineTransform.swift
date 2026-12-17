@@ -1,5 +1,5 @@
 /// Two column vectors followed by a translation. Positive angles turn clockwise.
-public struct AffineTransform {
+public struct AffineTransform: BitwiseCopyable, Equatable, Sendable {
     /// First column.
     public let a: Float
     public let b: Float

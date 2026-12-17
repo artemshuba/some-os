@@ -1,12 +1,10 @@
 import someOS
 
-/// A frame a painter drew, on its way to the compositor and back: the painter's own pages, the
-/// size of the screen (``Screen``), and the number of the frame drawn into them.
-///
-/// The pages move, uncopied, with the surface: the compositor reads them, and gives the surface
-/// back once the screen showed it.
+/// A numbered client image. The original painter sends a whole BGRX screen.
+/// A layer upload uses one tightly packed premultiplied BGRA image instead.
+/// The compositor receives exclusive ownership of the pages until it replies.
 public struct Surface: ~Copyable, Transferable {
-    /// The pages, ``Screen/framePages`` of them, in the screen's layout.
+    /// The client's pages, checked against the session layout.
     public var pages: PageBuffer
 
     /// The number of the frame drawn into them, counting from 1.

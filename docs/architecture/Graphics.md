@@ -91,5 +91,59 @@ Swift lowers Float square root to `sqrtf` on this target. The freestanding
 [compiler runtime](../../Kernel/Arch/aarch64/Runtime/CompilerRuntime.S) implements
 it using scalar FSQRT. Other profiles can discard that section.
 
-This profile has no window tree, layer transactions, animation clock, pointer
-events, font shaping or hardware rasterization. The renderer does no frame pacing.
+## Retained layers
+
+`make run-layers` shows the two postcards in QEMU. `make run-layer-viewer` opens
+one resizable AppKit window. Click the scene to move the night postcard back and forth.
+[LayerView](../../Tools/LayerViewer/LayerView.swift) passes the backing dimensions
+and scale to the software output, centers the 640×480 logical scene and draws one
+BGRX image. It has no timer. Both producers use [Postcards](../../Libraries/SomeGraphics/Layers/Postcards.swift)
+and the G1 rasterizer to draw each source once.
+
+### Ownership and recovery
+
+[LayerBoot](../../Kernel/Core/Boot/LayerBoot.swift) introduces two private
+[request channels](../../Protocols/Screen/LayerRequest.swift) and the supervised
+display. The channel assigns the grant. An upload moves one complete 320×240
+premultiplied BGRA image (75 pages). The first waits in the pending slot.
+Another valid upload returns its predecessor as `replaced`. A short upload
+returns as `refused` and leaves the pending slot alone. A commit validates
+its one or two edits together. Refusal returns the candidate without changing
+the retained image. Success copies the candidate into the owner's reserved
+75 pages and returns it as `shown` only after a fenced transfer and flush.
+A metadata-only commit reuses the retained pixels. A client can write again
+as soon as it receives its pages. Dropping the session releases outstanding pages.
+
+[LayerCompositor](../../Domains/Compositor/LayerCompositor.swift) serializes commits.
+Each [relay](../../Domains/Compositor/LayerSession.swift) forwards one request
+and waits for the private answer before taking another. Each external direction
+has capacity one. A blocked client cannot stall its peer. There is one output
+in flight. The last client leaving ends the demo. The [display relay](../../Domains/Compositor/DisplayRelay.swift)
+wakes the compositor after a restart, including at idle. A new attachment starts
+with empty history. An interrupted presentation retries on the new attachment.
+
+### Graph and damage
+
+[LayerScene](../../Libraries/SomeGraphics/Layers/LayerScene.swift) holds six slots
+per grant. Generation zero retires a slot after wraparound. Parent and content
+references stay within the grant. Validation checks the final graph for missing
+parents, cycles, depth above four, invalid geometry and singular transforms.
+Roots and siblings sort by increasing order, then by grant and slot. The traversal
+paints a parent before its children. The local matrix is
+T(position + pivot) × transform × T(−pivot). Each descendant inherits opacity
+individually and is clipped in each ancestor's local coordinates.
+
+[LayerOutput](../../Libraries/SomeGraphics/Layers/LayerOutput.swift) keeps a
+snapshot per persistent backing. The caller creates a fresh output on replacement
+or resize. The first draw clears the entire display. Later draws clear a single
+rectangle enclosing old and new bounds for every owner with a changed revision,
+including descendants. They replay all intersecting images in order. This can
+overdraw unaffected pixels. Sampling uses the nearest pixel at the transformed
+center. Untrusted premultiplied color channels are clamped to alpha.
+
+The six passes cover the first upload, full recovery, overlap, motion, departure
+and motion of the survivor. Every pass logs cleared pixels, blended samples,
+a diagnostic checksum of all output bytes, copied source bytes and completed
+transfer bytes. The checksum itself reads the full buffer. VirtIO still transfers
+1,228,800 bytes per presentation. No guest window policy, animation scheduler,
+pointer input, font shaping or hardware rasterization is involved.

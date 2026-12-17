@@ -8,7 +8,7 @@
     import Support
     import someOS
 
-    /// A focused direct boot with a single display life and no persistent disk client.
+    /// A focused direct boot with an optional display restart and no persistent disk client.
     enum GraphicsBoot {
         /// Reports a clean shutdown only after every participant has released its resources.
         static func run(over gpu: consuming VirtioDomainDevice?, writingTo console: inout Drivers.Console) {
@@ -20,7 +20,15 @@
                 return
             }
 
-            let released = present(over: gpu, writingTo: &console)
+            let arguments = readDeviceTree().bootArguments
+            let watchLayers = arguments?.isString("graphics=watch-layers") == true
+            let released: Bool
+
+            if watchLayers || arguments?.isString("graphics=layers") == true {
+                released = LayerBoot.run(over: gpu, watch: watchLayers, writingTo: &console)
+            } else {
+                released = present(over: gpu, writingTo: &console)
+            }
 
             if released && DomainRegistry.everyLineIsAtRest && KernelHeap.bufferPagesInUse == pages
                 && DomainRegistry.openSlotCount == slots
