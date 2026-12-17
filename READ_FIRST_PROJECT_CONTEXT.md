@@ -16,7 +16,7 @@ the system. Use this page to find the relevant interfaces, invariants and test t
 | [Project guide](READ_FIRST_PROJECT_CONTEXT.md) | Commands, layers, invariant summaries and milestones |
 | [Agent instructions](AGENTS.md) | Workflow, review and handover for coding agents. [Claude Code](CLAUDE.md) imports these rules. |
 | [Architecture](docs/ARCHITECTURE.md) | Current implementation and source map |
-| [Issues](https://github.com/artemshuba/some-os/issues) | Open tasks, proposals and follow-ups |
+| [Public issues](https://github.com/artemshuba/some-os/issues) | Community reports and feature requests. See [tracking work](AGENTS.md#tracking-work) for planning. |
 | [Invariants](docs/INVARIANTS.md) | Constraints every change must preserve |
 | [Testing](docs/TESTING.md) | Test targets, expected results and failure modes |
 | [Known pitfalls](docs/TRAPS.md) | Toolchain, debugging, memory, threading and testing issues |
