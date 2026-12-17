@@ -77,6 +77,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected PHASE=dev` | Run development checks for the changed areas. Add `BASE=HEAD` for uncommitted edits only. |
 | `make test-affected` | Run the branch checks before merge, including lint and relevant breakages. Review the plan for indirect consumers. |
+| `make test-affected PHASE=integration BASE=<previous-main-sha>` | Check the integrated tree against main as it was before the merge. |
 | `make test-quick` | Optional host tests, store images, one full boot and three [focused boots on one disk](docs/TESTING.md#disk-tests). |
 | `make test` | The regular suite in `docs/TESTING.md`, stopping at the first failure. The build-system checks and the long storage traces and boot runs are separate. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |

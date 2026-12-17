@@ -7,13 +7,15 @@ to list targets. Each failing step can be rerun independently.
 
 | When | Checks |
 | --- | --- |
-| During development | Affected checks. For shared or unknown code, sample with host tests and one direct boot alongside known consumers. |
-| Before merging | Lint, the affected suites, focused breakages and build-system checks where relevant. Shared and unknown paths select the full direct and EFI suites. |
+| During development | Exercise the immediate consumers. Use host tests and one direct boot for unknown code. |
+| Before merging | Lint, targeted suites, a normal boot for OS code, focused breakages and relevant build checks. Core and unknown paths retain the full direct and EFI suites. |
+| After an approved merge | Compare against the previous main SHA. Run one direct boot for guest changes. |
 | Nightly on clean main | `make test lint test-uefi-kernel test-uefi test-uefi-direct`, `make test-build-system` and all of `make test-breakages` |
 | Weekly on clean main | `make test-storage-trace` and `make test-storage-boots` |
 
-Scheduling is external. A documentation-only plan runs lint in both phases.
-Aim for feedback within five minutes during development. If a plan is expensive,
+Scheduling is external. Documentation alone needs lint through branch acceptance.
+Aim for one to three minutes during development and five to ten for acceptance.
+These are feedback goals. Queue delays and cold builds can exceed them. If a plan is expensive,
 use a narrower target while iterating and keep the merge plan intact. The optional
 `make test-quick` combines host tests, image checks, one direct boot and
 three [focused disk boots](#disk-tests). Avoid stacking it on top of a plan.
@@ -38,6 +40,11 @@ uncommitted work, even on a long-lived branch. Use `BASE=HEAD^` to include
 the latest commit. A missing base, unrelated histories or an unresolved index
 stop selection.
 
+Save the current main SHA before merging. After acceptance and merge, pass
+that SHA as `BASE` with `PHASE=integration`, even for a multi-commit fast-forward.
+The integration phase skips documentation and host-only tests. A conflict
+resolution that changes code needs acceptance on the resolved tree first.
+
 ```sh
 make test-plan PHASE=dev BASE=HEAD
 make test-affected PHASE=dev BASE=HEAD
@@ -55,23 +62,30 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | --- | --- | ---: |
 | Project documentation | Lint | 0 |
 | Console unit tests | Lint and the console host suites | 0 |
-| Console font, text logo or terminal | Text rendering and EFI terminal | 8 |
-| Keyboard layout or keyboard domain | Input and EFI terminal | 12 |
-| Console session | All EFI product tests | 17 |
-| Display driver or screen protocol | Direct display, short replies and EFI product | 21 |
-| Network link and Ethernet | Host logic and two network boots | 2 |
+| Console font or text logo | Text rendering and EFI terminal | 8 |
+| Terminal domain | Normal boot, text rendering and EFI terminal | 9 |
+| Keyboard layout or keyboard domain | Normal boot, input and EFI terminal | 13 |
+| Kernel console session | Normal boot and all EFI product tests | 18 |
+| Display driver or screen protocol | Direct display, short replies and product input | 8 |
+| Network link and Ethernet | Host logic, normal boot and two network boots | 3 |
+| Shared VirtIO transport | Normal boot, disk departure, display, short replies, network and keyboard | 10 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
-| Shared code, root build or unknown path | Direct suite, EFI product, loader and direct-kernel refusal | 90 |
+| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | 90 |
+
+These are base inventory examples. A branch can register additional consumers
+such as a graphics test. The preview uses its own inventory.
 
 For the root `Makefile`, Git comparisons can narrow the plan to individual
 test recipes. The [planner](../Tools/test-plan.py) recognizes a fixed set
 of single-target rules with one-line headers and tab-indented commands.
-Only those commands may differ between the merge base, `HEAD`, the index
-and the working tree. Changes to prerequisites, common flags, helper
-definitions, other rules or even surrounding comments keep the full suite.
-A preview with just the path `Makefile` also keeps the full suite.
+The planner checks the merge base, `HEAD`, the index and the working tree.
+It also recognizes feature registration for layers, networking and Swift
+applications when the checkout declares the matching tests. It compares
+the remaining build rules and boot code across all four snapshots. Shared
+flags, changes to scheduler startup and ambiguous edits retain full coverage.
+Supplying just the path `Makefile` or `KernelMain.swift` also keeps full coverage.
 
 For these recipe-only changes, the planner keeps a changed rule even when
 another target covers the same cases.
@@ -90,11 +104,13 @@ including lint and host tests. Each target and the optional `ONLY=...` assignmen
 is a separate argument. A command failure stops the run. With no changes
 nothing runs.
 
-For merge, a changed case in `Tests/Breakages` or a change to the file in its
-`file:` field selects that case. Editing the selection tests also checks the
-planner cases. An empty set omits the target entirely. Run additional cases
+Feature registrations with their own new or edited cases run those cases
+at acceptance. Other changes select edited cases and existing cases whose
+`file:` field names an edited source. Editing selection tests includes the
+planner cases. An unknown path retains subject coverage even alongside a
+feature registration. An empty set omits the target entirely. Run additional cases
 with `make test-breakages ONLY="case-a case-b"` for indirect dependencies.
-Kernel build scripts, the build-system test and structural changes to the root
+Kernel build scripts, the build-system test and unrecognized structural changes to the root
 Makefile select `test-build-system`. The scratch build omits the host package and
 loader, so their changes use host and EFI checks respectively. Editing only
 recognized test commands keeps the focused recipe checks.

@@ -260,9 +260,9 @@ class PolicyTests(TemporaryCheckout):
         (self.root / "Fonts/SwiftBird.txt").touch()
         self.assertEqual(self.invoke("--run").returncode, 0)
         self.assertEqual(self.log.read_text(),
-                         "lint test-console-host test-terminal test-harness test-breakages ONLY=affected new-case")
+                         "lint test-console-host test-harness test-terminal test-breakages ONLY=affected new-case")
         self.assertEqual(self.invoke("--phase", "dev", "--run").returncode, 0)
-        self.assertEqual(self.log.read_text(), "test-console-host test-terminal test-harness")
+        self.assertEqual(self.log.read_text(), "test-console-host test-harness test-terminal")
 
     def test_deleted_case_does_not_run_all_breakages(self):
         self.make_case("removed", "other.swift")
@@ -305,6 +305,79 @@ class PolicyTests(TemporaryCheckout):
         (self.root / "Tests/Build/build-system-test.sh").touch()
         self.assertEqual(self.invoke("--run").returncode, 0)
         self.assertEqual(self.log.read_text().split().count("test-build-system"), 1)
+
+
+class DaytimeTests(unittest.TestCase):
+    def setUp(self):
+        self.policy = runpy.run_path(str(ROOT / "Tools/test-policy.py"))
+        self.inv = dict(planner)
+        # A feature branch can extend the inventory before its targets exist on main.
+        self.inv["GUESTS"] = {**planner["GUESTS"], "test-net": 2, "test-swift-apps": 1, "test-layers": 1}
+        self.inv["RULES"] = {**planner["RULES"], "Network link": {"test-host", "test-net"},
+                             "Apps": {"test-swift-apps"}, "Layers": {"test-layers"}}
+
+        def branch(paths, recipes):
+            extra = {"Domains/Network/Net.swift": "Network link", "Tests/Programs/app.py": "Apps",
+                     "Tools/LayerViewer/view.swift": "Layers"}
+            areas, targets, count = plan(set(paths) - extra.keys(), recipes)
+            for path in extra.keys() & set(paths):
+                areas[extra[path]].append(path)
+            return areas, targets, count
+        self.inv["plan"] = branch
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+
+    def choose(self, paths, phase="merge", evidence=None):
+        return self.policy["select"](self.inv, paths, set(), phase, self.root, evidence)[1:]
+
+    def test_device_consumers_and_core_escalation(self):
+        paths = {"Kernel/Drivers/Virtio/SplitQueue.swift", "Domains/Network/Net.swift"}
+        self.assertEqual(self.choose(paths, "dev")[1], 2)
+        targets, count = self.choose(paths)
+        self.assertTrue({"test-net", "test-disk-departures", "test-keyboard", "test-display",
+                         "test-boot", "test-short-replies"} <= set(targets))
+        self.assertNotIn("test", targets)
+        self.assertLess(count, 15)
+        for path in ("Kernel/Core/Memory/KernelHeap.swift", "Kernel/Core/Threads/Scheduler.swift",
+                     "Kernel/Arch/aarch64/Exceptions/vectors.S", "Kernel/Support/Cores/SpinLock.swift",
+                     "Unknown/New.swift"):
+            self.assertTrue(planner["FULL"] <= set(self.choose(paths | {path})[0]), path)
+
+    def test_integration_only_checks_guest_changes(self):
+        self.assertEqual(self.choose(["README.md", "Tools/test-policy.py"], "integration"), ([], 0))
+        self.assertEqual(self.choose(["Programs/swift/version.swift"], "integration"), (["test-boot"], 1))
+        self.assertEqual(self.choose([], "integration"), ([], 0))
+
+    def test_feature_registration_preserves_shared_build_edits(self):
+        old = b"FLAGS := stable\ntest:\n\t@$(MAKE) --no-print-directory test-boot\n"
+        new = old + b"\t@$(MAKE) --no-print-directory test-layers\ntest-layers:\n\t@echo layers\n"
+        paths = {"Makefile", "Tools/LayerViewer/view.swift"}
+        evidence = {"Makefile": [old, old, new, new]}
+        self.assertEqual(self.choose(paths, evidence=evidence)[1], 1)
+        folder = Path(self.root) / "Tests/Breakages"
+        folder.mkdir(parents=True)
+        (folder / "legacy.txt").write_text("file: Makefile\n--- old\n")
+        (folder / "added.txt").write_text("file: Tools/LayerViewer/view.swift\n--- old\n")
+        paths.add("Tests/Breakages/added.txt")
+        self.assertEqual(self.choose(paths, evidence=evidence)[0][-1], "ONLY=added")
+        evidence["Makefile"][2] = new.replace(b"stable", b"changed")
+        targets, _ = self.choose(paths, evidence=evidence)
+        self.assertTrue(planner["FULL"] <= set(targets))
+        self.assertIn("test-build-system", targets)
+        self.assertEqual(targets[-1], "ONLY=added legacy")
+        self.assertTrue(planner["FULL"] <= set(self.choose(paths)[0]))
+
+    def test_dispatch_does_not_hide_scheduler_edits(self):
+        entry = self.policy["ENTRY"]
+        old = b"    Scheduler.start()\n"
+        new = old + (b"    #elseif SELFTEST_SWIFT_APPS\n        ApplicationsDemonstration.run(writingTo: &machine.console)\n"
+                     b"        endBoot(writingTo: machine.console)\n")
+        paths = {entry, "Tests/Programs/app.py"}
+        evidence = {entry: [old, old, new, new]}
+        self.assertEqual(self.choose(paths, evidence=evidence)[1], 2)
+        evidence[entry][1] = old.replace(b"start", b"stop")
+        self.assertTrue(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
 
 
 class RecipeTests(TemporaryCheckout):
