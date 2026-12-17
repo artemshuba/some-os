@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "Tools/test-plan.py"
 planner = runpy.run_path(str(TOOL))
 plan = planner["plan"]
+FULL_BOOTS = sum(planner["GUESTS"][name] for name in planner["FULL"])
 
 
 class SelectionTests(unittest.TestCase):
@@ -28,14 +29,30 @@ class SelectionTests(unittest.TestCase):
 
         steps = makefile.split("\ntest:\n")[1].split("\n\n")[0]
         direct = re.findall(r"--no-print-directory (test[\w-]+)", steps)
+        self.assertEqual(len(direct), len(set(direct)))
+        self.assertTrue({"test-boot", "test-memory", "test-store", "test-panic", "test-swift-apps"} <= set(direct))
         self.assertEqual(planner["DIRECT"] - {"test-console-host"}, set(direct) - {"test-kernels"})
         self.assertEqual(sum(planner["GUESTS"][goal] for goal in direct if goal != "test-kernels"),
                          planner["GUESTS"]["test"])
         self.assertEqual(sum(planner["STORAGE"].values()), 27)
         loader = (ROOT / "Loader/Makefile").read_text()
         children = re.search(r"^test-uefi-kernel: (.*)$", loader, re.M)[1].split()
+        self.assertEqual(len(children), len(set(children)))
         self.assertEqual(set(children), planner["PRODUCT"])
         self.assertEqual(sum(planner["GUESTS"][goal] for goal in children), planner["GUESTS"]["test-uefi-kernel"])
+
+    def test_independent_registrations(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            for name, count in (("test-alpha", 2), ("test-beta", 3)):
+                (folder / (name + ".txt")).write_text(str(count))
+            guests = dict.fromkeys(planner["PRODUCT"], 0)
+            guests["test-boot"] = 1
+            planner["register_leaves"](guests, folder)
+            self.assertEqual(guests["test"], 6)
+            (folder / "test-boot.txt").write_text("1")
+            with self.assertRaises(ValueError):
+                planner["register_leaves"](dict.fromkeys(planner["PRODUCT"] | {"test-boot"}, 1), folder)
 
     def test_no_changes_or_documentation(self):
         self.assertEqual(plan([])[1:], ([], 0))
@@ -48,7 +65,7 @@ class SelectionTests(unittest.TestCase):
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
             _, targets, count = plan([path, "Domains/Storage/Storage.swift", "Fonts/SwiftBird.txt"])
-            self.assertEqual(count, 89)
+            self.assertEqual(count, FULL_BOOTS)
             self.assertEqual(set(targets), {"lint", "test", "test-uefi", "test-uefi-direct", "test-uefi-kernel"})
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
@@ -58,7 +75,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(count, 17)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Storage/Storage.swift", "Domains/Display/Display.swift"])
-        self.assertEqual(count, 48)
+        self.assertEqual(count, 55)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -67,7 +84,7 @@ class SelectionTests(unittest.TestCase):
         _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
         extra = {"test-console-host", "test-terminal", "test-keyboard"}
         self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
-        self.assertEqual(count, 101)
+        self.assertEqual(count, FULL_BOOTS + sum(planner["GUESTS"][name] for name in extra))
 
     def test_rule_lookalikes_are_not_recipes(self):
         body = b"test-store: $(KERNEL)\n\t@echo disk\n"
@@ -76,6 +93,26 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(data=data):
                 _, commands = planner["split_recipes"](data)
                 self.assertEqual(commands, {})
+
+    def test_network_uses_both_device_orders_and_shared_transport_keeps_every_consumer(self):
+        for path in ("Libraries/IPv4/IPv4Interface.swift", "Tests/LibraryTests/IPv4/EchoTests.swift",
+                     "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
+                     "Kernel/Core/Boot/NetworkLife.swift", "Kernel/Core/Boot/NetworkObservations.swift",
+                     "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
+                     "Domains/NetworkDevice/Adapter.swift", "Domains/NetworkService/NetworkService.swift",
+                     "Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
+            _, targets, count = plan([path])
+            self.assertEqual(count, 2)
+            self.assertTrue({"test-net", "test-host", "test-hosted-seam"} <= set(targets))
+        for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
+            self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
+
+    def test_network_and_graphics_keep_all_direct_profiles(self):
+        _, targets, count = plan(["Domains/NetworkService/NetworkService.swift",
+                                  "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
+        self.assertEqual(count, 9)
+        for target in ("test-host", "test-hosted-seam", "test-net", "test-graphics", "test-layers"):
+            self.assertEqual(targets.count(target), 1)
 
     def test_storage_and_disk_cover_their_consumers(self):
         _, storage, count = plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])
@@ -94,6 +131,21 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 12)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
+    def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
+        for path in ["Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
+                     "Kernel/Core/Boot/GraphicsBoot.swift"]:
+            _, targets, count = plan([path])
+            self.assertEqual(count, 7)
+            self.assertTrue({"test-host", "test-hosted-seam", "test-graphics", "test-layers"} <= set(targets))
+        for path in ["Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"]:
+            self.assertEqual(plan([path])[2], 13)
+        self.assertEqual(plan(["Tests/Boot/check-graphics.py"])[2], 5)
+        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 8)
+        for path in ["Tools/LayerViewer/Canvas.swift", "Kernel/Core/Boot/FrameTimer.swift",
+                     "Tests/Boot/motion-metrics.py", "Tests/Boot/check-layers.py"]:
+            self.assertEqual(plan([path])[2], 2)
+        self.assertNotIn("test-graphics", plan(["Domains/Painter/Painter.swift"])[1])
+
     def test_console_imports_have_corresponding_checks(self):
         # A new consumer needs a decision about where its code runs.
         consumers = {"RasterText": set(), "KeyboardLayout": set(), "Screen": set()}
@@ -107,10 +159,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(consumers["Screen"], {
             "Terminal", "Display", "Compositor", "Painter", "Kernel/Core/Boot/BootSession.swift",
             "Kernel/Core/Boot/GraphicalOutput.swift", "Kernel/Core/Boot/DisplayDemonstration.swift",
-            "Kernel/Core/Boot/DisplayLives.swift",
+            "Kernel/Core/Boot/DisplayLives.swift", "GraphicsDemo", "Kernel/Core/Boot/GraphicsBoot.swift",
+            "Kernel/Core/Boot/LayerBoot.swift",
         })
         _, targets, _ = plan(["Protocols/Screen/Screen.swift"])
-        self.assertTrue({"test-display", "test-display-refused", "test-short-replies",
+        self.assertTrue({"test-graphics", "test-layers", "test-display", "test-display-refused", "test-short-replies",
                          "test-boot", "test-uefi-kernel"} <= set(targets))
 
 
@@ -433,7 +486,7 @@ class RecipeTests(TemporaryCheckout):
         self.file.write_text("FLAGS := changed\n" + self.original)
         self.git("add", "Makefile")
         self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 89)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", FULL_BOOTS)
 
     def test_ambiguous_edits_keep_full_coverage(self):
         for edit in ["test-store: new-dependency\n", "test-store: $(KERNEL)\n\t@echo disk\nGLOBAL := x\n",
@@ -441,9 +494,9 @@ class RecipeTests(TemporaryCheckout):
                      "test-store: $(KERNEL)\n\t@echo one\\\nnext\n", "test-store: $(KERNEL)\n\t@echo \0\n"]:
             with self.subTest(edit=edit):
                 self.file.write_text(self.original.replace("test-store: $(KERNEL)\n", edit))
-                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 89)
+                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", FULL_BOOTS)
         self.file.unlink()
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 89)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", FULL_BOOTS)
 
 
 if __name__ == "__main__":

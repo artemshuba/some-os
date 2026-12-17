@@ -114,7 +114,7 @@ public struct VirtqueueIndices {
     /// Starts again from nothing offered, every descriptor free: after the device was reset.
     public mutating func restart() {
         free = Self.allFree(size)
-        chains = Array(repeating: 0, count: size)
+        for index in chains.indices { chains[index] = 0 }
         nextAvailable = 0
         nextUsed = 0
     }

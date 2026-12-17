@@ -19,6 +19,11 @@ public struct VirtioInventory: ~Copyable {
     /// Which of a slot's `interrupts` entries is its line: its only one.
     private static let interruptEntry = 0
 
+    /// The first modern network interface.
+    private var network: VirtioDomainDevice?
+
+    private var networkAddress: PhysicalAddress?
+
     /// The block device, until it is taken.
     private var block: VirtioDomainDevice?
 
@@ -52,6 +57,8 @@ public struct VirtioInventory: ~Copyable {
         discoveredIn inventory: inout DeviceInventory<Source>,
         mappingInto memory: inout Mapper
     ) throws(DiscoveryError) {
+        network = nil
+        networkAddress = nil
         block = nil
         entropy = nil
         gpu = nil
@@ -94,6 +101,7 @@ public struct VirtioInventory: ~Copyable {
     /// Where the device of `type` sits; nil when the machine has none.
     public func address(of type: VirtioDeviceType) -> PhysicalAddress? {
         switch type {
+        case .network: networkAddress
         case .block: blockAddress
         case .entropy: entropyAddress
         case .gpu: gpuAddress
@@ -109,6 +117,7 @@ public struct VirtioInventory: ~Copyable {
         let device: VirtioDomainDevice?
 
         switch type {
+        case .network: device = network.take()
         case .block: device = block.take()
         case .entropy: device = entropy.take()
         case .gpu: device = gpu.take()
@@ -144,7 +153,7 @@ public struct VirtioInventory: ~Copyable {
         #if EFI_KERNEL
             case .input: keyboardAddress == nil
         #endif
-        case .block, .entropy, .gpu: address(of: type) == nil
+        case .network, .block, .entropy, .gpu: address(of: type) == nil
         default: false
         }
     }
@@ -152,6 +161,9 @@ public struct VirtioInventory: ~Copyable {
     /// Keeps `device` as the device of `type`, which ``isWanted(_:)`` said it lacks.
     private mutating func keep(_ device: consuming VirtioDomainDevice, as type: VirtioDeviceType) {
         switch type {
+        case .network:
+            networkAddress = device.address
+            network = consume device
         case .block:
             blockAddress = device.address
             block = consume device

@@ -74,6 +74,10 @@ startup, interprocess communication and storage operations. The guest powers
 off when the demonstrations finish. The next direct boot reuses `build/disk.img`.
 `make run-fresh` replaces that disk and discards its contents.
 
+Use `make run-graphics` for the [software graphics sample sheet](docs/architecture/Graphics.md).
+It shows shapes, gradients, clipping and bitmap text on a 640×480 VirtIO display
+for thirty seconds. It uses a null disk and leaves the persistent image alone.
+
 For the firmware boot path, `make run-uefi` uses a disposable GPT disk and a
 fresh EDK II variable store. `make image` writes a standalone disk to
 `build/uefi/someOS.img` and refuses to overwrite an existing image. See
@@ -90,15 +94,20 @@ and the loader's contract with the kernel.
 | `make test-affected PHASE=integration BASE=<previous-main-sha>` | Check the integrated tree after branch acceptance |
 | `make test-quick` | Host tests, storage images, direct boot and persistence across reboots |
 | `make test` | Full direct-boot suite, including fault handling and recovery |
+| `make test-graphics` | Compare the QEMU sample sheet with an independent renderer and check four refusal paths |
 | `make test-terminal` | Screenshots, console interaction and serial fallback |
 | `make test-uefi-kernel` | Firmware memory map, persistent kernel, serial commands, keyboard and terminal |
 | `make test-uefi` | Disk layout, loader and firmware handoff |
 | `make lint` | Swift formatting, source rules and boot diagnostics |
 | `make help` | All build, run and test targets |
 
+For parallel work, see [shared integration](docs/TESTING.md#shared-integration)
+for how to check several changes together before merging.
+
 ## Explore the system
 
 - [Architecture](docs/ARCHITECTURE.md) traces the implementation and maps features to source files.
+- [GitHub Issues](https://github.com/artemshuba/some-os/issues) is open for community bug reports and feature requests.
 - [Invariants](docs/INVARIANTS.md) lists the guarantees each change must preserve.
 - [Testing](docs/TESTING.md) explains what each test establishes and how to reproduce failures.
 - [Project guide](READ_FIRST_PROJECT_CONTEXT.md) covers the development workflow and milestones.

@@ -96,3 +96,16 @@ arch_runtime_move:
 2:  ret
     .size   memmove, . - memmove
     .size   arch_runtime_move, . - arch_runtime_move
+
+// sqrtf: Swift's Float.squareRoot() calls this freestanding C entry point.
+// Arm DDI 0487 M.d, C7.2.199, FSQRT (scalar), single precision.
+// Exception level: EL1 with FP enabled. Reads and returns s0 under the current FPCR.
+// Clobbers: v0 and floating-point status flags. Stack: none.
+// Keep it separate so profiles without a square root omit it.
+    .section .text.sqrtf, "ax"
+    .global sqrtf
+    .type   sqrtf, %function
+sqrtf:
+    fsqrt   s0, s0
+    ret
+    .size   sqrtf, . - sqrtf

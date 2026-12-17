@@ -25,17 +25,37 @@ GUESTS = {
     "test-boot-smp4": 1, "test-boot-max": 1, "test-panic": 1, "test-hang": 1, "test-trap": 1,
     "test-fault": 1, "test-fault-null": 1, "test-fault-write": 1, "test-fault-execute": 1,
     "test-fault-overflow": 1, "test-core-fault": 1, "test-thread-overflow": 1, "test-domain-kernel-trap": 1,
-    "test-stack-starvation": 1, "test-console-writers": 1, "test-swift-apps": 1, "test-domain-stops": 1, "test-task-switch": 1,
+    "test-stack-starvation": 1, "test-console-writers": 1, "test-domain-stops": 1, "test-task-switch": 1,
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test": 56, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
-    "test-uefi-kernel": 17, "test-uefi": 15, "test-uefi-direct": 1,
+    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
-DIRECT = set(GUESTS) - FULL - PRODUCT - {"lint"}
+
+
+def register_leaves(guests, folder):
+    """Each additional direct test owns its count. The Makefile is checked independently."""
+    for path in sorted(folder.glob("*.txt")):
+        value = path.read_text().strip()
+        if (path.stem in guests or path.stem in FULL or not re.fullmatch(r"test-[a-z0-9-]+", path.stem)
+                or not re.fullmatch(r"0|[1-9][0-9]*", value)):
+            raise ValueError(f"duplicate or invalid guest count in {path}")
+        guests[path.stem] = int(value)
+    direct = set(guests) - FULL - PRODUCT - {"lint"}
+    guests["test"] = sum(guests[t] for t in direct)
+    guests["test-uefi-kernel"] = sum(guests[t] for t in PRODUCT)
+    return direct
+
+
+DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Build/guests")
+# Preserve direct-before-firmware execution order.
+GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
+          **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory",
+                                    "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
 RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-uefi", "test-uefi-direct"}
@@ -51,12 +71,19 @@ RULES = {
     "Documentation": set(),
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
+    "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
+    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers"},
+    "Layers": {"test-layers"},
+    "Display lives": DISPLAY | {"test-layers"},
+    "Graphics capture": {"test-graphics"},
+    "Shared capture": {"test-display", "test-graphics", "test-layers"},
     "Terminal": CONSOLE | DOMAIN,
+    "Network link": DOMAIN | {"test-host", "test-net"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
-    "Display and console": DISPLAY | {"test-console-host", "test-uefi-kernel"},
+    "Display and console": DISPLAY | {"test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
     "Storage": STORE,
@@ -73,6 +100,8 @@ RULES = {
 
 
 def classify(path):
+    if path.startswith("Tests/Build/guests/") and path.endswith(".txt"):
+        return "Test harness"
     if path in ("README.md", "AGENTS.md", "CLAUDE.md", "READ_FIRST_PROJECT_CONTEXT.md",
                 "Fonts/README.md", "Fonts/Terminus/README.md") or (
         path.startswith("docs/") and path.endswith((".md", ".png"))
@@ -81,7 +110,24 @@ def classify(path):
     # The license is packaged on the EFI disk. The glyphs are compiled into the terminal.
     if path == "Fonts/Terminus/OFL.txt":
         return "Firmware loader and handoff"
-    if path in ("Fonts/SwiftBird.txt", "Tools/console-font.py", "Tests/UEFI/terminal.py") or (
+    if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
+        return "Shared glyphs"
+    if path.startswith(("Libraries/SomeGraphics/", "Domains/GraphicsDemo/")) or path == "Kernel/Core/Boot/GraphicsBoot.swift":
+        return "Graphics"
+    if path.startswith("Tools/LayerViewer/") or path in (
+        "Tests/Boot/check-layers.py", "Tests/Boot/motion-metrics.py",
+        "Kernel/Core/Boot/LayerBoot.swift", "Kernel/Core/Boot/FrameTimer.swift",
+    ):
+        return "Layers"
+    if path == "Kernel/Core/Boot/DisplayLives.swift":
+        return "Display lives"
+    if path.startswith("Tests/LibraryTests/SomeGraphics/"):
+        return "Host unit tests"
+    if path == "Tests/Boot/check-graphics.py":
+        return "Graphics capture"
+    if path in ("Tests/Boot/check-display.py", "Kernel/Core/Boot/ScreenHold.swift", "Tests/Boot/graphics-reference.py"):
+        return "Shared capture"
+    if path in ("Fonts/SwiftBird.txt", "Tests/UEFI/terminal.py") or (
         path.startswith("Fonts/Terminus/") and path.endswith(".bdf.gz")
     ):
         return "Text rendering"
@@ -89,6 +135,15 @@ def classify(path):
         path == "Tests/SupportTests/Formatting/ConsoleLineTests.swift"
     ):
         return "Console unit tests"
+    if path.startswith(("Domains/NetworkDevice/", "Domains/NetworkProbe/", "Domains/NetworkService/",
+                        "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
+                        "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
+        "Kernel/Core/Boot/NetworkDemonstration.swift", "Kernel/Core/Boot/NetworkLife.swift",
+        "Kernel/Core/Boot/NetworkObservations.swift",
+        "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
+        "Kernel/Support/Virtio/NetworkLayout.swift", "Kernel/someOS/NetworkQueue.swift",
+    ):
+        return "Network link"
     if path.startswith("Tests/SupportTests/"):
         return "Host unit tests"
     if path.startswith(("Domains/Terminal/", "Libraries/RasterText/")):
@@ -108,10 +163,7 @@ def classify(path):
         return "Swift application tests"
     if path.startswith(("Domains/Compositor/", "Domains/Display/", "Protocols/Screen/")):
         return "Display and console"
-    if path.startswith("Domains/Painter/") or path in (
-        "Kernel/Core/Boot/DisplayDemonstration.swift", "Kernel/Core/Boot/DisplayLives.swift",
-        "Tests/Boot/check-display.py"
-    ):
+    if path.startswith("Domains/Painter/") or path == "Kernel/Core/Boot/DisplayDemonstration.swift":
         return "Direct display"
     if path.startswith("Loader/") or path in (
         "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py", "Tools/check-payload.py",

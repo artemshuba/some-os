@@ -1,0 +1,9 @@
+why: Requests for a neighbor that does not answer would follow one another without a pause.
+file: Libraries/IPv4/Neighbors/NeighborTable.swift
+build: build-host-tests
+test: test-host FILTER=IPv4Tests
+sign: Test aSilentNeighborIsAskedOnceASecondThreeTimes() recorded an issue
+--- old
+            let answerDue = now.advanced(byNanoseconds: limits.requestIntervalNanoseconds)
+--- new
+            let answerDue = now

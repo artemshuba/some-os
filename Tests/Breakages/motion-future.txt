@@ -1,0 +1,9 @@
+why: The scheduler silently accepts an overflowing future deadline.
+file: Libraries/SomeGraphics/Motion/FrameCadence.swift
+build: build-host-tests
+test: test-host FILTER=MotionTests
+sign: Test absoluteDeadlinesSkipMissedSlots() recorded an issue
+--- old
+        guard start <= UInt64.max - period else { throw .invalidLayout }
+--- new
+        guard start <= UInt64.max else { throw .invalidLayout }

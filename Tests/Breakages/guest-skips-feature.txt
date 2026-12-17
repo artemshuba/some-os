@@ -1,0 +1,9 @@
+why: New direct tests disappear from the aggregate boot count.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_independent_registrations
+--- old
+    guests["test"] = sum(guests[t] for t in direct)
+--- new
+    guests["test"] = sum(guests[t] for t in direct if not (folder / (t + ".txt")).is_file())

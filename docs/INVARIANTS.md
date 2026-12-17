@@ -16,9 +16,10 @@ for the corresponding implementations.
    libraries (item 16), and only `Core` imports the domains. Each layer is a Swift module compiled with only the
    modules it may import on its search path, and `make lint` checks the imports and the
    bottom-layer names `Core` must not use.
-2. **Embedded Swift only.** No dependency on the hosted Swift runtime, Foundation or reflection. The C
-   symbols the compiler expects (`memcpy`, `memset`, the allocation hooks) are provided in one
-   place for the kernel and one for the Swift programs in boxes, each with a comment saying who calls it.
+2. **Embedded Swift only.** Follow the [Swift first rule](#swift-first). No dependency on the
+   hosted Swift runtime, Foundation or reflection. Each executable supplies the compiler's
+   required C symbols (`memcpy`, `memset`, the allocation hooks) once, with a comment saying
+   who calls each one.
 3. **No heap before the heap.** Code that runs before `KernelHeap.start` uses no classes, arrays,
    strings that allocate or escaping closures. It is marked `Context: Early boot`; an allocation
    there panics, and the normal boot test runs that whole path on every boot.
@@ -205,3 +206,21 @@ for the corresponding implementations.
     overlap other discovered data. A scrub frees nothing and leaves data without a valid
     copy unchanged (`ObjectSpace.examineCopies`). The separate inspection capability
     grants no access to values, names or digests (`StoreInspector`).
+
+## Swift first
+
+Implement native someOS features in Embedded Swift. This includes the loader,
+kernel, drivers, services, libraries, application runtime and applications.
+Check for reusable Swift code first. For example, a Swift function can export
+a C symbol with `@c`, as the [kernel heap](../Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift)
+does for `free`.
+
+Keep assembly for machine operations and entry points that require it. Keep C
+and C++ adapters as small as the hardware, ABI or toolchain requires. Document
+the specific constraint and the Swift alternative considered. Apply the same
+rule to inline implementations in headers. Familiarity and convenience alone
+are insufficient reasons to introduce another implementation language.
+
+Foreign programs, tests of their ABI, ports of their runtimes and upstream
+dependencies can use their own languages. The isolation requirements in rule 14
+still apply. Host tools and test harnesses can use their native environments.

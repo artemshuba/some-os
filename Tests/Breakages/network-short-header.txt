@@ -1,0 +1,9 @@
+why: The receiver treats a truncated Ethernet header as a complete frame.
+file: Libraries/Ethernet/VirtioNetHeader.swift
+build: build-host-tests
+test: test-host FILTER=VirtioNetHeaderTests
+sign: Test aShortEthernetHeaderNeverReachesTheClient() recorded an issue
+--- old
+            EthernetFrame.fits(offset: size, length: written - size, capacity: bytes.count),
+--- new
+            written <= size + EthernetFrame.maximumBytes,

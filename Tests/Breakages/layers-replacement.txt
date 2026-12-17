@@ -1,0 +1,9 @@
+why: A replaced upload is reported as displayed.
+file: Domains/Compositor/LayerImage.swift
+build: graphics-kernel
+test: test-layers
+sign: LAYERS: missing or repeated replaced 1 before presentation
+--- old
+            return Pair(old == nil ? .queued : .replaced, old)
+--- new
+            return Pair(old == nil ? .queued : .shown, old)

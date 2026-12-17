@@ -1,0 +1,11 @@
+why: A new C implementation beside a permitted Swift runtime adapter inherits its exception.
+file: Tests/Lint/source-checks.sh
+build: check-tools
+test: lint
+sign: Extra.c: use Embedded Swift
+--- old
+# MARK: - Swift first
+--- new
+fixture=$(mktemp -d Programs/swift/runtime/fixture.XXXXXX) || exit 2
+trap 'rm -f "$fixture/Extra.c"; rmdir "$fixture"' EXIT
+touch "$fixture/Extra.c"

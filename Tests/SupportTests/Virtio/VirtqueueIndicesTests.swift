@@ -117,6 +117,15 @@ struct VirtqueueIndicesTests {
         #expect(after.nextAvailable == 1)
     }
 
+    @Test func theUsedIndexWrapsIndependentlyOfOffers() throws {
+        var indices = try #require(VirtqueueIndices(size: 8))
+        for _ in 0...UInt16.max { _ = indices.takeUsed() }
+
+        #expect(indices.nextUsed == 0)
+        #expect(indices.nextAvailable == 0)
+        #expect(!indices.hasUsed(deviceIndex: 0))
+    }
+
     @Test func usedEntriesAreReadUpToTheDevicesIndex() throws {
         var indices = try #require(VirtqueueIndices(size: 4))
 

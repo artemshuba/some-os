@@ -8,7 +8,7 @@ struct DiscoveredMachine: ~Copyable {
     /// The discovered console, which replaced the early one.
     var console: Console
 
-    #if EFI_KERNEL
+    #if EFI_KERNEL || GRAPHICS_DEMO
         /// Total physical RAM described by the board, including reserved pages.
         let memoryMiB: UInt64
 
@@ -18,6 +18,9 @@ struct DiscoveredMachine: ~Copyable {
         /// Optional monitor for the persistent console.
         let gpu: VirtioDomainDevice?
     #else
+        /// Only the dedicated network profile starts a driver.
+        let network: VirtioDomainDevice?
+
         /// The real-time clock, claimed for the clock domain, which drives it
         /// (``ClockDemonstration``).
         let clock: DomainDevice

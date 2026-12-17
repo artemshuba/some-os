@@ -82,7 +82,7 @@ public struct SplitQueue {
     private var indices: VirtqueueIndices
 
     /// How many descriptors the queue has.
-    var size: Int {
+    public var size: Int {
         indices.size
     }
 

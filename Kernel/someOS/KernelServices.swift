@@ -82,7 +82,10 @@ package protocol KernelServices: AnyObject, Sendable {
     /// Gives the request of `parts`, whose buffers the caller holds, to the virtio device of
     /// `device`, the caller's; returns the request's number. The buffers' slots are the kernel's
     /// from then on, until the device returns them.
-    func submit(_ parts: ChainParts, to device: SlotName) throws(VirtioError) -> UInt64
+    func submit(_ parts: ChainParts, to device: SlotName, on queue: NetworkQueue?) throws(VirtioError) -> UInt64
+
+    /// The negotiated network address, in wire order.
+    func networkAddress(of device: SlotName) throws(VirtioError) -> UInt64
 
     /// Takes the buffers of request `request` back from the virtio device of `device`, the caller's,
     /// if the device has returned them, and writes them to `buffers` in the request's order; when it

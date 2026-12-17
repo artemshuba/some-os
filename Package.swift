@@ -42,6 +42,24 @@ let package = Package(
             ]
         ),
         .target(
+            name: "SomeGraphics",
+            path: "Libraries/SomeGraphics",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .executableTarget(
+            name: "LayerViewer",
+            dependencies: ["SomeGraphics"],
+            path: "Tools/LayerViewer"
+        ),
+        .testTarget(
+            name: "SomeGraphicsTests",
+            dependencies: ["SomeGraphics"],
+            path: "Tests/LibraryTests/SomeGraphics"
+        ),
+        .target(
             name: "RasterText",
             path: "Libraries/RasterText",
             swiftSettings: [
@@ -53,6 +71,32 @@ let package = Package(
             name: "RasterTextTests",
             dependencies: ["RasterText"],
             path: "Tests/LibraryTests/RasterText"
+        ),
+        .target(
+            name: "IPv4",
+            path: "Libraries/IPv4",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "IPv4Tests",
+            dependencies: ["IPv4", "Ethernet"],
+            path: "Tests/LibraryTests/IPv4"
+        ),
+        .target(
+            name: "Ethernet",
+            path: "Libraries/Ethernet",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "EthernetTests",
+            dependencies: ["Ethernet"],
+            path: "Tests/LibraryTests/Ethernet"
         ),
         .target(
             name: "KeyboardLayout",

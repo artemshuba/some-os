@@ -1,0 +1,9 @@
+why: A second registration silently overwrites an existing count.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_independent_registrations
+--- old
+        if (path.stem in guests or path.stem in FULL or not re.fullmatch(r"test-[a-z0-9-]+", path.stem)
+--- new
+        if (path.stem in FULL or not re.fullmatch(r"test-[a-z0-9-]+", path.stem)

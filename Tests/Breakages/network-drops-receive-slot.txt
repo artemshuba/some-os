@@ -1,0 +1,10 @@
+why: The driver delivers the first frame without posting its page again, leaving one fewer RX at reset.
+file: Domains/NetworkDevice/Adapter.swift
+build: selftest-kernel-net
+test: test-net
+sign: net: reset or copy failed
+--- old
+            guard let replacement = post(page) else { return }
+            slot.pending = consume replacement
+--- new
+            _ = consume page

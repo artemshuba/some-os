@@ -4,14 +4,14 @@ import Support
 /// registers, and the steps that reset it, set it up and tell it of new buffers.
 ///
 /// The kernel keeps it, and with it every register that takes a physical address: a driver domain
-/// never writes an address the device will read. It sets up one queue, queue 0: the entropy and
-/// block devices' only one (virtio 1.3, 5.4.2 and 5.2.2), and the GPU's control queue (5.7.2).
+/// never writes an address the device will read. A NIC uses a receive/transmit pair (5.1.2).
+/// Other drivers use only queue zero.
 /// It accepts the features its device's type lists (``VirtioDeviceType/acceptedFeatures``).
 ///
 /// - Context: Thread. The kernel serializes its callers.
 public struct VirtioTransport: ~Copyable {
-    /// The queue the transport sets up.
-    private static let queue = Selector.first
+    /// One independent ring page per queue. No control queue or extra pairs (virtio 1.3, 5.1.2).
+    public var queueCount: Int { type == .network ? 2 : 1 }
 
     /// What the device is, as its `DeviceID` said when it was found.
     public let type: VirtioDeviceType
@@ -104,8 +104,8 @@ public struct VirtioTransport: ~Copyable {
         while !isReset {}
     }
 
-    /// Resets the device and returns its live queue 0 over the page at `base`, and the features
-    /// accepted. Queue discovery follows feature negotiation (virtio 1.3, 3.1.1 step 7 and
+    /// Resets the device and sets up its queues over contiguous pages. Reuse their storage
+    /// across resets. Queue discovery follows feature negotiation (virtio 1.3, 3.1.1 step 7 and
     /// 4.2.3.2).
     ///
     /// It accepts what the device offers of its type's features, `VIRTIO_F_VERSION_1` always among
@@ -113,27 +113,34 @@ public struct VirtioTransport: ~Copyable {
     /// reaches memory at the physical addresses the kernel writes, as the CPU does (virtio 1.3,
     /// 6.1).
     ///
-    /// - Important: The caller reserves the identity-mapped RAM page at `base` for this queue
+    /// - Important: The caller reserves the identity-mapped RAM pages at `base` for all queues
     ///   until the device has completed its next reset.
-    /// - Throws: ``VirtioSetupError`` when the device refuses and is marked failed.
-    public func bringUp(ringsAt base: UInt) throws(VirtioSetupError) -> (queue: SplitQueue, features: VirtioFeatures) {
+    /// - Throws: ``VirtioSetupError`` after reset if any step failed.
+    public func bringUp(
+        ringsAt base: UInt, pageCount: Int, queues: inout [SplitQueue]
+    ) throws(VirtioSetupError) -> VirtioFeatures {
+        precondition(queues.count <= queueCount)
         reset()
         status.store(.acknowledge)
         status.store([.acknowledge, .driver])
 
         let features: VirtioFeatures
-        let queue: SplitQueue
 
         do throws(VirtioSetupError) {
             features = try negotiateFeatures()
-            queue = try setUpQueue(ringsAt: base)
+            for index in 0..<queueCount {
+                guard index < pageCount else { throw .noRings }
+                let address = base + UInt(index * SplitQueue.ringsByteCount)
+                try setUpQueue(index, ringsAt: address, queues: &queues)
+            }
         } catch {
             status.store(status.load().union(.failed))
+            reset()
             throw error
         }
 
         status.store([.acknowledge, .driver, .featuresOK, .driverOK])
-        return (queue, features)
+        return features
     }
 
     /// Recognizes an input device with Enter, A and Space before assigning it to the keyboard.
@@ -206,8 +213,17 @@ public struct VirtioTransport: ~Copyable {
 
     /// Tells the device that its queue has new buffers (virtio 1.3, 4.2.3.3). The caller has
     /// published them, with the barrier the rings need, before.
-    public func notify() {
-        queueNotify.store(Self.queue)
+    public func notify(_ index: Int) {
+        queueNotify.store(Selector(rawValue: UInt32(index)))
+    }
+
+    /// Six octets in wire order, packed most significant first (virtio 1.3, 2.5 and 5.1.4).
+    public func networkAddress(features: VirtioFeatures) -> UInt64? {
+        guard type == .network, configurationByteCount >= 6 else { return nil }
+        return NetworkLayout.address(
+            offered: features.rawValue, attempts: Self.configurationAttempts,
+            generation: { configurationGeneration.load().rawValue },
+            read: { registers.loadByte(at: Self.controlRegistersByteCount + UInt64($0)) })
     }
 
     /// Acknowledges every cause of the device's interrupt, so that its line falls, and a later cause
@@ -252,6 +268,8 @@ public struct VirtioTransport: ~Copyable {
             throw .notVersion1
         }
 
+        if type == .network && !offered.contains(.networkMAC) { throw .missingMAC }
+
         let accepted = offered.intersection(type.acceptedFeatures)
         driverFeaturesSelect.store(.first)
         driverFeatures.store(FeatureWord(rawValue: UInt32(truncatingIfNeeded: accepted.rawValue)))
@@ -267,27 +285,36 @@ public struct VirtioTransport: ~Copyable {
         return accepted
     }
 
-    /// Selects queue 0, checks it is free and sizes it for this negotiation before publishing
+    /// Selects the queue, checks it is free and sizes it for this negotiation before publishing
     /// the cleared rings (virtio 1.3, 4.2.3.2).
-    private func setUpQueue(ringsAt base: UInt) throws(VirtioSetupError) -> SplitQueue {
-        queueSelect.store(Self.queue)
+    private func setUpQueue(
+        _ index: Int, ringsAt base: UInt, queues: inout [SplitQueue]
+    ) throws(VirtioSetupError) {
+        queueSelect.store(Selector(rawValue: UInt32(index)))
 
         guard queueReady.load() == .notReady else {
             throw .queueInUse
         }
 
         let maximum = queueSizeMaximumRegister.load().rawValue
-        guard var queue = SplitQueue(ringsAt: base, deviceMaximum: maximum) else {
-            throw .queueUnavailable
+        guard let size = VirtqueueIndices.size(forDeviceMaximum: maximum) else { throw .queueUnavailable }
+
+        if index == queues.count || queues[index].base != base || queues[index].size != size {
+            guard let fresh = SplitQueue(ringsAt: base, deviceMaximum: maximum) else { throw .queueUnavailable }
+            if index == queues.count {
+                queues.append(fresh)
+            } else {
+                queues[index] = fresh
+            }
         }
 
-        queue.restart()
+        queues[index].restart()
+        let queue = queues[index]
         queueSize.store(QueueSize(rawValue: UInt32(queue.size)))
         storeAddress(queue.descriptorArea, at: Self.queueDescriptorAreaOffset)
         storeAddress(queue.driverArea, at: Self.queueDriverAreaOffset)
         storeAddress(queue.deviceArea, at: Self.queueDeviceAreaOffset)
         queueReady.store(.ready)
-        return queue
     }
 
     /// Writes the 64-bit physical `address` to the register pair at `offset`: its lower half, then

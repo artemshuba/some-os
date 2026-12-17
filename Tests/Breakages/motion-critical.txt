@@ -1,0 +1,9 @@
+why: The repeated root loses its linear term.
+file: Libraries/SomeGraphics/Motion/Spring.swift
+build: build-host-tests
+test: test-host FILTER=MotionTests
+sign: Test allThreeRegimesMatchClosedForms() recorded an issue
+--- old
+            return (envelope * c, envelope * t * s)
+--- new
+            return (envelope * c, envelope * s)

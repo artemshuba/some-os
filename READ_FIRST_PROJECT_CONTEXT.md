@@ -16,6 +16,7 @@ the system. Use this page to find the relevant interfaces, invariants and test t
 | [Project guide](READ_FIRST_PROJECT_CONTEXT.md) | Commands, layers, invariant summaries and milestones |
 | [Agent instructions](AGENTS.md) | Workflow, review and handover for coding agents. [Claude Code](CLAUDE.md) imports these rules. |
 | [Architecture](docs/ARCHITECTURE.md) | Current implementation and source map |
+| [Public issues](https://github.com/artemshuba/some-os/issues) | Community reports and feature requests. See [tracking work](AGENTS.md#tracking-work) for planning. |
 | [Invariants](docs/INVARIANTS.md) | Constraints every change must preserve |
 | [Testing](docs/TESTING.md) | Test targets, expected results and failure modes |
 | [Known pitfalls](docs/TRAPS.md) | Toolchain, debugging, memory, threading and testing issues |
@@ -38,8 +39,8 @@ Include a short explanation of the mechanism with each completed change **(defau
 
 ## Working choices
 
-- **Language** — Embedded Swift with a freestanding runtime, without Foundation or
-  reflection **(default)**.
+- **Language** — [Swift first](docs/INVARIANTS.md#swift-first). Use Embedded Swift
+  with a freestanding runtime, without Foundation or reflection **(default)**.
 - **Architecture** — AArch64 **(default)**. QEMU's `virt` machine supports direct ELF boot.
 - **Hardware** — QEMU is the current test platform. Physical boards are out of scope
   **(default)**.
@@ -62,6 +63,8 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
 | `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
+| `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
+| `make test-graphics` | Checks the captured sheet and four negative boots. The verified image is `build/graphics/screen.png`. |
 | `make test-terminal` | Checks EFI terminal pixels at five resolutions, scrolling, command editing and three fallback paths. |
 | `make test-keyboard` | Exercises keyboard-only input, both input device orders, the serial fallback and switching sources while editing a line. |
 | `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
@@ -72,6 +75,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk the image the last run left in `build/disk.img`, so the store lives from run to run; `DISK_SIZE=64G` says how large a new one is, 1 GiB otherwise, in a sparse file; it powers off at the end, so the command returns. |
 | `make run-fresh` | As `make run`, with a new disk, which later runs then keep. What was on the old one is lost. |
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
+| `make test-net` | Checks VirtIO Net, ARP, ICMP and UDP over loopback, including overload, expiry and restart. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected PHASE=dev` | Run development checks for the changed areas. Add `BASE=HEAD` for uncommitted edits only. |
@@ -86,6 +90,10 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make clean` | Removes `build/` and `.build/`, after checking `BUILD_DIR`. |
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
 | `make host` | Not defined until the hosted track. |
+
+When several branches are ready together, follow the
+[shared integration workflow](docs/TESTING.md#shared-integration).
+One integrator checks the exact combined commit before updating main.
 
 The independent `Loader/` build uses a separate makefile and the production board layout.
 See [the firmware path](docs/architecture/Boot.md#uefi-disk-boot) before changing either entry.
@@ -221,6 +229,21 @@ for the build, grants and lifetime. Programs use `@main`, the standard `print`, 
 [application runtime](docs/architecture/Domains.md#swift-application-runtime) lists what is supported.
 Run `make test-swift-apps` to check the runtime and `make test-uefi-kernel` to exercise launches.
 
+### Networking
+
+N1 exercises an optional [VirtIO network device](docs/architecture/Networking.md) in a
+dedicated direct boot. A typed driver and its client exchange Ethernet frames on
+bounded channels. N2 connects the [IPv4 service](docs/architecture/Networking.md#ipv4-service)
+to this link with a controlled monotonic clock. The host checks ARP, ICMP Echo
+and UDP Echo on both sides of a driver restart.
+
+### Software graphics
+
+[SomeGraphics](Libraries/SomeGraphics/) records bounded local drawing lists and
+rasterizes into borrowed memory. [GraphicsDemo](Domains/GraphicsDemo/) presents
+two frames through the existing compositor and display in a focused direct kernel.
+See [Graphics](docs/architecture/Graphics.md) for formats, limits and ownership.
+
 ### Hosted build
 
 `make test-hosted-seam` checks that the layers above `Arch` compile against a
@@ -239,6 +262,6 @@ logs and scratch files go under `artifacts/` or the system temp directory. Delet
 copies of the repository, builds and logs you made when your task ends; keep only what your report
 points to.
 
-Code, comments, symbols, file names and commits are English. Use Russian for project discussions.
+Follow the [language conventions](AGENTS.md#conventions) for the repository and GitHub.
 [Code style](docs/CODE_STYLE.md) applies to all code here, with a section for assembly, linker scripts
 and Makefiles.
