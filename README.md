@@ -101,6 +101,7 @@ for how to check several changes together before merging.
 ## Explore the system
 
 - [Architecture](docs/ARCHITECTURE.md) traces the implementation and maps features to source files.
+- [GitHub Issues](https://github.com/artemshuba/some-os/issues) tracks open work and proposals.
 - [Invariants](docs/INVARIANTS.md) lists the guarantees each change must preserve.
 - [Testing](docs/TESTING.md) explains what each test establishes and how to reproduce failures.
 - [Project guide](READ_FIRST_PROJECT_CONTEXT.md) covers the development workflow and milestones.
