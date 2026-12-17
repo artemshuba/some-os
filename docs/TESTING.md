@@ -1,9 +1,24 @@
 # Testing
 
-Run `make test-quick` during development. It covers `test-host`, `test-store-images`,
-one full `test-boot` and three [focused disk boots](#disk-tests) in `test-store`.
-Add the targets for the affected subsystems. Run `make test` at stage completion. It stops at the first failure, and
-each step can be rerun independently. Use `make help` to list targets.
+Use `make test-affected PHASE=dev` while editing and `make test-affected`
+before merging. Check the selection against the change and its acceptance
+criteria. Run additional targets for any missed dependencies. Use `make help`
+to list targets. Each failing step can be rerun independently.
+
+| When | Checks |
+| --- | --- |
+| During development | Exercise the immediate consumers. Use host tests and one direct boot for unknown code. |
+| Before merging | Lint, targeted suites, a normal boot for OS code, focused breakages and relevant build checks. Core and unknown paths retain the full direct and EFI suites. |
+| After an approved merge | Compare against the previous main SHA. Run one direct boot for guest changes. |
+| Nightly on clean main | `make test lint test-uefi-kernel test-uefi test-uefi-direct`, `make test-build-system` and all of `make test-breakages` |
+| Weekly on clean main | `make test-storage-trace` and `make test-storage-boots` |
+
+Scheduling is external. Documentation alone needs lint through branch acceptance.
+Aim for one to three minutes during development and five to ten for acceptance.
+These are feedback goals. Queue delays and cold builds can exceed them. If a plan is expensive,
+use a narrower target while iterating and keep the merge plan intact. The optional
+`make test-quick` combines host tests, image checks, one direct boot and
+three [focused disk boots](#disk-tests). Avoid stacking it on top of a plan.
 
 The [Makefile](../Makefile) defines the required diagnostics and pass criteria for
 each guest, including `BOOT_MEMORY_LINE` and `TIMER_LINE_START`. See the
@@ -14,7 +29,8 @@ each guest, including `BOOT_MEMORY_LINE` and `TIMER_LINE_START`. See the
 Run `make test-plan` at the repository root to see the changed paths grouped by
 reason, the final list of targets and the expected number of QEMU boots.
 `make test-affected` reads the current changes again and executes that plan.
-The preview never starts tests. Both commands use the same [selection rules](../Tools/test-plan.py).
+The preview never starts tests. Both commands use the same [path rules](../Tools/test-plan.py)
+and [phase policy](../Tools/test-policy.py). The default phase is `merge`.
 
 The default comparison starts at the merge base of `HEAD` and the local `main`
 branch. The planner also includes staged and unstaged changes, deletions and
@@ -24,38 +40,53 @@ uncommitted work, even on a long-lived branch. Use `BASE=HEAD^` to include
 the latest commit. A missing base, unrelated histories or an unresolved index
 stop selection.
 
+Save the current main SHA before merging. After acceptance and merge, pass
+that SHA as `BASE` with `PHASE=integration`, even for a multi-commit fast-forward.
+The integration phase skips documentation and host-only tests. A conflict
+resolution that changes code needs acceptance on the resolved tree first.
+
 ```sh
-make test-plan BASE=HEAD
-make test-affected BASE=HEAD
+make test-plan PHASE=dev BASE=HEAD
+make test-affected PHASE=dev BASE=HEAD
+make test-plan BASE=main
+make test-affected BASE=main
 python3 -I Tools/test-plan.py Fonts/SwiftBird.txt Domains/Keyboard/Keyboard.swift
 ```
 
 Explicit file names simulate a change for preview only. Targets from different
 areas are combined once. The final list removes checks already covered by
-`test`, `test-host` or `test-uefi-kernel`. Counts assume the default test settings.
+`test`, `test-host` or `test-uefi-kernel`. The table shows merge plans with
+default settings. Counts exclude additional builds and deliberate breakages.
 
 | Change | Main coverage | QEMU boots |
 | --- | --- | ---: |
 | Project documentation | Lint | 0 |
 | Console unit tests | Lint and the console host suites | 0 |
-| Graphics client or drawing library | Host tests, module checks and graphics boots | 6 |
+| Graphics client or drawing library | Host tests, module checks, normal boot and graphics boots | 7 |
 | Font generator or 16/32-pixel strike | Shared glyphs, EFI terminal and graphics | 13 |
-| Other console strike, text logo or terminal | Text rendering and EFI terminal | 8 |
-| Keyboard layout or keyboard domain | Input and EFI terminal | 12 |
-| Console session | All EFI product tests | 17 |
-| Display driver or screen protocol | Direct display, graphics, short replies and EFI product | 27 |
+| Other console strike or text logo | Text rendering and EFI terminal | 8 |
+| Terminal domain | Normal boot, text rendering and EFI terminal | 9 |
+| Keyboard layout or keyboard domain | Normal boot, input and EFI terminal | 13 |
+| Kernel console session | Normal boot and all EFI product tests | 18 |
+| Display driver or screen protocol | Direct display, graphics, short replies and product input | 14 |
+| Shared VirtIO transport | Normal boot, disk departure, display, short replies and keyboard | 8 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
-| Shared code, root build or unknown path | Direct suite, EFI product, loader and direct-kernel refusal | 94 |
+| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | 94 |
+
+These are base inventory examples. A branch can register additional consumers
+such as a network or graphics test. The preview uses its own inventory.
 
 For the root `Makefile`, Git comparisons can narrow the plan to individual
 test recipes. The [planner](../Tools/test-plan.py) recognizes a fixed set
 of single-target rules with one-line headers and tab-indented commands.
-Only those commands may differ between the merge base, `HEAD`, the index
-and the working tree. Changes to prerequisites, common flags, helper
-definitions, other rules or even surrounding comments keep the full suite.
-A preview with just the path `Makefile` also keeps the full suite.
+The planner checks the merge base, `HEAD`, the index and the working tree.
+It also recognizes feature registration for layers, networking and Swift
+applications when the checkout declares the matching tests. It compares
+the remaining build rules and boot code across all four snapshots. Shared
+flags, changes to scheduler startup and ambiguous edits retain full coverage.
+Supplying just the path `Makefile` or `KernelMain.swift` also keeps full coverage.
 
 For these recipe-only changes, the planner keeps a changed rule even when
 another target covers the same cases.
@@ -63,22 +94,31 @@ For example, `test-uefi-kernel` calls the terminal tests in `Loader/Makefile`.
 If the root `test-terminal` recipe changed too, the plan includes both.
 Boot counts assume each recipe still starts its usual number of guests.
 
-Every nonempty plan includes lint. `test-console-host` runs the raster text,
+Every nonempty merge plan includes lint. `test-console-host` runs the raster text,
 keyboard layout and console line suites. Changes to domain code can also
 require `test-fixture` and `test-hosted-seam`. These checks start no guests.
 
 Run selection in the checkout with Git history. Plans use `make` by default.
 The optional local Git setting `someos.testRunner` names a command that accepts
-Make targets and returns their exit status. It handles every nonempty plan,
-including lint and host tests. The command receives only the selected target
-names as separate arguments. A command failure stops the run. With no changes
+Make arguments and returns their exit status. It handles every nonempty plan,
+including lint and host tests. Each target and the optional `ONLY=...` assignment
+is a separate argument. A command failure stops the run. With no changes
 nothing runs.
+
+Feature registrations with their own new or edited cases run those cases
+at acceptance. Other changes select edited cases and existing cases whose
+`file:` field names an edited source. Editing selection tests includes the
+planner cases. An unknown path retains subject coverage even alongside a
+feature registration. An empty set omits the target entirely. Run additional cases
+with `make test-breakages ONLY="case-a case-b"` for indirect dependencies.
+Kernel build scripts, the build-system test and unrecognized structural changes to the root
+Makefile select `test-build-system`. The scratch build omits the host package and
+loader, so their changes use host and EFI checks respectively. Editing only
+recognized test commands keeps the focused recipe checks.
 
 Path rules describe known consumers. A new dependency can require more checks.
 Keep the [selection tests](../Tests/Build/test-plan-test.py) in step with the
-source tree and run `make test-selection` without QEMU. Selection does not
-change stage acceptance or schedule the separate build-system, deliberate
-breakage and long storage tests.
+source tree and run `make test-selection` without QEMU.
 
 ## EFI image and handoff
 
@@ -387,8 +427,8 @@ and how each may end:
 
 The intact copy must pass first. A breakage of `Support` or of a library names a host test, with
 `FILTER=`, and takes some 15 seconds; one that needs a kernel takes about 30, and more when it hangs the
-boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step printed. It is not part of
-`make test`: run it when a stage ends, and for the breakages of a mechanism that changes.
+boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step printed.
+Use the focused merge selection above. The nightly run checks every case separately from `make test`.
 
 The selection tests must catch [an unrecognized path losing coverage](../Tests/Breakages/test-plan-drops-unknown-paths.txt),
 [an untracked file being omitted](../Tests/Breakages/test-plan-ignores-new-files.txt)

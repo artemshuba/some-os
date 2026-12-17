@@ -1,0 +1,9 @@
+why: An empty selection silently starts every deliberate breakage.
+file: Tools/test-policy.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_deleted_case_does_not_run_all_breakages
+--- old
+        if cases:
+--- new
+        if cases is not None:
