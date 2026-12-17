@@ -1226,7 +1226,7 @@ export QEMU QEMU_MACHINE_FLAGS
 build: $(KERNEL)
 
 # Keep the firmware build independent of the direct kernel graph.
-.PHONY: image run-uefi run-keyboard test-keyboard test-uefi test-uefi-direct efi-kernel test-uefi-kernel
+.PHONY: image run-uefi run-keyboard test-keyboard test-uefi test-uefi-direct efi-kernel test-uefi-kernel test-uefi-memory
 
 # efi-kernel: build the real kernel that requires the firmware memory map.
 efi-kernel:
@@ -1254,7 +1254,8 @@ test-keyboard: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # test-uefi-kernel: checks the real EFI kernel, its memory ownership and its console.
-test-uefi-kernel: efi-kernel
+# test-uefi-memory: only the part that compares the kernel's page frames with the firmware's map.
+test-uefi-kernel test-uefi-memory: efi-kernel
 	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-test VARIANT_DEFINES="-DEFI_KERNEL -DEFI_TEST"
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 

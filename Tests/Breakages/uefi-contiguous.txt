@@ -1,7 +1,7 @@
 why: Releasing all RAM past the image ignores the firmware's live pages and gaps.
 file: Kernel/Support/Memory/FirmwareMemory.swift
 build: efi-kernel
-test: test-uefi-kernel
+test: test-uefi-memory
 sign: frame count disagrees with EFI
 --- old
         var lower = available.upperBound

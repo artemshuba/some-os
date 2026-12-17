@@ -28,7 +28,7 @@ VARIANTS := DIRTY SKIP_ZERO BAD_HEADER BUSY STALE ALWAYS_STALE SMALL_MAP SMALL_T
 FAULTS := $(foreach name,$(VARIANTS),$(OUT)/$(name)/BOOTAA64.EFI)
 IMAGE := $(OUT)/$(SYSTEM_NAME).img
 
-.PHONY: image run-uefi run-keyboard test-keyboard test-uefi test-uefi-direct test-uefi-kernel test-uefi-fixture uefi-files
+.PHONY: image run-uefi run-keyboard test-keyboard test-uefi test-uefi-direct test-uefi-kernel test-uefi-memory test-uefi-fixture uefi-files
 .DELETE_ON_ERROR:
 
 # Create a new image. An existing image belongs to the user.
@@ -49,8 +49,11 @@ test-terminal: $(APP) $(PRODUCT)
 test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
+# Every test of the product.
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory
+
 # Exercise the product on two RAM sizes, a reserved page and a broken handoff.
-test-uefi-kernel: uefi-files test-terminal test-keyboard $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI
+test-uefi-memory: uefi-files $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI
 	python3 -I Tests/UEFI/product.py $(OUT) $(PRODUCT) build/efi-test/kernel.elf
 
 # Only the handoff recipient. Breakage tests need the fixture's exact rejection markers.

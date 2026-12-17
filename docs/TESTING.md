@@ -30,8 +30,8 @@ and prompt visible. Three more boots check serial operation when two 4K buffers 
 in 128 MiB, when a mode exceeds the supported width and when no GPU is attached.
 The firmware can stop before loader entry for modes below 80×25 firmware cells.
 
-Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard` and `test-terminal`
-and checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
+Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard` and `test-terminal`.
+Its third part, `test-uefi-memory`, checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `about`, `help`, an unknown command,
 the unlisted demo `hello`, another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
@@ -47,7 +47,7 @@ and returns a 16 MiB run before starting the heap, reports boot table use, then 
 wakes three times. The harness reads physical memory through QEMU, verifies the sentinel
 and independently computes free pages from the captured EFI map, FDT and bitmap size.
 An invalid header must stop the kernel during adoption. `make test-breakages ONLY=uefi-contiguous`
-checks that ignoring holes in RAM fails this test. Host tests exercise synthetic map strides,
+checks that ignoring holes in RAM fails `test-uefi-memory`. Host tests exercise synthetic map strides,
 fragments, exclusions, bad fields, partial pages and the line editor.
 
 Run `make test-uefi` separately for the independent handoff fixture. It builds in `build/uefi` with the same Swift toolchain.
