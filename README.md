@@ -84,7 +84,8 @@ and the loader's contract with the kernel.
 | Command | Coverage |
 | --- | --- |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
-| `make test-affected` | Recompute and run the selected checks |
+| `make test-affected PHASE=dev` | Run development checks for the changed areas |
+| `make test-affected` | Run the branch checks before merge, including lint and relevant breakages |
 | `make test-quick` | Host tests, storage images, direct boot and persistence across reboots |
 | `make test` | Full direct-boot suite, including fault handling and recovery |
 | `make test-terminal` | Screenshots, console interaction and serial fallback |

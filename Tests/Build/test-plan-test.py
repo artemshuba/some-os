@@ -120,7 +120,7 @@ class TemporaryCheckout(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith("GIT_") and k not in ("BASE", "MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS")}
+                    if not k.startswith("GIT_") and k not in ("PHASE", "BASE", "MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS")}
         self.git("init", "--quiet", "-b", "main")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
@@ -225,6 +225,81 @@ class CheckoutTests(TemporaryCheckout):
         self.assertEqual(self.log.read_text(), "lint test test-uefi-kernel test-uefi test-uefi-direct")
 
 
+class PolicyTests(TemporaryCheckout):
+    def make_case(self, name, subject):
+        directory = self.root / "Tests/Breakages"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / (name + ".txt")).write_text(f"file: {subject}\n--- old\n")
+
+    def test_development_keeps_consumers_and_samples_shared_code(self):
+        (self.root / "shared").touch()
+        (self.root / "Fonts").mkdir()
+        (self.root / "Fonts/SwiftBird.txt").touch()
+        result = self.invoke("--phase", "dev", "--run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.log.read_text().split()), {"test-host", "test-terminal", "test-boot"})
+        self.assertIn("Expected QEMU boots: 9", result.stdout)
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "lint test test-uefi-kernel test-uefi test-uefi-direct")
+
+    def test_merge_selects_changed_cases_and_their_subjects(self):
+        self.make_case("affected", "Fonts/SwiftBird.txt")
+        self.make_case("unrelated", "other.swift")
+        self.git("add", "Tests")
+        self.git("commit", "-qm", "cases")
+        self.git("branch", "-f", "main")
+        self.make_case("new-case", "other.swift")
+        (self.root / "Fonts").mkdir()
+        (self.root / "Fonts/SwiftBird.txt").touch()
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text(),
+                         "lint test-console-host test-terminal test-harness test-breakages ONLY=affected new-case")
+        self.assertEqual(self.invoke("--phase", "dev", "--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "test-console-host test-terminal test-harness")
+
+    def test_deleted_case_does_not_run_all_breakages(self):
+        self.make_case("removed", "other.swift")
+        self.git("add", "Tests")
+        self.git("commit", "-qm", "cases")
+        self.git("branch", "-f", "main")
+        self.git("rm", "Tests/Breakages/removed.txt")
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "lint test-harness")
+
+    def test_unusable_case_name_stops_dispatch(self):
+        self.make_case("bad name", "other.swift")
+        self.assertNotEqual(self.invoke("--run").returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_planner_changes_do_not_boot_the_kernel(self):
+        tools = self.root / "Tools"
+        tools.mkdir()
+        (tools / "test-plan.py").touch()
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "lint test-harness")
+        self.assertEqual(self.invoke("--phase", "dev", "--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "test-selection")
+
+    def test_package_and_loader_are_outside_the_scratch_kernel_build(self):
+        (self.root / "Package.swift").touch()
+        self.assertEqual(self.invoke("--phase", "dev", "--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "test-host")
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "lint test-host")
+        (self.root / "Loader").mkdir()
+        (self.root / "Loader/Makefile").touch()
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "lint test-host test-uefi-kernel test-uefi test-uefi-direct")
+
+    def test_build_scripts_select_scratch_build_once(self):
+        (self.root / "Tools").mkdir()
+        (self.root / "Tools/build-step.sh").touch()
+        (self.root / "Tests/Build").mkdir(parents=True)
+        (self.root / "Tests/Build/build-system-test.sh").touch()
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text().split().count("test-build-system"), 1)
+
+
 class RecipeTests(TemporaryCheckout):
     def setUp(self):
         super().setUp()
@@ -265,7 +340,7 @@ class RecipeTests(TemporaryCheckout):
         self.file.write_text("FLAGS := changed\n" + self.original)
         self.git("add", "Makefile")
         self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 89)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 89)
 
     def test_ambiguous_edits_keep_full_coverage(self):
         for edit in ["test-store: new-dependency\n", "test-store: $(KERNEL)\n\t@echo disk\nGLOBAL := x\n",
@@ -273,9 +348,9 @@ class RecipeTests(TemporaryCheckout):
                      "test-store: $(KERNEL)\n\t@echo one\\\nnext\n", "test-store: $(KERNEL)\n\t@echo \0\n"]:
             with self.subTest(edit=edit):
                 self.file.write_text(self.original.replace("test-store: $(KERNEL)\n", edit))
-                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 89)
+                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 89)
         self.file.unlink()
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 89)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 89)
 
 
 if __name__ == "__main__":
