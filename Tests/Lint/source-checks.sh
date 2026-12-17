@@ -130,13 +130,13 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # touched only in thread context and never across a switch; the executor's job queue, and the
 # clock's sleeping tasks, touched only in thread context and never across a switch; the typed domains'
 # registry, touched only in thread context by kernel code; someOS's link to the kernel, written
-# once before any domain runs; and the started cores' first threads, touched only in thread context
-# under the kernel lock.
+# once before any domain runs; the started cores' first threads, touched only in thread context
+# under the kernel lock; and the heap of a Swift program in a box, which has one thread.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift Kernel/Core/Concurrency/KernelExecutor.swift \
 Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift \
-Kernel/someOS/KernelLink.swift"
+Kernel/someOS/KernelLink.swift Programs/swift/runtime/heap.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs, and which makes
@@ -150,9 +150,10 @@ SWITCH_CONTEXT_FILES="Kernel/Arch/aarch64/Threads/Machine+Threads.swift Kernel/A
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift \
 Kernel/Arch/host-stub/Threads/Machine+Threads.swift"
 
-# The C names Swift's runtime allocates through: defined once, by the kernel heap.
+# The C names Swift's runtime allocates through: defined once for the kernel, by its heap, and once for
+# the Swift programs in boxes, by theirs. The two are never linked together.
 RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
-RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift'
+RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift Programs/swift/runtime/heap.swift'
 
 # The heap's own allocation and release, which only the runtime's hooks call: kernel code allocates
 # by writing Swift.
@@ -199,13 +200,16 @@ Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machin
 
 # The files whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
+# In a program: its allocation hooks, and the one that gives a block back twice on purpose.
 # The firmware boundary calls the UEFI tables, reads the boot volume, lends buffers and decodes the map.
 UNSAFE_FILES="Loader/EFI/Firmware.swift Loader/EFI/Volume.swift Loader/EFI/Pages.swift Loader/EFI/MemoryMap.swift \
 Kernel/Drivers/MMIO/Register.swift Kernel/Drivers/Virtio/SplitQueue.swift Kernel/Support/Formatting/ByteSink.swift \
 Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machine/DeviceTreeBlob.swift \
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
-Kernel/Support/Memory/Heap.swift Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
+Kernel/Support/Memory/Heap.swift Kernel/Support/Memory/BlockHeap.swift Kernel/Support/Box/BoxHeap.swift \
+Programs/swift/runtime/heap.swift Programs/swift/doublefree.swift \
+Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
 Kernel/Arch/aarch64/Box/BoxRegisters.swift Kernel/Core/Domains/DomainArena.swift \

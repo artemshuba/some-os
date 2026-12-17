@@ -44,11 +44,12 @@ PROGRAM_SOURCE=Programs/first.S
 PROGRAM_STEP='-T Programs/box.ld -o build/programs/first.elf'
 BUNDLE_STEP='Box/bundle.S'
 
-# The Swift programs' own runtime: its header, a source to add to it, the programs linked with it, and a
-# C program that is not.
+# The Swift programs' own runtime: its header, a source to add to it, a source its heap shares with the
+# kernel's, the programs linked with it, and a C program that is not.
 SWIFT_RUNTIME_HEADER=Programs/swift/runtime/output.h
 SWIFT_RUNTIME_ADDITION=Programs/swift/runtime/scratch.c
-SWIFT_PROGRAMS='version printer longline'
+SWIFT_HEAP_SOURCE=Kernel/Support/Memory/BlockHeap.swift
+SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree'
 C_PROGRAM=hello
 
 # What make prints when a bundled program has no source.
@@ -187,6 +188,12 @@ swift_runtime_edit_relinks() {
         > "$scratch/header" && mv "$scratch/header" "$scratch/$SWIFT_RUNTIME_HEADER"
     scratch_make build && swift_programs_relinked && printed "$BUNDLE_STEP" && printed "$LINK_STEP"
 }
+swift_heap_edit_relinks() {
+    sed 's|largestRequest = Int.max / 4|largestRequest = Int.max / 8|' "$scratch/$SWIFT_HEAP_SOURCE" \
+        > "$scratch/heap" && ! cmp -s "$scratch/heap" "$scratch/$SWIFT_HEAP_SOURCE" \
+        && mv "$scratch/heap" "$scratch/$SWIFT_HEAP_SOURCE"
+    scratch_make build && swift_programs_relinked && printed "$CORE_STEP"
+}
 swift_runtime_addition_relinks() {
     printf 'const int build_system_test_scratch = 1;\n' > "$scratch/$SWIFT_RUNTIME_ADDITION"
     scratch_make build && swift_programs_relinked
@@ -196,6 +203,8 @@ swift_runtime_deletion_relinks() {
     scratch_make build && swift_programs_relinked
 }
 check "editing the Swift runtime's header relinks the Swift programs alone, and the bundle" swift_runtime_edit_relinks
+check "then a build runs nothing" build_does_nothing
+check "editing the blocks of both heaps relinks the Swift programs and rebuilds the kernel" swift_heap_edit_relinks
 check "then a build runs nothing" build_does_nothing
 check "adding a source to the Swift runtime relinks the Swift programs alone" swift_runtime_addition_relinks
 check "deleting it relinks them again" swift_runtime_deletion_relinks

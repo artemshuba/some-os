@@ -48,6 +48,14 @@ final class HardwareDomain {
     /// Whether the box was waiting in a console write when its parent asked it to stop.
     private(set) var wasWritingWhenStopped = false
 
+    #if SELFTEST_SWIFT_APPS
+        /// How many pages the box's heap has taken.
+        private(set) var heapPageCount: UInt64 = 0
+
+        /// How many times the box asked for heap pages and was refused.
+        private(set) var heapRefusalCount = 0
+    #endif
+
     /// What the box runs.
     private let program: BundledProgram
 
@@ -253,7 +261,13 @@ final class HardwareDomain {
             return nil
 
         case .growHeap(let pageCount):
-            registers[general: Self.resultRegister] = growHeap(of: &space, by: pageCount)
+            let result = growHeap(of: &space, by: pageCount)
+
+            #if SELFTEST_SWIFT_APPS
+                noteGrowth(by: pageCount, answering: result)
+            #endif
+
+            registers[general: Self.resultRegister] = result
             return nil
         }
     }
@@ -282,6 +296,17 @@ final class HardwareDomain {
         heapEnd = heapEnd.advanced(by: pageCount * PageGeometry.pageByteCount)
         return heapEnd.rawValue
     }
+
+    #if SELFTEST_SWIFT_APPS
+        /// Counts a call for `pageCount` heap pages that got `result`.
+        private func noteGrowth(by pageCount: UInt64, answering result: UInt64) {
+            if result == TrapError.noMemory.registerValue {
+                heapRefusalCount += 1
+            } else {
+                heapPageCount += pageCount
+            }
+        }
+    #endif
 
     /// The console channel the slot of `handle` reaches, or nil when the handle names no slot the box
     /// holds, or one that is not a console.

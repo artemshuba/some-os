@@ -1,0 +1,11 @@
+why: A request with an alignment the heap cannot give is served at another one instead of refused.
+file: Kernel/Support/Box/BoxHeap.swift
+build: build
+test: test-host
+sign: Test aBadAlignmentIsRefusedBeforeAnythingIsMapped() recorded an issue
+--- old
+        guard BlockHeap.accepts(alignment: alignment) else {
+            throw .badAlignment
+        }
+--- new
+        let alignment = BlockHeap.accepts(alignment: alignment) ? alignment : BlockHeap.granule

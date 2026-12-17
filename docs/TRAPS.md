@@ -110,7 +110,8 @@ Review the relevant sections before changing the build or the kernel.
   symbol. Entry points the assembly calls live in `Core`, or are called from `kernelMain`.
 - **The runtime allocates through C names.** In 6.4.3 it calls `posix_memalign` and `free`, and
   `arc4random_buf` for a hash seed, by name from code compiled apart; the toolchain's
-  `_swift_alignedAllocate` names are not called. `KernelHeap+RuntimeHooks.swift` defines the three. A
+  `_swift_alignedAllocate` names are not called. `KernelHeap+RuntimeHooks.swift` defines the three, and
+  `Programs/swift/runtime/heap.swift` the first two for a program in a box. A
   `Dictionary` of `Int` keys did not need the seed: the linker drops `arc4random_buf` from today's
   image. If a toolchain switches names, the link fails with the new name undefined.
 - **`.swift_modhash` needs a rule in `Programs/box.ld` too.** Every Swift object has this allocated

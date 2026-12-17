@@ -5,8 +5,9 @@
     import someOS
 
     /// Runs the bundled Swift programs in boxes and compares every byte they write: with a console,
-    /// without one, and stopped while they wait for room in one. The whole round runs twice. The second
-    /// must go as the first did, after its failures, and leave the kernel holding what it held before.
+    /// without one, and stopped while they wait for room in one; with a heap, until its memory runs out,
+    /// and after a wrong `free`. The whole round runs twice. The second must go as the first did, after
+    /// its failures, and leave the kernel holding what it held before.
     ///
     /// - Context: The boot thread of the Swift applications test, after the demonstrations.
     struct ApplicationsDemonstration {
@@ -20,6 +21,8 @@
         }
 
         private static let lineStart: StaticString = "apps: round "
+        private static let sameBytes: StaticString = ", every byte as expected"
+        private static let otherBytes: StaticString = ", its console got other bytes"
         private static let nothingKeptLine: StaticString = "apps: both rounds left nothing behind\n"
         private static let keptReason: StaticString = "Swift programs kept pages, heap, stacks, slots or identifiers"
         private static let neverWaitedReason: StaticString = "a Swift program never waited for room in its console"
@@ -28,10 +31,27 @@
         /// How many numbers `longline` prints, from 0: `LongLine.numberCount`.
         private static let longLineNumberCount = 600
 
+        /// What `statistics` prints.
+        private static let statisticsText: StaticString = "Count: 1000, sum: 500500\n"
+
+        /// What `objects` prints. The last number is of the objects whose storage changed under them.
+        private static let objectsText: StaticString = "Objects: 2000 made, 16 kept, 2000 ended, 0 damaged\n"
+
+        /// What `exhaustion` and `doublefree` print before they are stopped.
+        private static let exhaustionText: StaticString = "filling\n"
+        private static let doubleFreeText: StaticString = "value 7\n"
+
+        /// What `copies` prints: the sums before and after the change, then the greetings, which it
+        /// repeats `Copies.greetingCount` times, without and with an ending.
+        private static let copiesSums: StaticString = "5050 6050\n"
+        private static let copiesGreeting: StaticString = "Привет, Swift! "
+        private static let copiesGreetingCount = 80
+        private static let copiesEnding: StaticString = "Ещё!\n"
+
         /// How many bytes a console channel takes while nobody reads it: `ConsoleChannel.capacity`.
         private static let channelCapacity = 256
 
-        /// The ticks `longline` gets to fill its console. It needs a fraction of one.
+        /// The ticks a program gets to fill its console. It needs a fraction of one.
         private static let fillTickLimit = 50
 
         /// Which round this is, from 1: each of its lines says so.
@@ -64,6 +84,34 @@
             return output
         }
 
+        /// `output` with the line feed the reader adds to a line its writer left open.
+        private static func terminated(_ output: CollectedOutput) -> CollectedOutput {
+            var output = output
+            output.write("\n")
+
+            return output
+        }
+
+        /// What `copies` prints.
+        private static func copiesLines() -> CollectedOutput {
+            var output = CollectedOutput()
+            output.write(copiesSums)
+            for _ in 0..<copiesGreetingCount { output.write(copiesGreeting) }
+            output.write("\n")
+            for _ in 0..<copiesGreetingCount { output.write(copiesGreeting) }
+            output.write(copiesEnding)
+
+            return output
+        }
+
+        /// `text` as a console gets it.
+        private static func output(of text: StaticString) -> CollectedOutput {
+            var output = CollectedOutput()
+            output.write(text)
+
+            return output
+        }
+
         /// The identity and the line feed the application itself must write.
         private static func versionLine() -> CollectedOutput {
             var expected = CollectedOutput()
@@ -78,7 +126,8 @@
         /// Runs each program in every way, with `version` before and after the rest.
         private func runPrograms(writingTo console: inout Drivers.Console) {
             printOnOneChannel(writingTo: &console)
-            printLongLine(writingTo: &console)
+            printAndRead(
+                "longline", running: .longline, expecting: Self.terminated(Self.longLine()), writingTo: &console)
 
             // With nothing at handle 1, each is refused at another place: at its line feed, at its exit
             // and at its full buffer.
@@ -86,21 +135,49 @@
             runWithoutConsole("printer", running: .printer, writingTo: &console)
             runWithoutConsole("longline", running: .longline, writingTo: &console)
 
-            stopWhileWaiting(writingTo: &console)
-            printVersionAfterStop(writingTo: &console)
+            stopWhileWaiting("longline", running: .longline, expecting: Self.longLine(), writingTo: &console)
+            runWithHeap(writingTo: &console)
+            printAndRead(
+                "version, after the rest", running: .version, expecting: Self.versionLine(), writingTo: &console)
+        }
+
+        /// Runs the programs that allocate: what they compute, then each way their memory can end them,
+        /// and one that works after all of that.
+        private func runWithHeap(writingTo console: inout Drivers.Console) {
+            let statistics = Self.output(of: Self.statisticsText)
+
+            printAndRead("statistics", running: .statistics, expecting: statistics, writingTo: &console)
+            printAndRead(
+                "objects", running: .objects, expecting: Self.output(of: Self.objectsText), writingTo: &console)
+            printAndRead("copies", running: .copies, expecting: Self.copiesLines(), writingTo: &console)
+
+            runToFault("exhaustion", running: .exhaustion, expecting: Self.exhaustionText, writingTo: &console)
+            runToFault("doublefree", running: .doublefree, expecting: Self.doubleFreeText, writingTo: &console)
+            stopWhileWaiting("copies", running: .copies, expecting: Self.copiesLines(), writingTo: &console)
+            printAndRead(
+                "statistics, after the rest", running: .statistics, expecting: statistics, writingTo: &console)
         }
 
         // MARK: - With a console
 
-        /// Checks that a fresh launch still works after the refused writes and stop.
-        private func printVersionAfterStop(writingTo console: inout Drivers.Console) {
-            let channel = ConsoleChannel(name: "version")
-            let box = HardwareDomain.start("version", running: .version, handing: [.console(channel)])
+        /// Runs `program` while its parent reads, which must get the bytes of `expected`.
+        private func printAndRead(
+            _ name: StaticString,
+            running program: BundledProgram,
+            expecting expected: CollectedOutput,
+            writingTo console: inout Drivers.Console
+        ) {
+            let channel = ConsoleChannel(name: name)
+            let box = HardwareDomain.start(name, running: program, handing: [.console(channel)])
             var output = CollectedOutput()
             channel.drain(into: &output, lineStart: nil)
-            report(
-                "version, after the rest", endedAs: box.join(), didMatch: output.bytes == Self.versionLine().bytes,
-                to: &console)
+
+            let ending = box.join()
+            writeLineStart(for: name, to: &console)
+            console.write(": ")
+            ending.write(to: &console)
+            console.write(output.bytes == expected.bytes ? Self.sameBytes : Self.otherBytes)
+            writeHeapPages(of: box, to: &console)
         }
 
         /// The reader adds a missing final line feed only at close. Between launches we can see both
@@ -133,18 +210,6 @@
             report("printer, second", endedAs: second, didMatch: didMatch, to: &console)
         }
 
-        /// Runs `longline`, which fills its channel several times over, while its parent reads.
-        private func printLongLine(writingTo console: inout Drivers.Console) {
-            let channel = ConsoleChannel(name: "longline")
-            let box = HardwareDomain.start("longline", running: .longline, handing: [.console(channel)])
-            var output = CollectedOutput()
-            channel.drain(into: &output, lineStart: nil)
-
-            var expected = Self.longLine()
-            expected.write("\n")
-            report("longline", endedAs: box.join(), didMatch: output.bytes == expected.bytes, to: &console)
-        }
-
         // MARK: - Without one, or stopped
 
         /// Runs `program` with no capability at all: its output is refused.
@@ -160,11 +225,40 @@
             console.write(".\n")
         }
 
-        /// Stops `longline` once it waits for room in a channel nobody reads. What the channel took stays
-        /// readable, what the program still held is lost, and its writer closes, so the drain ends.
-        private func stopWhileWaiting(writingTo console: inout Drivers.Console) {
-            let channel = ConsoleChannel(name: "longline")
-            let box = HardwareDomain.start("longline", running: .longline, handing: [.console(channel)])
+        /// Runs `program`, which writes the line `text` and then is stopped for what it does with its
+        /// memory. How often it was refused pages tells memory that ran out from any other failed check.
+        private func runToFault(
+            _ name: StaticString,
+            running program: BundledProgram,
+            expecting text: StaticString,
+            writingTo console: inout Drivers.Console
+        ) {
+            let channel = ConsoleChannel(name: name)
+            let box = HardwareDomain.start(name, running: program, handing: [.console(channel)])
+            var output = CollectedOutput()
+            channel.drain(into: &output, lineStart: nil)
+
+            let ending = box.join()
+            writeLineStart(for: name, to: &console)
+            console.write(output.bytes == Self.output(of: text).bytes ? ": every" : ": not every")
+            console.write(" byte as expected, refused memory: ")
+            console.write(decimal: box.heapRefusalCount)
+            console.write(", ")
+            ending.write(to: &console)
+            writeHeapPages(of: box, to: &console)
+        }
+
+        /// Stops `program` once it waits for room in a channel nobody reads, with whatever it has
+        /// allocated. What the channel took of `expected` stays readable, what the program still held is
+        /// lost, and its writer closes, so the drain ends.
+        private func stopWhileWaiting(
+            _ name: StaticString,
+            running program: BundledProgram,
+            expecting expected: CollectedOutput,
+            writingTo console: inout Drivers.Console
+        ) {
+            let channel = ConsoleChannel(name: name)
+            let box = HardwareDomain.start(name, running: program, handing: [.console(channel)])
             var ticksLeft = Self.fillTickLimit
 
             while !box.isWriting {
@@ -181,11 +275,13 @@
             var output = CollectedOutput()
             channel.drain(into: &output, lineStart: nil)
 
-            var expected = CollectedOutput(bytes: Array(Self.longLine().bytes.prefix(Self.channelCapacity)))
-            expected.write("\n")
-            report(
-                "longline, stopped while it waited", endedAs: ending, didMatch: output.bytes == expected.bytes,
-                to: &console)
+            var taken = CollectedOutput(bytes: Array(expected.bytes.prefix(Self.channelCapacity)))
+            taken.write("\n")
+            writeLineStart(for: name, to: &console)
+            console.write(", stopped while it waited: ")
+            ending.write(to: &console)
+            console.write(output.bytes == taken.bytes ? Self.sameBytes : Self.otherBytes)
+            writeHeapPages(of: box, to: &console)
         }
 
         // MARK: - Reporting
@@ -197,7 +293,18 @@
             writeLineStart(for: name, to: &console)
             console.write(": ")
             ending.write(to: &console)
-            console.write(didMatch ? ", every byte as expected\n" : ", its console got other bytes\n")
+            console.write(didMatch ? Self.sameBytes : Self.otherBytes)
+            console.write("\n")
+        }
+
+        /// Ends a line with the pages the heap of `box` took, when it took any.
+        private func writeHeapPages(of box: HardwareDomain, to console: inout Drivers.Console) {
+            if box.heapPageCount > 0 {
+                console.write(", heap pages: ")
+                console.write(decimal: box.heapPageCount)
+            }
+
+            console.write("\n")
         }
 
         /// Starts a line on `console` with the round and the name of what ran.

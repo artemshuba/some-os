@@ -69,6 +69,21 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// Prints one line longer than its buffer, without ending it: `Programs/swift/longline.swift`.
     case longline
 
+    /// Grows an array, sums it and prints a string made from both: `Programs/swift/statistics.swift`.
+    case statistics
+
+    /// Makes and drops objects that come to several budgets: `Programs/swift/objects.swift`.
+    case objects
+
+    /// Changes copies of an array and of long strings: `Programs/swift/copies.swift`.
+    case copies
+
+    /// Keeps every object it makes until its memory runs out, and faults: `Programs/swift/exhaustion.swift`.
+    case exhaustion
+
+    /// Gives a block of memory back twice, and faults: `Programs/swift/doublefree.swift`.
+    case doublefree
+
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 
     /// The word the program starts with in x0 when its parent gives none.
@@ -79,7 +94,8 @@ public enum BundledProgram: UInt64, CaseIterable {
         switch self {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
-            .fpstate, .heapedge, .flooder, .version, .printer, .longline:
+            .fpstate, .heapedge, .flooder, .version, .printer, .longline, .statistics, .objects, .copies,
+            .exhaustion, .doublefree:
             0
         }
     }

@@ -3,9 +3,11 @@
 Usage: check-swift-programs.py <program.elf>...
 
 Each must be a static AArch64 executable that starts at its one `_start`, has one `main` and one
-`putchar`, and nothing left undefined or that allocates. Its segments must start on pages of their own,
-never be both writable and executable, and hold the output buffer in writable memory. Prints one
-line per image with its segments and the pages they take, or what is wrong with it.
+`putchar`, and nothing left undefined. A program of ALLOCATING has one allocator, and one of
+WITHOUT_HEAP has nothing of it; every image must be of one of the two, and every name of theirs have
+its image. Its segments must start on pages of their own, never be both writable and executable, and
+hold the output buffer in writable memory. Prints one line per image with its segments and the pages
+they take, or what is wrong with it.
 """
 import collections
 import pathlib
@@ -25,8 +27,14 @@ SINGLE_SYMBOLS = ("_start", "main", "putchar")
 # The runtime's buffer (Programs/swift/runtime/output.c), which needs zeroed writable memory.
 BUFFER_SYMBOL = "output_buffer"
 
-# What any Swift allocation goes through. None may be reached: a program has no allocator.
-ALLOCATION_SYMBOLS = ("posix_memalign", "free", "swift_slowAlloc", "swift_allocObject")
+# The programs that allocate, and those that must not carry a heap they never use.
+ALLOCATING = {"statistics", "objects", "copies", "exhaustion", "doublefree"}
+WITHOUT_HEAP = {"version", "printer", "longline"}
+
+# What the program's heap (Programs/swift/runtime/heap.swift) defines, and what else in a program
+# without one would mean that it allocates.
+HEAP_SYMBOLS = ("posix_memalign", "free")
+ALLOCATION_SYMBOLS = (*HEAP_SYMBOLS, "swift_slowAlloc", "swift_allocObject", "swift_slowDealloc")
 
 Segment = collections.namedtuple("Segment", "flags address file_size memory_size")
 Symbol = collections.namedtuple("Symbol", "name section address size")
@@ -74,8 +82,9 @@ def read_image(data):
     return entry, segments, symbols
 
 
-def check(data):
-    """Refuses a wrong image; returns its segments."""
+def check(name, data):
+    """Refuses a wrong image of the program `name`; returns its segments."""
+    require(name in ALLOCATING | WITHOUT_HEAP, "is not said to allocate or not to")
     entry, segments, symbols = read_image(data)
     found = collections.defaultdict(list)
 
@@ -83,11 +92,14 @@ def check(data):
         found[symbol.name].append(symbol)
         require(symbol.section != 0, f"{symbol.name} is undefined")
 
-    for name in (*SINGLE_SYMBOLS, BUFFER_SYMBOL):
-        require(len(found[name]) == 1, f"has {len(found[name])} of {name}, not one")
+    heap = HEAP_SYMBOLS if name in ALLOCATING else ()
 
-    for name in ALLOCATION_SYMBOLS:
-        require(name not in found, f"reaches the allocator through {name}")
+    for single in (*SINGLE_SYMBOLS, BUFFER_SYMBOL, *heap):
+        require(len(found[single]) == 1, f"has {len(found[single])} of {single}, not one")
+
+    if name in WITHOUT_HEAP:
+        for symbol in ALLOCATION_SYMBOLS:
+            require(symbol not in found, f"reaches the allocator through {symbol}")
 
     require(entry == found["_start"][0].address, "does not start at _start")
     end = 0
@@ -117,11 +129,18 @@ def describe(segment):
 
 
 def main(paths):
-    failed = not paths
+    paths = [pathlib.Path(path) for path in paths]
+    names = collections.Counter(path.stem for path in paths)
+    wrong = [f"{name}: has {names[name]} images, not one"
+             for name in sorted(ALLOCATING | WITHOUT_HEAP) if names[name] != 1]
+    failed = bool(wrong)
 
-    for path in map(pathlib.Path, paths):
+    for problem in wrong:
+        print(f"SWIFT PROGRAMS: FAIL {problem}")
+
+    for path in paths:
         try:
-            segments = check(path.read_bytes())
+            segments = check(path.stem, path.read_bytes())
             parts = ", ".join(map(describe, segments))
             print(f"SWIFT PROGRAMS: ok {path.stem}: {parts} bytes in the file and in memory, "
                   f"{sum(map(pages, segments))} pages")

@@ -1,11 +1,12 @@
 // The bundle: the programs the boot runs in boxes, linked into the kernel's constants.
 //
 // The Makefile builds each program in its list, BUNDLED_PROGRAMS, into an ELF executable in
-// $(BUILD_DIR)/programs, writes the list there as `bundled-programs.h`, and assembles this file
-// with that directory on the include path, where `#include` and `.incbin` find them. Each program
-// is a pair of labels around its bytes, and a row of the table below, which
-// `Box/BundledProgram.swift` reads. The section is `.rodata.*`, so the kernel maps it read-only and
-// never executable at EL1; a box gets a copy of its segments, never these pages.
+// $(BUILD_DIR)/programs, copies it without symbols and debug information to `bundled` there, writes
+// the list as `bundled-programs.h`, and assembles this file with that directory on the include path,
+// where `#include` and `.incbin` find them. Each program is a pair of labels around its bytes, and a
+// row of the table below, which `Box/BundledProgram.swift` reads. The section is `.rodata.*`, so the
+// kernel maps it read-only and never executable at EL1; a box gets a copy of its segments, never
+// these pages.
 
 #include "bundled-programs.h"
 

@@ -61,18 +61,41 @@ address or trap. [Programs/swift/runtime](../../Programs/swift/runtime/) supplie
   write until the exit. Nothing is written after it, and a status of 0 becomes 1. A short
   write is not continued. The kernel makes one only when it stops the box.
 
-Supported today are `print` of string literals and other `StaticString` values, integers and
-`Bool`, with a `StaticString` terminator. These need no heap. A NUL ends a `StaticString`
-early, as the standard library's loop stops there. There is no allocator. A program that
-reaches one, through `String`, interpolation or a collection, fails to link with
-`posix_memalign` undefined. A program cannot choose its status: the compiler's entry
-returns 0, and an error thrown from `main() throws` traps, which ends the box with a fault.
+- **Heap.** Swift allocates through `posix_memalign` and `free`, which
+  [heap.swift](../../Programs/swift/runtime/heap.swift) defines over one
+  [BoxHeap](../../Kernel/Support/Box/BoxHeap.swift). Its blocks are the
+  [kernel heap's](Memory.md#the-heap) `BlockHeap`, compiled into the program, so both keep
+  the same headers, free list and checks. The box's heap only grows at its end. When no
+  block fits, the program asks the kernel for just the pages that are missing, and they
+  join a free block at the end. Nothing is asked for before the first allocation, and no
+  page goes back before the box ends.
+
+Classes, arrays, `String`, interpolation and `print` of a `String` work, as do `print` of
+`StaticString` values, integers and `Bool`, which need no heap. A NUL ends a `StaticString`
+early, as the standard library's loop stops there. What compares strings by character,
+counts their characters or hashes them needs Unicode tables the runtime does not have, and
+a `Dictionary` or `Set` may need the seed `arc4random_buf`. Such a program fails to link,
+with the missing name. A program cannot choose its status: the compiler's entry returns 0,
+and an error thrown from `main() throws` traps, which ends the box with a fault.
+
+A failed request for memory leaves the heap as it was, but Swift has no way to report one:
+the runtime stops at a `brk`, and the kernel ends the box with `breakpoint`, as for any
+failed check of Swift's. A block given back twice, or never given out, ends at `udf` with
+`undefined instruction`. The check reads the word before the pointer, so it catches a
+mistake, not a forgery. Alignments go up to a page.
+
+The budget of 64 pages is for the whole box. The tables, the 16 pages of stack and the
+program itself leave some 34 pages, 136 KiB, for the heap. An array that grows by `append`
+copies itself into storage twice the size while the old one is still alive, so the last
+copy needs both at once: an array of `Int` stops at about 8 thousand elements.
+`reserveCapacity` avoids the copies.
 
 The linker keeps only the routines the entry reaches. `memset`, `memcpy` and `memmove` come
 from the kernel's [CompilerRuntime.S](../../Kernel/Arch/aarch64/Runtime/CompilerRuntime.S).
 `print` of an integer calls the last. `make test-swift-apps` checks the runtime, the images
-and the running programs. Its [printer](../../Programs/swift/printer.swift) and
-[longline](../../Programs/swift/longline.swift) are in the bundle but are not shell commands.
+and the running programs. The programs it runs, from [printer](../../Programs/swift/printer.swift) to
+[statistics](../../Programs/swift/statistics.swift), are in the bundle but are not shell commands.
+A program that never allocates is linked without the heap, which the test checks too.
 
 ## Hardware domains
 
@@ -172,8 +195,9 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   and zeroed `.bss`. The Makefile's `BUNDLED_PROGRAMS` lists the programs the kernel carries, in
   the order of `BundledProgram`'s cases, which a host test compares (`BundleListTests`, which also
   finds every source listed); the build makes each image from it, fails for a name with no source
-  even when an old image is left, and writes the list as `bundled-programs.h`, from which
-  `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
+  even when an old image is left, copies it without symbols and debug information, which the loader
+  never reads and the kernel's 2 MiB has no room for, and writes the list as `bundled-programs.h`,
+  from which `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
   reads, whose length is checked against the cases. `heapedge` adds one section to the layout
   with a script of its own, `Programs/heapedge.ld`.
 - **The C library.** The programs in `Programs/standard/` are compiled against picolibc and

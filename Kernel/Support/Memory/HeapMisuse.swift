@@ -1,8 +1,8 @@
-/// Why a pointer handed back to a ``Heap`` is refused.
+/// Why a pointer handed back to a ``BlockHeap`` is refused.
 ///
-/// The heap traps on either: both are kernel bugs. The type exists so the host tests can see the
-/// check refuse a pointer, which they cannot do with a trap.
-enum HeapMisuse: Error, Equatable {
+/// Either is a bug of whoever handed it back, and ends them: the kernel's ``Heap`` traps, and the
+/// runtime of a program in a box ends the program.
+public enum HeapMisuse: Error, Equatable {
     /// The pointer is not the payload of a block the heap made: its header's check word is wrong.
     case notFromThisHeap
 

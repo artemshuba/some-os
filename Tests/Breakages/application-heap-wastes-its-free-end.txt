@@ -1,0 +1,9 @@
+why: A growing heap asks for the whole request though its free end holds part of it, and is refused early.
+file: Kernel/Support/Memory/BlockHeap.swift
+build: build
+test: test-host
+sign: Test newPagesJoinTheFreeBlockAtTheEnd() recorded an issue
+--- old
+                start = Int(bitPattern: block)
+--- new
+                start = Int(bitPattern: end)

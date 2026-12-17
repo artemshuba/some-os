@@ -1,0 +1,9 @@
+why: A Swift program's memory never comes back to its heap, so a long-running one ends at its budget.
+file: Kernel/Support/Box/BoxHeap.swift
+build: build
+test: test-swift-apps
+sign: round 1: objects: stopped by a fault: breakpoint
+--- old
+        try unsafe blocks.deallocate(pointer)
+--- new
+        _ = try unsafe blocks.checkedBlock(of: pointer)

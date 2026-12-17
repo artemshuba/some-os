@@ -41,6 +41,8 @@ APP_FILES = {
     "Kernel/Arch/aarch64/Box/BundledProgram.swift", "Kernel/Arch/host-stub/Box/BundledProgram.swift",
     "Kernel/Core/Domains/HardwareDomain.swift", "Programs/box.ld", "Programs/runtime/start.c",
 }
+# Only Swift programs in boxes run this heap. The blocks under it are the kernel's too.
+APP_HEAP_FILES = {"Kernel/Support/Box/BoxHeap.swift", "Kernel/Support/Box/BoxHeapRefusal.swift"}
 
 
 def entry_scope(data, features):
@@ -91,15 +93,16 @@ def build_scope(data, features, modules):
                 continue
             if "test-swift-apps" in features:
                 if re.match(r"^(SWIFT_(PROGRAM_(SUPPORT|LIBRARY)|RUNTIME_(HEADERS|SOURCES|OBJECTS)|"
+                            r"HEAP_(SOURCES|HEADER|OBJECT)|"
                             r"OUTPUT_TEST(_SOURCES|_FLAGS)?|APPS_(LINE|WELL|END_LINE)|VERSION_BANNER)"
                             r"|swift-apps-round-arguments) :?= ", line):
                     continue
-                if re.match(r"^(\$\((SWIFT_PROGRAM_OBJECTS|SWIFT_RUNTIME_OBJECTS|"
+                if re.match(r"^(\$\((SWIFT_PROGRAM_OBJECTS|SWIFT_RUNTIME_OBJECTS|SWIFT_HEAP_OBJECT|"
                             r"SWIFT_PROGRAM_IMAGES|C_PROGRAM_IMAGES)\) *)+:", line):
                     skip = True
                     continue
                 if line.startswith("PROGRAM_OBJECTS :="):
-                    line = line.replace(" $(SWIFT_RUNTIME_OBJECTS)", "")
+                    line = line.replace(" $(SWIFT_RUNTIME_OBJECTS)", "").replace(" $(SWIFT_HEAP_OBJECT)", "")
             # Only the modules present in this change can be newly registered.
             for header, additions in {**modules, ".PHONY:": rules, "SELFTEST_KERNELS :=": names}.items():
                 if line.startswith(header + " "):
@@ -155,6 +158,8 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
             area = "Domain services"
         elif path in APP_FILES:
             area = "Program loading"
+        elif path in APP_HEAP_FILES:
+            area = "Application heap"
         else:
             area = fallback
             build |= path == "Makefile"
@@ -176,6 +181,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
                           "test-disk-departures", "test-keyboard"} | ({"test-net"} & guests.keys()),
         "Program loading": {"test-boot", "test-domain-kernel-trap", "test-domain-stops"}
                            | ({"test-swift-apps"} & guests.keys()),
+        "Application heap": {"test-host"} | ({"test-swift-apps"} & guests.keys()),
     }
     if dev:
         extra.update({

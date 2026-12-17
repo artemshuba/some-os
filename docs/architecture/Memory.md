@@ -109,21 +109,24 @@ keeps the whole image slot and derives free ranges and bitmap placement from the
 ## The heap
 
 Swift allocates through three C functions, and the kernel defines them, in
-`Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift` and nowhere else (`make lint` checks it, and
-that only they call `KernelHeap.allocate` and `deallocate`): `posix_memalign`, which the runtime calls
+`Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift` and nowhere else in the kernel (`make lint` checks
+it, and that only they call `KernelHeap.allocate` and `deallocate`): `posix_memalign`, which the runtime calls
 for every object and every array, dictionary or set storage; `free`, called with no size when the
 last reference goes; and `arc4random_buf`, the hash seed, which writes constant bytes so iteration
 order is the same on every boot. Kernel code never calls them: it writes Swift.
 
-- **`Heap`, in `Support`,** is a first-fit heap over regions it is given, and is tested on the host.
+- **`BlockHeap`, in `Support`,** is a first-fit heap over memory it is given, and is tested on the host.
   Because `free` gets no size, every block carries a 16-byte header: its size, with bit 0 for "in
   use", and a check word, the header's own address exclusive-or a constant. Blocks are multiples of
   16 bytes, at least 32. One free list, in address order, runs through the free blocks' first
   payload word. Allocation takes the first block that fits, places an aligned payload so that the
   gap in front is zero or a whole free block, and splits off a tail of 32 bytes or more. Freeing
   checks the header, so a double free or a foreign pointer traps instead of corrupting the list,
-  and merges with the free blocks it touches. Each region starts with a 32-byte header that records
-  its page frames, so blocks of two regions never touch.
+  and merges with the free blocks it touches. It knows nothing of page frames, so a Swift program in
+  a box is compiled with the same blocks, over pages the kernel maps for it
+  ([application runtime](Domains.md#swift-application-runtime)).
+- **`Heap`, in `Support`,** puts regions under the blocks. Each starts with a 32-byte header that
+  records its page frames, so blocks of two regions never touch, and `end` gives the frames back.
 - **`KernelHeap`, in `Core`,** owns the heap and `KernelMemory` together, in one
   `nonisolated(unsafe)` optional: the second hand-made exemption after the interrupt path's
   devices. `start(with:)` moves the memory in and adds a first region of 64 pages. When no block

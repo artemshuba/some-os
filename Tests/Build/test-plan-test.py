@@ -337,6 +337,26 @@ class DaytimeTests(unittest.TestCase):
                      "Unknown/New.swift"):
             self.assertTrue(planner["FULL"] <= set(self.choose(paths | {path})[0]), path)
 
+    def test_application_heap_spares_the_kernels_suites(self):
+        targets, count = self.choose(["Kernel/Support/Box/BoxHeap.swift"])
+        self.assertTrue({"test-host", "test-swift-apps", "test-boot", "lint"} <= set(targets))
+        self.assertLess(count, 5)
+        self.assertEqual(self.choose(["Kernel/Support/Box/BoxHeapRefusal.swift"], "dev")[0],
+                         ["test-host", "test-swift-apps"])
+        # The blocks are shared, so a change to them is a change to the kernel's memory.
+        self.assertTrue(planner["FULL"] <= set(self.choose(["Kernel/Support/Memory/BlockHeap.swift"])[0]))
+
+    def test_application_heap_registration_is_not_a_shared_build_edit(self):
+        old = b"PROGRAM_OBJECTS := $(SWIFT_RUNTIME_OBJECTS) $(LIBC)\nFLAGS := stable\n"
+        new = (b"SWIFT_HEAP_SOURCES := Programs/swift/runtime/heap.swift\nSWIFT_HEAP_OBJECT := heap.o\n"
+               b"PROGRAM_OBJECTS := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) $(LIBC)\nFLAGS := stable\n"
+               b"$(SWIFT_HEAP_OBJECT): $(SWIFT_HEAP_SOURCES)\n\t@compile\n")
+        paths = {"Makefile", "Tests/Programs/app.py"}
+        self.assertEqual(self.choose(paths, evidence={"Makefile": [old, old, new, new]})[1], 1)
+        changed = new.replace(b"stable", b"changed")
+        targets, _ = self.choose(paths, evidence={"Makefile": [old, old, changed, changed]})
+        self.assertTrue(planner["FULL"] <= set(targets))
+
     def test_integration_only_checks_guest_changes(self):
         self.assertEqual(self.choose(["README.md", "Tools/test-policy.py"], "integration"), ([], 0))
         self.assertEqual(self.choose(["Programs/swift/version.swift"], "integration"), (["test-boot"], 1))

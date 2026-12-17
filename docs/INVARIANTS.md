@@ -18,7 +18,7 @@ for the corresponding implementations.
    bottom-layer names `Core` must not use.
 2. **Embedded Swift only.** No dependency on the hosted Swift runtime, Foundation or reflection. The C
    symbols the compiler expects (`memcpy`, `memset`, the allocation hooks) are provided in one
-   place, each with a comment saying who calls it.
+   place for the kernel and one for the Swift programs in boxes, each with a comment saying who calls it.
 3. **No heap before the heap.** Code that runs before `KernelHeap.start` uses no classes, arrays,
    strings that allocate or escaping closures. It is marked `Context: Early boot`; an allocation
    there panics, and the normal boot test runs that whole path on every boot.

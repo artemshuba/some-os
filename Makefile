@@ -45,6 +45,9 @@ LINKER := $(TOOLCHAIN_BIN)/ld.lld
 LLVM_NM := $(TOOLCHAIN_BIN)/llvm-nm
 LLVM_SYMBOLIZER := $(TOOLCHAIN_BIN)/llvm-symbolizer
 
+# The object copier, which strips the programs the kernel carries.
+LLVM_OBJCOPY := $(TOOLCHAIN_BIN)/llvm-objcopy
+
 # The disassembler, which test-boot-stub-exclusives and test-exception-paths read the kernel's
 # instructions with.
 LLVM_OBJDUMP := $(TOOLCHAIN_BIN)/llvm-objdump
@@ -205,7 +208,8 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # or Programs/standard/<name>.c, linked with the C library and its port (Programs/libc/). The
 # bundle's table is made from this list too, so a name has its row and its image or the build fails.
 BUNDLED_PROGRAMS := first intruder hijacker stackrunner undefined sandbox spinner twin hello grower \
-	writablecode recycler primes fpstate heapedge flooder version printer longline
+	writablecode recycler primes fpstate heapedge flooder version printer longline \
+	statistics objects copies exhaustion doublefree
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
@@ -223,13 +227,22 @@ SWIFT_PROGRAM_IMAGES := $(call program-images,Programs/swift/%.swift)
 SWIFT_PROGRAM_OBJECTS := $(SWIFT_PROGRAM_IMAGES:.elf=.o)
 SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift
 
-# What every Swift program is linked with: its start and its output, from Programs/swift/runtime/, and
-# the kernel's own `memset`, `memcpy` and `memmove`, which the compiler calls (`print` of an integer
-# moves its digits).
+# What every Swift program is linked with: its start, its output and its heap, from
+# Programs/swift/runtime/, and the kernel's own `memset`, `memcpy` and `memmove`, which the compiler
+# calls (`print` of an integer moves its digits).
 SWIFT_RUNTIME_SOURCES := $(sort $(wildcard Programs/swift/runtime/*.c))
 SWIFT_RUNTIME_HEADERS := $(sort $(wildcard Programs/swift/runtime/*.h))
 SWIFT_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(SWIFT_RUNTIME_SOURCES))
-SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
+
+# The heap is Swift, one module of the program's allocation hooks and the blocks they share with the
+# kernel's heap. A program that allocates nothing is linked without it.
+SWIFT_HEAP_SOURCES := Programs/swift/runtime/heap.swift Kernel/Support/Box/BoxHeap.swift \
+	Kernel/Support/Box/BoxHeapRefusal.swift Kernel/Support/Memory/BlockHeap.swift \
+	Kernel/Support/Memory/HeapMisuse.swift Kernel/Support/Memory/PageGeometry.swift
+SWIFT_HEAP_HEADER := Programs/swift/runtime/heap.h
+SWIFT_HEAP_OBJECT := $(PROGRAM_DIR)/swift/runtime/heap.o
+SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) \
+	$(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
 ASSEMBLY_PROGRAM_IMAGES := $(call program-images,Programs/%.S)
 STANDARD_PROGRAM_IMAGES := $(call program-images,Programs/standard/%.c)
 C_PROGRAM_IMAGES := $(filter-out $(STANDARD_PROGRAM_IMAGES),$(call program-images,Programs/%.c))
@@ -237,16 +250,20 @@ STANDARD_PROGRAM_OBJECTS := $(patsubst $(PROGRAM_DIR)/%.elf,$(PROGRAM_DIR)/stand
 SOURCELESS_PROGRAM_IMAGES := $(foreach program,$(BUNDLED_PROGRAMS),$(if $(call program-source,$(program)),,$(PROGRAM_DIR)/$(program).elf))
 
 # The bundle's list, made from BUNDLED_PROGRAMS: `BUNDLED_PROGRAMS(row)` expands to `row(name,
-# "name.elf")` for each program, in order, which `Box/bundle.S` uses for its labels and its table.
+# "bundled/name.elf")` for each program, in order, which `Box/bundle.S` uses for its labels and its table.
 BUNDLE_LIST := $(PROGRAM_DIR)/bundled-programs.h
-BUNDLE_LIST_TEXT := \#define BUNDLED_PROGRAMS(row) $(foreach program,$(BUNDLED_PROGRAMS),row($(program), "$(program).elf"))
+BUNDLE_LIST_TEXT := \#define BUNDLED_PROGRAMS(row) $(foreach program,$(BUNDLED_PROGRAMS),row($(program), "bundled/$(program).elf"))
 LIBC_PORT_DIR := Programs/libc
 LIBC_PORT_SOURCES := $(sort $(wildcard $(LIBC_PORT_DIR)/*.c))
 LIBC_PORT_HEADERS := $(sort $(wildcard $(LIBC_PORT_DIR)/*.h))
 LIBC_PORT_OBJECTS := $(patsubst $(LIBC_PORT_DIR)/%.c,$(PROGRAM_DIR)/libc/%.o,$(LIBC_PORT_SOURCES))
 PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(BUNDLED_PROGRAMS))
+
+# The programs as the kernel carries them: the same segments without symbols and debug information,
+# which the loader never reads and the kernel's 2 MiB slot has no room for.
+BUNDLED_IMAGES := $(patsubst %,$(PROGRAM_DIR)/bundled/%.elf,$(BUNDLED_PROGRAMS))
 PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS) \
-	$(SWIFT_PROGRAM_OBJECTS) $(SWIFT_RUNTIME_OBJECTS) $(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
+	$(SWIFT_PROGRAM_OBJECTS) $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) $(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
 
 # picolibc, the C library: `Tools/build-picolibc.sh` builds it from its source archive into
 # PICOLIBC_DIR, once for every kernel variant, as the concurrency runtime is built. The archive is
@@ -618,8 +635,9 @@ CONSOLE_DRAIN_LINE := $(SYSTEM_NAME): console: one drain woke both writers
 CONSOLE_STOP_LINE := $(SYSTEM_NAME): console: stop reached the second writer
 
 # The lines of one round of the Swift programs (test-swift-apps), $(1) its number: printing, refused at
-# a line feed, at exit and at a full buffer, stopped while waiting for room, then printing again. Then
-# the line of both rounds.
+# a line feed, at exit and at a full buffer, stopped while waiting for room, then printing again; with a
+# heap: arrays, strings and objects, memory that runs out, a block given back twice, and a stop with
+# blocks in use. Then the line of both rounds.
 SWIFT_APPS_LINE := $(SYSTEM_NAME): apps:
 SWIFT_APPS_WELL := exited with 0, every byte as expected
 swift-apps-round-arguments = $(foreach program,version printer longline, \
@@ -629,6 +647,12 @@ swift-apps-round-arguments = $(foreach program,version printer longline, \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): printer, second: $(SWIFT_APPS_WELL)' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): longline: $(SWIFT_APPS_WELL)' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): longline, stopped while it waited: stopped by its parent, every byte as expected' \
+	$(foreach program,statistics objects copies, \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): $(program): $(SWIFT_APPS_WELL)') \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): exhaustion: every byte as expected, refused memory: 1, stopped by a fault: breakpoint at' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): doublefree: every byte as expected, refused memory: 0, stopped by a fault: undefined instruction at' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): copies, stopped while it waited: stopped by its parent, every byte as expected' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): statistics, after the rest: $(SWIFT_APPS_WELL)' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): version, after the rest: $(SWIFT_APPS_WELL)'
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
@@ -2180,8 +2204,9 @@ SWIFT_OUTPUT_TEST_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -f
 SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let version: StaticString = "\(.*\)"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
 
 # test-swift-apps: checks what Swift programs print. First the runtime's output on the host: each request's
-# length, and every kind of failure. Then the programs' linked images. Then a boot that runs them in
-# boxes with a console, without one and stopped while they wait for room, twice, comparing every byte.
+# length, and every kind of failure. Then the programs' linked images, and which of them may allocate.
+# Then a boot that runs them in boxes with a console, without one, stopped while they wait for room, out
+# of memory and after a wrong `free`, twice, comparing every byte.
 test-swift-apps:
 	@mkdir -p $(BUILD_DIR)
 	$(CLANG) $(SWIFT_OUTPUT_TEST_FLAGS) -o $(SWIFT_OUTPUT_TEST) $(SWIFT_OUTPUT_TEST_SOURCES)
@@ -2457,8 +2482,12 @@ $(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/swift/%.swift $(SWIFT_PRO
 $(SWIFT_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/%.c $(SWIFT_RUNTIME_HEADERS) $(PROGRAM_HEADERS) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<
 
+$(SWIFT_HEAP_OBJECT): $(SWIFT_HEAP_SOURCES) $(SWIFT_HEAP_HEADER) $(PROGRAM_HEADERS) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name ApplicationHeap -Xcc -I$(PROGRAM_INCLUDE_DIR) \
+		-import-objc-header $(SWIFT_HEAP_HEADER) -c -o $@ $(SWIFT_HEAP_SOURCES)
+
 # Keep only the Embedded Swift routines reached by the program's entry point. One that is kept and needs
-# what the runtime lacks, an allocator for example, fails the link, by name.
+# what the runtime lacks, the seed of a Dictionary's hashes for example, fails the link, by name.
 $(SWIFT_PROGRAM_IMAGES): PROGRAM_LINK_FLAGS += --gc-sections
 $(SWIFT_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(SWIFT_PROGRAM_LIBRARY) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(SWIFT_PROGRAM_LIBRARY)
@@ -2506,8 +2535,11 @@ $(SOURCELESS_PROGRAM_IMAGES): FORCE
 $(BUNDLE_LIST): Makefile FORCE | check-tools
 	@$(BUILD_STEP) sh -c 'printf "%s\n" "$$1" > "$$2"' bundle-list '$(BUNDLE_LIST_TEXT)' $@
 
+$(BUNDLED_IMAGES): $(PROGRAM_DIR)/bundled/%.elf: $(PROGRAM_DIR)/%.elf Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(LLVM_OBJCOPY) --strip-all $< $@
+
 # The bundle's object finds the programs' bytes through the include path.
-$(BUNDLE_OBJECT): $(PROGRAM_IMAGES) $(BUNDLE_LIST)
+$(BUNDLE_OBJECT): $(BUNDLED_IMAGES) $(BUNDLE_LIST)
 
 # A program's object is an intermediate of a chain of pattern rules, which make would delete.
 .SECONDARY: $(PROGRAM_OBJECTS)
