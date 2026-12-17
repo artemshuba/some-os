@@ -1,0 +1,9 @@
+why: The shared VirtIO driver loses its disk departure check.
+file: Tools/test-policy.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_device_consumers_and_core_escalation
+--- old
+                          "test-disk-departures", "test-keyboard"} | ({"test-net"} & guests.keys()),
+--- new
+                          "test-keyboard"} | ({"test-net"} & guests.keys()),
