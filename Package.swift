@@ -55,6 +55,19 @@ let package = Package(
             path: "Tests/LibraryTests/RasterText"
         ),
         .target(
+            name: "IPv4",
+            path: "Libraries/IPv4",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "IPv4Tests",
+            dependencies: ["IPv4", "Ethernet"],
+            path: "Tests/LibraryTests/IPv4"
+        ),
+        .target(
             name: "Ethernet",
             path: "Libraries/Ethernet",
             swiftSettings: [

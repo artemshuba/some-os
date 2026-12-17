@@ -224,7 +224,9 @@ for the build, grants and lifetime. Run `make test-uefi-kernel` to exercise laun
 
 N1 exercises an optional [VirtIO network device](docs/architecture/Networking.md) in a
 dedicated direct boot. A typed driver and its client exchange Ethernet frames on
-bounded channels. IP and higher protocols remain future stages.
+bounded channels. The [IPv4 library](docs/architecture/Networking.md#ipv4-library)
+builds for Embedded Swift and runs in host tests. Connecting it to a domain and a
+monotonic timer in the guest remains part of N2.
 
 ### Hosted build
 

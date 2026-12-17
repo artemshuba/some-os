@@ -90,6 +90,7 @@ def classify(path):
     ):
         return "Console unit tests"
     if path.startswith(("Domains/NetworkDevice/", "Domains/NetworkProbe/", "Protocols/NetworkLink/",
+                        "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
         "Kernel/Core/Boot/NetworkDemonstration.swift", "Kernel/Core/Boot/NetworkLife.swift",
         "Kernel/Core/Boot/NetworkObservations.swift",

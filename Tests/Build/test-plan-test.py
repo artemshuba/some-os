@@ -78,7 +78,8 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(commands, {})
 
     def test_network_uses_both_device_orders_and_shared_transport_keeps_every_consumer(self):
-        for path in ("Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
+        for path in ("Libraries/IPv4/IPv4Interface.swift", "Tests/LibraryTests/IPv4/EchoTests.swift",
+                     "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
                      "Kernel/Core/Boot/NetworkLife.swift", "Kernel/Core/Boot/NetworkObservations.swift",
                      "Domains/NetworkDevice/Adapter.swift",
                      "Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):

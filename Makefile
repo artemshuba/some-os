@@ -277,7 +277,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := Ethernet StoreFormat StoreTrace KeyboardLayout RasterText
+SWIFT_LIBRARIES := Ethernet IPv4 StoreFormat StoreTrace KeyboardLayout RasterText
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -1993,6 +1993,7 @@ test-disk-departures:
 
 # test-net: exchanges Ethernet frames over loopback and restarts the two-queue driver.
 test-net:
+	python3 -I Tests/Network/wire-test.py
 	@$(MAKE) --no-print-directory selftest-kernel-net
 	python3 -I Tests/Network/wire.py "$(QEMU)" $(BUILD_DIR)/selftest-net/kernel.elf \
 		$(call preemption-point,$(BUILD_DIR)/selftest-net/kernel.elf) $(QEMU_MACHINE_FLAGS)
