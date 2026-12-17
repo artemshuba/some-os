@@ -22,6 +22,26 @@ to find the relevant subsystem guide. Read that guide and the applicable
   for contained changes and stages alike. Documentation alone requires only lint.
   Obtain maintainer approval before merging.
 
+## Tracking work
+
+Use [GitHub Issues](https://github.com/artemshuba/some-os/issues) for decisions
+and outcomes that need to survive a session. A change can fit an existing issue.
+
+- Use an `initiative` for a broad goal. Link independently verifiable milestones
+  as sub-issues with the `stage` label. Use a blocking relationship only for a
+  real prerequisite. Parallel stages can share a parent.
+- Record a separate task for work another session can pick up, a deferred defect,
+  a measurement that informs a decision or a limitation with a reason to revisit
+  it. Include the impact, trigger, source reference and completion checks.
+- Keep implementation steps, routine tests, documentation and fixes completed
+  during the same review in the working plan. Avoid one issue per commit.
+- Apply all relevant subsystem labels and a work type such as `feature`,
+  `research` or `technical-debt`. Reuse the same issue across subsystems.
+  Keep the tracker distinct from the detailed design and the merge queue.
+- When authorized to update the tracker, reflect the actual stage of the work.
+  Distinguish proposals from ready tasks. Submission for integration leaves
+  the issue open. Confirm its criteria and the integrated revision before closing.
+
 ## Choosing checks
 
 - During iteration, preview with `make test-plan PHASE=dev BASE=HEAD` and run
