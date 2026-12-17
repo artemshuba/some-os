@@ -54,6 +54,14 @@ come from Terminus. The line editor continues to accept only printable ASCII.
 corresponding summary fields using the ordinary grid. The panel scrolls off with
 the rest of the text. Serial receives the same values without block characters.
 
+## Software graphics client
+
+[GraphicsDemo](Graphics.md) uses the same surface round trip and a single driver
+life at 640×480. Its only surface returns before it records the second frame.
+The compositor reports a last frame only if it actually showed at least one.
+The focused profile and its [five boots](../TESTING.md#graphics) are independent
+of both the EFI terminal and the 120-frame restart demonstration.
+
 ## Direct demonstration
 
 `make run-display` keeps the final frame visible for thirty seconds.

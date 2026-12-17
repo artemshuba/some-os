@@ -42,6 +42,19 @@ let package = Package(
             ]
         ),
         .target(
+            name: "SomeGraphics",
+            path: "Libraries/SomeGraphics",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "SomeGraphicsTests",
+            dependencies: ["SomeGraphics"],
+            path: "Tests/LibraryTests/SomeGraphics"
+        ),
+        .target(
             name: "RasterText",
             path: "Libraries/RasterText",
             swiftSettings: [

@@ -1,0 +1,9 @@
+why: A closed presentation channel is reported as a successful return.
+file: Domains/GraphicsDemo/GraphicsDemo.swift
+build: graphics-kernel
+test: test-graphics
+sign: GRAPHICS: false presentation success
+--- old
+                await grant.console.write("presentation closed before acknowledgement")
+--- new
+                await grant.console.write("two frames acknowledged on one surface")

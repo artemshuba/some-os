@@ -72,6 +72,10 @@ startup, interprocess communication and storage operations. The guest powers
 off when the demonstrations finish. The next direct boot reuses `build/disk.img`.
 `make run-fresh` replaces that disk and discards its contents.
 
+Use `make run-graphics` for the [software graphics sample sheet](docs/architecture/Graphics.md).
+It shows shapes, gradients, clipping and bitmap text on a 640×480 VirtIO display
+for thirty seconds. It uses a null disk and leaves the persistent image alone.
+
 For the firmware boot path, `make run-uefi` uses a disposable GPT disk and a
 fresh EDK II variable store. `make image` writes a standalone disk to
 `build/uefi/someOS.img` and refuses to overwrite an existing image. See
@@ -86,6 +90,7 @@ and the loader's contract with the kernel.
 | `make test-affected` | Recompute and run the selected checks |
 | `make test-quick` | Host tests, storage images, direct boot and persistence across reboots |
 | `make test` | Full direct-boot suite, including fault handling and recovery |
+| `make test-graphics` | Compare the QEMU sample sheet with an independent renderer and check four refusal paths |
 | `make test-terminal` | Screenshots, console interaction and serial fallback |
 | `make test-uefi-kernel` | Firmware memory map, persistent kernel, serial commands, keyboard and terminal |
 | `make test-uefi` | Disk layout, loader and firmware handoff |

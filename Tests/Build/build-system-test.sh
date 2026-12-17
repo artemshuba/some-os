@@ -63,6 +63,8 @@ REFUSED_BUILD_DIRS='. / Kernel .. ../build /build ./build build/.. build/../Kern
 
 [ -f Makefile ] && [ -d Kernel ] || { echo "run from the repository root" >&2; exit 2; }
 
+sh Tests/Build/bitmap-inputs.sh || exit 1
+
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/someos-build-system-test.XXXXXX") || exit 1
 trap 'rm -rf "$scratch"' EXIT
 
@@ -118,6 +120,15 @@ build_does_nothing() { scratch_make build && printed_nothing; }
 
 check "the first build succeeds" build_succeeds
 check "a build with nothing changed runs nothing" build_does_nothing
+
+# A regenerated font must reach both pixel producers even when no domain source changed.
+bitmap_rebuilds_both() {
+    printf 'with Path(sys.argv[1]).open("a") as out: out.write("\\n")\n' >> "$scratch/Tools/console-font.py"
+    touch -r "$scratch/build/generated/ConsoleBitmap.swift" "$scratch/Tools/console-font.py"
+    scratch_make build && printed 'Tools/console-font.py' &&
+        printed '-module-name GraphicsDemo' && printed '-module-name Terminal'
+}
+check "a changed bitmap rebuilds both font consumers" bitmap_rebuilds_both
 
 # MARK: - Checks: deleted and restored sources
 

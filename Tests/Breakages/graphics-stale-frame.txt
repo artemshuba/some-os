@@ -1,0 +1,9 @@
+why: The sample sheet always shows the first frame.
+file: Domains/GraphicsDemo/Specimen.swift
+build: graphics-kernel
+test: test-graphics
+sign: GRAPHICS: wrong frame marker
+--- old
+        g.circle(at: Point(frame == 1 ? 580 : 600, 36), radius: 7, with: .solid(teal))
+--- new
+        g.circle(at: Point(580, 36), radius: 7, with: .solid(teal))
