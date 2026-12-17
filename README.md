@@ -58,6 +58,7 @@ Resizing the window scales the picture. Use `make run-uefi` for a headless sessi
 
 Type `version` at the prompt. The shell starts a fresh copy of
 [version.swift](Programs/swift/version.swift) in its own address space at EL0.
+It is ordinary Swift, with `@main` and the standard library's `print`.
 The program receives one capability for standard output. When it exits, the
 shell displays the next prompt. The other three commands are built into the shell.
 

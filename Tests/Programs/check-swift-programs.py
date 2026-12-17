@@ -1,0 +1,136 @@
+"""Checks the linked images of the Swift programs: how they start, what they need and how they load.
+
+Usage: check-swift-programs.py <program.elf>...
+
+Each must be a static AArch64 executable that starts at its one `_start`, has one `main` and one
+`putchar`, and nothing left undefined or that allocates. Its segments must start on pages of their own,
+never be both writable and executable, and hold the output buffer in writable memory. Prints one
+line per image with its segments and the pages they take, or what is wrong with it.
+"""
+import collections
+import pathlib
+import struct
+import sys
+
+PAGE = 4096
+MACHINE_AARCH64 = 183
+TYPE_EXECUTABLE = 2
+SEGMENT_LOAD = 1
+SECTION_SYMBOLS = 2
+EXECUTE, WRITE, READ = 1, 2, 4
+
+# Every program has exactly one of each: the kernel's entry, the compiler's and the one `print` calls.
+SINGLE_SYMBOLS = ("_start", "main", "putchar")
+
+# The runtime's buffer (Programs/swift/runtime/output.c), which needs zeroed writable memory.
+BUFFER_SYMBOL = "output_buffer"
+
+# What any Swift allocation goes through. None may be reached: a program has no allocator.
+ALLOCATION_SYMBOLS = ("posix_memalign", "free", "swift_slowAlloc", "swift_allocObject")
+
+Segment = collections.namedtuple("Segment", "flags address file_size memory_size")
+Symbol = collections.namedtuple("Symbol", "name section address size")
+
+
+class Refused(Exception):
+    """What is wrong with an image."""
+
+
+def require(condition, problem):
+    if not condition:
+        raise Refused(problem)
+
+
+def read_image(data):
+    """The entry, loadable segments and symbols of a 64-bit little-endian ELF file."""
+    require(data[:6] == b"\x7fELF\x02\x01", "not a 64-bit little-endian ELF file")
+    (kind, machine, _, entry, segments_at, sections_at, _, _, segment_size, segment_count,
+     section_size, section_count, _) = struct.unpack_from("<HHIQQQIHHHHHH", data, 16)
+    require((kind, machine) == (TYPE_EXECUTABLE, MACHINE_AARCH64), "not a static AArch64 executable")
+    segments, symbols = [], []
+
+    for index in range(segment_count):
+        kind, flags, _, address, _, file_size, memory_size, _ = struct.unpack_from(
+            "<IIQQQQQQ", data, segments_at + index * segment_size)
+
+        if kind == SEGMENT_LOAD:
+            segments.append(Segment(flags, address, file_size, memory_size))
+
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, sections_at + index * section_size)
+                for index in range(section_count)]
+
+    for _, kind, _, _, offset, size, link, _, _, entry_size in sections:
+        if kind != SECTION_SYMBOLS:
+            continue
+
+        names = sections[link][4]
+
+        # The first symbol is the format's empty one.
+        for at in range(offset + entry_size, offset + size, entry_size):
+            name_at, _, _, section, address, symbol_size = struct.unpack_from("<IBBHQQ", data, at)
+            name = data[names + name_at:data.index(b"\0", names + name_at)].decode()
+            symbols.append(Symbol(name, section, address, symbol_size))
+
+    return entry, segments, symbols
+
+
+def check(data):
+    """Refuses a wrong image; returns its segments."""
+    entry, segments, symbols = read_image(data)
+    found = collections.defaultdict(list)
+
+    for symbol in symbols:
+        found[symbol.name].append(symbol)
+        require(symbol.section != 0, f"{symbol.name} is undefined")
+
+    for name in (*SINGLE_SYMBOLS, BUFFER_SYMBOL):
+        require(len(found[name]) == 1, f"has {len(found[name])} of {name}, not one")
+
+    for name in ALLOCATION_SYMBOLS:
+        require(name not in found, f"reaches the allocator through {name}")
+
+    require(entry == found["_start"][0].address, "does not start at _start")
+    end = 0
+
+    for segment in segments:
+        require(segment.address % PAGE == 0, f"a segment starts off a page, at {segment.address:#x}")
+        require(segment.address >= end, "two segments share a page")
+        require(segment.flags & (WRITE | EXECUTE) != WRITE | EXECUTE, "a segment is writable and executable")
+        end = segment.address + pages(segment) * PAGE
+
+    buffer = found[BUFFER_SYMBOL][0]
+    holders = [segment for segment in segments
+               if segment.address <= buffer.address
+               and buffer.address + buffer.size <= segment.address + segment.memory_size]
+    require(len(holders) == 1 and holders[0].flags & WRITE, "the output buffer is not in writable memory")
+    return segments
+
+
+def pages(segment):
+    return -(-segment.memory_size // PAGE)
+
+
+def describe(segment):
+    flags = "".join(letter if segment.flags & bit else "-"
+                    for letter, bit in (("r", READ), ("w", WRITE), ("x", EXECUTE)))
+    return f"{flags} {segment.file_size}/{segment.memory_size}"
+
+
+def main(paths):
+    failed = not paths
+
+    for path in map(pathlib.Path, paths):
+        try:
+            segments = check(path.read_bytes())
+            parts = ", ".join(map(describe, segments))
+            print(f"SWIFT PROGRAMS: ok {path.stem}: {parts} bytes in the file and in memory, "
+                  f"{sum(map(pages, segments))} pages")
+        except Refused as problem:
+            failed = True
+            print(f"SWIFT PROGRAMS: FAIL {path.stem}: {problem}")
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

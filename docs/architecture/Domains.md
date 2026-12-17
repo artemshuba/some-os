@@ -21,17 +21,15 @@ The EFI command interpreter in [ProductBoot](../../Kernel/Core/Boot/ProductBoot.
 selects an executable explicitly. Only `version` launches a program. Typing a name
 from the direct-boot test bundle does not run it.
 
-1. The build compiles [version.swift](../../Programs/swift/version.swift),
-   [StandardOutput](../../Programs/swift/runtime/StandardOutput.swift) and
+1. The build compiles [version.swift](../../Programs/swift/version.swift) and
    [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift) together as Embedded Swift.
-   The compiler imports [Trap.h](../../Programs/include/Trap.h) directly. The linker
-   combines the result with [start.c](../../Programs/runtime/start.c) into a standalone
-   ELF. The same build supplies the identity to the boot banner and the executable.
+   The linker combines the result with the [Swift application runtime](#swift-application-runtime)
+   into a standalone ELF. The same build supplies the identity to the boot banner and
+   the executable.
 2. [ForegroundProgram](../../Kernel/Core/Boot/ForegroundProgram.swift) starts a new
    [hardware domain](#hardware-domains) for every invocation. It grants one console
-   writer at handle 1. The startup stub passes the initial word to the Swift entry
-   exported as `main` and exits with its return value. The program writes static UTF-8
-   bytes synchronously and returns 1 on a refused or short write.
+   writer at handle 1. The program prints through the standard library and exits with 0,
+   or with 1 when any of its output was lost.
 3. The boot thread drains the bounded [console channel](../../Kernel/Core/Domains/ConsoleChannel.swift)
    before joining the child. This lets a writer blocked on a full buffer resume.
    The foreground reader omits diagnostic prefixes and terminates an unfinished
@@ -41,6 +39,40 @@ from the direct-boot test bundle does not run it.
 
 The shell runs one program at a time. Programs have no interactive input, arguments
 or separate on-disk files yet. All program images live in the read-only bundle.
+
+### Swift application runtime
+
+A program in `Programs/swift/` is a type marked `@main` with a synchronous
+`static func main()`. It prints with the standard library's `print` and names no handle,
+address or trap. [Programs/swift/runtime](../../Programs/swift/runtime/) supplies the rest.
+
+- **Start.** The compiler turns `@main` into a C function, `int main(int, char **)`.
+  `_start` in [start.c](../../Programs/swift/runtime/start.c) calls it with no arguments
+  and a list holding only the null pointer that ends it. The word the kernel leaves in x0
+  is not passed on.
+- **Output.** Embedded Swift's `print` calls `putchar` for every byte.
+  [output.c](../../Programs/swift/runtime/output.c) collects the bytes in 1 KiB of the
+  program's zeroed data and makes one `write` call per line or full buffer. The kernel
+  copies them into the console channel before the call returns.
+- **Exit.** When `main` returns, the runtime writes what is left, without adding a line
+  feed, and exits. A stop or a fault ends the box at once, so bytes still in the buffer
+  are lost, and those the channel took are shown.
+- **Failure.** `print` reports none, so the runtime keeps the first refused or short
+  write until the exit. Nothing is written after it, and a status of 0 becomes 1. A short
+  write is not continued. The kernel makes one only when it stops the box.
+
+Supported today are `print` of string literals and other `StaticString` values, integers and
+`Bool`, with a `StaticString` terminator. These need no heap. A NUL ends a `StaticString`
+early, as the standard library's loop stops there. There is no allocator. A program that
+reaches one, through `String`, interpolation or a collection, fails to link with
+`posix_memalign` undefined. A program cannot choose its status: the compiler's entry
+returns 0, and an error thrown from `main() throws` traps, which ends the box with a fault.
+
+The linker keeps only the routines the entry reaches. `memset`, `memcpy` and `memmove` come
+from the kernel's [CompilerRuntime.S](../../Kernel/Arch/aarch64/Runtime/CompilerRuntime.S).
+`print` of an integer calls the last. `make test-swift-apps` checks the runtime, the images
+and the running programs. Its [printer](../../Programs/swift/printer.swift) and
+[longline](../../Programs/swift/longline.swift) are in the bundle but are not shell commands.
 
 ## Hardware domains
 
@@ -134,8 +166,9 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
 - **Programs.** `Programs/` holds what boxes run, built apart from the kernel with the same
   toolchain. Each assembly, C or Swift program is an ELF linked at the start of a box's region by
   `Programs/box.ld`, which gives code, constants and data pages of their own and so a segment
-  each. Freestanding C and Swift programs share `_start` in `Programs/runtime/start.c`. It
-  calls `main` with the box's word and exits with its result. The kernel has already set the stack
+  each. Freestanding C programs share `_start` in `Programs/runtime/start.c`. It
+  calls `main` with the box's word and exits with its result. Swift programs have a
+  [runtime of their own](#swift-application-runtime). The kernel has already set the stack
   and zeroed `.bss`. The Makefile's `BUNDLED_PROGRAMS` lists the programs the kernel carries, in
   the order of `BundledProgram`'s cases, which a host test compares (`BundleListTests`, which also
   finds every source listed); the build makes each image from it, fails for a name with no source

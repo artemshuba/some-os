@@ -75,6 +75,10 @@ final class HardwareDomain {
     /// The end of the box's heap: the first page above its program, until `growHeap` maps more.
     private var heapEnd = BoxLayout.programBase
 
+    /// Whether the box is in a console write. Seen from another thread, it waits for room there: the
+    /// write runs under the kernel lock, which it gives up only to wait.
+    var isWriting: Bool { writingTo != nil }
+
     private init(name: StaticString, program: BundledProgram, argument: UInt64) {
         self.name = name
         self.program = program

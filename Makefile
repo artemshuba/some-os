@@ -201,11 +201,11 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # The programs boxes run, built apart from the kernel and carried in its image (the bundle), in the
 # order of `BundledProgram`'s cases, which a host test compares (BundleListTests). Each is one ELF
 # executable from one source: Programs/<name>.S; Programs/<name>.c, linked with Programs/runtime/;
-# Programs/swift/<name>.swift, linked with the same startup stub and a Swift output wrapper;
+# Programs/swift/<name>.swift, linked with the Swift programs' own runtime (Programs/swift/runtime/);
 # or Programs/standard/<name>.c, linked with the C library and its port (Programs/libc/). The
 # bundle's table is made from this list too, so a name has its row and its image or the build fails.
 BUNDLED_PROGRAMS := first intruder hijacker stackrunner undefined sandbox spinner twin hello grower \
-	writablecode recycler primes fpstate heapedge flooder version
+	writablecode recycler primes fpstate heapedge flooder version printer longline
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
@@ -221,7 +221,15 @@ program-images = $(foreach program,$(BUNDLED_PROGRAMS),$(if $(filter $(1),$(call
 
 SWIFT_PROGRAM_IMAGES := $(call program-images,Programs/swift/%.swift)
 SWIFT_PROGRAM_OBJECTS := $(SWIFT_PROGRAM_IMAGES:.elf=.o)
-SWIFT_PROGRAM_SUPPORT := Programs/swift/runtime/StandardOutput.swift Kernel/someOS/SystemIdentity.swift
+SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift
+
+# What every Swift program is linked with: its start and its output, from Programs/swift/runtime/, and
+# the kernel's own `memset`, `memcpy` and `memmove`, which the compiler calls (`print` of an integer
+# moves its digits).
+SWIFT_RUNTIME_SOURCES := $(sort $(wildcard Programs/swift/runtime/*.c))
+SWIFT_RUNTIME_HEADERS := $(sort $(wildcard Programs/swift/runtime/*.h))
+SWIFT_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(SWIFT_RUNTIME_SOURCES))
+SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
 ASSEMBLY_PROGRAM_IMAGES := $(call program-images,Programs/%.S)
 STANDARD_PROGRAM_IMAGES := $(call program-images,Programs/standard/%.c)
 C_PROGRAM_IMAGES := $(filter-out $(STANDARD_PROGRAM_IMAGES),$(call program-images,Programs/%.c))
@@ -238,7 +246,7 @@ LIBC_PORT_HEADERS := $(sort $(wildcard $(LIBC_PORT_DIR)/*.h))
 LIBC_PORT_OBJECTS := $(patsubst $(LIBC_PORT_DIR)/%.c,$(PROGRAM_DIR)/libc/%.o,$(LIBC_PORT_SOURCES))
 PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(BUNDLED_PROGRAMS))
 PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS) \
-	$(SWIFT_PROGRAM_OBJECTS) $(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
+	$(SWIFT_PROGRAM_OBJECTS) $(SWIFT_RUNTIME_OBJECTS) $(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
 
 # picolibc, the C library: `Tools/build-picolibc.sh` builds it from its source archive into
 # PICOLIBC_DIR, once for every kernel variant, as the concurrency runtime is built. The archive is
@@ -608,6 +616,21 @@ THREAD_REGISTER_LINE := $(SYSTEM_NAME): threads: callee-saved registers survived
 # The lines of two writers on one full console channel (test-console-writers).
 CONSOLE_DRAIN_LINE := $(SYSTEM_NAME): console: one drain woke both writers
 CONSOLE_STOP_LINE := $(SYSTEM_NAME): console: stop reached the second writer
+
+# The lines of one round of the Swift programs (test-swift-apps), $(1) its number: printing, refused at
+# a line feed, at exit and at a full buffer, stopped while waiting for room, then printing again. Then
+# the line of both rounds.
+SWIFT_APPS_LINE := $(SYSTEM_NAME): apps:
+SWIFT_APPS_WELL := exited with 0, every byte as expected
+swift-apps-round-arguments = $(foreach program,version printer longline, \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): $(program) without a console: exited with 1.') \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): version: $(SWIFT_APPS_WELL)' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): printer, first: $(SWIFT_APPS_WELL)' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): printer, second: $(SWIFT_APPS_WELL)' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): longline: $(SWIFT_APPS_WELL)' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): longline, stopped while it waited: stopped by its parent, every byte as expected' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): version, after the rest: $(SWIFT_APPS_WELL)'
+SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
 # The lines of the sweeps that end a typed domain at each of its kernel entries or waits (test-domain-stops),
 # one for each in order: each line then says how many rounds there were, which varies by a few. Then the line
@@ -1213,7 +1236,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
-.PHONY: test-task-switch test-stack-starvation test-console-writers test-domain-stops
+.PHONY: test-task-switch test-stack-starvation test-console-writers test-swift-apps test-domain-stops
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
@@ -1293,7 +1316,7 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers swift-apps domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1307,6 +1330,7 @@ SELFTEST_KERNEL_DEFINES_thread-overflow := -DSELFTEST_THREAD_OVERFLOW
 SELFTEST_KERNEL_DEFINES_domain-kernel-trap := -DSELFTEST_DOMAIN_KERNEL_TRAP
 SELFTEST_KERNEL_DEFINES_stack-starvation := -DSELFTEST_STACK_STARVATION
 SELFTEST_KERNEL_DEFINES_console-writers := -DSELFTEST_CONSOLE_WRITERS
+SELFTEST_KERNEL_DEFINES_swift-apps := -DSELFTEST_SWIFT_APPS
 SELFTEST_KERNEL_DEFINES_domain-stops := -DSELFTEST_DOMAIN_STOPS
 SELFTEST_KERNEL_DEFINES_task-switch := -DSELFTEST_TASK_SWITCH
 SELFTEST_KERNEL_DEFINES_second-owner := -DSELFTEST_SECOND_OWNER
@@ -1412,6 +1436,7 @@ test:
 	@$(MAKE) --no-print-directory test-task-switch
 	@$(MAKE) --no-print-directory test-stack-starvation
 	@$(MAKE) --no-print-directory test-console-writers
+	@$(MAKE) --no-print-directory test-swift-apps
 	@$(MAKE) --no-print-directory test-domain-stops
 	@$(MAKE) --no-print-directory test-memory
 	@$(MAKE) --no-print-directory test-second-owner
@@ -2183,6 +2208,34 @@ test-console-writers:
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-console-writers/kernel.elf) \
 		$(BUILD_DIR)/boot-test/console-writers/qemu.log
 
+# The host test of the Swift programs' output, compiled from the runtime's own source for macOS. Without
+# -fno-builtin, the compiler may turn the test's own printf into a call of the runtime's putchar.
+SWIFT_OUTPUT_TEST := $(BUILD_DIR)/swift-output-test
+SWIFT_OUTPUT_TEST_SOURCES := Tests/Programs/swift-output-test.c Programs/swift/runtime/output.c
+SWIFT_OUTPUT_TEST_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -fsanitize=address,undefined \
+	-Wall -Wextra -Werror -I Programs/swift/runtime
+
+# The line `version` prints, read from the source it is compiled with.
+SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let version: StaticString = "\(.*\)"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
+
+# test-swift-apps: checks what Swift programs print. First the runtime's output on the host: each request's
+# length, and every kind of failure. Then the programs' linked images. Then a boot that runs them in
+# boxes with a console, without one and stopped while they wait for room, twice, comparing every byte.
+test-swift-apps:
+	@mkdir -p $(BUILD_DIR)
+	$(CLANG) $(SWIFT_OUTPUT_TEST_FLAGS) -o $(SWIFT_OUTPUT_TEST) $(SWIFT_OUTPUT_TEST_SOURCES)
+	$(SWIFT_OUTPUT_TEST) '$(SWIFT_VERSION_BANNER)'
+	@$(MAKE) --no-print-directory selftest-kernel-swift-apps
+	python3 -I Tests/Programs/check-swift-programs.py \
+		$(patsubst $(PROGRAM_DIR)/%,$(BUILD_DIR)/selftest-swift-apps/programs/%,$(SWIFT_PROGRAM_IMAGES))
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) \
+		--expect-line-start '$(SWIFT_APPS_END_LINE)' \
+		$(BUILD_DIR)/selftest-swift-apps/kernel.elf $(BUILD_DIR)/boot-test/swift-apps
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-swift-apps/kernel.elf) \
+		$(BUILD_DIR)/boot-test/swift-apps/qemu.log
+
 # test-domain-stops: ends typed domains at each of their kernel entries and waits in turn, by a stop or a
 # fault, and checks after each that everything came back. The kernel counts the faults, as the exception log must hold
 # exactly as many: how many entries there are varies from boot to boot.
@@ -2437,13 +2490,19 @@ $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_L
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $<
 
 # Compile each Swift application in isolation, with no kernel module search paths.
-$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/swift/%.swift $(SWIFT_PROGRAM_SUPPORT) $(PROGRAM_HEADERS) Makefile FORCE | check-tools
-	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -import-objc-header $(PROGRAM_HEADERS) \
-		-c -o $@ $< $(SWIFT_PROGRAM_SUPPORT)
+$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/swift/%.swift $(SWIFT_PROGRAM_SUPPORT) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -c -o $@ $< $(SWIFT_PROGRAM_SUPPORT)
 
-# Keep only the Embedded Swift routines reached by the program's entry point.
+$(SWIFT_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/%.c $(SWIFT_RUNTIME_HEADERS) $(PROGRAM_HEADERS) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<
+
+# Keep only the Embedded Swift routines reached by the program's entry point. One that is kept and needs
+# what the runtime lacks, an allocator for example, fails the link, by name.
 $(SWIFT_PROGRAM_IMAGES): PROGRAM_LINK_FLAGS += --gc-sections
-$(C_PROGRAM_IMAGES) $(SWIFT_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_RUNTIME_OBJECTS) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
+$(SWIFT_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(SWIFT_PROGRAM_LIBRARY) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
+	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(SWIFT_PROGRAM_LIBRARY)
+
+$(C_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_RUNTIME_OBJECTS) $(PROGRAM_LINKER_SCRIPT) Makefile FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(PROGRAM_RUNTIME_OBJECTS)
 
 $(LIBC_PORT_OBJECTS): $(PROGRAM_DIR)/libc/%.o: $(LIBC_PORT_DIR)/%.c $(LIBC_PORT_HEADERS) $(PROGRAM_HEADERS) \

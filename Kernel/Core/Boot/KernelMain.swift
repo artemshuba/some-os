@@ -160,6 +160,9 @@ public func kernelMain() -> Never {
             #elseif SELFTEST_CONSOLE_WRITERS
                 ConsoleWritersDemonstration.run(writingTo: &machine.console)
                 endBoot(writingTo: machine.console)
+            #elseif SELFTEST_SWIFT_APPS
+                ApplicationsDemonstration.run(writingTo: &machine.console)
+                endBoot(writingTo: machine.console)
             #elseif SELFTEST_STACK_STARVATION
                 StarvationDemonstration.run(writingTo: &machine.console)
                 endBoot(writingTo: machine.console)

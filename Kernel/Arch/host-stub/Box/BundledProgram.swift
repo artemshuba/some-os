@@ -23,6 +23,8 @@ public enum BundledProgram: UInt64, CaseIterable {
     case heapedge
     case flooder
     case version
+    case printer
+    case longline
 
     public var argument: UInt64 {
         notHosted()

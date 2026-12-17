@@ -26,11 +26,11 @@ GUESTS = {
     "test-boot-smp4": 1, "test-boot-max": 1, "test-panic": 1, "test-hang": 1, "test-trap": 1,
     "test-fault": 1, "test-fault-null": 1, "test-fault-write": 1, "test-fault-execute": 1,
     "test-fault-overflow": 1, "test-core-fault": 1, "test-thread-overflow": 1, "test-domain-kernel-trap": 1,
-    "test-stack-starvation": 1, "test-console-writers": 1, "test-domain-stops": 1, "test-task-switch": 1,
+    "test-stack-starvation": 1, "test-console-writers": 1, "test-swift-apps": 1, "test-domain-stops": 1, "test-task-switch": 1,
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test": 62, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    "test": 63, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
     "test-uefi-kernel": 17, "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
@@ -61,7 +61,8 @@ RULES = {
     "Terminal": CONSOLE | DOMAIN,
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
-    "Foreground application": {"test-console-host", "test-boot", "test-uefi-kernel"},
+    "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
+    "Swift application tests": {"test-swift-apps"},
     "Display and console": DISPLAY | {"test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
@@ -127,6 +128,8 @@ def classify(path):
         return "Console session"
     if path.startswith("Programs/swift/") or path == "Kernel/Core/Boot/ForegroundProgram.swift":
         return "Foreground application"
+    if path.startswith("Tests/Programs/") or path == "Kernel/Core/Boot/ApplicationsDemonstration.swift":
+        return "Swift application tests"
     if path.startswith(("Domains/Compositor/", "Domains/Display/", "Protocols/Screen/")):
         return "Display and console"
     if path.startswith("Domains/Painter/") or path == "Kernel/Core/Boot/DisplayDemonstration.swift":

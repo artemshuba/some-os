@@ -48,7 +48,7 @@ class SelectionTests(unittest.TestCase):
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
             _, targets, count = plan([path, "Domains/Storage/Storage.swift", "Fonts/SwiftBird.txt"])
-            self.assertEqual(count, 95)
+            self.assertEqual(count, 96)
             self.assertEqual(set(targets), {"lint", "test", "test-uefi", "test-uefi-direct", "test-uefi-kernel"})
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
@@ -67,7 +67,7 @@ class SelectionTests(unittest.TestCase):
         _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
         extra = {"test-console-host", "test-terminal", "test-keyboard"}
         self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
-        self.assertEqual(count, 107)
+        self.assertEqual(count, 108)
 
     def test_rule_lookalikes_are_not_recipes(self):
         body = b"test-store: $(KERNEL)\n\t@echo disk\n"
@@ -86,7 +86,11 @@ class SelectionTests(unittest.TestCase):
 
     def test_firmware_and_application_changes(self):
         self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 33)
-        self.assertEqual(plan(["Programs/swift/version.swift"])[2], 18)
+        _, targets, count = plan(["Programs/swift/runtime/output.c"])
+        self.assertEqual(count, 19)
+        self.assertIn("test-swift-apps", targets)
+        self.assertEqual(plan(["Programs/swift/version.swift"])[2], 19)
+        self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 12)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
@@ -425,7 +429,7 @@ class RecipeTests(TemporaryCheckout):
         self.file.write_text("FLAGS := changed\n" + self.original)
         self.git("add", "Makefile")
         self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 95)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 96)
 
     def test_ambiguous_edits_keep_full_coverage(self):
         for edit in ["test-store: new-dependency\n", "test-store: $(KERNEL)\n\t@echo disk\nGLOBAL := x\n",
@@ -433,9 +437,9 @@ class RecipeTests(TemporaryCheckout):
                      "test-store: $(KERNEL)\n\t@echo one\\\nnext\n", "test-store: $(KERNEL)\n\t@echo \0\n"]:
             with self.subTest(edit=edit):
                 self.file.write_text(self.original.replace("test-store: $(KERNEL)\n", edit))
-                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 95)
+                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 96)
         self.file.unlink()
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 95)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", 96)
 
 
 if __name__ == "__main__":

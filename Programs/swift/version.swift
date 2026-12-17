@@ -1,13 +1,8 @@
-/// Print the identity compiled into this system image. The startup stub passes one unused word.
-@c(main)
-public func version(_ argument: Int) -> Int32 {
-    guard StandardOutput.write(SystemIdentity.name),
-        StandardOutput.write(" "),
-        StandardOutput.write(SystemIdentity.version),
-        StandardOutput.write("\n")
-    else {
-        return 1
+/// Prints the identity compiled into this system image.
+@main
+struct Version {
+    static func main() {
+        print(SystemIdentity.name, terminator: " ")
+        print(SystemIdentity.version)
     }
-
-    return 0
 }
