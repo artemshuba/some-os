@@ -73,6 +73,8 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make run-fresh` | As `make run`, with a new disk, which later runs then keep. What was on the old one is lost. |
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
+| `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
+| `make test-affected` | Recompute and run the selected checks |
 | `make test-quick` | Development checks cover the host tests, the store images, one full boot and three [focused boots on one disk](docs/TESTING.md#disk-tests). |
 | `make test` | The regular suite in `docs/TESTING.md`, stopping at the first failure. The build-system checks and the long storage traces and boot runs are separate. |
 | `make debug` | Starts QEMU halted at reset, waiting for `lldb` on `localhost:1234`, and prints the command that attaches. |

@@ -1342,6 +1342,24 @@ test-kernels:
 	@$(MAKE) --no-print-directory -j$(TEST_JOBS) $(SELFTEST_KERNEL_TARGETS) \
 		CONCURRENCY_STEP_MODE=auto PICOLIBC_STEP_MODE=auto
 
+.PHONY: test-plan test-affected test-selection test-console-host
+
+# test-plan: previews the checks for changes since the merge base with BASE (main by default).
+test-plan:
+	@python3 -I Tools/test-plan.py
+
+# test-affected: selects and runs the development checks in test-plan.
+test-affected:
+	@python3 -I Tools/test-plan.py --run
+
+# test-selection: checks path rules, Git discovery and execution without booting a guest.
+test-selection:
+	python3 -I Tests/Build/test-plan-test.py
+
+# test-console-host: checks raster text, keyboard layout and command editing on the host.
+test-console-host: check-tools
+	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests'
+
 # test-quick: runs the host tests and store images, one full boot on a new disk and three focused
 # disk boots on an image they share. `make test` has all of them.
 test-quick:
@@ -1443,9 +1461,9 @@ clean:
 
 # MARK: - Test steps
 
-# test-harness: runs the boot test and the exception-log check against a fake QEMU, to show that
-# they tell every outcome apart, and the tool of test-breakages on a small tree of its own.
-test-harness:
+# test-harness: checks test selection, boot outcomes with a fake QEMU, the disk trace
+# validator and the deliberate breakage tool without starting a guest.
+test-harness: test-selection
 	sh $(HARNESS_SELF_TEST) $(BUILD_DIR)/harness-self-test
 	python3 -I $(BREAKAGES_TEST)
 	python3 -I Tests/Boot/unfit-disk-test.py

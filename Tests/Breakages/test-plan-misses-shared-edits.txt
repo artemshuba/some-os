@@ -1,0 +1,9 @@
+why: A new shared variable alongside a test command silently bypasses the full suite.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_ambiguous_edits_keep_full_coverage
+--- old
+        if fixed != other_fixed or commands.keys() != other_commands.keys():
+--- new
+        if commands.keys() != other_commands.keys():

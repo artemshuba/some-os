@@ -1,0 +1,9 @@
+why: A source file that has not been added to the index never contributes to the plan.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_rename_index_worktree_and_untracked
+--- old
+            | names(*diff, "--") | names("ls-files", "-z", "--others", "--exclude-standard"))
+--- new
+            | names(*diff, "--"))

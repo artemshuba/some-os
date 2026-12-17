@@ -1,0 +1,9 @@
+why: A new source directory silently receives no checks beyond lint.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_shared_and_unknown_always_select_full_matrix
+--- old
+    return FALLBACK
+--- new
+    return "Documentation"

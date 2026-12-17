@@ -1,0 +1,9 @@
+why: A staged change to shared build settings disappears when the working tree restores them.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_reverted_shared_setting_requires_full_coverage
+--- old
+    snapshots = [git("show", rev + ":Makefile") for rev in (ancestor, "HEAD", "")]
+--- new
+    snapshots = [git("show", rev + ":Makefile") for rev in (ancestor, "HEAD")]

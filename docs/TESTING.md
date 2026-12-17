@@ -9,6 +9,75 @@ The [Makefile](../Makefile) defines the required diagnostics and pass criteria f
 each guest, including `BOOT_MEMORY_LINE` and `TIMER_LINE_START`. See the
 [agent instructions](../AGENTS.md) for when to run each suite.
 
+## Selecting checks during development
+
+Run `make test-plan` at the repository root to see the changed paths grouped by
+reason, the final list of targets and the expected number of QEMU boots.
+`make test-affected` reads the current changes again and executes that plan.
+The preview never starts tests. Both commands use the same [selection rules](../Tools/test-plan.py).
+
+The default comparison starts at the merge base of `HEAD` and the local `main`
+branch. The planner also includes staged and unstaged changes, deletions and
+untracked files outside Git's ignore rules. A rename contributes both paths.
+On a clean `main`, the default plan is empty. Use `BASE=HEAD` for just the
+uncommitted work, even on a long-lived branch. Use `BASE=HEAD^` to include
+the latest commit. A missing base, unrelated histories or an unresolved index
+stop selection.
+
+```sh
+make test-plan BASE=HEAD
+make test-affected BASE=HEAD
+python3 -I Tools/test-plan.py Fonts/SwiftBird.txt Domains/Keyboard/Keyboard.swift
+```
+
+Explicit file names simulate a change for preview only. Targets from different
+areas are combined once. The final list removes checks already covered by
+`test`, `test-host` or `test-uefi-kernel`. Counts assume the default test settings.
+
+| Change | Main coverage | QEMU boots |
+| --- | --- | ---: |
+| Project documentation | Lint | 0 |
+| Console unit tests | Lint and the console host suites | 0 |
+| Console font, text logo or terminal | Text rendering and EFI terminal | 8 |
+| Keyboard layout or keyboard domain | Input and EFI terminal | 12 |
+| Console session | All EFI product tests | 17 |
+| Display driver or screen protocol | Direct display, short replies and EFI product | 21 |
+| Storage engine | Full direct integration boot and storage tests | 28 |
+| Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
+| Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
+| Shared code, root build or unknown path | Direct suite, EFI product, loader and direct-kernel refusal | 88 |
+
+For the root `Makefile`, Git comparisons can narrow the plan to individual
+test recipes. The [planner](../Tools/test-plan.py) recognizes a fixed set
+of single-target rules with one-line headers and tab-indented commands.
+Only those commands may differ between the merge base, `HEAD`, the index
+and the working tree. Changes to prerequisites, common flags, helper
+definitions, other rules or even surrounding comments keep the full suite.
+A preview with just the path `Makefile` also keeps the full suite.
+
+For these recipe-only changes, the planner keeps a changed rule even when
+another target covers the same cases.
+For example, `test-uefi-kernel` calls the terminal tests in `Loader/Makefile`.
+If the root `test-terminal` recipe changed too, the plan includes both.
+Boot counts assume each recipe still starts its usual number of guests.
+
+Every nonempty plan includes lint. `test-console-host` runs the raster text,
+keyboard layout and console line suites. Changes to domain code can also
+require `test-fixture` and `test-hosted-seam`. These checks start no guests.
+
+Run selection in the checkout with Git history. Plans use `make` by default.
+The optional local Git setting `someos.testRunner` names a command that accepts
+Make targets and returns their exit status. It handles every nonempty plan,
+including lint and host tests. The command receives only the selected target
+names as separate arguments. A command failure stops the run. With no changes
+nothing runs.
+
+Path rules describe known consumers. A new dependency can require more checks.
+Keep the [selection tests](../Tests/Build/test-plan-test.py) in step with the
+source tree and run `make test-selection` without QEMU. Selection does not
+change stage acceptance or schedule the separate build-system, deliberate
+breakage and long storage tests.
+
 ## EFI image and handoff
 
 `make test-keyboard` runs four EFI boots. The first two send QEMU monitor key events
@@ -269,6 +338,10 @@ The intact copy must pass first. A breakage of `Support` or of a library names a
 `FILTER=`, and takes some 15 seconds; one that needs a kernel takes about 30, and more when it hangs the
 boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step printed. It is not part of
 `make test`: run it when a stage ends, and for the breakages of a mechanism that changes.
+
+The selection tests must catch [an unrecognized path losing coverage](../Tests/Breakages/test-plan-drops-unknown-paths.txt),
+[an untracked file being omitted](../Tests/Breakages/test-plan-ignores-new-files.txt)
+and [a conflicted index being accepted](../Tests/Breakages/test-plan-accepts-conflicts.txt).
 
 ### What the breakages show
 
