@@ -42,10 +42,11 @@ areas are combined once. The final list removes checks already covered by
 | Keyboard layout or keyboard domain | Input and EFI terminal | 12 |
 | Console session | All EFI product tests | 17 |
 | Display driver or screen protocol | Direct display, short replies and EFI product | 21 |
+| Swift application or its runtime | `test-swift-apps`, the direct boot and all EFI product tests | 19 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
-| Shared code, root build or unknown path | Direct suite, EFI product, loader and direct-kernel refusal | 88 |
+| Shared code, root build or unknown path | Direct suite, EFI product, loader and direct-kernel refusal | 89 |
 
 For the root `Makefile`, Git comparisons can narrow the plan to individual
 test recipes. The [planner](../Tools/test-plan.py) recognizes a fixed set
@@ -182,6 +183,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-task-switch` | `Scheduler.yield()` from a task panics with `a task cannot block or switch its thread`, in `Scheduler.swift`, before anything changed. | Another outcome or place. |
 | `test-stack-starvation` | Typed domains started when no thread stack is left (for the thread, for the domain's own code, for its supervisor) end `not started` and give back everything they were given. | A domain that started, or something not given back. |
 | `test-console-writers` | Two threads wait on a full console channel. A single drain must let both finish without a line feed. In a separate round a stop must reach the second writer before the reader runs. | The observer had to release a stranded writer, the stop missed its writer, a timeout or an unexpected exception. |
+| `test-swift-apps` | Swift programs print what they should and fail when they cannot. `Tests/Programs/swift-output-test.c` runs the runtime's own `output.c` on macOS, each case in a new process: the length of every request around a line feed and the buffer's end, and four kinds of failed write. `check-swift-programs.py` checks each linked image: one entry, no allocator, nothing undefined, the buffer in writable memory. A kernel built with `-DSELFTEST_SWIFT_APPS` then compares every byte `version`, `printer` and `longline` write, runs each without a console, and stops one that waits for room, all twice (`Kernel/Core/Boot/ApplicationsDemonstration.swift`). `printer` runs twice on one open channel, as the reader ends the last line itself and would hide an added line feed. | The case and what differed; an image's fault; a program with another status or other bytes; something not given back. |
 | `test-domain-stops` | A typed domain may end at any of its kernel entries and waits, and leaves nothing behind (rules 17 to 20, 23 to 25). A kernel built with `-DSELFTEST_DOMAIN_STOPS` runs sweeps in place of the demonstrations (`Kernel/Core/Boot/DomainStops`): a sweep runs the same domains again and again and ends one of them as its first kernel entry ends, then its second, and so on until it finishes by itself; another does the same at each of its waits, when none of its tasks can run. After each round the page frames, heap bytes, thread stacks, slots and device lines are as before, and no task woke late. The filler and the checker, ping and pong, and the entropy domain are stopped; the counter is faulted, and its next life must serve the client to the end; then it is asked to stop just before the fault, and no other life may start. Last, a domain is stopped while it waits in a full console. The exception log holds exactly the faults the kernel counted. | The sweep, `round <n>: ` and what went wrong, then a panic; a hang; a missing line. |
 | `test-memory` | With 256 MiB the kernel prints the larger memory range the device tree gives, and its page line. | The 128 MiB line, or another page line. |
 | `test-second-owner` | Claiming the console's node twice panics with `the device tree has no such device`. | Another outcome. |
@@ -319,7 +321,7 @@ cases without starting a guest.
 - **`make test-build-system`:** checks the build in a scratch copy of the tree: an up-to-date tree
   builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the
-  link; `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
+  link; a change to the Swift programs' runtime relinks those programs alone; `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
 
 ## Regression checks with deliberate breakages
 
@@ -344,6 +346,11 @@ boot. `ONLY=<name>` tries one, and `build/breakages/logs` keeps what each step p
 The selection tests must catch [an unrecognized path losing coverage](../Tests/Breakages/test-plan-drops-unknown-paths.txt),
 [an untracked file being omitted](../Tests/Breakages/test-plan-ignores-new-files.txt)
 and [a conflicted index being accepted](../Tests/Breakages/test-plan-accepts-conflicts.txt).
+
+`test-swift-apps` must catch [a tail lost at exit](../Tests/Breakages/swift-output-loses-its-tail.txt),
+[a refusal forgotten before the exit](../Tests/Breakages/swift-output-forgets-a-refusal.txt) and
+[lines held until the buffer is full](../Tests/Breakages/swift-output-holds-its-lines.txt), whose text
+arrives complete and differs only in its requests.
 
 ### What the breakages show
 
@@ -375,6 +382,7 @@ The kernels that panic, halt, trap or fault on purpose are compile-time variants
 one: `-DSELFTEST_PANIC`, `-DSELFTEST_HANG`, `-DSELFTEST_TRAP`, `-DSELFTEST_SECOND_OWNER`, and the
 fault kernels `-DSELFTEST_FAULT`, `_FAULT_NULL`, `_FAULT_WRITE`, `_FAULT_EXECUTE` and
 `_FAULT_OVERFLOW`, and `-DSELFTEST_CORE_FAULT`, each with `-DSELFTEST_DELIBERATE_FAULT` beside it, the console test `-DSELFTEST_CONSOLE_WRITERS` (`Kernel/Core/Boot/ConsoleWritersDemonstration.swift`),
+the Swift programs' test `-DSELFTEST_SWIFT_APPS`,
 the sweeps `-DSELFTEST_DOMAIN_STOPS` (`Kernel/Core/Boot/DomainStops`), and the kernels
 that test the drivers and the storage domain, `-DSELFTEST_DISK_DEPARTURES`,
 `-DSELFTEST_SHORT_REPLIES`, `-DSELFTEST_STORAGE_FAULTS`, `-DSELFTEST_STORAGE_LIMITS`,

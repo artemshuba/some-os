@@ -29,6 +29,9 @@ SECTIONS
     . = ALIGN(BOX_PAGE_SIZE);
     .rodata : {
         *(.rodata .rodata.*)
+        /* A Swift object's allocated section. Left unplaced, it gets a page of its own, or a place
+         * that depends on which sections follow. */
+        *(.swift_modhash)
     }
 
     /*

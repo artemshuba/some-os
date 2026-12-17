@@ -44,6 +44,13 @@ PROGRAM_SOURCE=Programs/first.S
 PROGRAM_STEP='-T Programs/box.ld -o build/programs/first.elf'
 BUNDLE_STEP='Box/bundle.S'
 
+# The Swift programs' own runtime: its header, a source to add to it, the programs linked with it, and a
+# C program that is not.
+SWIFT_RUNTIME_HEADER=Programs/swift/runtime/output.h
+SWIFT_RUNTIME_ADDITION=Programs/swift/runtime/scratch.c
+SWIFT_PROGRAMS='version printer longline'
+C_PROGRAM=hello
+
 # What make prints when a bundled program has no source.
 SOURCELESS_PROGRAM_ERROR='the bundled program first has no source'
 
@@ -165,6 +172,33 @@ program_edit_rebuilds_bundle() {
     scratch_make build && printed "$PROGRAM_STEP" && printed "$BUNDLE_STEP" && printed "$LINK_STEP"
 }
 check "editing a program rebuilds its image, the bundle and the link" program_edit_rebuilds_bundle
+check "then a build runs nothing" build_does_nothing
+
+# The Swift programs share a runtime of their own: an edit to it, and a source added to it, must relink
+# each of them and the bundle, and leave the C programs, which have another start, alone.
+swift_programs_relinked() {
+    for program in $SWIFT_PROGRAMS; do
+        printed "-o build/programs/$program.elf" || return 1
+    done
+    ! printed "-o build/programs/$C_PROGRAM.elf"
+}
+swift_runtime_edit_relinks() {
+    sed 's/^#define OUTPUT_BUFFER_SIZE .*/#define OUTPUT_BUFFER_SIZE 512/' "$scratch/$SWIFT_RUNTIME_HEADER" \
+        > "$scratch/header" && mv "$scratch/header" "$scratch/$SWIFT_RUNTIME_HEADER"
+    scratch_make build && swift_programs_relinked && printed "$BUNDLE_STEP" && printed "$LINK_STEP"
+}
+swift_runtime_addition_relinks() {
+    printf 'const int build_system_test_scratch = 1;\n' > "$scratch/$SWIFT_RUNTIME_ADDITION"
+    scratch_make build && swift_programs_relinked
+}
+swift_runtime_deletion_relinks() {
+    rm "$scratch/$SWIFT_RUNTIME_ADDITION"
+    scratch_make build && swift_programs_relinked
+}
+check "editing the Swift runtime's header relinks the Swift programs alone, and the bundle" swift_runtime_edit_relinks
+check "then a build runs nothing" build_does_nothing
+check "adding a source to the Swift runtime relinks the Swift programs alone" swift_runtime_addition_relinks
+check "deleting it relinks them again" swift_runtime_deletion_relinks
 check "then a build runs nothing" build_does_nothing
 
 # The program's old image is still in build/: the bundle must not carry it.

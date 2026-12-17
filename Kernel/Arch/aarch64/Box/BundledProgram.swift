@@ -60,8 +60,14 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// Writes to its console for ever, until it waits for room: `Programs/flooder.c`.
     case flooder
 
-    /// Prints the bundled system identity from Embedded Swift at EL0.
+    /// Prints the bundled system identity from Embedded Swift at EL0: `Programs/swift/version.swift`.
     case version
+
+    /// Prints values of several kinds and returns without ending its line: `Programs/swift/printer.swift`.
+    case printer
+
+    /// Prints one line longer than its buffer, without ending it: `Programs/swift/longline.swift`.
+    case longline
 
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 
@@ -73,7 +79,7 @@ public enum BundledProgram: UInt64, CaseIterable {
         switch self {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
-            .fpstate, .heapedge, .flooder, .version:
+            .fpstate, .heapedge, .flooder, .version, .printer, .longline:
             0
         }
     }
