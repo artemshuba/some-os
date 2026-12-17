@@ -9,6 +9,9 @@ final class Canvas {
     private var scene = LayerScene()
     private var output: LayerOutput
     private var tracks = LayerMotion(bounds: Rect(-148, -128, 292, 204))
+    private var frameTime: Double?
+    private var springStart: Double = 0
+    private var eventTime: Double = 0
     private let frontID = LayerID(.front, 0)
     private var width: Int
     private var height: Int
@@ -70,7 +73,45 @@ final class Canvas {
             throw GraphicsError.invalidGeometry
         }
 
+        try window.verifyInterruptions(initial: initial)
         try lines.write(to: directory.appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// Click, drag back, release, then click before AppKit draws another frame.
+    private func verifyInterruptions(initial: [UInt8]) throws {
+        try move(to: true, at: 3, reduced: false)
+        _ = try sample(at: 4)
+        try drag(to: offset, at: 4.1)
+        try drag(to: Point(32, 12), at: 4.2)
+        try move(to: false, at: 4.21, reduced: false)
+        _ = try sample(at: 4.21)
+        let released = offset
+        let visible = pixels
+        try move(to: true, at: 4.31, reduced: false)
+        _ = try sample(at: 4.31)
+        guard offset == released, pixels == visible else {
+            print("Click jumped from \(released) to \(offset)")
+            throw GraphicsError.invalidGeometry
+        }
+
+        // A second interruption must also preserve the last drawn state and its velocity.
+        _ = try sample(at: 4.32)
+        let interrupted = offset
+        guard interrupted.x < released.x else { throw GraphicsError.invalidGeometry }
+        try move(to: false, at: 4.42, reduced: false)
+        _ = try sample(at: 4.42)
+        guard offset == interrupted else { throw GraphicsError.invalidGeometry }
+        _ = try sample(at: 6)
+        guard pixels == initial else { throw GraphicsError.invalidGeometry }
+
+        // Two releases can arrive before AppKit draws even the first frame.
+        try drag(to: offset, at: 7)
+        try drag(to: Point(60, 10), at: 7.1)
+        let pending = pixels
+        try move(to: true, at: 7.11, reduced: false)
+        try move(to: false, at: 7.23, reduced: false)
+        _ = try sample(elapsed: 0)
+        guard pixels == pending else { throw GraphicsError.invalidGeometry }
     }
 
     /// Open with both cards in place.
@@ -109,20 +150,35 @@ final class Canvas {
     /// Retarget a click or release from a drag, using the same two endpoints as the guest.
     func move(to moved: Bool, at time: Double, reduced: Bool) throws {
         let target = moved ? Point(92, 38) : Point(0, 0)
-        try tracks.move(frontID, by: .front, to: target, at: time, in: scene, reduced: reduced)
+        // A click interrupts the frame the view drew. Advancing the old spring through an
+        // unpainted interval would start the new motion at a position the user never saw.
+        let start = frameTime ?? time
+        try tracks.move(frontID, by: .front, to: target, at: start, in: scene, reduced: reduced)
+        frameTime = start
+        springStart = start
+        eventTime = time
     }
 
     /// Capture is direct and bounded by the visible postcard area.
     func drag(to point: Point, at time: Double) throws {
+        if tracks.active { tracks.cancel(.front) }
         try tracks.drag(frontID, by: .front, to: point, at: time, in: &scene)
+        frameTime = nil
         _ = try render()
     }
 
     /// Returns whether another display callback is needed.
     func sample(at time: Double) throws -> Bool {
+        try sample(elapsed: time - eventTime)
+    }
+
+    /// The window starts playback on its first draw after release, using a monotonic elapsed time.
+    func sample(elapsed: Double) throws -> Bool {
         guard tracks.active else { return false }
+        let time = springStart + elapsed
         try tracks.advance(at: time, in: &scene)
         _ = try render()
+        frameTime = tracks.active ? time : nil
         return tracks.active
     }
 

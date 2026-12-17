@@ -9,6 +9,7 @@ final class LayerView: NSView {
     private var link: CADisplayLink?
     private var origin: NSPoint?
     private var pressedAt: Double = 0
+    private var firstDraw: Double?
     private var start = Point(0, 0)
     private var dragged = false
 
@@ -35,8 +36,11 @@ final class LayerView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard let canvas else { return }
+        link?.isPaused = true
         origin = event.locationInWindow
-        pressedAt = CACurrentMediaTime()
+        start = canvas.offset
+        pressedAt = event.timestamp
         dragged = false
     }
 
@@ -44,17 +48,15 @@ final class LayerView: NSView {
         guard let origin, let canvas else { return }
         let dx = Float(event.locationInWindow.x - origin.x)
         let dy = Float(origin.y - event.locationInWindow.y)
-        let time = CACurrentMediaTime()
+        guard dragged || dx * dx + dy * dy >= 4 else { return }
 
         do {
             if !dragged {
-                start = canvas.offset
                 try canvas.drag(to: start, at: pressedAt)
-                link?.isPaused = true
                 dragged = true
             }
 
-            try canvas.drag(to: Point(start.x + dx, start.y + dy), at: time)
+            try canvas.drag(to: Point(start.x + dx, start.y + dy), at: event.timestamp)
             needsDisplay = true
         } catch {
             NSSound.beep()
@@ -66,27 +68,20 @@ final class LayerView: NSView {
         origin = nil
         moved = dragged ? canvas.offset.x > 46 : !moved
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let time = CACurrentMediaTime()
 
         do {
-            try canvas.move(to: moved, at: time, reduced: reduced)
-            link?.isPaused = try !canvas.sample(at: time)
+            try canvas.move(to: moved, at: event.timestamp, reduced: reduced)
+            firstDraw = nil
+            link?.isPaused = false
             needsDisplay = true
         } catch {
             NSSound.beep()
         }
     }
 
+    /// Display-link callbacks may be coalesced. Only drawing advances the visible state.
     @objc private func frame(_ sender: CADisplayLink) {
-        guard let canvas else { return }
-        let start = CACurrentMediaTime()
-
-        do {
-            sender.isPaused = try !canvas.sample(at: start)
-            needsDisplay = true
-        } catch {
-            sender.isPaused = true
-        }
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -103,6 +98,13 @@ final class LayerView: NSView {
             }
 
             try canvas?.resize(width: width, height: height, scale: scale)
+
+            if let canvas, let link, !link.isPaused {
+                let now = CACurrentMediaTime()
+                let start = firstDraw ?? now
+                firstDraw = start
+                link.isPaused = try !canvas.sample(elapsed: now - start)
+            }
         } catch {
             NSColor.windowBackgroundColor.setFill()
             bounds.fill()

@@ -189,7 +189,11 @@ two Double refinements of `sqrtf` keep the calculation freestanding. Mechanical
 energy must bound both displacement by 0.05 point and speed by 0.5 point/s before
 the track snaps to rest.
 
-On macOS a single view uses its display link while motion is active. The viewer
+On macOS a single view uses its display link while motion is active. The link requests
+a draw. The view samples the spring when AppKit actually draws. Pressing pauses the
+card at the last drawn sample. A click redirects from that position and velocity,
+starting the new clock on the first draw. A drag of at least two points takes over
+the position and estimates speed from the input timestamps. The viewer
 shares the graph, spring and rasterizer with the guest. The
 [timing probe](../../Tools/LayerViewer/TimingProbe.swift) records the display link's
 timestamp and predicted next refresh when available, plus separate timed software
