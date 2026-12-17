@@ -32,10 +32,25 @@ def exchange(process, wire, guest, mac, folder):
     sent = set()
     expected = 0
     waiting = False
+    saw_fault_tx = False
 
     def send(number):
         wire.sendto(packet(mac, number), guest)
         sent.add(number)
+
+    def accept(data, sender):
+        nonlocal expected, saw_fault_tx
+        if sender != guest:
+            raise RuntimeError("unexpected wire peer")
+        # Reset may cancel the one published TX before QEMU takes it.
+        if expected == 0 and not saw_fault_tx and 301 in sent and data == packet(mac, 301, True):
+            saw_fault_tx = True
+            return
+        if expected > 260 or data != packet(mac, expected, True):
+            raise RuntimeError(f"bad frame {expected}: {len(data)} bytes, prefix {data[:20].hex()}")
+        expected += 1
+        if 2 <= expected <= 256 or expected == 259:
+            send(expected)
 
     def advance():
         if waiting and expected == 1 and 1 not in sent:
@@ -43,6 +58,11 @@ def exchange(process, wire, guest, mac, folder):
         if b"net: pause\r\n" in serial and expected == 257 and 401 not in sent:
             for number in range(401, 409):
                 send(number)
+        if b"net: receiver closed\r\n" in serial and expected == 260 and 501 not in sent:
+            for number in range(501, 509):
+                send(number)
+        if b"net: one more\r\n" in serial and 509 not in sent:
+            send(509)
 
     with selectors.DefaultSelector() as events:
         events.register(process.stdout, selectors.EVENT_READ)
@@ -54,29 +74,11 @@ def exchange(process, wire, guest, mac, folder):
                 raise RuntimeError(f"timeout awaiting frame {expected}, sent {len(sent)}")
             for key, _ in ready:
                 if key.fileobj == wire:
-                    data, sender = wire.recvfrom(65536)
-                    if sender != guest:
-                        raise RuntimeError("unexpected wire peer")
-                    # Reset may cancel this TX before QEMU takes it.
-                    if expected == 0 and data == packet(mac, 301, True):
-                        continue
-                    if expected > 259 or data != packet(mac, expected, True):
-                        raise RuntimeError(f"bad frame {expected}: {len(data)} bytes, prefix {data[:20].hex()}")
-                    expected += 1
-                    if 2 <= expected <= 256 or expected == 259:
-                        send(expected)
+                    accept(*wire.recvfrom(65536))
                 else:
                     chunk = os.read(process.stdout.fileno(), 8192)
                     if not chunk:
                         events.unregister(process.stdout)
-                        if expected != 260:
-                            wire.setblocking(False)
-                            try:
-                                data, sender = wire.recvfrom(65536)
-                            except BlockingIOError:
-                                data, sender = None, None
-                            if expected == 259 and sender == guest and data == packet(mac, 259, True):
-                                expected += 1
                         events.unregister(wire)
                         break
                     serial.extend(chunk)
@@ -90,9 +92,19 @@ def exchange(process, wire, guest, mac, folder):
     status = process.wait(timeout=max(0.1, deadline - time.monotonic()))
     if b"Address already in use" in serial:
         raise FileExistsError("guest port in use")
-    required = (b"net: features 0x0000000100000020 queues 64 64", b"net: RX 265 delivered 261 dropped 4 TX 260", b"net: stopped, faulted, restarted, "
+    # Serial EOF and the last datagram can become readable in either order.
+    # After QEMU exits, validate everything left on the socket, including any duplicate.
+    wire.setblocking(False)
+    while True:
+        try:
+            frame = wire.recvfrom(65536)
+        except BlockingIOError:
+            break
+        accept(*frame)
+
+    required = (b"net: features 0x0000000100000020 queues 64 64", b"net: RX 274 delivered 261 dropped 13 TX 261", b"net: stopped, faulted, restarted, "
                 b"all pages, slots, stacks and lines returned", b": BOOT PASS")
-    if status or expected != 260 or len(sent) != 266 or not all(line in serial for line in required):
+    if status or expected != 261 or len(sent) != 275 or not all(line in serial for line in required):
         raise RuntimeError(f"network verdict failed: exit={status} sent={len(sent)} verified={expected}")
     print(f"NET: host verified {expected} frames from {mac.hex(':')}, sent {len(sent)}")
 

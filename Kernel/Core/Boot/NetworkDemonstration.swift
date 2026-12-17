@@ -156,12 +156,38 @@
                 return false
             }
 
+            guard let page = port.observations.retainedPage, port.observations.reusedAfterLongFrame else {
+                console.writeDiagnostic("net: no short frame on the retained frame's DMA page\n")
+                return false
+            }
+
+            console.writeDiagnostic("net: short frame reused first RX page ")
+            console.write(decimal: page)
+            console.write("\n")
             console.writeDiagnostic("net: pause\n")
             guard until({ port.postedReceives == posted + 264 && port.line.waiterCount == NetworkDevice.receiveCount }),
                 live.delivery.pagesInUse == NetworkDevice.deliveryCount, live.resume?.sendWithoutWaiting(true) == true,
-                let final = receipt(live), final.received == 265, final.dropped == 4, final.transmitted == 260
+                let reply = receipt(live), reply.received == 265, reply.dropped == 4, reply.transmitted == 260
             else {
                 console.writeDiagnostic("net: overload recovery failed\n")
+                return false
+            }
+
+            console.writeDiagnostic("net: receiver closed\n")
+            guard until({ port.postedReceives == posted + 273 && port.line.waiterCount == NetworkDevice.receiveCount })
+            else {
+                console.writeDiagnostic("net: stranded RX slots after receiver closed, waiters ")
+                console.write(decimal: port.line.waiterCount)
+                console.write("\n")
+                return false
+            }
+
+            console.writeDiagnostic("net: one more\n")
+            guard until({ port.postedReceives == posted + 274 && port.line.waiterCount == NetworkDevice.receiveCount }),
+                live.delivery.pagesInUse == 0, live.resume?.sendWithoutWaiting(true) == true,
+                let final = receipt(live), final.received == 274, final.dropped == 13, final.transmitted == 261
+            else {
+                console.writeDiagnostic("net: traffic after receiver closed failed\n")
                 return false
             }
 
@@ -170,14 +196,14 @@
             guard live.client.join().isFinish, endings.count == 2,
                 case .faultedInCode(.runTimeCheckFailed) = endings[0], endings[1].isFinish,
                 live.balanced, port.isQuiet, port.overlappingHeads > 0,
-                port.observations.reusedAfterLongFrame, port.observations.distinctDirections,
+                port.observations.distinctDirections,
                 before.bufferPagesInUse == KernelHeap.bufferPagesInUse
             else {
                 console.writeDiagnostic("net: bad lifetime\n")
                 return false
             }
 
-            console.writeDiagnostic("net: RX 265 delivered 261 dropped 4 TX 260 untouched ")
+            console.writeDiagnostic("net: RX 274 delivered 261 dropped 13 TX 261 untouched ")
             console.write(decimal: final.untouchedCounts)
             console.write(" overlaps ")
             console.write(decimal: port.overlappingHeads)

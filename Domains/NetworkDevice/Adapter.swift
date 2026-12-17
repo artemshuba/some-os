@@ -10,6 +10,7 @@ actor Adapter {
     private let delivery: PageAllowance
     private let output: Sender<LinkFrame>
     private var transmitPage: PageBuffer?
+    private var receiverClosed = false
     private var received = 0
     private var dropped = 0
     private var transmitted = 0
@@ -98,7 +99,10 @@ actor Adapter {
                 do throws(ChannelError) {
                     try await output.send(message)
                 } catch {
-                    return
+                    guard error == .closed else { return }
+                    // TX may outlive the receiving endpoint. Keep collecting the reposted slot.
+                    receiverClosed = true
+                    dropped &+= 1
                 }
             } else {
                 dropped &+= 1
@@ -113,7 +117,7 @@ actor Adapter {
                 untouchedCounts &+= 1
             }
 
-            guard let length = VirtioNetHeader.length(bytes, written: written),
+            guard !receiverClosed, let length = VirtioNetHeader.length(bytes, written: written),
                 var copy = try? delivery.take(pages: 1)
             else { return nil }
 

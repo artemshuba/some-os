@@ -28,7 +28,11 @@
 
             let rx = DomainServices.makeChannel(
                 of: LinkFrame.self, capacity: NetworkDevice.deliveryCount, senderHeldBy: driver.holder,
-                receiverHeldBy: client.holder)
+                receiverHeldBy: .kernel)
+            // Let the client drop only RX while keeping its borrowed grant for a final TX.
+            let inbox = DomainServices.makeChannel(
+                of: Receiver<LinkFrame>.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: client.holder)
+            guard inbox.first.sendWithoutWaiting(rx.second) else { panic("net: receiver transfer failed") }
             let tx = DomainServices.makeChannel(
                 of: LinkFrame.self, capacity: 1, senderHeldBy: client.holder, receiverHeldBy: driver.holder)
             let receipts = DomainServices.makeChannel(
@@ -46,7 +50,7 @@
             client.start(
                 NetworkProbe.self,
                 granting: ProbeGrant(
-                    output: tx.first, input: rx.second, reports: receipts.second,
+                    output: tx.first, input: inbox.second, reports: receipts.second,
                     allowance: DomainServices.mintAllowance(over: outgoing, heldBy: client.holder),
                     retained: proof.first, resume: gate.second, result: feedback.first, exchange: exchange))
 

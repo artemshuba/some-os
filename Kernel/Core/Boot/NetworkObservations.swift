@@ -4,7 +4,7 @@
     /// A single DMA account allocates TX first and then the eight RX slots. Record only
     /// account-relative page numbers so a diagnostic cannot keep frames alive over reset.
     struct NetworkObservations {
-        private var longPages: [Int] = []
+        private(set) var retainedPage: Int?
         private(set) var reusedAfterLongFrame = false
         private(set) var distinctDirections = true
 
@@ -15,11 +15,13 @@
             }
 
             if number == 1 { distinctDirections = false }
-            if written == VirtioNetHeader.size + EthernetFrame.maximumBytes && !longPages.contains(number) {
-                longPages.append(number)
+
+            // The first request arrives alone. Its copy is the one the client retains.
+            if retainedPage == nil && written == VirtioNetHeader.size + EthernetFrame.maximumBytes {
+                retainedPage = number
             }
 
-            if written == VirtioNetHeader.size + 60 && longPages.contains(number) {
+            if written == VirtioNetHeader.size + 60 && retainedPage == number {
                 reusedAfterLongFrame = true
             }
         }

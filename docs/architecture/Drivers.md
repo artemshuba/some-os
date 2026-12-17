@@ -162,7 +162,8 @@ address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy dev
    (`VirtioDeviceType.acceptedFeatures`: `VIRTIO_F_VERSION_1` always, required; the block
    device's read-only and flush bits or the network device's required MAC bit), `FEATURES_OK` checked, then each queue selected, checked,
    sized and cleared over its page, and finally `DRIVER_OK`. The port keeps the features agreed.
-   The transport returns a fresh `SplitQueue` for each queue, and the queue writes the split rings
+   The transport restarts each `SplitQueue` in place when its base and size are unchanged.
+   The queue writes the split rings
    (virtio 1.3, 2.7): each request a chain of descriptors (`VIRTQ_DESC_F_NEXT`), at fixed offsets
    in the page, with a `DMB ISH` before the ring's `idx` and before the notification;
    `VirtqueueIndices` (`Support`, tested on the host) does the arithmetic: the free descriptors,

@@ -4,7 +4,7 @@ import someOS
 /// The test peer gets the public link and test coordination channels, never the device.
 public struct ProbeGrant: ~Copyable, Sendable {
     let output: Sender<LinkFrame>
-    let input: Receiver<LinkFrame>
+    let input: Receiver<Receiver<LinkFrame>>
     let reports: Receiver<LinkReport>
     let allowance: PageAllowance
     let retained: Sender<LinkFrame>
@@ -13,7 +13,7 @@ public struct ProbeGrant: ~Copyable, Sendable {
     let exchange: Bool
 
     public init(
-        output: consuming Sender<LinkFrame>, input: consuming Receiver<LinkFrame>,
+        output: consuming Sender<LinkFrame>, input: consuming Receiver<Receiver<LinkFrame>>,
         reports: consuming Receiver<LinkReport>,
         allowance: consuming PageAllowance, retained: consuming Sender<LinkFrame>, resume: consuming Receiver<Bool>,
         result: consuming Sender<LinkReport>, exchange: Bool
