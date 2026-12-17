@@ -1,0 +1,9 @@
+why: A test plan starts even though the Git index has conflicting versions of the same file.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_conflict_stops_execution
+--- old
+    if git("ls-files", "-u", "-z"):
+        raise ValueError("resolve the index conflicts before selecting tests")
+--- new
