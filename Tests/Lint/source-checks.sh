@@ -389,6 +389,28 @@ check_confined() {
     done
 }
 
+# MARK: - Swift first
+
+# Check guest implementation files even before the build lists them. Keep exceptions
+# specific so a new source beside an existing adapter still gets reviewed.
+implementations=$(find Kernel Loader/EFI Loader/Support Domains Protocols Libraries Programs \
+    \( -type f -o -type l \) \( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' \)) || exit 2
+while IFS= read -r file; do
+    case "$file" in
+        '') continue ;;
+        # EL0 exercises for the C ABI, with and without picolibc.
+        Programs/flooder.c|Programs/fpstate.c|Programs/grower.c|Programs/heapedge.c|\
+        Programs/hello.c|Programs/recycler.c|Programs/standard/primes.c) continue ;;
+        # The two C runtime profiles.
+        Programs/runtime/start.c|Programs/libc/start.c|Programs/libc/console.c|Programs/libc/system.c) continue ;;
+        # Existing entry and stdout adapters in Swift executables.
+        Programs/swift/runtime/start.c|Programs/swift/runtime/output.c) continue ;;
+    esac
+    report "$file" "use Embedded Swift or document the exception and list this file in $THIS_FILE"
+done <<EOF
+$implementations
+EOF
+
 # MARK: - Layers
 
 import_violations=$(

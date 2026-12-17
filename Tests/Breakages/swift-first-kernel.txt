@@ -1,0 +1,11 @@
+why: An unlisted C++ implementation enters the kernel before any build rule mentions it.
+file: Tests/Lint/source-checks.sh
+build: check-tools
+test: lint
+sign: Extra.cpp: use Embedded Swift
+--- old
+# MARK: - Swift first
+--- new
+fixture=$(mktemp -d Kernel/Core/fixture.XXXXXX) || exit 2
+trap 'rm -f "$fixture/Extra.cpp"; rmdir "$fixture"' EXIT
+touch "$fixture/Extra.cpp"
