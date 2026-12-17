@@ -4,7 +4,7 @@ import Testing
 /// A direct boot must opt in to a focused test with one unambiguous command line.
 struct DeviceTreeBootArgumentsTests {
     private static func matches(_ build: (inout DeviceTreeBlobBuilder) -> Void) throws -> Bool {
-        try DeviceTree(DeviceTreeBlobBuilder.tree(build)).hasBootArguments("test=storage")
+        try DeviceTree(DeviceTreeBlobBuilder.tree(build)).bootArguments?.isString("test=storage") == true
     }
 
     @Test func onlyTheCompleteStringMatches() throws {
@@ -17,6 +17,18 @@ struct DeviceTreeBootArgumentsTests {
                 root.node("chosen") { $0.property("bootargs", strings: text) }
             }
             #expect(!other)
+        }
+    }
+
+    @Test func diskAndStorageAreSeparateProfiles() throws {
+        for text in ["test=disk", "test=storage", "test=disk test=storage", "test=disk\0test=storage"] {
+            let tree = try DeviceTree(
+                DeviceTreeBlobBuilder.tree { root in
+                    root.node("chosen") { $0.property("bootargs", strings: text) }
+                })
+            let arguments = try #require(tree.bootArguments)
+            #expect(arguments.isString("test=disk") == (text == "test=disk"))
+            #expect(arguments.isString("test=storage") == (text == "test=storage"))
         }
     }
 

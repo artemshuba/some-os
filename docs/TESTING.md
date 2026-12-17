@@ -1,8 +1,8 @@
 # Testing
 
 Run `make test-quick` during development. It covers `test-host`, `test-store-images`,
-`test-boot` and `test-store` using the normal kernel. Add the targets for the affected
-subsystems. Run `make test` at stage completion. It stops at the first failure, and
+one full `test-boot` and three [focused disk boots](#disk-tests) in `test-store`.
+Add the targets for the affected subsystems. Run `make test` at stage completion. It stops at the first failure, and
 each step can be rerun independently. Use `make help` to list targets.
 
 The [Makefile](../Makefile) defines the required diagnostics and pass criteria for
@@ -181,9 +181,36 @@ extra return through `arch_preempted` when a preempted job resumes.
   `STORE_DOMAIN_CPU_FAULTS` on a fresh disk or `DOMAIN_CPU_FAULTS` on the null disk,
   where the storage commit is skipped.
 
-## Storage-only boots
+## Disk tests
 
-`make test-unfit-disks` uses the [direct storage profile](architecture/Boot.md#storage-only-boot).
+The regular storage targets use [focused direct boots](architecture/Boot.md#focused-storage-boots).
+Each guest must start the cores, probe the disk, release its resources and power off.
+The exception checker uses the preemption address from the kernel under test. It rejects
+EL0 activity and requires exactly the expected number of contained faults on each boot.
+The full driver and queue-order checks remain in `test-boot`.
+
+The following targets pass `test=disk` and keep the disk client selected by the kernel.
+Each numbered boot starts a fresh guest. Persistence tests reuse the same disk image.
+
+| Target | Boots | Scribe before storage | Expected storage faults per boot |
+| --- | ---: | --- | ---: |
+| `test-store` | 3 | Yes | 1 |
+| `test-large-disk` | 2 | Yes | 1 |
+| `test-storage-pieces` | 5 | Yes | 1 |
+| `test-storage-faults` | 1 | Yes | 4 |
+| `test-storage-recovery` | 1 | Yes | 1 |
+| `test-storage-limits` | 1 | No | 0 |
+| `test-storage-space` | 1 | No | 3 |
+| `test-large-values` | 1 | No | 3 |
+| `test-storage-replay` | 1 | No | 4 |
+
+The scribe reads and writes 64 KiB in the first MiB. The disk driver then resets the
+device before storage takes over. The whole-disk clients and trace replayer run alone.
+The separate long `test-storage-boots` exercise keeps the full `make run` path.
+
+### Storage-only boots
+
+`make test-unfit-disks` passes `test=storage` to skip the scribe on every boot.
 It starts eleven fresh guests. The harness first checks that `disk-image.py keep` preserves an
 existing disk of a different size and one published during preparation. The guests then cover
 
@@ -199,11 +226,9 @@ This catches even writes of identical bytes. All nine file-backed refusal cases 
 the entire disk, including the first MiB. The null disk has only the trace check.
 The valid store is checked independently by `check-store.py author`.
 
-All eleven guests must return their resources and power off. Only the valid store permits
-one deliberate domain fault. The exception log must contain no EL0 activity. A run that
-falls back to the full demonstrations fails the profile checks. `make test-boot` retains
-the integrated driver and queue-order checks. `make test-harness` includes the trace
-and image checker's negative cases without starting a guest.
+Only the valid store permits one deliberate domain fault. The ten refused disks must
+finish without any. `make test-harness` includes the trace and image checker's negative
+cases without starting a guest.
 
 ## Outside `make test`
 

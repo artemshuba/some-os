@@ -1038,17 +1038,13 @@ DOMAIN_CPU_FAULTS := 177
 # once more, in its first life. On the null disk it has no commit to fault in.
 STORE_DOMAIN_CPU_FAULTS := 178
 
-# The faults of the kernel of test-storage-faults, whose storage domain faults in three more rounds.
-STORAGE_FAULTS_DOMAIN_CPU_FAULTS := 181
-
-# The faults of the kernel of test-storage-space, whose storage domain faults in three rounds.
-STORAGE_SPACE_DOMAIN_CPU_FAULTS := 180
-
-# The faults of the kernel of test-large-values, whose storage domain faults in three rounds, too.
-LARGE_VALUES_DOMAIN_CPU_FAULTS := 180
-
-# The faults of the kernel of test-storage-replay, whose storage domain faults in four rounds.
-STORAGE_REPLAY_DOMAIN_CPU_FAULTS := 181
+# Focused boots omit the unrelated demonstration faults. Each author round loses its
+# first storage domain once. The space and large-value tests fault in three of four
+# rounds, and the replayer in all four. Limits and refused disks take no faults.
+STORAGE_FAULTS_DOMAIN_CPU_FAULTS := 4
+STORAGE_SPACE_DOMAIN_CPU_FAULTS := 3
+LARGE_VALUES_DOMAIN_CPU_FAULTS := 3
+STORAGE_REPLAY_DOMAIN_CPU_FAULTS := 4
 
 # preemption-point: the exception-log check's option naming where a tick that preempts a typed
 # domain returns to, `arch_preempted` in the image $(1). Read by the shell when the check runs, as
@@ -1346,8 +1342,8 @@ test-kernels:
 	@$(MAKE) --no-print-directory -j$(TEST_JOBS) $(SELFTEST_KERNEL_TARGETS) \
 		CONCURRENCY_STEP_MODE=auto PICOLIBC_STEP_MODE=auto
 
-# test-quick: the tests for every day, in a few minutes: the host tests, the store's images, and the normal
-# kernel, booted once on a new disk and three times on one that it keeps. `make test` has all of them.
+# test-quick: runs the host tests and store images, one full boot on a new disk and three focused
+# disk boots on an image they share. `make test` has all of them.
 test-quick:
 	@$(MAKE) --no-print-directory test-host
 	@$(MAKE) --no-print-directory test-store-images
@@ -1576,7 +1572,26 @@ test-boot: $(KERNEL)
 STORE_TEST_DIR = $(BUILD_DIR)/boot-test/store
 STORE_DISK_IMAGE = $(STORE_TEST_DIR)/disk.img
 
-# test-store: boots the normal kernel three times on one image, which it keeps between the boots as
+# Both focused paths use the real disk. The storage profile omits the scribe even
+# on the valid image used to create refusal cases. The disk profile runs the disk
+# demonstration selected by the kernel, with the scribe only on partitioned images
+# used by the author. Whole-disk clients and the replayer must never start it.
+STORAGE_PROFILE_LINE := $(SYSTEM_NAME): storage test: disk reset, buffers, slots and interrupt lines returned
+focused-boot-arguments = --qemu-arg -append --qemu-arg test=$(1) \
+	--expect-line-start '$(CORES_LINE)' --expect-line-start '$(DOMAIN_DISK_STATUS_LINE)' \
+	--expect-line-start '$(DOMAIN_DISK_END_LINE)' --expect-line-start '$(STORAGE_PROFILE_LINE)' \
+	--reject-line-start '$(BOX_TURNOVER_LINE)' --reject-line-start '$(DOMAIN_PAINTER_END_LINE)'
+storage-profile-arguments = $(call focused-boot-arguments,storage) --reject-line-start '$(SYSTEM_NAME): domain scribe:'
+disk-with-scribe-arguments = $(call focused-boot-arguments,disk) \
+	--expect-line-start '$(DOMAIN_SCRIBE_LINE)' --expect-line-start '$(DOMAIN_SCRIBE_END_LINE)'
+disk-client-arguments = $(call focused-boot-arguments,disk) --reject-line-start '$(SYSTEM_NAME): domain scribe:'
+
+# Check the actual kernel $(1) and guest directory $(2). Only the deliberate storage
+# faults in $(3) are permitted. With no count, even one fault fails the check.
+storage-profile-log = sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) \
+	$(call preemption-point,$(1)) $(if $(3),--domain-faults $(3)) $(2)/qemu.log
+
+# test-store: boots the disk profile three times on one image, which it keeps between the boots as
 # `run` does. The first boot formats the store and commits the author's document, though the storage
 # domain's first life faults in that commit; the second finds it and commits the next edition. Each goes
 # back to the first edition at its end, so the third finds that and goes forward from the second. After
@@ -1586,24 +1601,29 @@ test-store: $(KERNEL)
 	mkdir -p $(STORE_TEST_DIR)
 	python3 -I $(DISK_IMAGE_TOOL) make $(STORE_DISK_IMAGE) $(TEST_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
-		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
-		$(KERNEL) $(STORE_TEST_DIR)/first
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(disk-with-scribe-arguments) \
+		$(store-first-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/first
+	$(call storage-profile-log,$(KERNEL),$(STORE_TEST_DIR)/first,1)
 	python3 -I $(STORE_CHECK) author $(STORE_DISK_IMAGE) 1
 	python3 -I $(DISK_IMAGE_TOOL) keep $(STORE_DISK_IMAGE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
-		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_KEPT_LINE)' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(disk-with-scribe-arguments) \
+		--expect-line-start '$(STORE_KEPT_LINE)' \
 		--expect-line-start '$(STORE_DOCUMENT_LINE)' --expect-line-start '$(STORE_NEXT_COMMIT_LINE)' \
 		--expect-line-start '$(STORE_NEXT_READ_LINE)' --expect-line-start '$(STORE_NEXT_UNCHANGED_LINE)' \
 		--expect-line-start '$(STORE_NEXT_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/second
+	$(call storage-profile-log,$(KERNEL),$(STORE_TEST_DIR)/second,1)
 	python3 -I $(STORE_CHECK) author $(STORE_DISK_IMAGE) 2
 	python3 -I $(DISK_IMAGE_TOOL) keep $(STORE_DISK_IMAGE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORE_DISK_IMAGE))' \
-		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) --expect-line-start '$(STORE_FORWARD_LINE)' \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(disk-with-scribe-arguments) \
+		--expect-line-start '$(STORE_FORWARD_LINE)' \
 		--expect-line-start '$(STORE_THIRD_COMMIT_LINE)' --expect-line-start '$(STORE_THIRD_UNCHANGED_LINE)' \
 		--expect-line-start '$(STORE_THIRD_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(STORE_TEST_DIR)/third
+	$(call storage-profile-log,$(KERNEL),$(STORE_TEST_DIR)/third,1)
 	python3 -I $(STORE_CHECK) author $(STORE_DISK_IMAGE) 3
 
-# test-large-disk: boots the normal kernel twice on a disk of 1 TiB, a sparse file, and has the host read
+# test-large-disk: boots the disk profile twice on a disk of 1 TiB, a sparse file, and has the host read
 # the store on it after: the same code, the same commits, and a store that reaches the disk's end.
 LARGE_DISK_DIR = $(BUILD_DIR)/boot-test/large-disk
 LARGE_DISK_IMAGE = $(LARGE_DISK_DIR)/disk.img
@@ -1611,13 +1631,15 @@ test-large-disk: $(KERNEL)
 	mkdir -p $(LARGE_DISK_DIR)
 	python3 -I $(DISK_IMAGE_TOOL) make $(LARGE_DISK_IMAGE) $(LARGE_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(LARGE_DISK_IMAGE))' \
-		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(disk-with-scribe-arguments) \
 		--expect-line-start '$(STORE_LARGE_EMPTY_LINE)' --expect-line-start '$(STORE_FIRST_COMMIT_LINE)' \
 		--expect-line-start '$(STORE_FIRST_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(LARGE_DISK_DIR)/first
+	$(call storage-profile-log,$(KERNEL),$(LARGE_DISK_DIR)/first,1)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(LARGE_DISK_IMAGE))' \
-		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(disk-with-scribe-arguments) \
 		--expect-line-start '$(STORE_LARGE_KEPT_LINE)' --expect-line-start '$(STORE_NEXT_COMMIT_LINE)' \
 		--expect-line-start '$(STORE_NEXT_BACK_LINE)' $(store-line-arguments) $(KERNEL) $(LARGE_DISK_DIR)/second
+	$(call storage-profile-log,$(KERNEL),$(LARGE_DISK_DIR)/second,1)
 	python3 -I $(DISK_IMAGE_TOOL) check $(LARGE_DISK_IMAGE)
 	python3 -I $(STORE_CHECK) author $(LARGE_DISK_IMAGE) 2
 	rm -f $(LARGE_DISK_IMAGE)
@@ -1630,16 +1652,6 @@ UNFIT_STORE_IMAGE = $(UNFIT_DISKS_DIR)/store.img
 SHORT_DISK_SIZE := 1424K
 DIFFERENT_DISK_SIZE := 8M
 
-# Use the same direct image for the refusal cases and the valid store they start from.
-# Only the disk queue is active. The valid store restarts once during its first commit.
-STORAGE_PROFILE_LINE := $(SYSTEM_NAME): storage test: disk reset, buffers, slots and interrupt lines returned
-storage-profile-arguments = --qemu-arg -append --qemu-arg test=storage \
-	--expect-line-start '$(CORES_LINE)' --expect-line-start '$(DOMAIN_DISK_STATUS_LINE)' \
-	--expect-line-start '$(DOMAIN_DISK_END_LINE)' --expect-line-start '$(STORAGE_PROFILE_LINE)' \
-	--reject-line-start '$(BOX_TURNOVER_LINE)' --reject-line-start '$(DOMAIN_PAINTER_END_LINE)'
-storage-profile-log = sh $(EXCEPTION_LOG_CHECK) --expect power-off --interrupts $(TICK_INTERRUPTS) \
-	$(call preemption-point,$(KERNEL)) $(if $(filter store,$(1)),--domain-faults 1) $(UNFIT_DISKS_DIR)/$(1)/qemu.log
-
 # unfit-boot: the recipe lines that boot on a disk unfit as $(1) says, $(UNFIT_DISKS_DIR)/$(1).img, with the
 # machine flags $(2), and require the storage domain's reason, and that it wrote nothing there.
 define unfit-boot
@@ -1647,7 +1659,7 @@ define unfit-boot
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(2),$(UNFIT_DISKS_DIR)/disk.img)' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,$(1)) \
 		$(KERNEL) $(UNFIT_DISKS_DIR)/$(1)
-	$(call storage-profile-log,$(1))
+	$(call storage-profile-log,$(KERNEL),$(UNFIT_DISKS_DIR)/$(1))
 	python3 -I $(UNFIT_DISK_TOOL) check $(UNFIT_DISKS_DIR)/$(1).img $(UNFIT_DISKS_DIR)/disk.img \
 		$(UNFIT_DISKS_DIR)/$(1)/qemu.log
 
@@ -1683,7 +1695,7 @@ test-unfit-disks: $(KERNEL)
 	python3 -I $(DISK_IMAGE_TOOL) make $(UNFIT_DISKS_DIR)/short.img $(SHORT_DISK_SIZE)
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,null) \
 		$(KERNEL) $(UNFIT_DISKS_DIR)/null
-	$(call storage-profile-log,null)
+	$(call storage-profile-log,$(KERNEL),$(UNFIT_DISKS_DIR)/null)
 	python3 -I $(UNFIT_DISK_TOOL) trace $(UNFIT_DISKS_DIR)/null/qemu.log
 	$(call unfit-boot,read-only,$(subst $(NULL_DISK),$(NULL_DISK)$(comma)read-only=on,$(QEMU_MACHINE_FLAGS)))
 	$(call unfit-boot,no-flush,$(subst drive=disk,drive=disk$(comma)config-wce=off$(comma)write-cache=off,$(QEMU_MACHINE_FLAGS)))
@@ -1691,7 +1703,7 @@ test-unfit-disks: $(KERNEL)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(UNFIT_STORE_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
 		$(storage-profile-arguments) $(KERNEL) $(UNFIT_DISKS_DIR)/store
-	$(call storage-profile-log,store)
+	$(call storage-profile-log,$(KERNEL),$(UNFIT_DISKS_DIR)/store,1)
 	python3 -I $(STORE_CHECK) author $(UNFIT_STORE_IMAGE) 1
 	$(foreach kind,first-version later-version two-stores grown torn-mark other-mark,$(call unfit-store-boot,$(kind)))
 
@@ -1712,12 +1724,10 @@ test-storage-faults:
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(store-first-line-arguments) \
 		--expect-line-start '$(STORE_NOT_REPEATED_LINE)' --expect-line-start '$(STORE_LIVES_FLUSH_LINE)' \
 		--expect-line-start '$(STORE_LIVES_QUEUED_LINE)' --expect-line-start '$(STORE_LIVES_ANSWER_LINE)' \
-		--expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		$(disk-with-scribe-arguments) \
 		$(BUILD_DIR)/selftest-storage-faults/kernel.elf $(STORAGE_FAULTS_DIR)
 	sh Tests/Boot/check-storage-lives.sh $(STORAGE_FAULTS_DIR)/serial.log
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
-		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-faults/kernel.elf,$(STORAGE_FAULTS_DOMAIN_CPU_FAULTS)) \
-		$(STORAGE_FAULTS_DIR)/qemu.log
+	$(call storage-profile-log,$(BUILD_DIR)/selftest-storage-faults/kernel.elf,$(STORAGE_FAULTS_DIR),$(STORAGE_FAULTS_DOMAIN_CPU_FAULTS))
 	python3 -I $(STORE_CHECK) author $(STORAGE_FAULTS_IMAGE) $(STORAGE_FAULTS_ROUNDS)
 
 # test-storage-limits: boots a kernel that gives the hoarder a store of its own over a whole disk, marked
@@ -1740,11 +1750,9 @@ test-storage-limits:
 		--expect-line-start '$(LIMITS_COLLECTION_LINE)' --expect-line-start '$(LIMITS_SESSIONS_LINE)' \
 		--expect-line-start '$(LIMITS_TOGETHER_LINE)' \
 		--expect-line-start '$(LIMITS_END_LINE)' --expect-line-start '$(STORE_SERVED_LINE)' \
-		--expect-line-start '$(STORE_STORAGE_END_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		--expect-line-start '$(STORE_STORAGE_END_LINE)' $(disk-client-arguments) \
 		$(BUILD_DIR)/selftest-storage-limits/kernel.elf $(STORAGE_LIMITS_DIR)
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
-		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-limits/kernel.elf) \
-		$(STORAGE_LIMITS_DIR)/qemu.log
+	$(call storage-profile-log,$(BUILD_DIR)/selftest-storage-limits/kernel.elf,$(STORAGE_LIMITS_DIR))
 	python3 -I $(STORE_CHECK) hoarder $(STORAGE_LIMITS_IMAGE)
 
 # test-storage-space: boots a kernel that gives the churner a store of its own over a small disk, and has it
@@ -1767,12 +1775,10 @@ test-storage-space:
 		--expect-line-start '$(SPACE_DONE_LINE)' \
 		--expect-line-start '$(SPACE_FREED_LINE)' --expect-line-start '$(SPACE_FIRST_FAULT_LINE)' \
 		--expect-line-start '$(SPACE_LATER_FAULT_LINE)' --expect-line-start '$(SPACE_AWAITED_FAULT_LINE)' \
-		--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		--expect-line-start '$(STORE_SERVED_LINE)' $(disk-client-arguments) \
 		--expect-line-start '$(RECOVERY_ANEW_LINE)' --reject-line-start '$(SPACE_LOSS_LINE)' \
 		$(BUILD_DIR)/selftest-storage-space/kernel.elf $(STORAGE_SPACE_DIR)
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
-		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-space/kernel.elf,$(STORAGE_SPACE_DOMAIN_CPU_FAULTS)) \
-		$(STORAGE_SPACE_DIR)/qemu.log
+	$(call storage-profile-log,$(BUILD_DIR)/selftest-storage-space/kernel.elf,$(STORAGE_SPACE_DIR),$(STORAGE_SPACE_DOMAIN_CPU_FAULTS))
 	test "$$(grep -c '^$(SPACE_DONE_LINE)' $(STORAGE_SPACE_DIR)/serial.log)" = $(STORAGE_SPACE_ROUNDS)
 	test "$$(grep -c '^$(RECOVERY_SETTLED_LINE)' $(STORAGE_SPACE_DIR)/serial.log)" = $(STORAGE_SPACE_ROUNDS)
 	python3 -I $(STORE_CHECK) churner $(STORAGE_SPACE_IMAGE) $(STORAGE_SPACE_ROUNDS)
@@ -1797,15 +1803,13 @@ test-large-values:
 		--expect-line-start '$(LARGE_DONE_LINE)' --expect-line-start '$(SPACE_FREED_LINE)' \
 		--expect-line-start '$(LARGE_ROOM_FAULT_LINE)' --expect-line-start '$(LARGE_QUEUED_FAULT_LINE)' \
 		--expect-line-start '$(LARGE_UNDONE_FAULT_LINE)' \
-		--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		--expect-line-start '$(STORE_SERVED_LINE)' $(disk-client-arguments) \
 		$(BUILD_DIR)/selftest-large-values/kernel.elf $(LARGE_VALUES_DIR)
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
-		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-large-values/kernel.elf,$(LARGE_VALUES_DOMAIN_CPU_FAULTS)) \
-		$(LARGE_VALUES_DIR)/qemu.log
+	$(call storage-profile-log,$(BUILD_DIR)/selftest-large-values/kernel.elf,$(LARGE_VALUES_DIR),$(LARGE_VALUES_DOMAIN_CPU_FAULTS))
 	test "$$(grep -c '^$(LARGE_DONE_LINE)' $(LARGE_VALUES_DIR)/serial.log)" = $(LARGE_VALUES_ROUNDS)
 	python3 -I $(STORE_CHECK) streamer $(LARGE_VALUES_IMAGE) $(LARGE_VALUES_ROUNDS)
 
-# test-storage-pieces: boots the normal kernel $(STORAGE_PIECES_BOOT_COUNT) times on an image that the library's
+# test-storage-pieces: boots the disk profile $(STORAGE_PIECES_BOOT_COUNT) times on an image that the library's
 # tests made, of a store with no two free blocks side by side. What the author stores then lies in pieces, and
 # stays whole while the storage domain makes room. The host finds it so, and all that the image held before.
 STORAGE_PIECES_DIR = $(BUILD_DIR)/boot-test/storage-pieces
@@ -1819,8 +1823,9 @@ test-storage-pieces: $(KERNEL)
 	boot=0; while [ $$boot -lt $(STORAGE_PIECES_BOOT_COUNT) ]; do \
 		boot=$$((boot + 1)); \
 		QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_PIECES_IMAGE))' \
-			sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+			sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(disk-with-scribe-arguments) \
 			--expect-line-start '$(STORE_SERVED_LINE)' $(KERNEL) $(STORAGE_PIECES_DIR)/$$boot || exit 1; \
+		$(call storage-profile-log,$(KERNEL),$(STORAGE_PIECES_DIR)/$$boot,1) || exit 1; \
 	done
 	grep '^$(SPACE_FREED_LINE)' $(STORAGE_PIECES_DIR)/*/serial.log
 	python3 -I $(DISK_IMAGE_TOOL) check $(STORAGE_PIECES_IMAGE)
@@ -1843,11 +1848,9 @@ test-storage-recovery:
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(STORAGE_RECOVERY_IMAGE))' \
 		sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(RECOVERY_SETTLED_LINE)' --expect-line-start '$(STORE_SERVED_LINE)' \
-		--expect-line-start '$(STORE_NO_DOCUMENT_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		--expect-line-start '$(STORE_NO_DOCUMENT_LINE)' $(disk-with-scribe-arguments) \
 		$(BUILD_DIR)/selftest-storage-recovery/kernel.elf $(STORAGE_RECOVERY_DIR)
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
-		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-recovery/kernel.elf,$(STORE_DOMAIN_CPU_FAULTS)) \
-		$(STORAGE_RECOVERY_DIR)/qemu.log
+	$(call storage-profile-log,$(BUILD_DIR)/selftest-storage-recovery/kernel.elf,$(STORAGE_RECOVERY_DIR),1)
 	python3 -I $(STORAGE_DAMAGE) check $(STORAGE_RECOVERY_DIR)/pieces.img $(STORAGE_RECOVERY_IMAGE) \
 		$(STORAGE_RECOVERY_LINES) $(STORAGE_RECOVERY_DIR)/serial.log
 
@@ -1886,11 +1889,9 @@ test-storage-replay:
 		--expect-line-start '$(REPLAY_DONE_LINE) 2:' --expect-line-start '$(REPLAY_DONE_LINE) 3:' \
 		--expect-line-start '$(REPLAY_QUEUED_FAULT_LINE)' --expect-line-start '$(REPLAY_ROOM_FAULT_LINE)' \
 		--expect-line-start '$(REPLAY_FLUSH_FAULT_LINE)' --expect-line-start '$(REPLAY_ANSWER_FAULT_LINE)' \
-		--expect-line-start '$(STORE_SERVED_LINE)' --expect-line-start '$(DOMAINS_UNDER_DRIVERS_LINE)' \
+		--expect-line-start '$(STORE_SERVED_LINE)' $(disk-client-arguments) \
 		$(BUILD_DIR)/selftest-storage-replay/kernel.elf $(STORAGE_REPLAY_DIR)
-	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
-		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-storage-replay/kernel.elf,$(STORAGE_REPLAY_DOMAIN_CPU_FAULTS)) \
-		$(STORAGE_REPLAY_DIR)/qemu.log
+	$(call storage-profile-log,$(BUILD_DIR)/selftest-storage-replay/kernel.elf,$(STORAGE_REPLAY_DIR),$(STORAGE_REPLAY_DOMAIN_CPU_FAULTS))
 	python3 -I $(STORE_CHECK) replayer $(STORAGE_REPLAY_IMAGE) $(STORAGE_REPLAY_DIR)/serial.log
 
 # test-storage-boots: boots the normal kernel $(STORAGE_BOOT_COUNT) times on one small image, as `make run`

@@ -131,8 +131,8 @@ public func kernelMain() -> Never {
             endBoot(writingTo: machine.console)
         #else
             // Only the direct test image accepts a focused run. Normal boots exercise every driver.
-            if readDeviceTree().hasBootArguments("test=storage") {
-                DriverDemonstration.runStorage(over: machine.block, writingTo: &machine.console)
+            if let test = StorageTest() {
+                test.run(over: machine.block, writingTo: &machine.console)
                 endBoot(writingTo: machine.console)
             }
 

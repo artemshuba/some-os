@@ -158,19 +158,23 @@ The normal direct boot runs the kernel and service demonstrations. Self-test bui
 can replace this sequence or end earlier. The normal completion path prints the
 pass marker and calls `Machine.powerOff`.
 
-### Storage-only boot
+### Focused storage boots
 
-The direct kernel accepts the exact command line `test=storage` from the device tree's
-`/chosen/bootargs` property. A missing, ambiguous or different value leaves the normal
+After the cores start, [KernelMain](../../Kernel/Core/Boot/KernelMain.swift) checks for a
+[StorageTest](../../Kernel/Core/Boot/StorageTest.swift). The direct kernel reads the
+device tree's unique `/chosen/bootargs` property. Only a complete, NUL-terminated
+command line selects a test. Missing, ambiguous or unknown arguments leave the normal
 path unchanged. EFI always enters the persistent console.
 
-After the cores start, [KernelMain](../../Kernel/Core/Boot/KernelMain.swift) selects
-[DriverDemonstration.runStorage](../../Kernel/Core/Boot/DriverDemonstration.swift).
-This path retains normal device discovery but starts only the disk and storage domains
-and their author and reader clients. The scribe, entropy and display demonstrations
-stay idle. The boot checks the device reset, page accounts, buffer pages, capability
-slots and interrupt lines before reporting success. The [refusal tests](../TESTING.md#storage-only-boots)
-use the same kernel executable as a full direct boot.
+- `test=storage` starts the storage round directly. The [refusal tests](../TESTING.md#storage-only-boots)
+  need an untouched disk, so the scribe never runs.
+- `test=disk` starts [DiskDemonstration](../../Kernel/Core/Boot/DiskDemonstration.swift).
+  The ordinary disk path runs the scribe and resets the device before starting storage.
+  Specialized kernels retain their own choice of [storage clients](../TESTING.md#disk-tests).
+
+Both paths retain normal device discovery, check device reset, page accounts, buffer
+pages, capability slots and interrupt lines, then use the normal shutdown path. They
+skip the unrelated domain, application, entropy and display demonstrations.
 
 ## Serial output and shutdown
 
