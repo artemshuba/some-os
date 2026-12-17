@@ -179,7 +179,7 @@ def split_recipes(data):
     return fixed, commands
 
 
-def changed_recipes(git, ancestor, cwd):
+def changed_recipes(git, ancestor, cwd, evidence=None):
     """Require the same regular file and rule structure at every Git boundary."""
     path = Path(cwd) / "Makefile"
     if not path.exists():
@@ -193,6 +193,8 @@ def changed_recipes(git, ancestor, cwd):
         return set()
     snapshots = [git("show", rev + ":Makefile") for rev in (ancestor, "HEAD", "")]
     snapshots.append(path.read_bytes())
+    if evidence is not None:
+        evidence["Makefile"] = snapshots
     changed = set()
     original = split_recipes(snapshots[0])
     if original is None:
@@ -211,7 +213,7 @@ def changed_recipes(git, ancestor, cwd):
     return changed
 
 
-def changes(base, cwd="."):
+def changes(base, cwd=".", evidence=None):
     """Read each delta separately so reverting a staged edit cannot hide the path."""
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=cwd)
@@ -230,7 +232,15 @@ def changes(base, cwd="."):
     diff = ("diff", "--no-renames", "--name-only", "-z")
     paths = (names(*diff, ancestor, "HEAD", "--") | names(*diff, "--cached", "HEAD", "--")
             | names(*diff, "--") | names("ls-files", "-z", "--others", "--exclude-standard"))
-    return paths, changed_recipes(git, ancestor, cwd) if "Makefile" in paths else set()
+    entry = "Kernel/Core/Boot/KernelMain.swift"
+    if evidence is not None and entry in paths:
+        file = Path(cwd) / entry
+        modes = [git("ls-tree", rev, "--", entry) for rev in (ancestor, "HEAD")]
+        modes.append(git("ls-files", "--stage", "--", entry))
+        if (file.is_file() and not file.is_symlink() and not file.stat().st_mode & stat.S_IXUSR
+                and all(mode.startswith(b"100644 ") for mode in modes)):
+            evidence[entry] = [git("show", rev + ":" + entry) for rev in (ancestor, "HEAD", "")] + [file.read_bytes()]
+    return paths, changed_recipes(git, ancestor, cwd, evidence) if "Makefile" in paths else set()
 
 
 def plan(paths, recipes=frozenset()):
@@ -275,7 +285,7 @@ def runner():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=os.environ.get("BASE", "main"))
-    parser.add_argument("--phase", choices=("dev", "merge"), default=os.environ.get("PHASE", "merge"))
+    parser.add_argument("--phase", choices=("dev", "merge", "integration"), default=os.environ.get("PHASE", "merge"))
     parser.add_argument("--run", action="store_true", help="run the checks for the Git changes")
     parser.add_argument("paths", nargs="*", help="preview repository-relative paths without consulting Git")
     args = parser.parse_args()
@@ -283,8 +293,9 @@ def main():
         parser.error("explicit paths are for previews only")
     try:
         policy = runpy.run_path(str(Path(__file__).with_name("test-policy.py")))
-        paths, recipes = (args.paths, set()) if args.paths else changes(args.base)
-        by_area, targets, count = policy["select"](globals(), paths, recipes, args.phase)
+        evidence = {}
+        paths, recipes = (args.paths, set()) if args.paths else changes(args.base, evidence=evidence)
+        by_area, targets, count = policy["select"](globals(), paths, recipes, args.phase, evidence=evidence)
         print("Simulated paths" if args.paths else f"Changes since the merge base with {ascii(args.base)}")
         policy["describe"](by_area, targets, count, args.phase)
         if args.run and targets:

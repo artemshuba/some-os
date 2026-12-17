@@ -22,14 +22,21 @@ to find the relevant subsystem guide. Read that guide and the applicable
 
 - During iteration, preview with `make test-plan PHASE=dev BASE=HEAD` and run
   `make test-affected PHASE=dev BASE=HEAD` for uncommitted changes. Omit `BASE=HEAD`
-  to include the whole branch. Aim for feedback within five minutes. Use a focused
+  to include the whole branch. Aim for feedback in one to three minutes. Use a focused
   target for a specific failure. Keep the original failure and report the retry.
 - Before handover, review `make test-plan` against the specification and run
   `make test-affected` against the integration branch. It includes lint, affected
   checks, relevant build checks and focused breakages. Add any indirect consumers
   and acceptance tests that path selection misses. A development sample never
-  qualifies as merge coverage. Do not repeat a successful plan on identical inputs.
-- Shared kernel changes and unrecognized paths retain the full merge checks.
+  qualifies as merge coverage. Aim for five to ten minutes. Do not repeat a successful
+  plan on identical inputs or add a blanket suite at each stage.
+- Save the previous main SHA before an approved merge. On the integrated tree run
+  `make test-affected PHASE=integration BASE=<previous-main-sha>` once. This checks
+  a normal boot for guest changes. If conflict resolution changed code, first run
+  branch acceptance on the resolved changes against the saved base.
+- Memory, scheduling, exceptions, core synchronization and unknown changes keep
+  full branch coverage. Review the reasons for any unexpected full plan. Add a
+  tested path rule for a known consumer instead of bypassing acceptance.
   Reserve the complete breakage set for the nightly run on main. Run long storage
   stress weekly. Use explicit suites earlier when requested or needed to diagnose
   a failure. Avoid adding blanket suites to every branch.

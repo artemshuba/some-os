@@ -1,0 +1,9 @@
+why: A staged build flag change can disappear beside a new test target.
+file: Tools/test-policy.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_feature_registration_preserves_shared_build_edits
+--- old
+        return all(s == scopes[0] for s in scopes[1:])
+--- new
+        return scopes[-1] == scopes[0]
