@@ -1,0 +1,9 @@
+why: Editing the subject of an existing breakage no longer selects it for merge.
+file: Tools/test-policy.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_merge_selects_changed_cases_and_their_subjects
+--- old
+        if f"Tests/Breakages/{case.name}" in paths or subjects[0] in paths:
+--- new
+        if f"Tests/Breakages/{case.name}" in paths:
