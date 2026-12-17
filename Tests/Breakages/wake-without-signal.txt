@@ -1,0 +1,8 @@
+why: The scheduler leaves a runnable thread waiting for an idle core's timer.
+file: Kernel/Core/Threads/Scheduler.swift
+build: build
+test: test-boot-smp4
+sign: cores: wake attempts failed
+--- old
+            InterruptPath.wake(other)
+--- new

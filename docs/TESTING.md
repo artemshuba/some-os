@@ -226,7 +226,12 @@ extra return through `arch_preempted` when a preempted job resumes.
   checks that startup clears them. Serial output covers translation, physical pages,
   heap initialization, timers, threads and Swift tasks.
 - **Concurrency.** Both cores must tick. Two typed domains and two EL0 programs run
-  concurrently. A newly runnable thread must wake an idle core before its next tick.
+  concurrently. A newly runnable thread must run on the signaled core before its next tick.
+  The four-core variant (`test-boot-smp4`) exercises the same rule with three idle peers.
+  If all three attempts fail, the serial log counts attempts with peers unready, a different
+  core running the thread or the target's timer advancing. `IdleWakeProbeTests` checks timer
+  selection with independent ticks. The `wake-on-unrelated-tick` and `wake-without-signal`
+  breakages exercise the selection rule and the actual wake signal.
   The tests exercise channels, contained faults, supervision and stop requests.
 - **Drivers.** The PL031 interrupt wakes the clock driver across two lifetimes. Two
   domains exchange a page buffer 100 times. The entropy driver faults while the device

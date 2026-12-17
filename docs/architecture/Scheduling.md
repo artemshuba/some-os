@@ -133,10 +133,12 @@ Start with [InterruptPath](../../Kernel/Core/Interrupts/InterruptPath.swift),
     (`InterruptPath.domainsSeenAtOnce`). The records cover the call into a domain, including
     the transition between EL1 and EL0 for a box. The boot test independently checks that
     QEMU entered EL0 twice before either box exited. Only the twins run together.
-    For the wake test, the boot thread lends the lock until another core has ticked and all
-    other cores are waiting. Under the lock it reads their tick counts, checks the wait marks
-    again, then makes a thread ready. It lends the lock while keeping its own core busy.
-    The new thread must run on another core with that core's tick count unchanged.
+    For the wake test, the boot thread lends the lock until all other cores are waiting
+    and the lowest-numbered one has ticked. With one runnable thread, this is the peer
+    that `Scheduler.wakeIdleCores` signals. [IdleWakeProbe](../../Kernel/Support/Cores/IdleWakeProbe.swift)
+    selects it from the wait mask. Under the lock the boot thread reads that peer's tick
+    count, checks all wait marks again, then makes a thread ready. It lends the lock while
+    keeping its own core busy. The thread must run on the selected peer before its next tick.
 
 ## Threads
 
