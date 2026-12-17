@@ -1,0 +1,9 @@
+why: A datagram that came to the wrong host or was damaged on its way would reach a user.
+file: Libraries/IPv4/Packets/UDPHeader.swift
+build: build-host-tests
+test: test-host FILTER=IPv4Tests
+sign: Test aDatagramForAnotherPairOfHostsFailsItsChecksum() recorded an issue
+--- old
+            guard checksum.value == 0 else {
+--- new
+            guard checksum.value == 0 || length > 0 else {
