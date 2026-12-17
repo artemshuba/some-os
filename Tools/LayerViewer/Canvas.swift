@@ -8,7 +8,8 @@ final class Canvas {
     private let front: [UInt8]
     private var scene = LayerScene()
     private var output: LayerOutput
-    private var moved = false
+    private var tracks = LayerMotion(bounds: Rect(-148, -128, 292, 204))
+    private let frontID = LayerID(.front, 0)
     private var width: Int
     private var height: Int
     private var scale: Float
@@ -49,13 +50,25 @@ final class Canvas {
         let window = try Canvas(width: 640, height: 480, scale: 1)
         try window.open()
         let initial = window.pixels
-        try window.moveFront(true)
+        try window.move(to: true, at: 1, reduced: false)
+        _ = try window.sample(at: 1.15)
         guard window.pixels != initial else { throw GraphicsError.invalidGeometry }
         try window.resize(width: 1440, height: 1080, scale: 2)
         guard window.pixels.count == 1440 * 1080 * 4 else { throw GraphicsError.invalidLayout }
-        try window.moveFront(false)
+        try window.move(to: false, at: 1.16, reduced: true)
+        _ = try window.sample(at: 1.16)
         try window.resize(width: 640, height: 480, scale: 1)
         guard window.pixels == initial else { throw GraphicsError.invalidGeometry }
+
+        // Release a fast drag against the right edge. The spring must respect the same limits.
+        try window.drag(to: Point(20, 0), at: 2)
+        try window.drag(to: Point(144, 0), at: 2.01)
+        try window.move(to: true, at: 2.02, reduced: false)
+        _ = try window.sample(at: 2.03)
+        guard window.offset.x <= 144 else {
+            print("Release outside canvas at x = \(window.offset.x)")
+            throw GraphicsError.invalidGeometry
+        }
 
         try lines.write(to: directory.appendingPathComponent("frames.txt"), atomically: true, encoding: .utf8)
     }
@@ -87,12 +100,30 @@ final class Canvas {
         return try render()
     }
 
-    /// A click switches between the two placements.
-    func moveFront(_ moved: Bool) throws {
-        if self.moved == moved { return }
-        try scene.commit(Postcards.placement(.front, moved: moved), by: .front)
-        self.moved = moved
+    /// The displayed translation at capture, before any subsequent drag event.
+    var offset: Point {
+        guard let matrix = try? scene.placement(frontID, by: .front).transform else { return Point(0, 0) }
+        return Point(matrix.tx, matrix.ty)
+    }
+
+    /// Retarget a click or release from a drag, using the same two endpoints as the guest.
+    func move(to moved: Bool, at time: Double, reduced: Bool) throws {
+        let target = moved ? Point(92, 38) : Point(0, 0)
+        try tracks.move(frontID, by: .front, to: target, at: time, in: scene, reduced: reduced)
+    }
+
+    /// Capture is direct and bounded by the visible postcard area.
+    func drag(to point: Point, at time: Double) throws {
+        try tracks.drag(frontID, by: .front, to: point, at: time, in: &scene)
         _ = try render()
+    }
+
+    /// Returns whether another display callback is needed.
+    func sample(at time: Double) throws -> Bool {
+        guard tracks.active else { return false }
+        try tracks.advance(at: time, in: &scene)
+        _ = try render()
+        return tracks.active
     }
 
     /// Resize or change scale without redrawing the sources.

@@ -8,7 +8,9 @@ final class LayerViewer: NSObject, NSApplicationDelegate {
 
     static func main() throws {
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify" {
-            try Canvas.verify(at: URL(fileURLWithPath: CommandLine.arguments[2]))
+            let directory = URL(fileURLWithPath: CommandLine.arguments[2])
+            try Canvas.verify(at: directory)
+            try TimingProbe.verify(at: directory)
             return
         }
 

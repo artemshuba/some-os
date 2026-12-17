@@ -14,16 +14,18 @@ public enum LayerCompositor: DomainProgram {
         guard let ports = try? await grant.ports.receive(),
             let events = try? makeChannel(of: LayerSession.Event.self, capacity: 6),
             let links = try? makeChannel(of: DisplayLink?.self, capacity: 2),
+            let timer = try? FrameRelay(ports.first.second, events.first),
             let back = try? LayerSession(.back, ports.second.first, events.first),
             let front = try? LayerSession(.front, ports.second.second, events.first)
         else { return }
 
-        let driver = DisplayRelay(ports.first, links.first, events.first)
+        let driver = DisplayRelay(ports.first.first, links.first, events.first)
         var display = LayerDisplay(links.second)
         let incoming = events.second
 
         await withDiscardingTaskGroup { group in
             group.addTask { await driver.listen() }
+            group.addTask { await timer.listen() }
             group.addTask { await back.serve() }
             group.addTask { await front.serve() }
             await serve(grant, incoming, back, front, &display)
@@ -40,9 +42,16 @@ public enum LayerCompositor: DomainProgram {
         else { return }
 
         var scene = LayerScene()
+        var motion = FrameLoop()
         var clients = 2
 
         while let event = try? await events.receive() {
+            if event.first == FrameRelay.pulse {
+                guard await motion.frame(&scene, base.pixels, top.pixels, &display, back, front, grant) else { return }
+                continue
+            }
+
+            guard event.first < 2 else { return }
             guard let owner = LayerID.Owner(rawValue: event.first) else {
                 if -event.first <= display.life { continue }
                 guard await display.connect() else { return }
@@ -66,6 +75,7 @@ public enum LayerCompositor: DomainProgram {
                     base.abandon()
                 }
 
+                motion.cancel(owner)
                 scene.disconnect(owner)
 
                 guard await display.present(scene, base.pixels, top.pixels, copied: 0, grant) else {
@@ -73,6 +83,13 @@ public enum LayerCompositor: DomainProgram {
                 }
 
                 if owner == .front { try? await grant.departed.send(true) }
+                continue
+            }
+
+            let session = owner == .back ? back : front
+
+            if let animation = request.animation {
+                guard await motion.command(animation, by: owner, in: scene, answering: session, grant) else { return }
                 continue
             }
 
@@ -85,13 +102,13 @@ public enum LayerCompositor: DomainProgram {
             }
 
             if reply.first == .shown {
+                motion.cancel(owner)
                 let copied = reply.second == nil ? 0 : LayerOutput.imageBytes
                 guard await display.present(scene, base.pixels, top.pixels, copied: copied, grant) else {
                     return
                 }
             }
 
-            let session = owner == .back ? back : front
             try? await session.answers.send(reply)
         }
     }

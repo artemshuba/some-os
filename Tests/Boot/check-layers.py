@@ -12,11 +12,18 @@ FRAME = 640 * 480 * 4
 IMAGE = 320 * 240 * 4
 
 
-def check_serial(directory):
+def check_serial(directory, animated):
     serial = (directory / "serial.log").read_text()
+    shown = 5
+    if animated:
+        if serial.count("empty motion barrier refused") != 1:
+            raise SystemExit("MOTION: empty barrier acknowledged without a frame")
+        report = runpy.run_path(str(DISPLAY.with_name("motion-metrics.py")))["report"]
+        report((directory.parent / "timing.txt").read_text(), guest=False)
+        shown += report(serial, guest=True) - 2
     for marker in [
         "short and foreign refused, both returned", "replaced 1 before presentation", MOVED,
-        "survivor moved after disconnect", "showed 1 frames, and faults on purpose", "showed 5 frames",
+        "survivor moved after disconnect", "showed 1 frames, and faults on purpose", f"domain display: showed {shown} frames",
         "graphics: port quiet, quotas, slots and pages returned",
     ]:
         if serial.count(marker) != 1:
@@ -28,7 +35,11 @@ def check_serial(directory):
     if len(passes) != 6 or len(expected) != 6:
         raise SystemExit("LAYERS: unexpected frame count")
     for number, (actual, copied, transferred, life) in enumerate(passes, 1):
-        if actual != expected[number - 1]:
+        # Motion has different previous bounds. Its resting frame must have the same digest.
+        same = actual == expected[number - 1]
+        if animated and number in (4, 6):
+            same = actual.split()[-1] == expected[number - 1].split()[-1]
+        if not same:
             raise SystemExit(f"LAYERS: pass {number} differs from hosted frame {expected[number - 1]}")
         area = int(actual.split()[1])
         if (area == FRAME // 4) != (number <= 2) or not 0 < area <= FRAME // 4:
@@ -57,7 +68,12 @@ def compare(shot):
 
 
 def main(kernel, timeout, *exceptions):
-    directory = Path(kernel).parent / "layers"
+    for mode in ("layers", "motion"):
+        boot(kernel, timeout, exceptions, mode)
+
+
+def boot(kernel, timeout, exceptions, mode):
+    directory = Path(kernel).parent / mode
     directory.mkdir(exist_ok=True)
     monitor = os.path.relpath(directory / "q.sock")
     shot = directory / "screen.ppm"
@@ -68,11 +84,11 @@ def main(kernel, timeout, *exceptions):
     capture = subprocess.Popen([sys.executable, "-I", DISPLAY, "capture", log, monitor, MOVED, shot, timeout])
     try:
         subprocess.run(["sh", "Tests/Boot/boot-test.sh", "--expect", "pass", "--timeout", timeout,
-                        "--qemu-arg", "-append", "--qemu-arg", "graphics=layers", kernel, directory],
+                        "--qemu-arg", "-append", "--qemu-arg", "graphics=" + mode, kernel, directory],
                        env=dict(os.environ, QEMU_MACHINE_FLAGS=flags), check=True)
         subprocess.run(["sh", "Tests/Boot/check-exception-log.sh", "--expect", "power-off",
                         "--domain-faults", "1", *exceptions, directory / "qemu.log"], check=True)
-        check_serial(directory)
+        check_serial(directory, mode == "motion")
         if capture.wait(timeout=2):
             raise SystemExit("LAYERS: no capture")
         compare(shot)

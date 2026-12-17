@@ -24,6 +24,7 @@ implementation in this revision.
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Domains/GraphicsDemo/), [GraphicsBoot](../Kernel/Core/Boot/GraphicsBoot.swift) |
 | Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
+| Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Kernel/Core/Boot/FrameTimer.swift), [FrameLoop](../Domains/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Domains/Painter/), [Compositor](../Domains/Compositor/), [Display.swift](../Domains/Display/Display.swift) |
 
 ## Boot profiles

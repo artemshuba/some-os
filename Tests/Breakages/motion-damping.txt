@@ -1,0 +1,9 @@
+why: A negative decay is accepted for an unstable spring.
+file: Libraries/SomeGraphics/Motion/Spring.swift
+build: build-host-tests
+test: test-host FILTER=MotionTests
+sign: Test nearCriticalIsContinuousAndLongPausesAreFinite() recorded an issue
+--- old
+        guard mass > 0, mass.isFinite, (1...40_000).contains(k), (0.25...200).contains(a) else {
+--- new
+        guard mass > 0, mass.isFinite, (1...40_000).contains(k), (-200...200).contains(a) else {

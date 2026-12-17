@@ -43,6 +43,13 @@ public struct LayerScene {
 
     public init() {}
 
+    /// Only the owner can inspect a live placement, including the generation used for animation.
+    public func placement(_ id: LayerID, by owner: LayerID.Owner) throws(Refusal) -> Layer {
+        let i = try index(of: id, by: owner)
+        guard let layer = slots[i].layer else { throw .stale }
+        return layer
+    }
+
     /// The caller obtains the owner from the channel and supplies a checked image on replacement.
     public mutating func commit(
         _ transaction: LayerTransaction, by owner: LayerID.Owner, replacingImage: Bool = false

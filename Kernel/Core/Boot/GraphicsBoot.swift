@@ -24,8 +24,10 @@
             let watchLayers = arguments?.isString("graphics=watch-layers") == true
             let released: Bool
 
-            if watchLayers || arguments?.isString("graphics=layers") == true {
-                released = LayerBoot.run(over: gpu, watch: watchLayers, writingTo: &console)
+            let motion = watchLayers || arguments?.isString("graphics=motion") == true
+
+            if motion || arguments?.isString("graphics=layers") == true {
+                released = LayerBoot.run(over: gpu, watch: watchLayers, motion: motion, writingTo: &console)
             } else {
                 released = present(over: gpu, writingTo: &console)
             }

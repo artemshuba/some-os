@@ -94,10 +94,10 @@ it using scalar FSQRT. Other profiles can discard that section.
 ## Retained layers
 
 `make run-layers` shows the two postcards in QEMU. `make run-layer-viewer` opens
-one resizable AppKit window. Click the scene to move the night postcard back and forth.
+one resizable AppKit window. Click to redirect the night postcard or drag it and release.
 [LayerView](../../Tools/LayerViewer/LayerView.swift) passes the backing dimensions
 and scale to the software output, centers the 640×480 logical scene and draws one
-BGRX image. It has no timer. Both producers use [Postcards](../../Libraries/SomeGraphics/Layers/Postcards.swift)
+BGRX image. Both producers use [Postcards](../../Libraries/SomeGraphics/Layers/Postcards.swift)
 and the G1 rasterizer to draw each source once.
 
 ### Ownership and recovery
@@ -145,5 +145,52 @@ The six passes cover the first upload, full recovery, overlap, motion, departure
 and motion of the survivor. Every pass logs cleared pixels, blended samples,
 a diagnostic checksum of all output bytes, copied source bytes and completed
 transfer bytes. The checksum itself reads the full buffer. VirtIO still transfers
-1,228,800 bytes per presentation. No guest window policy, animation scheduler,
-pointer input, font shaping or hardware rasterization is involved.
+1,228,800 bytes per presentation. Guest window policy, pointer hardware, font shaping
+and hardware rasterization are outside this demo.
+
+## Frame timing and motion
+
+[FrameTimer](../../Kernel/Core/Boot/FrameTimer.swift) receives one absolute deadline
+in ARM counter units from the compositor. It sleeps with the kernel clock and checks
+the counter again before issuing a pulse. Reading the counter can resolve intervals
+much shorter than the scheduler's 10 ms tick. Waking a task still depends on that tick.
+[FrameRelay](../../Domains/Compositor/FrameRelay.swift) forwards this pulse alongside
+client and display events. At rest the timer is blocked on the request channel.
+
+[FrameLoop](../../Domains/Compositor/FrameLoop.swift) takes a target and the original
+event count, answers `scheduled` and advances motion without the producer. A client
+can redirect immediately or use `waitForRest` to wait for the final fenced flush.
+The barrier consumes one completion and refuses an empty or repeated request.
+The demonstration requests a 60 Hz budget for the front card, then 120 Hz for the
+survivor. One stream serves all active layers. Each preparation samples the current
+time once. [FrameCadence](../../Libraries/SomeGraphics/Motion/FrameCadence.swift)
+advances the absolute deadline by a whole number of periods after the frame returns.
+A late frame skips elapsed slots in one step. The driver has one buffer in flight.
+A completed transfer and flush provide an observable upper bound on driver work.
+Physical scanout time is unknown.
+
+[LayerMotion](../../Libraries/SomeGraphics/Motion/LayerMotion.swift) keeps one
+translation per grant. It validates the destination on a copy of the scene. The
+compositor publishes both axes and all active translations together. A commit
+supersedes the owner's track, as does a disconnect. If an overshoot exceeds the
+graph's coordinate range, that track finishes at its validated destination.
+
+[Motion](../../Libraries/SomeGraphics/Motion/Motion.swift) stores a target separately
+from its starting position and velocity. On a new input it evaluates the old curve
+at the event time. Drag follows the bounded pointer, then release uses the last
+velocity for up to 100 ms. Reduced motion lands immediately. Each axis uses
+[Spring](../../Libraries/SomeGraphics/Motion/Spring.swift) with seconds, points and
+points per second. The defaults are unit mass, stiffness 225 and damping 22.
+The normalized stiffness ranges from 1 to 40,000 per second squared and half
+the normalized damping from 0.25 to 200 per second. The analytic solution uses
+a damped sinusoid, a double root or two real roots. A common series around the
+double root avoids cancellation. Small argument expansions, range reduction and
+two Double refinements of `sqrtf` keep the calculation freestanding. Mechanical
+energy must bound both displacement by 0.05 point and speed by 0.5 point/s before
+the track snaps to rest.
+
+On macOS a single view uses its display link while motion is active. The viewer
+shares the graph, spring and rasterizer with the guest. The
+[timing probe](../../Tools/LayerViewer/TimingProbe.swift) records the display link's
+timestamp and predicted next refresh when available, plus separate timed software
+runs at both budgets. Its last observable step is the finished BGRX image.

@@ -20,7 +20,7 @@ STORAGE = {
 GUESTS = {
     "lint": 0, "test-console-host": 0, "test-host": 0, "test-store-images": 0,
     "test-harness": 0, "test-fixture": 0, "test-hosted-seam": 0, "test-boot": 1,
-    "test-graphics": 5, "test-layers": 1,
+    "test-graphics": 5, "test-layers": 2,
     "test-display": 1, "test-display-refused": 1, "test-disk-departures": 1, "test-short-replies": 1,
     **STORAGE,
     "test-boot-smp4": 1, "test-boot-max": 1, "test-panic": 1, "test-hang": 1, "test-trap": 1,
@@ -30,7 +30,7 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test": 61, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    "test": 62, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
     "test-uefi-kernel": 17, "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
@@ -91,7 +91,10 @@ def classify(path):
         return "Shared glyphs"
     if path.startswith(("Libraries/SomeGraphics/", "Domains/GraphicsDemo/")) or path == "Kernel/Core/Boot/GraphicsBoot.swift":
         return "Graphics"
-    if path.startswith("Tools/LayerViewer/") or path in ("Tests/Boot/check-layers.py", "Kernel/Core/Boot/LayerBoot.swift"):
+    if path.startswith("Tools/LayerViewer/") or path in (
+        "Tests/Boot/check-layers.py", "Tests/Boot/motion-metrics.py",
+        "Kernel/Core/Boot/LayerBoot.swift", "Kernel/Core/Boot/FrameTimer.swift",
+    ):
         return "Layers"
     if path == "Kernel/Core/Boot/DisplayLives.swift":
         return "Display lives"

@@ -1,4 +1,5 @@
 #if GRAPHICS_DEMO
+    import Arch
     import Compositor
     import Display
     import Drivers
@@ -11,9 +12,9 @@
     /// A focused boot with two producers, private sessions and a supervised display.
     enum LayerBoot {
         /// Check both normal exits and the first display's intentional fault.
-        static func run(over gpu: consuming VirtioDomainDevice, watch: Bool, writingTo console: inout Drivers.Console)
-            -> Bool
-        {
+        static func run(
+            over gpu: consuming VirtioDomainDevice, watch: Bool, motion: Bool, writingTo console: inout Drivers.Console
+        ) -> Bool {
             let compositor = TypedDomain(name: LayerCompositor.name)
             let back = TypedDomain(name: PostcardClient.name)
             let front = TypedDomain(name: PostcardClient.name)
@@ -42,11 +43,18 @@
             let screen = ScreenHold(shown: shown.second, hold: hold.first)
             Task { await screen.keep(for: .seconds(watch ? 30 : 1)) }
 
-            let first = start(back, .back, baseOutput, base, departed.second)
+            let first = start(back, .back, baseOutput, base, departed.second, motion)
             let second = start(
-                front, .front, topOutput, top, recovered.second, consume shown.first, consume hold.second)
-            let ports = LayerGrant.Ports(links.second, Pair(first, second))
-            introduce(ports, to: compositor, output, copies, recovered.first, departed.first)
+                front, .front, topOutput, top, recovered.second, motion, consume shown.first, consume hold.second)
+            let pulses = DomainServices.makeChannel(
+                of: Bool.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
+            let deadlines = DomainServices.makeChannel(
+                of: UInt64.self, capacity: 1, senderHeldBy: compositor.holder, receiverHeldBy: .kernel)
+            let timer = FrameTimer(requests: deadlines.second, pulses: pulses.first)
+            Task { await timer.run() }
+
+            let ports = LayerGrant.Ports(Pair(links.second, pulses.second), Pair(first, second))
+            introduce(ports, to: compositor, output, copies, recovered.first, departed.first, deadlines.first)
             supervisor.start(Display.self, grantingEachLife: lives.grant)
 
             ConsoleChannel.drain(
@@ -57,6 +65,7 @@
             let end = compositor.join()
             supervisor.join()
             screen.done.wait()
+            timer.done.wait()
 
             for extra in lives.extraConsoles {
                 extra.drain(into: &console, lineStart: TypedDomainDemonstration.lineStart)
@@ -76,27 +85,36 @@
 
         private static func start(
             _ client: TypedDomain, _ owner: LayerID.Owner, _ console: ConsoleChannel, _ account: PageAccount,
-            _ ready: consuming Receiver<Bool>, _ shown: consuming Sender<Bool>? = nil,
+            _ ready: consuming Receiver<Bool>, _ motion: Bool, _ shown: consuming Sender<Bool>? = nil,
             _ hold: consuming Receiver<Bool>? = nil
         ) -> LayerRequest.Endpoint {
             let requests = DomainServices.makeChannel(
                 of: LayerRequest.self, capacity: 1, senderHeldBy: client.holder, receiverHeldBy: .kernel)
             let replies = DomainServices.makeChannel(
                 of: LayerRequest.Reply.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: client.holder)
+            let now: (@Sendable () -> UInt64)?
+
+            if motion {
+                now = { Machine.readCounter() }
+            } else {
+                now = nil
+            }
+
             client.start(
                 PostcardClient.self,
                 granting: PostcardGrant(
                     console: DomainServices.mintConsole(writingTo: console, heldBy: client.holder),
                     allowance: DomainServices.mintAllowance(over: account, heldBy: client.holder),
                     owner: owner, requests: requests.first, replies: replies.second, ready: ready,
-                    shown: consume shown, hold: consume hold))
+                    shown: consume shown, hold: consume hold, now: now))
 
             return Pair(requests.second, replies.first)
         }
 
         private static func introduce(
             _ ports: consuming LayerGrant.Ports, to server: TypedDomain, _ console: ConsoleChannel,
-            _ account: PageAccount, _ recovered: consuming Sender<Bool>, _ departed: consuming Sender<Bool>
+            _ account: PageAccount, _ recovered: consuming Sender<Bool>, _ departed: consuming Sender<Bool>,
+            _ deadlines: consuming Sender<UInt64>
         ) {
             let channel = DomainServices.makeChannel(
                 of: LayerGrant.Ports.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: server.holder)
@@ -106,7 +124,8 @@
                 granting: LayerGrant(
                     console: DomainServices.mintConsole(writingTo: console, heldBy: server.holder),
                     allowance: DomainServices.mintAllowance(over: account, heldBy: server.holder),
-                    ports: channel.second, recovered: recovered, departed: departed))
+                    ports: channel.second, recovered: recovered, departed: departed,
+                    deadlines: deadlines, frequency: Machine.counterFrequency, now: { Machine.readCounter() }))
         }
     }
 #endif

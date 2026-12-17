@@ -10,6 +10,10 @@ struct LayerDisplay: ~Copyable {
     /// Includes lives that ended before attaching.
     private(set) var life = 0
 
+    /// End of composition and observed return of the fenced frame, in hardware counts.
+    private(set) var ready: UInt64 = 0
+    private(set) var completed: UInt64 = 0
+
     private let links: Receiver<DisplayLink?>
     private var connection: DisplayConnection?
     private var output: LayerOutput?
@@ -41,7 +45,7 @@ struct LayerDisplay: ~Copyable {
     /// Never acknowledge an interrupted pass. Retry from the retained images on a fresh output.
     mutating func present(
         _ scene: LayerScene, _ back: borrowing PageBuffer, _ front: borrowing PageBuffer,
-        copied: Int, _ grant: borrowing LayerGrant
+        copied: Int, _ grant: borrowing LayerGrant, intermediate: Bool = false
     ) async -> Bool {
         while var current = connection.take() {
             guard var frame = current.frame.take() else { return false }
@@ -53,7 +57,7 @@ struct LayerDisplay: ~Copyable {
                 }
             }
             guard let work else { return false }
-            let hash = frame.withBytes(Postcards.checksum)
+            ready = grant.now()
 
             do throws(ChannelError) {
                 try await current.link.drawn.send(frame)
@@ -63,8 +67,12 @@ struct LayerDisplay: ~Copyable {
                 continue
             }
 
-            count += 1
+            completed = grant.now()
             connection = consume current
+            if intermediate { return true }
+
+            count += 1
+            guard let hash = connection?.frame?.withBytes(Postcards.checksum) else { return false }
             await grant.console.write(
                 "pass \(count) \(work.cleared) \(work.sampled) \(hash) copy \(copied) transfer \(Screen.frameByteCount) life \(life)"
             )

@@ -62,18 +62,18 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | --- | --- | ---: |
 | Project documentation | Lint | 0 |
 | Console unit tests | Lint and the console host suites | 0 |
-| Graphics client or drawing library | Host tests, module checks, normal boot and graphics boots | 7 |
+| Graphics client or drawing library | Host tests, module checks, normal boot and graphics boots | 8 |
 | Font generator or 16/32-pixel strike | Shared glyphs, EFI terminal and graphics | 13 |
 | Other console strike or text logo | Text rendering and EFI terminal | 8 |
 | Terminal domain | Normal boot, text rendering and EFI terminal | 9 |
 | Keyboard layout or keyboard domain | Normal boot, input and EFI terminal | 13 |
 | Kernel console session | Normal boot and all EFI product tests | 18 |
-| Display driver or screen protocol | Direct display, graphics, short replies and product input | 14 |
+| Display driver or screen protocol | Direct display, graphics, short replies and product input | 15 |
 | Shared VirtIO transport | Normal boot, disk departure, display, short replies and keyboard | 8 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
-| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | 94 |
+| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | 95 |
 
 These are base inventory examples. A branch can register additional consumers
 such as a network or graphics test. The preview uses its own inventory.
@@ -209,7 +209,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-large-values` | A value may be larger than any object, and than the memory of all who touch it. A kernel built with `-DSELFTEST_LARGE_VALUES` gives the streamer a store over a whole disk of 40 MiB, in four rounds of one commit each. For an odd one it writes 16 pieces 42 times over in one transaction, more than the disk holds, and drops that, then commits a film of 17,011,474 bytes, 261 pieces, through one session. For an even one it is refused a wrong kind of key, a write and a cut past the end, more bytes than its pages hold, and names that are not there; changes the film, goes back and finds it as it was; gives up a write, which must be done whole or not at all; and changes, cuts off, lengthens and renames the film in one commit, beside a snapshot that keeps it. The storage domain's first life faults at step 20 of making room, in the second round with the superblock on its way, and in the fourth before it. After each round the streamer reads every byte, and after the last `Tests/Boot/check-store.py` does, of every revision that is left. Logs and image in `build/boot-test/large-values`. | A byte that differs, both names or neither, a commit lost or done twice, or a missing line. |
 | `test-storage-recovery` | What the disk spoiled is found, and written again where there is another copy. The library's tests write an image of a store with values in pieces and a large one; `Tests/Boot/damage-store.py damage` changes one bit in one copy of every superblock, map, tree node, root and list of pieces in use, the first of one and the second of the next, and in one piece of the large value, which has no other copy. A kernel built with `-DSELFTEST_STORAGE_RECOVERY` starts the inspector alone with the storage domain, and then beside the author and the reader, while the storage domain's first life faults in a commit. The first time the inspector must count exactly the copies that were damaged, the superblocks' left out, which opening the store writes again, and the lost piece with its block; later no bad copy, and the same loss. In each it also gives a scrub up and asks again. Then `damage-store.py check` requires every damaged object to be in both copies as it was, the lost piece to be as the damage left it, and, with that piece put back in memory, the host's reader to find the whole store with all it held. Logs and image in `build/boot-test/storage-recovery`. | Another count or block, a copy that is still bad, a value written over, a client that does not go on, or a missing line. |
 | `test-storage-replay` | The store does in the kernel what its library does on the host. The library's tests write an image of a store that holds four traces, each 300 random steps in four sessions on four collections, after doing each on the simulated disk. A kernel built with `-DSELFTEST_STORAGE_REPLAY` gives the replayer (`Domains/Replayer`) one in each of four rounds, with the right to read the traces and to write four collections of its own, on a disk so small that room has to be made. The storage domain's first life faults in the middle of each: in commit 20 with its superblock on its way, at step 100 of making room, in commit 25 before its first flush, and after commit 15 before its answer. The replayer holds every answer against the same model as the tests on the host, and reads every revision that is left at the end. Then `Tests/Boot/check-store.py replayer` requires each collection at the revision the replayer said, and every copy of everything whole. Logs and image in `build/boot-test/storage-replay`. | The replayer's line with the number of the step that went wrong and what did, a collection at another revision, or a missing line. |
-| `test-layers` | [Graphics](#graphics) compares two clients through a driver restart with six hosted frames. | Wrong damage, pixels, ownership, frame count or resource return. |
+| `test-layers` | [Graphics](#graphics) checks static and animated layers through a driver restart in two boots. | Wrong damage, pixels, ownership, frame count or resource return. |
 | `test-graphics` | [Graphics](#graphics) checks five focused boots including the final scanout. | A wrong pixel, missing acknowledgement, false success, guest exception or retained resource. |
 | `test-display` | The normal kernel boots with QEMU's monitor on a socket (`build/boot-test/display/monitor.sock`). `Tests/Boot/check-display.py` waits for the compositor's line that it showed frames 1 to 40 and 41 to 120, each run through one life of the display, and has the monitor take a screenshot (`screendump`, a PPM) while the kernel holds the last frame on the screen for a second. The boot must pass with the kernel's word that the frame the compositor let go of waited for the device's reset, and the screenshot must be the painter's frame 120, which the script draws again: the Swift bird from its curves in `Domains/Painter/SwiftBird.swift`, every pixel wholly inside or outside it exactly and every border pixel within two samples of its coverage, and the bar, full, every pixel exactly. So the frames reached the screen through the display's second life, after its first faulted; a frame before the last leaves track pixels at the bar's right end. | No line or no screenshot within the boot's timeout, an outcome other than `pass`, a screen of another size, a bar pixel or a pixel inside or outside the bird not as drawn, or a border pixel beyond two samples. |
 | `test-display-refused` | The normal kernel boots with a GPU whose screen is 800x600. The display refuses it and ends without a fault, so its supervisor starts no next life; the console channel made ahead for that life is closed when the supervisor lets the display go, so the boot goes on: the compositor finds no display, the painter loses the compositor, and every page, buffer and line of the driver domains comes back. | A hang, an outcome other than `pass`, or a missing line. |
@@ -314,6 +314,20 @@ checksums and work counters with those frames. It allows exactly one deliberate
 display fault. During the one-second idle hold it captures the moved pair via
 QEMU's monitor and compares all RGB bytes. The capture is saved in
 `build/graphics/layers.png` and the guest logs in `build/graphics/layers/`.
+
+The second boot uses `graphics=motion` and logs to `build/graphics/motion/`.
+A barrier before the first move must be refused. Both moving cards must reach the same final pixels as their static counterparts.
+The [timing check](../Tests/Boot/motion-metrics.py) compares the number of transfers
+with the frame log, checks timestamp ordering and rejects drift or queued past slots.
+It reports p50/p95/p99 wake lateness, preparation time and age from sampling to the
+observed endpoint, plus missed deadlines, skipped slots and frames per second between
+the first and last completion. The guest endpoint is fence return. The hosted probe
+in `build/graphics/timing.txt` ends at CPU readiness. The 16.67 and 8.33 ms budgets
+are measurement targets. A machine without a working display link reports only the
+software runs. The [motion tests](../Tests/LibraryTests/SomeGraphics/MotionTests.swift)
+compare three damping regimes with system math and sample a common trajectory at
+30, 60, 90 and 120 Hz with gaps. They exercise retargeting, capture, release, limits,
+reduced motion, grants and large stalls.
 
 The first client must recover both a short upload and a refused foreign transaction,
 then receive a replaced frame before the first presentation. Each producer rasterizes once
@@ -474,7 +488,8 @@ that test the drivers and the storage domain, `-DSELFTEST_DISK_DEPARTURES`,
 The focused storage boots also use `/chosen/bootargs` to select clients. The graphics
 kernel recognizes `graphics=watch`, `graphics=quota` and `graphics=closed` for the
 long hold, short allowance and early receiver exit respectively. The layer scene
-uses `graphics=layers` for testing and `graphics=watch-layers` for the longer hold.
+uses `graphics=layers` for static frames, `graphics=motion` for timed motion and
+`graphics=watch-layers` for the longer animated demonstration.
 
 ## Logs and manual boot tests
 
