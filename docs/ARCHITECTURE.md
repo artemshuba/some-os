@@ -24,11 +24,14 @@ implementation in this revision.
 | Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift), [version](../Programs/swift/version.swift), [runtime](../Programs/swift/runtime/) |
 | Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Storage/) |
+| Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Domains/GraphicsDemo/), [GraphicsBoot](../Kernel/Core/Boot/GraphicsBoot.swift) |
+| Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
+| Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Kernel/Core/Boot/FrameTimer.swift), [FrameLoop](../Domains/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Domains/Painter/), [Compositor](../Domains/Compositor/), [Display.swift](../Domains/Display/Display.swift) |
 
 ## Boot profiles
 
-The build produces two kernel variants. They share startup code, device discovery,
+The firmware and direct boot families share startup code, device discovery,
 memory management and scheduling. They differ in who loads the kernel, how the
 kernel learns which RAM is available and which services start after initialization.
 
@@ -44,6 +47,10 @@ The firmware loader checks the kernel's handoff contract before copying it. This
 prevents a direct kernel from treating firmware-owned pages as available memory.
 The independent handoff fixture exercises the loader without starting the full kernel.
 See [Firmware handoff v1](architecture/Boot.md#firmware-handoff-v1).
+
+The focused [graphics profile](architecture/Graphics.md) also boots directly,
+with a sample sheet or two independent clients. It uses a null disk and
+accepts a missing GPU. The normal direct profile still requires all three devices.
 
 ## From reset to a command
 

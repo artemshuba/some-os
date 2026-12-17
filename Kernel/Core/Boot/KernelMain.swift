@@ -129,6 +129,9 @@ public func kernelMain() -> Never {
         #elseif SELFTEST_NET
             NetworkDemonstration.run(over: machine.network, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
+        #elseif GRAPHICS_DEMO
+            GraphicsBoot.run(over: machine.gpu, writingTo: &machine.console)
+            endBoot(writingTo: machine.console)
         #elseif SELFTEST_DOMAIN_STOPS
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
@@ -239,7 +242,7 @@ private func discoverMachine(
     #endif
     writePageLine(of: memory, to: &console)
     let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
-    #if EFI_KERNEL
+    #if EFI_KERNEL || GRAPHICS_DEMO
         let memoryMiB = UInt64(memory.pageCount) * PageGeometry.pageByteCount / (1024 * 1024)
 
         // EDK II disables the PL031 in the tree. Product boot needs the architectural timer alone.
@@ -270,7 +273,7 @@ private func discoverMachine(
     // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
-    #if EFI_KERNEL
+    #if EFI_KERNEL || GRAPHICS_DEMO
         return DiscoveredMachine(console: console, memoryMiB: memoryMiB, keyboard: keyboard, gpu: gpu)
     #else
         return DiscoveredMachine(

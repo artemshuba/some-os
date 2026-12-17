@@ -1,0 +1,9 @@
+why: The state stack accepts one save beyond the published maximum.
+file: Libraries/SomeGraphics/GraphicsContext.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test stackRefusesOneSaveBeyondItsBudget() recorded an issue
+--- old
+        guard stack.count < Self.maximumDepth else {
+--- new
+        guard stack.count <= Self.maximumDepth else {

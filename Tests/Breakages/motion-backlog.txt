@@ -1,0 +1,9 @@
+why: The scheduler replays old preparation deadlines after a stall.
+file: Libraries/SomeGraphics/Motion/FrameCadence.swift
+build: build-host-tests
+test: test-host FILTER=MotionTests
+sign: Test absoluteDeadlinesSkipMissedSlots() recorded an issue
+--- old
+        wake += steps * period
+--- new
+        wake += period

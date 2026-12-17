@@ -1,0 +1,11 @@
+why: A request uses the claimed layer owner as its grant.
+file: Libraries/SomeGraphics/Motion/LayerMotion.swift
+build: build-host-tests
+test: test-host FILTER=MotionTests
+sign: Test onlyTheGrantCanScheduleItsLayer() recorded an issue
+--- old
+        guard let layer = try? scene.placement(id, by: owner) else { throw .invalidGeometry }
+        let start = Point(layer.transform.tx, layer.transform.ty)
+--- new
+        guard let layer = try? scene.placement(id, by: id.owner) else { throw .invalidGeometry }
+        let start = Point(layer.transform.tx, layer.transform.ty)

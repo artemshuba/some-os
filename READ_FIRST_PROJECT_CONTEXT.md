@@ -62,6 +62,8 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
 | `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
+| `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
+| `make test-graphics` | Checks the captured sheet and four negative boots. The verified image is `build/graphics/screen.png`. |
 | `make test-terminal` | Checks EFI terminal pixels at five resolutions, scrolling, command editing and three fallback paths. |
 | `make test-keyboard` | Exercises keyboard-only input, both input device orders, the serial fallback and switching sources while editing a line. |
 | `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
@@ -233,6 +235,13 @@ dedicated direct boot. A typed driver and its client exchange Ethernet frames on
 bounded channels. N2 connects the [IPv4 service](docs/architecture/Networking.md#ipv4-service)
 to this link with a controlled monotonic clock. The host checks ARP, ICMP Echo
 and UDP Echo on both sides of a driver restart.
+
+### Software graphics
+
+[SomeGraphics](Libraries/SomeGraphics/) records bounded local drawing lists and
+rasterizes into borrowed memory. [GraphicsDemo](Domains/GraphicsDemo/) presents
+two frames through the existing compositor and display in a focused direct kernel.
+See [Graphics](docs/architecture/Graphics.md) for formats, limits and ownership.
 
 ### Hosted build
 

@@ -75,7 +75,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(count, 17)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Storage/Storage.swift", "Domains/Display/Display.swift"])
-        self.assertEqual(count, 48)
+        self.assertEqual(count, 55)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -107,6 +107,13 @@ class SelectionTests(unittest.TestCase):
         for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
             self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
 
+    def test_network_and_graphics_keep_all_direct_profiles(self):
+        _, targets, count = plan(["Domains/NetworkService/NetworkService.swift",
+                                  "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
+        self.assertEqual(count, 9)
+        for target in ("test-host", "test-hosted-seam", "test-net", "test-graphics", "test-layers"):
+            self.assertEqual(targets.count(target), 1)
+
     def test_storage_and_disk_cover_their_consumers(self):
         _, storage, count = plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])
         self.assertEqual(count, 28)
@@ -124,6 +131,21 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 12)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
+    def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
+        for path in ["Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
+                     "Kernel/Core/Boot/GraphicsBoot.swift"]:
+            _, targets, count = plan([path])
+            self.assertEqual(count, 7)
+            self.assertTrue({"test-host", "test-hosted-seam", "test-graphics", "test-layers"} <= set(targets))
+        for path in ["Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"]:
+            self.assertEqual(plan([path])[2], 13)
+        self.assertEqual(plan(["Tests/Boot/check-graphics.py"])[2], 5)
+        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 8)
+        for path in ["Tools/LayerViewer/Canvas.swift", "Kernel/Core/Boot/FrameTimer.swift",
+                     "Tests/Boot/motion-metrics.py", "Tests/Boot/check-layers.py"]:
+            self.assertEqual(plan([path])[2], 2)
+        self.assertNotIn("test-graphics", plan(["Domains/Painter/Painter.swift"])[1])
+
     def test_console_imports_have_corresponding_checks(self):
         # A new consumer needs a decision about where its code runs.
         consumers = {"RasterText": set(), "KeyboardLayout": set(), "Screen": set()}
@@ -137,10 +159,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(consumers["Screen"], {
             "Terminal", "Display", "Compositor", "Painter", "Kernel/Core/Boot/BootSession.swift",
             "Kernel/Core/Boot/GraphicalOutput.swift", "Kernel/Core/Boot/DisplayDemonstration.swift",
-            "Kernel/Core/Boot/DisplayLives.swift",
+            "Kernel/Core/Boot/DisplayLives.swift", "GraphicsDemo", "Kernel/Core/Boot/GraphicsBoot.swift",
+            "Kernel/Core/Boot/LayerBoot.swift",
         })
         _, targets, _ = plan(["Protocols/Screen/Screen.swift"])
-        self.assertTrue({"test-display", "test-display-refused", "test-short-replies",
+        self.assertTrue({"test-graphics", "test-layers", "test-display", "test-display-refused", "test-short-replies",
                          "test-boot", "test-uefi-kernel"} <= set(targets))
 
 

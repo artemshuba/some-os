@@ -1,0 +1,9 @@
+why: A producer receives a presentation acknowledgement before any animation.
+file: Domains/Compositor/FrameLoop.swift
+build: graphics-kernel
+test: test-layers
+sign: MOTION: empty barrier acknowledged without a frame
+--- old
+            guard barriers[owner.rawValue] == .scheduled else {
+--- new
+            guard barriers[owner.rawValue] != .waiting else {

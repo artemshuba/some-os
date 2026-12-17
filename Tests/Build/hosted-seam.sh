@@ -45,7 +45,7 @@ build() {
     directory=$3
     log=$build/$name.log
     extra=""
-    if [ "$name" = Terminal ]; then
+    if [ "$name" = Terminal ] || [ "$name" = GraphicsDemo ]; then
         extra="$build/ConsoleBitmap.swift"
         python3 -I Tools/console-font.py "$extra"
     fi

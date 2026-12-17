@@ -1,0 +1,9 @@
+why: Restoring a saved transform leaves the inner clip active.
+file: Libraries/SomeGraphics/GraphicsContext.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test clipsStayFixedAndRestoreRecoversBothStateValues() recorded an issue
+--- old
+        state = saved
+--- new
+        state.transform = saved.transform
