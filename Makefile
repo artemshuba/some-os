@@ -1978,14 +1978,15 @@ GRAPHICS_KERNEL = $(GRAPHICS_DIR)/kernel.elf
 graphics-kernel:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(GRAPHICS_DIR) VARIANT_DEFINES=-DGRAPHICS_DEMO
 
+# Keep interactive serial I/O in the terminal's foreground process group for both windowed demos.
 # run-graphics: shows the graphics samples for thirty seconds on a disposable machine.
 run-graphics: graphics-kernel
-	timeout -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
+	timeout --foreground -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
 		-kernel $(GRAPHICS_KERNEL) -append graphics=watch
 
 # run-layers: holds the overlapping postcards in a QEMU window for thirty seconds.
 run-layers: graphics-kernel
-	timeout -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
+	timeout --foreground -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
 		-kernel $(GRAPHICS_KERNEL) -append graphics=watch-layers
 
 # run-layer-viewer: opens the common scene in a single AppKit window. Click to move the front card.
