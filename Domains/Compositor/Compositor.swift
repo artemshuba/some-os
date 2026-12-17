@@ -48,7 +48,7 @@ public enum Compositor: DomainProgram {
         }
 
         // The device keeps the frame's pages until its reset; the screen shows what it was given.
-        guard grant.lastShown != nil else { return }
+        guard grant.lastShown != nil, !runs.isEmpty else { return }
         connection.frame = nil
         await grant.console.write("showed frames \(describe(runs)), each run through one life of the display")
         try? await grant.lastShown?.send(true)

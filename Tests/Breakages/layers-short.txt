@@ -1,0 +1,9 @@
+why: The output history advances on an incomplete image.
+file: Libraries/SomeGraphics/Layers/LayerOutput.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test shortSourceDoesNotAdvanceHistory() recorded an issue
+--- old
+        guard target.fits(bytes.count), back.count == Self.imageBytes, front.count == Self.imageBytes else {
+--- new
+        guard target.fits(bytes.count), front.count == Self.imageBytes else {

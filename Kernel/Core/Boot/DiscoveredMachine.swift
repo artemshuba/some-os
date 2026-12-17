@@ -8,7 +8,7 @@ struct DiscoveredMachine: ~Copyable {
     /// The discovered console, which replaced the early one.
     var console: Console
 
-    #if EFI_KERNEL
+    #if EFI_KERNEL || GRAPHICS_DEMO
         /// Total physical RAM described by the board, including reserved pages.
         let memoryMiB: UInt64
 

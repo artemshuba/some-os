@@ -1,0 +1,9 @@
+why: A moving layer leaves pixels at its old position.
+file: Libraries/SomeGraphics/Layers/LayerOutput.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test historiesFollowEachBufferAcrossSkippedCommits() recorded an issue
+--- old
+        for snapshot in [previous, scene] {
+--- new
+        for snapshot in [scene] {

@@ -1,0 +1,9 @@
+why: The display receives red in the blue channel.
+file: Libraries/SomeGraphics/Pixel.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test halfRedOverBluePreservesDisplayChannelOrder() recorded an issue
+--- old
+        bytes[offset] = UInt8(blue + Self.multiply(Int(bytes[offset]), remaining))
+--- new
+        bytes[offset] = UInt8(red + Self.multiply(Int(bytes[offset]), remaining))

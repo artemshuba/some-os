@@ -1,0 +1,9 @@
+why: A cyclic transaction drops the affected subtree without rejecting the change.
+file: Libraries/SomeGraphics/Layers/LayerScene.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test graphValidationIsAtomic() recorded an issue
+--- old
+        guard result.count == count else { throw .cycle }
+--- new
+        _ = count

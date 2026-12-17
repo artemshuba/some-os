@@ -62,6 +62,8 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
 | `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
+| `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
+| `make test-graphics` | Checks the captured sheet and four negative boots. The verified image is `build/graphics/screen.png`. |
 | `make test-terminal` | Checks EFI terminal pixels at five resolutions, scrolling, command editing and three fallback paths. |
 | `make test-keyboard` | Exercises keyboard-only input, both input device orders, the serial fallback and switching sources while editing a line. |
 | `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
@@ -220,6 +222,13 @@ Embedded Swift executable. See [Foreground applications](docs/architecture/Domai
 for the build, grants and lifetime. Programs use `@main` and the standard `print`. The
 [application runtime](docs/architecture/Domains.md#swift-application-runtime) lists what is supported.
 Run `make test-swift-apps` to check the runtime and `make test-uefi-kernel` to exercise launches.
+
+### Software graphics
+
+[SomeGraphics](Libraries/SomeGraphics/) records bounded local drawing lists and
+rasterizes into borrowed memory. [GraphicsDemo](Domains/GraphicsDemo/) presents
+two frames through the existing compositor and display in a focused direct kernel.
+See [Graphics](docs/architecture/Graphics.md) for formats, limits and ownership.
 
 ### Hosted build
 

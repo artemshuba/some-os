@@ -1,0 +1,9 @@
+why: A client can sample the other grant's retained image.
+file: Libraries/SomeGraphics/Layers/LayerScene.swift
+build: build-host-tests
+test: test-host FILTER=SomeGraphicsTests
+sign: Test grantChecksPrecedePublication() recorded an issue
+--- old
+                guard content == owner else { throw .foreign }
+--- new
+                _ = content
