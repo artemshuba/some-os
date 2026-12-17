@@ -158,6 +158,20 @@ The normal direct boot runs the kernel and service demonstrations. Self-test bui
 can replace this sequence or end earlier. The normal completion path prints the
 pass marker and calls `Machine.powerOff`.
 
+### Storage-only boot
+
+The direct kernel accepts the exact command line `test=storage` from the device tree's
+`/chosen/bootargs` property. A missing, ambiguous or different value leaves the normal
+path unchanged. EFI always enters the persistent console.
+
+After the cores start, [KernelMain](../../Kernel/Core/Boot/KernelMain.swift) selects
+[DriverDemonstration.runStorage](../../Kernel/Core/Boot/DriverDemonstration.swift).
+This path retains normal device discovery but starts only the disk and storage domains
+and their author and reader clients. The scribe, entropy and display demonstrations
+stay idle. The boot checks the device reset, page accounts, buffer pages, capability
+slots and interrupt lines before reporting success. The [refusal tests](../TESTING.md#storage-only-boots)
+use the same kernel executable as a full direct boot.
+
 ## Serial output and shutdown
 
 1. **Serial output.** `console.write("…")` is `ByteSink`'s formatting in `Support`. It

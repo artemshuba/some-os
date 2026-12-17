@@ -150,6 +150,9 @@ require_equal "$MAKEFILE" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
     "$(make_value TICK_INTERRUPTS)" \
     "the number of ticks (ticksBeforeEnd, TICK_INTERRUPTS)"
 
+require_literal Kernel/Core/Boot/DriverDemonstration.swift "$(make_line STORAGE_PROFILE_LINE)\\n" \
+    "the focused storage run's resource check (STORAGE_PROFILE_LINE)"
+
 # The cores' demonstration's lines, and the line a panic prints when a core did not stop, are the
 # kernel's literals without their line feed.
 CORES_DEMONSTRATION=Kernel/Core/Boot/CoresDemonstration.swift

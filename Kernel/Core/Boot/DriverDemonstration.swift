@@ -10,6 +10,22 @@ import Support
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum DriverDemonstration {
+    /// Runs the real disk and storage domains without the scribe or any other device client.
+    /// The scribe writes outside the store, so its absence lets the host require a wholly
+    /// unchanged disk on refusal. The storage round checks its grants and the device reset.
+    static func runStorage(over block: consuming VirtioDomainDevice, writingTo console: inout Drivers.Console) {
+        let slots = DomainRegistry.openSlotCount
+        let buffers = KernelHeap.bufferPagesInUse
+        guard StorageDemonstration.run(over: VirtioPort(block), writingTo: &console),
+            DomainRegistry.everyLineIsAtRest, KernelHeap.bufferPagesInUse == buffers,
+            DomainRegistry.openSlotCount == slots
+        else {
+            panic("storage test retained driver resources")
+        }
+
+        console.writeDiagnostic("storage test: disk reset, buffers, slots and interrupt lines returned\n")
+    }
+
     /// Runs the entropy, the disk and the display demonstrations over `entropy`, `block` and `gpu`,
     /// then writes what the kernel saw of the driver domains' holdings after them.
     static func run(

@@ -130,6 +130,12 @@ public func kernelMain() -> Never {
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
         #else
+            // Only the direct test image accepts a focused run. Normal boots exercise every driver.
+            if readDeviceTree().hasBootArguments("test=storage") {
+                DriverDemonstration.runStorage(over: machine.block, writingTo: &machine.console)
+                endBoot(writingTo: machine.console)
+            }
+
             CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
             HeapDemonstration.run(writingTo: &machine.console)
             ThreadDemonstration.run(writingTo: &machine.console)
