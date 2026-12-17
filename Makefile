@@ -623,7 +623,7 @@ CONSOLE_STOP_LINE := $(SYSTEM_NAME): console: stop reached the second writer
 SWIFT_APPS_LINE := $(SYSTEM_NAME): apps:
 SWIFT_APPS_WELL := exited with 0, every byte as expected
 swift-apps-round-arguments = $(foreach program,version printer longline, \
-	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): $(program) without a console: exited with 1') \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): $(program) without a console: exited with 1.') \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): version: $(SWIFT_APPS_WELL)' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): printer, first: $(SWIFT_APPS_WELL)' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): printer, second: $(SWIFT_APPS_WELL)' \

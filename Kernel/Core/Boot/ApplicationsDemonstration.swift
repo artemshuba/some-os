@@ -23,6 +23,7 @@
         private static let nothingKeptLine: StaticString = "apps: both rounds left nothing behind\n"
         private static let keptReason: StaticString = "Swift programs kept pages, heap, stacks, slots or identifiers"
         private static let neverWaitedReason: StaticString = "a Swift program never waited for room in its console"
+        private static let sampleSizeReason: StaticString = "the Swift output sample exceeds channel capacity"
 
         /// How many numbers `longline` prints, from 0: `LongLine.numberCount`.
         private static let longLineNumberCount = 600
@@ -63,10 +64,20 @@
             return output
         }
 
+        /// The identity and the line feed the application itself must write.
+        private static func versionLine() -> CollectedOutput {
+            var expected = CollectedOutput()
+            expected.write(SystemIdentity.name)
+            expected.write(" ")
+            expected.write(SystemIdentity.version)
+            expected.write("\n")
+
+            return expected
+        }
+
         /// Runs each program in every way, with `version` before and after the rest.
         private func runPrograms(writingTo console: inout Drivers.Console) {
-            printVersion("version", writingTo: &console)
-            printTwiceOnOneChannel(writingTo: &console)
+            printOnOneChannel(writingTo: &console)
             printLongLine(writingTo: &console)
 
             // With nothing at handle 1, each is refused at another place: at its line feed, at its exit
@@ -76,45 +87,48 @@
             runWithoutConsole("longline", running: .longline, writingTo: &console)
 
             stopWhileWaiting(writingTo: &console)
-            printVersion("version, after the rest", writingTo: &console)
+            printVersionAfterStop(writingTo: &console)
         }
 
         // MARK: - With a console
 
-        /// Runs `version`, which must write the banner's identity and one line feed; reports it as `name`.
-        private func printVersion(_ name: StaticString, writingTo console: inout Drivers.Console) {
-            var expected = CollectedOutput()
-            expected.write(SystemIdentity.name)
-            expected.write(" ")
-            expected.write(SystemIdentity.version)
-            expected.write("\n")
-
+        /// Checks that a fresh launch still works after the refused writes and stop.
+        private func printVersionAfterStop(writingTo console: inout Drivers.Console) {
             let channel = ConsoleChannel(name: "version")
             let box = HardwareDomain.start("version", running: .version, handing: [.console(channel)])
             var output = CollectedOutput()
             channel.drain(into: &output, lineStart: nil)
-            report(name, endedAs: box.join(), didMatch: output.bytes == expected.bytes, to: &console)
+            report(
+                "version, after the rest", endedAs: box.join(), didMatch: output.bytes == Self.versionLine().bytes,
+                to: &console)
         }
 
-        /// Runs `printer` twice on one channel. The reader ends an unfinished line itself, which would
-        /// hide a line feed the runtime added; between the two programs' bytes it adds none.
-        private func printTwiceOnOneChannel(writingTo console: inout Drivers.Console) {
+        /// The reader adds a missing final line feed only at close. Between launches we can see both
+        /// a missing line feed from `version` and an extra one from `printer`.
+        private func printOnOneChannel(writingTo console: inout Drivers.Console) {
             let channel = ConsoleChannel(name: "printer")
+            let banner = Self.versionLine()
             var expected = CollectedOutput()
             var output = CollectedOutput()
 
-            // One writer more than the programs keeps the channel open from the first to the second. Both
-            // fit in it, so each can end before anything is read.
+            expected.write("text 42 -7 true tail;")
+            expected.write("text 42 -7 true tail;")
+
+            // All three programs must fit before the reader starts.
+            guard banner.bytes.count + expected.bytes.count <= Self.channelCapacity else {
+                panic(Self.sampleSizeReason)
+            }
+
             channel.openWriter()
+            let version = HardwareDomain.start("version", running: .version, handing: [.console(channel)]).join()
             let first = HardwareDomain.start("printer", running: .printer, handing: [.console(channel)]).join()
             let second = HardwareDomain.start("printer", running: .printer, handing: [.console(channel)]).join()
             channel.closeWriter()
             channel.drain(into: &output, lineStart: nil)
 
-            expected.write("text 42 -7 true tail;")
-            expected.write("text 42 -7 true tail;")
             expected.write("\n")
-            let didMatch = output.bytes == expected.bytes
+            let didMatch = output.bytes.dropFirst(banner.bytes.count).elementsEqual(expected.bytes)
+            report("version", endedAs: version, didMatch: output.bytes.starts(with: banner.bytes), to: &console)
             report("printer, first", endedAs: first, didMatch: didMatch, to: &console)
             report("printer, second", endedAs: second, didMatch: didMatch, to: &console)
         }
@@ -141,7 +155,9 @@
             writeLineStart(for: name, to: &console)
             console.write(" without a console: ")
             ending.write(to: &console)
-            console.write("\n")
+
+            // The boot test matches a prefix. Delimit the status so 10 cannot pass for 1.
+            console.write(".\n")
         }
 
         /// Stops `longline` once it waits for room in a channel nobody reads. What the channel took stays
