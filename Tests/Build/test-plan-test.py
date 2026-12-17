@@ -110,7 +110,7 @@ class CheckoutTests(unittest.TestCase):
         self.log = self.root / "invoked"
         (self.root / ".gitignore").write_text("invoked\nignored/\n")
         (self.root / "README.md").write_text("initial")
-        (self.root / "Makefile").write_text("lint:\n\t@echo lint >invoked\n")
+        (self.root / "Makefile").write_text("lint:\n\t@echo local-make >invoked\n")
         (self.root / "record.py").write_text(
             'import sys\nfrom pathlib import Path\nPath("invoked").write_text(" ".join(sys.argv[1:]))\n'
             'sys.exit(19 if Path("fail").exists() else 0)\n')
@@ -153,6 +153,25 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual(planner["changes"]("main", self.root), {"README.md"})
         self.assertEqual(self.invoke("--run").returncode, 0)
         self.assertEqual(self.log.read_text().strip(), "lint")
+
+    def test_host_tests_use_configured_runner(self):
+        source = self.root / "Tests/LibraryTests/RasterText/RasterTextTests.swift"
+        source.parent.mkdir(parents=True)
+        source.touch()
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text(), "lint test-console-host")
+
+    def test_invalid_runner_does_not_fall_back_to_make(self):
+        (self.root / "README.md").write_text("edited")
+        self.git("config", "someos.testRunner", "")
+        self.assertNotEqual(self.invoke("--run").returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_unconfigured_checkout_uses_make(self):
+        (self.root / "README.md").write_text("edited")
+        self.git("config", "--unset", "someos.testRunner")
+        self.assertEqual(self.invoke("--run").returncode, 0)
+        self.assertEqual(self.log.read_text().strip(), "local-make")
 
     def test_missing_base_stops_execution(self):
         (self.root / "unknown").touch()

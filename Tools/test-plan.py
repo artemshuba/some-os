@@ -165,7 +165,7 @@ def plan(paths):
 
 
 def runner():
-    """Only guest plans may opt in to a checkout-local replacement for make."""
+    """Use one checkout-local command for every nonempty plan, including host checks."""
     result = subprocess.run(["git", "config", "--local", "--get", "someos.testRunner"],
                             stdout=subprocess.PIPE, text=True)
     if result.returncode == 1:
@@ -196,7 +196,7 @@ def main():
         if "test" in targets:
             print("Build-system checks, deliberate breakages and long stress tests remain separate.", flush=True)
         if args.run and targets:
-            command = runner() if count else ["make"]
+            command = runner()
             return subprocess.run([*command, *targets]).returncode
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(f"Cannot select or start checks. {error}")

@@ -50,11 +50,11 @@ keyboard layout and console line suites. Changes to domain code can also
 require `test-fixture` and `test-hosted-seam`. These checks start no guests.
 
 Run selection in the checkout with Git history. Plans use `make` by default.
-For guest plans only, the optional local Git setting `someos.testRunner`
-names a command that accepts Make targets and returns their exit status.
-The command receives the complete target list as separate arguments.
-No changed path or Git revision is passed to it. Plans without guests always
-run locally. With no changes nothing runs.
+The optional local Git setting `someos.testRunner` names a command that accepts
+Make targets and returns their exit status. It handles every nonempty plan,
+including lint and host tests. The command receives only the selected target
+names as separate arguments. A command failure stops the run. With no changes
+nothing runs.
 
 Path rules describe known consumers. A new dependency can require more checks.
 Keep the [selection tests](../Tests/Build/test-plan-test.py) in step with the
