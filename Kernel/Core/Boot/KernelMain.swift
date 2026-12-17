@@ -126,6 +126,9 @@ public func kernelMain() -> Never {
             ProductBoot.run(
                 writingTo: machine.console, cores: coreCount, memoryMiB: machine.memoryMiB,
                 keyboard: KeyboardInput(machine.keyboard), gpu: machine.gpu)
+        #elseif SELFTEST_NET
+            NetworkDemonstration.run(over: machine.network, writingTo: &machine.console)
+            endBoot(writingTo: machine.console)
         #elseif SELFTEST_DOMAIN_STOPS
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
@@ -255,6 +258,7 @@ private func discoverMachine(
     #else
         let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
         var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+        let network = try? virtio.take(.network)
         let entropy = VirtioDiscovery.take(.entropy, from: &virtio)
         let block = VirtioDiscovery.take(.block, from: &virtio)
         let gpu = VirtioDiscovery.take(.gpu, from: &virtio)
@@ -266,7 +270,8 @@ private func discoverMachine(
     #if EFI_KERNEL
         return DiscoveredMachine(console: console, memoryMiB: memoryMiB, keyboard: keyboard, gpu: gpu)
     #else
-        return DiscoveredMachine(console: console, clock: clock, entropy: entropy, block: block, gpu: gpu)
+        return DiscoveredMachine(
+            console: console, network: network, clock: clock, entropy: entropy, block: block, gpu: gpu)
     #endif
 }
 

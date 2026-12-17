@@ -3,7 +3,7 @@
 /// It cannot be copied, and ``completion()`` consumes it, so each request's buffers come back once.
 /// Dropping it leaves the buffers with the device: the kernel takes them back, and their pages, when
 /// it resets the device, as the domain's hold on the device ends.
-public struct VirtioRequest: ~Copyable {
+public struct VirtioRequest: ~Copyable, Sendable {
     /// The slot of the device the buffer was given to.
     private let device: SlotName
 
@@ -41,7 +41,7 @@ public struct VirtioRequest: ~Copyable {
 
             case .waiting:
                 do {
-                    try await ChannelWait.suspend(.interrupt, on: device)
+                    try await ChannelWait.suspend(.completion(number), on: device)
                 } catch {
                     throw .cancelled
                 }

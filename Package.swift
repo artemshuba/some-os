@@ -55,6 +55,19 @@ let package = Package(
             path: "Tests/LibraryTests/RasterText"
         ),
         .target(
+            name: "Ethernet",
+            path: "Libraries/Ethernet",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "EthernetTests",
+            dependencies: ["Ethernet"],
+            path: "Tests/LibraryTests/Ethernet"
+        ),
+        .target(
             name: "KeyboardLayout",
             path: "Libraries/KeyboardLayout",
             swiftSettings: [

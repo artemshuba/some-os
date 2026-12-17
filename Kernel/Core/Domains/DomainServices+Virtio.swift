@@ -19,7 +19,7 @@ extension DomainServices {
                 throw .closed
             }
 
-            return port.agreedFeatures().rawValue
+            return try port.agreedFeatures().rawValue
         }
     }
 
@@ -46,14 +46,31 @@ extension DomainServices {
                 throw .closed
             }
 
+            guard !port.isNetwork else { throw .invalidChain }
             port.attach(frames)
         }
     }
 
-    func submit(_ parts: ChainParts, to device: SlotName) throws(VirtioError) -> UInt64 {
+    func networkAddress(of device: SlotName) throws(VirtioError) -> UInt64 {
         let actor = TypedDomain.actingHolder
 
         return try TypedDomain.asKernel { () throws(VirtioError) in
+            guard case .virtio(let port)? = DomainRegistry.content(of: SlotID(device), heldBy: actor) else {
+                throw .closed
+            }
+
+            return try port.networkAddress()
+        }
+    }
+
+    func submit(_ parts: ChainParts, to device: SlotName, on queue: NetworkQueue?) throws(VirtioError) -> UInt64 {
+        let actor = TypedDomain.actingHolder
+
+        #if SELFTEST_NET
+            var injectFault = false
+        #endif
+
+        let result = try TypedDomain.asKernel { () throws(VirtioError) -> UInt64 in
             guard case .virtio(let port)? = DomainRegistry.content(of: SlotID(device), heldBy: actor) else {
                 throw .closed
             }
@@ -80,13 +97,34 @@ extension DomainServices {
                 throw .invalidChain
             }
 
-            guard let number = port.submit(buffers, attachments: attachments, segments: segments, heldBy: actor)
-            else {
+            guard port.isNetwork == (queue != nil) else { throw .invalidChain }
+
+            if let queue {
+                let page = 1 << PageGeometry.pageShift
+                guard attachments.isEmpty, byteCounts == [page],
+                    NetworkLayout.accepts(
+                        receiving: queue == .receive, segments: segments, bufferCount: buffers.count, pageBytes: page)
+                else { throw .invalidChain }
+            }
+
+            let index = queue == .transmit ? 1 : 0
+            let submission = try port.submit(
+                buffers, attachments: attachments, segments: segments, heldBy: actor, on: index)
+            guard let number = submission else {
                 throw .queueFull
             }
 
+            #if SELFTEST_NET
+                injectFault = queue == .transmit && port.faultOnTransmit
+            #endif
             return number
         }
+
+        #if SELFTEST_NET
+            // Back on the domain stack, after publication and before it can collect the TX.
+            precondition(!injectFault, "network self-test fault after transmit")
+        #endif
+        return result
     }
 
     /// The layout of `segment` of a request of `bufferCount` buffers: a buffer's bytes, or the memory

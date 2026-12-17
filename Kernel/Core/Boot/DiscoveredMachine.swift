@@ -18,6 +18,9 @@ struct DiscoveredMachine: ~Copyable {
         /// Optional monitor for the persistent console.
         let gpu: VirtioDomainDevice?
     #else
+        /// Only the dedicated network profile starts a driver.
+        let network: VirtioDomainDevice?
+
         /// The real-time clock, claimed for the clock domain, which drives it
         /// (``ClockDemonstration``).
         let clock: DomainDevice

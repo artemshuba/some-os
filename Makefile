@@ -277,7 +277,7 @@ LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DR
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := StoreFormat StoreTrace KeyboardLayout RasterText
+SWIFT_LIBRARIES := Ethernet StoreFormat StoreTrace KeyboardLayout RasterText
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -285,7 +285,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds someOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
-DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
+DOMAINS := NetworkDevice NetworkProbe Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
 	Painter Compositor Display Terminal Storage Author Reader Hoarder Churner Streamer Inspector Replayer
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
@@ -295,7 +295,7 @@ DOMAIN_CHECK := Tools/check-domain.sh
 # the domains that serve it and those that use it import. A message that carries a capability needs
 # a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
 # follows the domain rules, importing someOS and the libraries alone.
-PROTOCOLS := Block Screen Store
+PROTOCOLS := NetworkLink Block Screen Store
 PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
 PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
 
@@ -1212,7 +1212,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
-.PHONY: test-task-switch test-stack-starvation test-console-writers test-domain-stops
+.PHONY: test-net test-task-switch test-stack-starvation test-console-writers test-domain-stops
 .PHONY: test-memory
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
@@ -1292,7 +1292,8 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := net panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNEL_DEFINES_net := -DSELFTEST_NET
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -1393,6 +1394,7 @@ test:
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
+	@$(MAKE) --no-print-directory test-net
 	@$(MAKE) --no-print-directory test-short-replies
 	@$(MAKE) --no-print-directory test-boot-max
 	@$(MAKE) --no-print-directory test-panic
@@ -1988,6 +1990,12 @@ test-disk-departures:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-disk-departures/kernel.elf) \
 		$(BUILD_DIR)/boot-test/disk-departures/qemu.log
+
+# test-net: exchanges Ethernet frames over loopback and restarts the two-queue driver.
+test-net:
+	@$(MAKE) --no-print-directory selftest-kernel-net
+	python3 -I Tests/Network/wire.py "$(QEMU)" $(BUILD_DIR)/selftest-net/kernel.elf \
+		$(call preemption-point,$(BUILD_DIR)/selftest-net/kernel.elf) $(QEMU_MACHINE_FLAGS)
 
 # test-short-replies: boots a kernel whose virtio devices say they wrote a byte less than they did.
 # Each driver must read only what its device says it wrote: the entropy domain finds its page short,

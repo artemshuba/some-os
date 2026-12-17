@@ -48,7 +48,7 @@ class SelectionTests(unittest.TestCase):
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
             _, targets, count = plan([path, "Domains/Storage/Storage.swift", "Fonts/SwiftBird.txt"])
-            self.assertEqual(count, 88)
+            self.assertEqual(count, 90)
             self.assertEqual(set(targets), {"lint", "test", "test-uefi", "test-uefi-direct", "test-uefi-kernel"})
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
@@ -67,7 +67,7 @@ class SelectionTests(unittest.TestCase):
         _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
         extra = {"test-console-host", "test-terminal", "test-keyboard"}
         self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
-        self.assertEqual(count, 100)
+        self.assertEqual(count, 102)
 
     def test_rule_lookalikes_are_not_recipes(self):
         body = b"test-store: $(KERNEL)\n\t@echo disk\n"
@@ -76,6 +76,17 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(data=data):
                 _, commands = planner["split_recipes"](data)
                 self.assertEqual(commands, {})
+
+    def test_network_uses_both_device_orders_and_shared_transport_keeps_every_consumer(self):
+        for path in ("Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
+                     "Kernel/Core/Boot/NetworkLife.swift", "Kernel/Core/Boot/NetworkObservations.swift",
+                     "Domains/NetworkDevice/Adapter.swift",
+                     "Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
+            _, targets, count = plan([path])
+            self.assertEqual(count, 2)
+            self.assertTrue({"test-net", "test-host", "test-hosted-seam"} <= set(targets))
+        for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
+            self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
 
     def test_storage_and_disk_cover_their_consumers(self):
         _, storage, count = plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])
@@ -261,7 +272,7 @@ class RecipeTests(TemporaryCheckout):
         self.file.write_text("FLAGS := changed\n" + self.original)
         self.git("add", "Makefile")
         self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 88)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 90)
 
     def test_ambiguous_edits_keep_full_coverage(self):
         for edit in ["test-store: new-dependency\n", "test-store: $(KERNEL)\n\t@echo disk\nGLOBAL := x\n",
@@ -269,9 +280,9 @@ class RecipeTests(TemporaryCheckout):
                      "test-store: $(KERNEL)\n\t@echo one\\\nnext\n", "test-store: $(KERNEL)\n\t@echo \0\n"]:
             with self.subTest(edit=edit):
                 self.file.write_text(self.original.replace("test-store: $(KERNEL)\n", edit))
-                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 88)
+                self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 90)
         self.file.unlink()
-        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 88)
+        self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct", 90)
 
 
 if __name__ == "__main__":

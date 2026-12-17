@@ -28,7 +28,7 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test": 55, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    "test-net": 2, "test": 57, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
     "test-uefi-kernel": 17, "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
@@ -51,6 +51,7 @@ RULES = {
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
     "Terminal": CONSOLE | DOMAIN,
+    "Network link": DOMAIN | {"test-host", "test-net"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-uefi-kernel"},
@@ -87,6 +88,13 @@ def classify(path):
         path == "Tests/SupportTests/Formatting/ConsoleLineTests.swift"
     ):
         return "Console unit tests"
+    if path.startswith(("Domains/NetworkDevice/", "Domains/NetworkProbe/", "Protocols/NetworkLink/",
+                        "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
+        "Kernel/Core/Boot/NetworkDemonstration.swift", "Kernel/Core/Boot/NetworkLife.swift",
+        "Kernel/Core/Boot/NetworkObservations.swift",
+        "Kernel/Support/Virtio/NetworkLayout.swift", "Kernel/someOS/NetworkQueue.swift",
+    ):
+        return "Network link"
     if path.startswith("Tests/SupportTests/"):
         return "Host unit tests"
     if path.startswith(("Domains/Terminal/", "Libraries/RasterText/")):

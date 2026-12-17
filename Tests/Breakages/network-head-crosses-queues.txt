@@ -1,0 +1,9 @@
+why: A TX completion returns a waiting RX page with the same descriptor head.
+file: Kernel/Support/Virtio/VirtioSubmission.swift
+build: build-host-tests
+test: test-host FILTER=VirtioSubmissionTests
+sign: Test equalHeadsBelongToDifferentQueues() recorded an issue
+--- old
+        queue == index && head == descriptor && writtenByteCount == nil
+--- new
+        head == descriptor && writtenByteCount == nil

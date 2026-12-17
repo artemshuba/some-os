@@ -30,6 +30,8 @@ public struct DeviceLineState<Waiter> {
     /// Whether nothing was asked for, nothing came and nobody waits.
     public var isAtRest: Bool { phase == .idle && waiters.isEmpty }
 
+    public var waiterCount: Int { waiters.count }
+
     /// The state of a line at rest.
     public init() {}
 
@@ -104,8 +106,9 @@ public struct DeviceLineState<Waiter> {
         return takeWaiters()
     }
 
+    /// An early scan can find used entries before the controller delivers the interrupt.
     /// Empties the queue and returns its waiters, first to wait first.
-    private mutating func takeWaiters() -> [Waiter] {
+    public mutating func takeWaiters() -> [Waiter] {
         defer { waiters.removeAll() }
         return waiters.map { $0.waiter }
     }

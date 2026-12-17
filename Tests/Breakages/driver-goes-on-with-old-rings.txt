@@ -4,6 +4,6 @@ build: selftest-kernel-domain-stops
 test: test-domain-stops
 sign: PANIC: a virtio device returned a buffer it was not given
 --- old
-            (queue, features) = Self.bringUp(transport, ringsAt: queue.base)
+            (queues, features) = try transport.bringUp(ringsAt: queues[0].base, pageCount: queues.count)
 --- new
-            features = Self.bringUp(transport, ringsAt: queue.base).features
+            features = try transport.bringUp(ringsAt: queues[0].base, pageCount: queues.count).features

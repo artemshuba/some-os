@@ -72,6 +72,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make run` | Boots the kernel in QEMU with the serial port on the terminal, its disk the image the last run left in `build/disk.img`, so the store lives from run to run; `DISK_SIZE=64G` says how large a new one is, 1 GiB otherwise, in a sparse file; it powers off at the end, so the command returns. |
 | `make run-fresh` | As `make run`, with a new disk, which later runs then keep. What was on the old one is lost. |
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
+| `make test-net` | Exchanges Ethernet frames over loopback and checks two VirtIO queues, overload, stop and restart. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected` | Recompute and run the selected checks |
@@ -216,6 +217,12 @@ retains the demonstrations and storage tests.
 The firmware shell starts [version](Programs/swift/version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
 for the build, grants and lifetime. Run `make test-uefi-kernel` to exercise launches.
+
+### Networking
+
+N1 exercises an optional [VirtIO network device](docs/architecture/Networking.md) in a
+dedicated direct boot. A typed driver and its client exchange Ethernet frames on
+bounded channels. IP and higher protocols remain future stages.
 
 ### Hosted build
 

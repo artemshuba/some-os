@@ -83,10 +83,25 @@ public struct VirtioDevice: ~Copyable, Transferable {
         try submit(chain.parts)
     }
 
-    /// Gives the device the request of `parts`. The chain they came from is dropped after: its
-    /// buffers' slots are the kernel's then, or go back when the kernel refused them.
-    private func submit(_ parts: ChainParts) throws(VirtioError) -> VirtioRequest {
-        let number = try KernelLink.services.submit(parts, to: slot)
+    /// Posts a device-readable frame. Only the transmit direction accepts this chain.
+    public func submit(_ chain: consuming VirtioChain, on queue: NetworkQueue) throws(VirtioError) -> VirtioRequest {
+        try submit(chain.parts, on: queue)
+    }
+
+    /// Posts a writable segment on a network queue. The kernel checks its direction.
+    public func submit(_ chain: consuming VirtioWritableChain, on queue: NetworkQueue) throws(VirtioError)
+        -> VirtioRequest
+    {
+        try submit(chain.parts, on: queue)
+    }
+
+    /// The network interface's six octets packed most significant first.
+    public func networkAddress() throws(VirtioError) -> UInt64 {
+        try KernelLink.services.networkAddress(of: slot)
+    }
+
+    private func submit(_ parts: ChainParts, on queue: NetworkQueue? = nil) throws(VirtioError) -> VirtioRequest {
+        let number = try KernelLink.services.submit(parts, to: slot, on: queue)
         return VirtioRequest(device: slot, number: number, bufferCount: parts.entries.count)
     }
 }

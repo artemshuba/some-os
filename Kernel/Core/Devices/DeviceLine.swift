@@ -81,6 +81,13 @@ final class DeviceLine {
         state.wait(ChannelWaiter(id: id, holder: holder, waiter: waker))?.wake()
     }
 
+    var waiterCount: Int { state.waiterCount }
+
+    /// A scan found completions before IRQ delivery. Preserve the controller arming.
+    func wakeForCompletions() {
+        for waiter in state.takeWaiters() { waiter.wake() }
+    }
+
     /// Wakes the waiting task `id`, taken out of the queue; does nothing when it was woken already.
     func cancelWait(id: UInt64) {
         state.cancelWait(id: id)?.wake()

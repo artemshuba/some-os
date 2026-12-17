@@ -2,21 +2,9 @@ import Drivers
 import Support
 import someOS
 
-/// A virtio device, as the kernel holds it for a driver domain: its transport, the page of its
-/// queue's rings, its line, and the requests the domain gave it and has not taken back.
-///
-/// The domain gives a request's buffers up when it submits it: their slots move to the kernel, and
-/// the kernel writes the frames of each segment into a descriptor of the request's chain. They move
-/// back when the domain collects the request after the device returned it. A request the domain
-/// never collects stays here, and its buffers go back to the pool only after the device was reset,
-/// so a device never writes a frame the pool gave out again (invariant 24).
-///
-/// A buffer attached to the device stays the domain's, but the device may read it whenever a
-/// request names its memory entries, until the device is reset: a reset ends every attachment. When
-/// its slot closes before, the port keeps its frames until the reset (invariant 24).
-///
-/// The line wakes the domain's tasks waiting for a buffer back: the kernel serves the device, the
-/// interrupt's causes and the used ring, in thread context, when a task collects.
+/// Owns the transport, interrupt line and one ring page per queue. A submitted buffer
+/// is kernel-held until collection or reset. Attached frames stay pinned even if their
+/// holder disappears before reset (invariant 24).
 ///
 /// - Context: Thread, as kernel code.
 final class VirtioPort {
@@ -30,23 +18,7 @@ final class VirtioPort {
         let frames: BufferFrames
     }
 
-    /// A request the device was given, which the domain has not taken back.
-    private struct Request {
-        /// The kernel's number for it, unique on this port.
-        let number: UInt64
-
-        /// The head of the chain that carries it.
-        let head: UInt16
-
-        /// Its buffers, in the request's order.
-        let buffers: [GivenBuffer]
-
-        /// How many bytes of it the device may write.
-        let writableByteCount: Int
-
-        /// How many bytes the device wrote, once the device has returned it.
-        var writtenByteCount: Int?
-    }
+    private typealias Request = VirtioSubmission<[GivenBuffer]>
 
     #if SELFTEST_SHORT_REPLIES
         /// How many bytes fewer than it wrote a device says it wrote, in a kernel built to show that
@@ -83,9 +55,20 @@ final class VirtioPort {
     private(set) var features: VirtioFeatures = []
 
     /// The queue's rings, and the driver's count of them.
-    private var queue: SplitQueue
+    private var queues: [SplitQueue]
 
-    /// The page the rings are in, until the port goes.
+    var isNetwork: Bool { transport.type == .network }
+
+    #if SELFTEST_NET
+        var observations = NetworkObservations()
+        var faultOnTransmit = false
+        private(set) var overlappingHeads = 0
+        private(set) var postedReceives = 0
+
+        var sizes: [Int] { queues.map { $0.size } }
+    #endif
+
+    /// The contiguous ring pages live until the port goes.
     private var rings: PageFrameRun?
 
     /// The buffers the device holds, or returned and the domain has not collected, oldest first.
@@ -110,19 +93,33 @@ final class VirtioPort {
         requests.isEmpty && attached.isEmpty && lettingGo.isEmpty && transport.isReset && line.isAtRest
     }
 
-    /// Takes `device` for driver domains: a page for its rings, its line adopted, and the device set
-    /// up over them. Panics when the device refuses, or there is no page.
-    init(_ device: consuming VirtioDomainDevice) {
-        guard let rings = KernelHeap.takeBufferPages(Self.ringPageCount) else {
-            panic("there is no page for a virtio device's rings")
+    /// Existing required devices retain their boot policy.
+    convenience init(_ device: consuming VirtioDomainDevice) {
+        do {
+            try self.init(opening: device)
+        } catch {
+            panic(error.reason)
+        }
+    }
+
+    /// Do not adopt the interrupt line until every queue has been accepted.
+    init(opening device: consuming VirtioDomainDevice) throws(VirtioSetupError) {
+        guard let pages = KernelHeap.takeBufferPages(Self.ringPageCount * device.transport.queueCount) else {
+            throw .noRings
+        }
+
+        do {
+            let base = UInt(pages.first.rawValue)
+            (queues, features) = try device.transport.bringUp(ringsAt: base, pageCount: pages.count)
+        } catch {
+            // The transport completed reset even if a previous queue was already live.
+            KernelHeap.returnBufferPages(pages)
+            throw error
         }
 
         transport = device.transport
         line = DeviceLine(adopting: device.line)
-
-        // The port owns this identity-mapped page until its last reset in deinit.
-        (queue, features) = Self.bringUp(transport, ringsAt: UInt(rings.first.rawValue))
-        self.rings = consume rings
+        rings = consume pages
     }
 
     deinit {
@@ -137,8 +134,8 @@ final class VirtioPort {
 
     /// The features the device and the kernel agreed on, setting the device up first when a close
     /// reset it.
-    func agreedFeatures() -> VirtioFeatures {
-        setUpWhenReset()
+    func agreedFeatures() throws(VirtioError) -> VirtioFeatures {
+        try setUpWhenReset()
         return features
     }
 
@@ -157,7 +154,7 @@ final class VirtioPort {
             throw .outsideConfiguration
         }
 
-        setUpWhenReset()
+        try setUpWhenReset()
 
         guard let value = transport.readConfiguration(at: UInt64(offset), wordCount: wordCount) else {
             throw .unstableConfiguration
@@ -184,9 +181,10 @@ final class VirtioPort {
         _ buffers: [GivenBuffer],
         attachments: [BufferFrames],
         segments: [ChainSegment],
-        heldBy holder: SlotHolder
-    ) -> UInt64? {
-        setUpWhenReset()
+        heldBy holder: SlotHolder,
+        on index: Int
+    ) throws(VirtioError) -> UInt64? {
+        try setUpWhenReset()
 
         let contents = segments.map { segment in
             guard segment.buffer < buffers.count else {
@@ -200,7 +198,7 @@ final class VirtioPort {
                 byteCount: UInt32(segment.byteCount), deviceWrites: segment.deviceWrites)
         }
 
-        guard let head = queue.offer(contents) else {
+        guard let head = queues[index].offer(contents) else {
             return nil
         }
 
@@ -209,13 +207,20 @@ final class VirtioPort {
             buffer.frames.isInFlight = true
         }
 
+        #if SELFTEST_NET
+            if isNetwork {
+                if index == 0 { postedReceives += 1 }
+                if requests.contains(where: { $0.owns(queue: 1 - index, head: head) }) { overlappingHeads += 1 }
+            }
+        #endif
+
         let number = nextNumber
         nextNumber += 1
         requests.append(
             Request(
-                number: number, head: head, buffers: buffers,
+                number: number, queue: index, head: head, buffers: buffers,
                 writableByteCount: ChainLayout.writableByteCount(of: segments)))
-        transport.notify()
+        transport.notify(index)
         return number
     }
 
@@ -241,6 +246,9 @@ final class VirtioPort {
         }
 
         let request = requests.remove(at: index)
+        #if SELFTEST_NET
+            if isNetwork { observations.collect(request.queue, request.buffers[0].frames.number, written) }
+        #endif
 
         for (place, buffer) in request.buffers.enumerated() {
             buffer.frames.isInFlight = false
@@ -306,24 +314,35 @@ final class VirtioPort {
         }
     }
 
-    /// Sets the device up over the port's page. Panics if the device refuses the setup.
-    private static func bringUp(
-        _ transport: borrowing VirtioTransport,
-        ringsAt base: UInt
-    ) -> (queue: SplitQueue, features: VirtioFeatures) {
+    /// After close, start with fresh indices for every queue and keep the request counter.
+    private func setUpWhenReset() throws(VirtioError) {
+        guard !isLive else { return }
+
         do {
-            return try transport.bringUp(ringsAt: base)
+            (queues, features) = try transport.bringUp(ringsAt: queues[0].base, pageCount: queues.count)
+            isLive = true
         } catch {
+            if isNetwork { throw .unavailable }
             panic(error.reason)
         }
     }
 
-    /// Sets the device up again when a close reset it, as the next use needs it live.
-    private func setUpWhenReset() {
-        if !isLive {
-            (queue, features) = Self.bringUp(transport, ringsAt: queue.base)
-            isLive = true
+    func networkAddress() throws(VirtioError) -> UInt64 {
+        guard isNetwork else { throw .outsideConfiguration }
+        try setUpWhenReset()
+        guard let address = transport.networkAddress(features: features) else { throw .unstableConfiguration }
+        return address
+    }
+
+    /// Registration and the second check run under the same kernel lock. A peer can have
+    /// taken the line and recorded this result since collect returned waiting.
+    func wait(for number: UInt64, _ waker: TaskWaker, id: UInt64, heldBy holder: SlotHolder) {
+        guard requests.contains(where: { $0.needsWait(for: number) }) else {
+            waker.wake()
+            return
         }
+
+        line.wait(waker, id: id, heldBy: holder)
     }
 
     /// Serves the device: takes the line's interrupt, acknowledges its causes so that a later one
@@ -333,23 +352,27 @@ final class VirtioPort {
         _ = line.take()
         transport.acknowledgeInterrupt()
 
-        while let used = queue.takeUsed() {
-            guard
-                let index = requests.firstIndex(where: {
-                    $0.head == used.descriptor && $0.writtenByteCount == nil
-                })
-            else {
-                panic("a virtio device returned a buffer it was not given")
+        var progressed = false
+
+        for queue in queues.indices {
+            while let used = queues[queue].takeUsed() {
+                guard let index = requests.firstIndex(where: { $0.owns(queue: queue, head: used.descriptor) }) else {
+                    panic("a virtio device returned a buffer it was not given")
+                }
+
+                let reported = Int(used.writtenByteCount)
+                #if SELFTEST_SHORT_REPLIES
+                    let bounded = min(reported, requests[index].writableByteCount)
+                    let written = max(bounded - Self.shortReplyByteCount, 0)
+                #else
+                    let written = reported
+                #endif
+                requests[index].complete(written: written)
+                progressed = true
             }
-
-            let written = min(Int(used.writtenByteCount), requests[index].writableByteCount)
-
-            #if SELFTEST_SHORT_REPLIES
-                requests[index].writtenByteCount = max(written - Self.shortReplyByteCount, 0)
-            #else
-                requests[index].writtenByteCount = written
-            #endif
         }
+
+        if progressed { line.wakeForCompletions() }
     }
 
     /// Gives the frames of an attached buffer back to the pool: only once the device is reset, so it

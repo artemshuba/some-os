@@ -8,4 +8,7 @@ package enum WaitSide: Sendable {
 
     /// For the line's next interrupt.
     case interrupt
+
+    /// Completion of one request on a shared device line.
+    case completion(UInt64)
 }
