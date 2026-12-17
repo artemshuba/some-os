@@ -1,6 +1,11 @@
+import Support
+
 /// Feature bits of a virtio device, all 64 of them: the device offers some, and the driver accepts
 /// what it will use (virtio 1.3, 2.2 and 6).
 public struct VirtioFeatures: OptionSet, Sendable {
+    /// VIRTIO_NET_F_MAC (virtio 1.3, 5.1.3), meaningful only for device ID 1.
+    public static let networkMAC = VirtioFeatures(rawValue: NetworkLayout.macBit)
+
     /// `VIRTIO_BLK_F_RO`, bit 5: the disk is read-only (virtio 1.3, 5.2.3).
     public static let blockReadOnly = VirtioFeatures(rawValue: 1 << 5)
 

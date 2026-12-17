@@ -123,8 +123,8 @@ enum SlotContent {
         case (.interrupt(let line), .interrupt):
             line.wait(waker, id: id, heldBy: holder)
 
-        case (.virtio(let port), .interrupt):
-            port.line.wait(waker, id: id, heldBy: holder)
+        case (.virtio(let port), .completion(let number)):
+            port.wait(for: number, waker, id: id, heldBy: holder)
 
         default:
             waker.wake()

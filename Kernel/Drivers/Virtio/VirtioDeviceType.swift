@@ -3,6 +3,9 @@ public struct VirtioDeviceType: Equatable, RegisterValue, Sendable {
     /// No device: a placeholder slot, which a driver ignores without an error (virtio 1.3, 4.2.2.2).
     public static let none = VirtioDeviceType(rawValue: 0)
 
+    /// Network adapter (virtio 1.3, 5.1.1).
+    public static let network = VirtioDeviceType(rawValue: 1)
+
     /// The block device, a disk of 512-byte sectors (virtio 1.3, 5.2.1).
     public static let block = VirtioDeviceType(rawValue: 2)
 
@@ -25,6 +28,7 @@ public struct VirtioDeviceType: Equatable, RegisterValue, Sendable {
     /// in 2D.
     public var acceptedFeatures: VirtioFeatures {
         switch self {
+        case .network: [.version1, .networkMAC]
         case .block: [.version1, .blockReadOnly, .blockFlush]
         default: .version1
         }
@@ -33,6 +37,7 @@ public struct VirtioDeviceType: Equatable, RegisterValue, Sendable {
     /// The device's name, for the kernel's lines.
     public var name: StaticString {
         switch self {
+        case .network: "network"
         case .block: "block"
         case .entropy: "entropy"
         case .gpu: "gpu"

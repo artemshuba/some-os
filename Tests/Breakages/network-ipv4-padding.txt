@@ -1,0 +1,9 @@
+why: Sending only the useful bytes omits Ethernet padding from the first ARP request.
+file: Domains/NetworkService/NetworkStack.swift
+build: selftest-kernel-net
+test: test-net
+sign: bad IPv4 exchange at frame 1:
+--- old
+        let length = max(60, EthernetFrame.headerBytes + transmission.byteCount)
+--- new
+        let length = EthernetFrame.headerBytes + transmission.byteCount

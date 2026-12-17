@@ -1,0 +1,9 @@
+why: Copying all 1514 bytes exposes the preceding longer packet in a shorter message.
+file: Libraries/Ethernet/VirtioNetHeader.swift
+build: build-host-tests
+test: test-host FILTER=VirtioNetHeaderTests
+sign: Test reuseAfterALongFrameLeavesTheMessageTailClean() recorded an issue
+--- old
+        for index in 0..<length { bytes[index] = source[size + index] }
+--- new
+        for index in 0..<1514 { bytes[index] = source[size + index] }

@@ -1,0 +1,9 @@
+why: A task registers after another queue has already collected its completion and waits forever.
+file: Kernel/Support/Virtio/VirtioSubmission.swift
+build: build-host-tests
+test: test-host FILTER=VirtioSubmissionTests
+sign: Test aPeerCompletingBetweenCollectAndWaitDoesNotStrandTheTransmitter() recorded an issue
+--- old
+        number == request && writtenByteCount == nil
+--- new
+        number == request

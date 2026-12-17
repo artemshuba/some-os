@@ -3,6 +3,9 @@ public enum VirtioError: Error, Equatable, Sendable {
     /// The domain no longer holds the device.
     case closed
 
+    /// The device refused reinitialization after a reset.
+    case unavailable
+
     /// Every descriptor of the device's queue carries a buffer: the domain waits for one to come back
     /// before it gives another.
     case queueFull

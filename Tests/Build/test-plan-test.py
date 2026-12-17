@@ -94,6 +94,19 @@ class SelectionTests(unittest.TestCase):
                 _, commands = planner["split_recipes"](data)
                 self.assertEqual(commands, {})
 
+    def test_network_uses_both_device_orders_and_shared_transport_keeps_every_consumer(self):
+        for path in ("Libraries/IPv4/IPv4Interface.swift", "Tests/LibraryTests/IPv4/EchoTests.swift",
+                     "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
+                     "Kernel/Core/Boot/NetworkLife.swift", "Kernel/Core/Boot/NetworkObservations.swift",
+                     "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
+                     "Domains/NetworkDevice/Adapter.swift", "Domains/NetworkService/NetworkService.swift",
+                     "Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
+            _, targets, count = plan([path])
+            self.assertEqual(count, 2)
+            self.assertTrue({"test-net", "test-host", "test-hosted-seam"} <= set(targets))
+        for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
+            self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
+
     def test_storage_and_disk_cover_their_consumers(self):
         _, storage, count = plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])
         self.assertEqual(count, 28)

@@ -1,0 +1,9 @@
+why: What Ethernet adds to a short frame would count as the datagram's own data.
+file: Libraries/IPv4/Packets/IPv4Header.swift
+build: build-host-tests
+test: test-host FILTER=IPv4Tests
+sign: Test paddingAfterTheDatagramIsNotItsData() recorded an issue
+--- old
+        payload = headerByteCount..<totalByteCount
+--- new
+        payload = headerByteCount..<bytes.count

@@ -1,0 +1,9 @@
+why: A shared interrupt serves only RX and strands the first TX with no further traffic.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: selftest-kernel-net
+test: test-net
+sign: net: missing first TX or RX wait
+--- old
+        for queue in queues.indices {
+--- new
+        for queue in queues.indices.prefix(1) {

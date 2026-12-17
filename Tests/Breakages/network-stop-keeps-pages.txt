@@ -1,0 +1,11 @@
+why: The stopped network driver leaks its outstanding kernel-held slots after reset.
+file: Kernel/Core/Devices/VirtioPort.swift
+build: selftest-kernel-net
+test: test-net
+sign: net: idle stop did not return every RX page and wait
+--- old
+            DomainRegistry.close(buffer.slot, heldBy: .kernel)
+            buffersTakenBack += 1
+--- new
+            if !isNetwork { DomainRegistry.close(buffer.slot, heldBy: .kernel) }
+            buffersTakenBack += 1
