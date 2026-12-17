@@ -1,0 +1,9 @@
+why: A datagram for a neighbor that never answered would keep its place, and the neighbor be asked for without end.
+file: Libraries/IPv4/IPv4Interface.swift
+build: build-host-tests
+test: test-host FILTER=IPv4Tests
+sign: Test aSilentNeighborIsAskedOnceASecondThreeTimes() recorded an issue
+--- old
+                if held.discard(for: address) {
+--- new
+                if held.hasRoom(for: address) {
