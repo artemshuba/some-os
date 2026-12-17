@@ -113,6 +113,11 @@ Review the relevant sections before changing the build or the kernel.
   `_swift_alignedAllocate` names are not called. `KernelHeap+RuntimeHooks.swift` defines the three. A
   `Dictionary` of `Int` keys did not need the seed: the linker drops `arc4random_buf` from today's
   image. If a toolchain switches names, the link fails with the new name undefined.
+- **`.swift_modhash` needs a rule in `Programs/box.ld` too.** Every Swift object has this allocated
+  section. Unplaced, its 16 bytes took a page of their own in `version.elf`.
+- **`print` of an integer needs `memmove`.** Embedded Swift 6.4.3 moves the digits to the front of
+  their buffer (`_toStringImpl`), which the toolchain does not supply. `print` of a literal links
+  without it, so a program can work until it prints its first number.
 - **Every allocated input section needs a rule in `kernel.ld`.** The linker puts an unplaced one
   where its own heuristics choose, which can be before `.text`, moving the entry point. The script
   asserts that `_start` is the first byte.

@@ -88,6 +88,10 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make concurrency`, `make picolibc` | Build the concurrency runtime and the C library from their archives; every kernel build does both first when needed. |
 | `make host` | Not defined until the hosted track. |
 
+When several branches are ready together, follow the
+[shared integration workflow](docs/TESTING.md#shared-integration).
+One integrator checks the exact combined commit before updating main.
+
 The independent `Loader/` build uses a separate makefile and the production board layout.
 See [the firmware path](docs/architecture/Boot.md#uefi-disk-boot) before changing either entry.
 Regular storage tests use [focused direct boots](docs/architecture/Boot.md#focused-storage-boots) and a separate data disk.
@@ -218,7 +222,9 @@ retains the demonstrations and storage tests.
 
 The firmware shell starts [version](Programs/swift/version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
-for the build, grants and lifetime. Run `make test-uefi-kernel` to exercise launches.
+for the build, grants and lifetime. Programs use `@main` and the standard `print`. The
+[application runtime](docs/architecture/Domains.md#swift-application-runtime) lists what is supported.
+Run `make test-swift-apps` to check the runtime and `make test-uefi-kernel` to exercise launches.
 
 ### Networking
 

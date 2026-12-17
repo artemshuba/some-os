@@ -69,10 +69,11 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | Display driver or screen protocol | Direct display, short replies and product input | 8 |
 | Network link, Ethernet and IPv4 service | Host logic, normal boot and two network boots | 3 |
 | Shared VirtIO transport | Normal boot, disk departure, display, short replies, network and keyboard | 10 |
+| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and product input | 6 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
-| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | 90 |
+| Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | See `make test-plan` |
 
 These are base inventory examples. A branch can register additional consumers
 such as a graphics test. The preview uses its own inventory.
@@ -118,6 +119,35 @@ recognized test commands keeps the focused recipe checks.
 Path rules describe known consumers. A new dependency can require more checks.
 Keep the [selection tests](../Tests/Build/test-plan-test.py) in step with the
 source tree and run `make test-selection` without QEMU.
+
+For a new direct test, add its target to the Makefile suite and put its number
+of QEMU starts in `Tests/Build/guests/<target>.txt`. For example,
+[`test-swift-apps.txt`](../Tests/Build/guests/test-swift-apps.txt) declares one.
+Keep ordered boots together in one target. Register the affected paths and
+check selection for each consumer. The planner sums the direct and EFI groups
+separately. The inventory test compares the direct group with the Makefile and
+rejects missing and duplicate registrations.
+
+## Shared integration
+
+The commands above also work for a single branch. A team using an external
+queue can share acceptance across a small group of compatible changes.
+
+1. Each author submits a clean commit, its comparison base, any parent submissions,
+   review notes, focused results and required extra targets or cases. Later edits
+   need a new submission. Review all commits that would enter main.
+2. One integrator records the current main SHA and assembles the proposed commits
+   in an isolated checkout. Resolve conflicts and review the resolution before
+   starting tests. A blocked change can wait while independent work proceeds.
+3. Check the combined diff against that SHA and each feature against its own base.
+   Include the union of required checks, including explicit cases and indirect
+   consumers. Share a run only when the target, options and inputs agree.
+   A missing check or failed run blocks the candidate. Keep the logs when
+   investigating a failure. Check any reduced group separately before merging.
+4. With maintainer approval for that exact result, fast-forward main to the
+   tested commit and run the integration phase against the saved SHA. If main
+   moved first, prepare a new candidate. Resolve a failed integration before
+   advancing main again. Publishing is a separate decision.
 
 ## EFI image and handoff
 
@@ -224,6 +254,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-task-switch` | `Scheduler.yield()` from a task panics with `a task cannot block or switch its thread`, in `Scheduler.swift`, before anything changed. | Another outcome or place. |
 | `test-stack-starvation` | Typed domains started when no thread stack is left (for the thread, for the domain's own code, for its supervisor) end `not started` and give back everything they were given. | A domain that started, or something not given back. |
 | `test-console-writers` | Two threads wait on a full console channel. A single drain must let both finish without a line feed. In a separate round a stop must reach the second writer before the reader runs. | The observer had to release a stranded writer, the stop missed its writer, a timeout or an unexpected exception. |
+| `test-swift-apps` | Swift programs print what they should and fail when they cannot. `Tests/Programs/swift-output-test.c` runs the runtime's own `output.c` on macOS, each case in a new process: the length of every request around a line feed and the buffer's end, and four kinds of failed write. `check-swift-programs.py` checks each linked image: one entry, no allocator, nothing undefined, the buffer in writable memory. A kernel built with `-DSELFTEST_SWIFT_APPS` then compares every byte `version`, `printer` and `longline` write, runs each without a console, and stops one that waits for room, all twice (`Kernel/Core/Boot/ApplicationsDemonstration.swift`). One channel stays open across `version` and two runs of `printer`. This exposes a missing line feed after the banner and an extra one between the tails. A delimiter after the refusal status makes the prefix check distinguish 1 from 10. | The case and what differed; an image's fault; a program with another status or other bytes; something not given back. |
 | `test-domain-stops` | A typed domain may end at any of its kernel entries and waits, and leaves nothing behind (rules 17 to 20, 23 to 25). A kernel built with `-DSELFTEST_DOMAIN_STOPS` runs sweeps in place of the demonstrations (`Kernel/Core/Boot/DomainStops`): a sweep runs the same domains again and again and ends one of them as its first kernel entry ends, then its second, and so on until it finishes by itself; another does the same at each of its waits, when none of its tasks can run. After each round the page frames, heap bytes, thread stacks, slots and device lines are as before, and no task woke late. The filler and the checker, ping and pong, and the entropy domain are stopped; the counter is faulted, and its next life must serve the client to the end; then it is asked to stop just before the fault, and no other life may start. The first life must end as planned, including the fault after a stop request. Last, a domain is stopped while it waits in a full console. The exception log holds exactly the faults the kernel counted. | The sweep, `round <n>: ` and what went wrong, then a panic; a hang; a missing line. |
 | `test-memory` | With 256 MiB the kernel prints the larger memory range the device tree gives, and its page line. | The 128 MiB line, or another page line. |
 | `test-second-owner` | Claiming the console's node twice panics with `the device tree has no such device`. | Another outcome. |
@@ -361,7 +392,7 @@ cases without starting a guest.
 - **`make test-build-system`:** checks the build in a scratch copy of the tree: an up-to-date tree
   builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the
-  link; `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
+  link; a change to the Swift programs' runtime relinks those programs alone; `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
 
 ## Regression checks with deliberate breakages
 
@@ -389,6 +420,11 @@ Use the focused merge selection above. The nightly run checks every case separat
 The selection tests must catch [an unrecognized path losing coverage](../Tests/Breakages/test-plan-drops-unknown-paths.txt),
 [an untracked file being omitted](../Tests/Breakages/test-plan-ignores-new-files.txt)
 and [a conflicted index being accepted](../Tests/Breakages/test-plan-accepts-conflicts.txt).
+
+`test-swift-apps` must catch [a tail lost at exit](../Tests/Breakages/swift-output-loses-its-tail.txt),
+[a refusal forgotten before the exit](../Tests/Breakages/swift-output-forgets-a-refusal.txt) and
+[lines held until the buffer is full](../Tests/Breakages/swift-output-holds-its-lines.txt), whose text
+arrives complete and differs only in its requests.
 
 ### What the breakages show
 
@@ -420,6 +456,7 @@ The kernels that panic, halt, trap or fault on purpose are compile-time variants
 one: `-DSELFTEST_PANIC`, `-DSELFTEST_HANG`, `-DSELFTEST_TRAP`, `-DSELFTEST_SECOND_OWNER`, and the
 fault kernels `-DSELFTEST_FAULT`, `_FAULT_NULL`, `_FAULT_WRITE`, `_FAULT_EXECUTE` and
 `_FAULT_OVERFLOW`, and `-DSELFTEST_CORE_FAULT`, each with `-DSELFTEST_DELIBERATE_FAULT` beside it, the console test `-DSELFTEST_CONSOLE_WRITERS` (`Kernel/Core/Boot/ConsoleWritersDemonstration.swift`),
+the Swift programs' test `-DSELFTEST_SWIFT_APPS`,
 the sweeps `-DSELFTEST_DOMAIN_STOPS` (`Kernel/Core/Boot/DomainStops`), and the kernels
 that test the drivers and the storage domain, `-DSELFTEST_DISK_DEPARTURES`,
 `-DSELFTEST_SHORT_REPLIES`, `-DSELFTEST_STORAGE_FAULTS`, `-DSELFTEST_STORAGE_LIMITS`,

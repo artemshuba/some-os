@@ -29,13 +29,33 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test-net": 2, "test": 57, "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
-    "test-uefi-kernel": 17, "test-uefi": 15, "test-uefi-direct": 1,
+    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
-DIRECT = set(GUESTS) - FULL - PRODUCT - {"lint"}
+
+
+def register_leaves(guests, folder):
+    """Each additional direct test owns its count. The Makefile is checked independently."""
+    for path in sorted(folder.glob("*.txt")):
+        value = path.read_text().strip()
+        if (path.stem in guests or path.stem in FULL or not re.fullmatch(r"test-[a-z0-9-]+", path.stem)
+                or not re.fullmatch(r"0|[1-9][0-9]*", value)):
+            raise ValueError(f"duplicate or invalid guest count in {path}")
+        guests[path.stem] = int(value)
+    direct = set(guests) - FULL - PRODUCT - {"lint"}
+    guests["test"] = sum(guests[t] for t in direct)
+    guests["test-uefi-kernel"] = sum(guests[t] for t in PRODUCT)
+    return direct
+
+
+DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Build/guests")
+# Preserve direct-before-firmware execution order.
+GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
+          **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory",
+                                    "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
 RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-uefi", "test-uefi-direct"}
@@ -55,7 +75,8 @@ RULES = {
     "Network link": DOMAIN | {"test-host", "test-net"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
-    "Foreground application": {"test-console-host", "test-boot", "test-uefi-kernel"},
+    "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
+    "Swift application tests": {"test-swift-apps"},
     "Display and console": DISPLAY | {"test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
@@ -73,6 +94,8 @@ RULES = {
 
 
 def classify(path):
+    if path.startswith("Tests/Build/guests/") and path.endswith(".txt"):
+        return "Test harness"
     if path in ("README.md", "AGENTS.md", "CLAUDE.md", "READ_FIRST_PROJECT_CONTEXT.md",
                 "Fonts/README.md", "Fonts/Terminus/README.md") or (
         path.startswith("docs/") and path.endswith((".md", ".png"))
@@ -113,6 +136,8 @@ def classify(path):
         return "Console session"
     if path.startswith("Programs/swift/") or path == "Kernel/Core/Boot/ForegroundProgram.swift":
         return "Foreground application"
+    if path.startswith("Tests/Programs/") or path == "Kernel/Core/Boot/ApplicationsDemonstration.swift":
+        return "Swift application tests"
     if path.startswith(("Domains/Compositor/", "Domains/Display/", "Protocols/Screen/")):
         return "Display and console"
     if path.startswith("Domains/Painter/") or path in (

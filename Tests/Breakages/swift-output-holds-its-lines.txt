@@ -1,0 +1,9 @@
+why: A Swift program's lines stay in its buffer until it is full or the program returns.
+file: Programs/swift/runtime/output.c
+build: build
+test: test-swift-apps
+sign: FAIL lines and a tail: requests at each line feed: 0, not 2
+--- old
+    if ((byte == '\n' || output_length == OUTPUT_BUFFER_SIZE) && output_flush() != 0) {
+--- new
+    if (output_length == OUTPUT_BUFFER_SIZE && output_flush() != 0) {
