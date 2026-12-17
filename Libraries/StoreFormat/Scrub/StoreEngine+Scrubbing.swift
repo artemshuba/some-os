@@ -135,8 +135,9 @@ extension StoreEngine where Medium: ~Copyable {
         do throws(StoreFailure) {
             scrub.report.freeInUseCount += try await space.blocks.freeBlockCount(among: marks, on: space.medium)
         } catch {
-            // The map is lost, which was noted when the scrub came to it.
+            // The map may have been whole when the scrub came to it.
             try await space.checkMedium(after: error)
+            scrub.report.skippedCount += 1
         }
 
         scrub.comparedZone = zone + 1

@@ -1,0 +1,21 @@
+why: The stop-before-fault sweep stops the domain without ever taking the fault it claims to exercise.
+file: Kernel/Core/Domains/PlannedStop.swift
+build: selftest-kernel-domain-stops
+test: test-domain-stops
+sign: the counter did not take the planned fault
+--- old
+            case .faultAfterEntry:
+                guard planned.isDue() else {
+                    return nil
+                }
+--- new
+            case .faultAfterEntry:
+                let askedToStop = planned.supervisor != nil
+
+                guard planned.isDue() else {
+                    return nil
+                }
+
+                if askedToStop {
+                    return .stopAfterEntry
+                }

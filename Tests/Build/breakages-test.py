@@ -32,7 +32,7 @@ test:
 \t@echo 'all is well'
 
 test-slow:
-\t@grep -q wakes source.txt || { echo $$$$ > ../slow-pid.txt; exec sleep 60; }
+\t@grep -q wakes source.txt || { echo 'LOST WAKE'; echo $$$$ > ../slow-pid.txt; exec sleep 60; }
 """
 
 # How long a test waits for the tool to reach a step, or to end.
@@ -141,6 +141,12 @@ class BreakagesTest(unittest.TestCase):
     def test_a_file_that_is_gone_is_stale(self):
         self.assert_ends("stale", breakage("wakes\n", "", file="gone.txt"), "gone.txt has the old lines 0 times")
 
+    def test_a_file_only_in_the_copy_is_stale(self):
+        copy = self.work / "tree"
+        copy.mkdir(parents=True)
+        (copy / "generated.txt").write_text(SOURCE)
+        self.assert_ends("stale", breakage("wakes\n", "", file="generated.txt"), "has the old lines 0 times")
+
     def test_a_copy_that_does_not_build_is_told_apart(self):
         self.assert_ends("not built", breakage("builds\n", ""), "error: it does not build")
 
@@ -150,7 +156,7 @@ class BreakagesTest(unittest.TestCase):
     def test_a_breakage_the_test_passes_survives(self):
         self.assert_ends("survived", breakage("twin\ntwin\n", "twin\n"), "Something is lost.")
 
-    def test_a_test_that_hangs_is_stopped(self):
+    def test_a_test_that_hangs_after_its_sign_is_stopped_and_not_caught(self):
         self.add("slow", breakage("wakes\n", "", test="test-slow"))
         spec = importlib.util.spec_from_file_location("check_breakages", TOOL)
         tool = importlib.util.module_from_spec(spec)
@@ -161,7 +167,7 @@ class BreakagesTest(unittest.TestCase):
         printed = io.StringIO()
 
         with patch.object(tool, "STEP_TIMEOUT_SECONDS", 1), contextlib.redirect_stdout(printed):
-            self.assertFalse(tool.check(pathlib.Path("Breakages"), self.work, []))
+            self.assertFalse(tool.check(pathlib.Path("Breakages"), self.work, []), printed.getvalue())
 
         self.assertIn("wrong sign slow", printed.getvalue())
         self.assertIn("stopped after 1 seconds", printed.getvalue())
@@ -215,6 +221,12 @@ class BreakagesTest(unittest.TestCase):
         self.assertTrue((self.work / "tree" / "extra.txt").exists())
 
     # MARK: - What is left behind
+
+    def test_the_copy_keeps_the_sources_line_endings(self):
+        original = SOURCE.replace("\n", "\r\n").encode()
+        (self.tree / "source.txt").write_bytes(original)
+        self.assert_ends("caught", breakage("wakes\n", ""))
+        self.assertEqual((self.work / "tree" / "source.txt").read_bytes(), original)
 
     def test_the_tree_is_only_read(self):
         self.add("caught", breakage("wakes\n", ""))

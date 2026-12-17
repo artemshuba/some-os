@@ -94,7 +94,8 @@ extension EngineTarget {
         faults.counts.scrubCount += 1
         faults.counts.repairCount += report.repairedCopyCount
 
-        let isWhole = report.lostCount == 0 && report.repairedCopyCount == report.badCopyCount
+        let isWhole =
+            report.lostCount == 0 && report.skippedCount == 0 && report.repairedCopyCount == report.badCopyCount
 
         guard report.isComplete, report.freeInUseCount == 0, isWhole || faults.hasRefusedScrub else {
             throw .wrong("a scrub says \(report)")

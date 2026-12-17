@@ -76,6 +76,19 @@
                 round.count(ending)
             }
 
+            // The last life may be a restart. Check the planned ending against the first life.
+            if stop.hasEndedIt {
+                let first = counter.recentEndings.first
+
+                switch stop.ending {
+                case .faultAfterEntry:
+                    round.expect(first?.isFaultInCode == true, orElse: "the counter did not take the planned fault")
+
+                case .stopAfterEntry, .stopWaiting:
+                    round.expect(first?.isStop == true, orElse: "the counter did not stop as requested")
+                }
+            }
+
             if stop.hasEndedIt && isAskedToStop {
                 round.expect(counter.endedLifeCount == 1, orElse: "a life started after a stop")
                 return

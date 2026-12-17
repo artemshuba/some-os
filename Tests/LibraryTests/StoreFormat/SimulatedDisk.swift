@@ -50,6 +50,9 @@ final class SimulatedDisk: Sendable {
         /// It refuses the request of this number, from 0, and does the others.
         case refuses(request: Int)
 
+        /// It refuses consecutive requests, then works again.
+        case refusesDuring(Range<Int>)
+
         /// It refuses the request of this number after the next flush, from 0, and does the others.
         case refusesAfterFlush(request: Int)
 
@@ -221,6 +224,10 @@ final class SimulatedDisk: Sendable {
             defer { state.requestCount += 1 }
 
             if case .refuses(let refused) = state.manner, refused == state.requestCount {
+                throw .medium
+            }
+
+            if case .refusesDuring(let requests) = state.manner, requests.contains(state.requestCount) {
                 throw .medium
             }
 

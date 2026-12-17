@@ -19,7 +19,7 @@ struct MapScrub: Sendable {
     /// Reads both copies of each map from the top one, of which a publication says `top`, down to the one that has
     /// `block`: a few, however large the store is.
     ///
-    /// - Throws: ``StoreFailure/medium`` when the medium does nothing any more.
+    /// - Throws: ``StoreFailure/medium`` when a parent cannot be read, or ``StoreFailure/notKept`` when damaged.
     static func examinePath<Medium: StoreMedium & ~Copyable>(
         to block: Int,
         under top: MapEntry,
@@ -28,16 +28,18 @@ struct MapScrub: Sendable {
     ) async throws(StoreFailure) {
         let layout = space.layout
         let zone = block / StoreLayout.zoneBlockCount
+        var entry = top
         try await examine([top], at: layout.topMap, in: space, &report)
 
         for level in stride(from: layout.topMap.level - 1, through: 0, by: -1) {
             let place = MapPlace(level: level, index: zone / layout.zones(underMapOfLevel: level))
 
-            // A parent that is lost was noted as it was read.
-            guard let parent = try await version(of: place.parent, under: top, in: space),
-                let entry = try? parent.entry(of: place, in: layout)
-            else {
-                return
+            // A parent that passed its check may fail on this read. Formatting needs the entire path.
+            do throws(StoreFailure) {
+                let parent = try await space.medium.allocationMap(entry, at: place.parent, in: layout)
+                entry = try parent.entry(of: place, in: layout)
+            } catch .damaged {
+                throw .notKept
             }
 
             try await examine([entry], at: place, in: space, &report)
@@ -66,7 +68,7 @@ struct MapScrub: Sendable {
         var parents: [AllocationMap] = []
 
         for top in tops {
-            if let parent = try await Self.version(of: first.parent, under: top, in: space) {
+            if let parent = try await Self.version(of: first.parent, under: top, in: space, &report) {
                 parents.append(parent)
             }
         }
@@ -93,12 +95,13 @@ struct MapScrub: Sendable {
         return place.level > 0 ? MapPlace(level: place.level - 1, index: 0) : nil
     }
 
-    /// The version of the map `place` that `top` leads to; nil when one on the way is lost, which was noted when
-    /// the scrub came to that.
+    /// The version of the map `place` that `top` leads to; nil, which is noted, when one on the way cannot be read.
+    /// It may have been whole when the scrub came to it.
     private static func version<Medium: StoreMedium & ~Copyable>(
         of place: MapPlace,
         under top: MapEntry,
-        in space: borrowing ObjectSpace<Medium>
+        in space: borrowing ObjectSpace<Medium>,
+        _ report: inout ScrubReport
     ) async throws(StoreFailure) -> AllocationMap? {
         let layout = space.layout
 
@@ -115,6 +118,7 @@ struct MapScrub: Sendable {
             return version
         } catch {
             try await space.checkMedium(after: error)
+            report.skippedCount += 1
             return nil
         }
     }

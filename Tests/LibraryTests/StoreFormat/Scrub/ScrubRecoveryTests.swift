@@ -196,6 +196,71 @@ struct ScrubRecoveryTests {
         #expect(report.isComplete && report.lostCount == 1 && report.firstLostBlock == value)
     }
 
+    /// The disk fails for two requests, at any moment of a scrub, while the second copy of a zone's map is bad. With
+    /// two zones that map hangs from another, which has to be read again to find it. A scrub that did not come to the
+    /// bad copy does not call the store whole.
+    @Test func aScrubThatPassedOverAMapDoesNotCallTheStoreWhole() async throws {
+        let count = 2 * StoreLayout.zoneBlockCount
+        let layout = try #require(StoreLayout(blockCount: count))
+        let whole = SimulatedDisk.marked(blockCount: count)
+        _ = try await whole.openEngine().publicationCount
+        let slots = (0..<StoreLayout.slotCount).map { layout.mapBlocks(MapPlace(level: 0, index: 0), slot: $0) }
+        let mirror = try #require(slots.first { whole.blocks[$0.mirror] != SimulatedBlocks.blank }?.mirror)
+
+        let sound = SimulatedDisk(whole.blocks)
+        var engine = try await sound.openEngine()
+        let first = sound.requestCount
+        let report = try await engine.scrubAll()
+        #expect(report.isStoreWhole)
+
+        for start in first..<sound.requestCount {
+            let disk = SimulatedDisk(whole.blocks)
+            var engine = try await disk.openEngine()
+            disk.damage(mirror)
+            disk.setManner(.refusesDuring(start..<start + 2))
+            let isWhole = try? await engine.scrubAll().isStoreWhole
+            #expect(isWhole != true || disk.blocks[mirror] == whole.blocks[mirror], "requests from \(start)")
+
+            disk.setManner(.faithful)
+            #expect(try await engine.scrubAll().isStoreWhole, "again after requests from \(start)")
+            #expect(disk.blocks.difference(from: whole.blocks) == nil, "again after requests from \(start)")
+        }
+    }
+
+    /// A map on the disk says that a value's block is free, and the disk fails for two requests while the maps are
+    /// held against what the scrub found. A scrub that compared nothing does not call the store whole.
+    @Test func aScrubThatPassedOverAComparisonDoesNotCallTheStoreWhole() async throws {
+        let store = try await ScrubbedStore()
+        let wrong = store.copy()
+        var writer = try await wrong.openEngine()
+        try await writer.free(try #require(store.singleBlocks.last))
+        let link = try await writer.put(SampleDocument(title: "later"))
+        _ = try await writer.commit([.put(EntryRow(name: "later", value: link))], onto: nil, of: "other")
+
+        let sound = SimulatedDisk(wrong.blocks)
+        var engine = try await sound.openEngine()
+        #expect(engine.startScrubbing() == true)
+
+        while engine.scrub?.comparedZone == nil {
+            try #require(try await engine.goOnScrubbing() == true)
+        }
+
+        let first = sound.requestCount
+
+        while try await engine.goOnScrubbing() {}
+
+        #expect(engine.scrubReport.freeInUseCount == 1 && engine.scrubReport.lostCount == 0)
+        #expect(sound.requestCount > first)
+
+        for start in first..<sound.requestCount {
+            let disk = SimulatedDisk(wrong.blocks)
+            var engine = try await disk.openEngine()
+            disk.setManner(.refusesDuring(start..<start + 2))
+            let isWhole = try? await engine.scrubAll().isStoreWhole
+            #expect(isWhole != true, "requests from \(start)")
+        }
+    }
+
     /// A disk that answers nothing any more is no damage: the scrub ends, and counts nothing as lost.
     @Test func aDiskThatIsGoneEndsTheScrub() async throws {
         let store = try await ScrubbedStore()

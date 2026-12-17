@@ -28,7 +28,7 @@ struct ScrubTests {
                 let report = try await engine.scrubAll()
                 #expect(report.badCopyCount == 1 && report.repairedCopyCount == 1, "block \(block)")
                 #expect(report.firstBadBlock == block && report.isStoreWhole, "block \(block)")
-                #expect(disk.blocks == store.disk.blocks, "block \(block)")
+                #expect(disk.blocks.difference(from: store.disk.blocks) == nil, "block \(block)")
             }
         }
     }
@@ -46,7 +46,7 @@ struct ScrubTests {
 
         let report = try await engine.scrubAll(limits)
         #expect(report.badCopyCount == store.copies.count && report.isStoreWhole)
-        #expect(disk.blocks == store.disk.blocks)
+        #expect(disk.blocks.difference(from: store.disk.blocks) == nil)
         #expect(try await engine.scrubAll().badCopyCount == 0)
     }
 
