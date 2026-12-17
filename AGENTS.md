@@ -14,9 +14,25 @@ to find the relevant subsystem guide. Read that guide and the applicable
 - For a design question with genuine alternatives, present two or three distinct approaches.
   Explain the affected components, effort and trade-offs, recommend one and end with one
   decision question. Wait for a decision before implementing.
-- For a contained change, run `make test-quick`, the relevant targets in
-  [Testing](docs/TESTING.md) and `make lint`. Documentation-only changes require `make lint`.
+- Follow the [testing policy](docs/TESTING.md#selecting-checks-during-development)
+  for contained changes and stages alike. Documentation alone requires only lint.
   Obtain maintainer approval before merging.
+
+## Choosing checks
+
+- During iteration, preview with `make test-plan PHASE=dev BASE=HEAD` and run
+  `make test-affected PHASE=dev BASE=HEAD` for uncommitted changes. Omit `BASE=HEAD`
+  to include the whole branch. Aim for feedback within five minutes. Use a focused
+  target for a specific failure. Keep the original failure and report the retry.
+- Before handover, review `make test-plan` against the specification and run
+  `make test-affected` against the integration branch. It includes lint, affected
+  checks, relevant build checks and focused breakages. Add any indirect consumers
+  and acceptance tests that path selection misses. A development sample never
+  qualifies as merge coverage. Do not repeat a successful plan on identical inputs.
+- Shared kernel changes and unrecognized paths retain the full merge checks.
+  Reserve the complete breakage set for the nightly run on main. Run long storage
+  stress weekly. Use explicit suites earlier when requested or needed to diagnose
+  a failure. Avoid adding blanket suites to every branch.
 
 ## Subsystems, milestones and interfaces between layers
 
@@ -26,14 +42,12 @@ to find the relevant subsystem guide. Read that guide and the applicable
    require maintainer input, with a recommendation first.
 2. Before downloading software absent from the installed list in [Toolchain](docs/TOOLCHAIN.md),
    request approval and state the package, source and size.
-3. Work in stages on a branch. During development, run `make test-quick` and the targets
-   covering the change. Reserve the full suite for stage completion.
+3. Work in stages on a branch. Use the development checks above while iterating.
 4. Review the diff against the specification, invariants, hardware references and coding
    conventions. Verify every acceptance criterion. A new mechanism comes with two or three
    [breakages](docs/TESTING.md#regression-checks-with-deliberate-breakages) of its own in
-   `Tests/Breakages/`, at least one of its stop or error path, and `make test-breakages` shows
-   each caught. Then run `make test` once in the background and run `make lint`. If a failure
-   is unrelated to the change, repeat that step, continue from there and report it.
+   `Tests/Breakages/`, including a stop or error path. Check that the merge plan catches
+   each one. Run missing cases with `make test-breakages ONLY="case-a case-b"`.
 5. Follow the handover procedure below.
 
 If a guest hangs, faults or prints unexpected output, establish the cause before editing

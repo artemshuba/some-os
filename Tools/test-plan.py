@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import stat
 import subprocess
@@ -110,7 +111,7 @@ def classify(path):
     ):
         return "Direct display"
     if path.startswith("Loader/") or path in (
-        "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py",
+        "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py", "Tools/check-payload.py",
         "Tests/UEFI/boot.py", "Tests/UEFI/kernel.S", "Tests/UEFI/kernel.ld"
     ):
         return "Firmware loader and handoff"
@@ -274,21 +275,18 @@ def runner():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=os.environ.get("BASE", "main"))
+    parser.add_argument("--phase", choices=("dev", "merge"), default=os.environ.get("PHASE", "merge"))
     parser.add_argument("--run", action="store_true", help="run the checks for the Git changes")
     parser.add_argument("paths", nargs="*", help="preview repository-relative paths without consulting Git")
     args = parser.parse_args()
     if args.run and args.paths:
         parser.error("explicit paths are for previews only")
     try:
-        by_area, targets, count = plan(args.paths) if args.paths else plan(*changes(args.base))
+        policy = runpy.run_path(str(Path(__file__).with_name("test-policy.py")))
+        paths, recipes = (args.paths, set()) if args.paths else changes(args.base)
+        by_area, targets, count = policy["select"](globals(), paths, recipes, args.phase)
         print("Simulated paths" if args.paths else f"Changes since the merge base with {ascii(args.base)}")
-        for area, files in by_area.items():
-            print(f"{area}: {', '.join(map(ascii, files))}")
-            print("  Checks:", " ".join(sorted(RULES[area])) or "lint")
-        print("Selected:", " ".join(targets) or "no changes, no tests selected")
-        print("Expected QEMU boots:", count, flush=True)
-        if "test" in targets:
-            print("Build-system checks, deliberate breakages and long stress tests remain separate.", flush=True)
+        policy["describe"](by_area, targets, count, args.phase)
         if args.run and targets:
             command = runner()
             return subprocess.run([*command, *targets]).returncode
