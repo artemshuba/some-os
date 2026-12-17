@@ -16,6 +16,7 @@ the system. Use this page to find the relevant interfaces, invariants and test t
 | [Project guide](READ_FIRST_PROJECT_CONTEXT.md) | Commands, layers, invariant summaries and milestones |
 | [Agent instructions](AGENTS.md) | Workflow, review and handover for coding agents. [Claude Code](CLAUDE.md) imports these rules. |
 | [Architecture](docs/ARCHITECTURE.md) | Current implementation and source map |
+| [Issues](https://github.com/artemshuba/some-os/issues) | Open tasks, proposals and follow-ups |
 | [Invariants](docs/INVARIANTS.md) | Constraints every change must preserve |
 | [Testing](docs/TESTING.md) | Test targets, expected results and failure modes |
 | [Known pitfalls](docs/TRAPS.md) | Toolchain, debugging, memory, threading and testing issues |
@@ -239,6 +240,6 @@ logs and scratch files go under `artifacts/` or the system temp directory. Delet
 copies of the repository, builds and logs you made when your task ends; keep only what your report
 points to.
 
-Code, comments, symbols, file names and commits are English. Use Russian for project discussions.
+Follow the [language conventions](AGENTS.md#conventions) for the repository and GitHub.
 [Code style](docs/CODE_STYLE.md) applies to all code here, with a section for assembly, linker scripts
 and Makefiles.
