@@ -81,7 +81,8 @@ class SelectionTests(unittest.TestCase):
         for path in ("Libraries/IPv4/IPv4Interface.swift", "Tests/LibraryTests/IPv4/EchoTests.swift",
                      "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
                      "Kernel/Core/Boot/NetworkLife.swift", "Kernel/Core/Boot/NetworkObservations.swift",
-                     "Domains/NetworkDevice/Adapter.swift",
+                     "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
+                     "Domains/NetworkDevice/Adapter.swift", "Domains/NetworkService/NetworkService.swift",
                      "Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
             _, targets, count = plan([path])
             self.assertEqual(count, 2)

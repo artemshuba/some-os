@@ -89,11 +89,12 @@ def classify(path):
         path == "Tests/SupportTests/Formatting/ConsoleLineTests.swift"
     ):
         return "Console unit tests"
-    if path.startswith(("Domains/NetworkDevice/", "Domains/NetworkProbe/", "Protocols/NetworkLink/",
-                        "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
+    if path.startswith(("Domains/NetworkDevice/", "Domains/NetworkProbe/", "Domains/NetworkService/",
+                        "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
         "Kernel/Core/Boot/NetworkDemonstration.swift", "Kernel/Core/Boot/NetworkLife.swift",
         "Kernel/Core/Boot/NetworkObservations.swift",
+        "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
         "Kernel/Support/Virtio/NetworkLayout.swift", "Kernel/someOS/NetworkQueue.swift",
     ):
         return "Network link"

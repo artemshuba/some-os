@@ -48,6 +48,7 @@
 
             let warm = KernelHoldings.now
             guard exchange(port, address: address, console: &console) else { return }
+            guard IPv4Demonstration.run(port, console: &console) else { return }
             let clean = KernelHoldings.now
             guard warm.freePageCount == clean.freePageCount, warm.bufferPagesInUse == clean.bufferPagesInUse,
                 warm.threadStacksInUse == clean.threadStacksInUse, warm.openSlotCount == clean.openSlotCount

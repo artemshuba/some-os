@@ -285,7 +285,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # Core, which starts them. A domain's module file goes into a directory every domain shares, which
 # only Core sees: a domain's own search path holds someOS, the protocols, the libraries and the
 # concurrency runtime, nothing else.
-DOMAINS := NetworkDevice NetworkProbe Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
+DOMAINS := NetworkDevice NetworkProbe NetworkService Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
 	Painter Compositor Display Terminal Storage Author Reader Hoarder Churner Streamer Inspector Replayer
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
 DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))

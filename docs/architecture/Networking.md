@@ -1,9 +1,10 @@
-# Ethernet on VirtIO MMIO
+# Ethernet and IPv4 on VirtIO MMIO
 
 [Architecture](../ARCHITECTURE.md) · [Drivers](Drivers.md) · [Domains](Domains.md)
 
-The direct network self-test starts one optional interface and a test peer. It handles
-Ethernet frames only. Regular direct and EFI profiles require no network device.
+The direct network self-test starts one optional interface and a test peer. It checks
+the Ethernet link and then connects the IPv4 service. Regular direct and EFI profiles
+require no network device.
 Run `make test-net` to boot twice with different device orders and MAC addresses.
 
 ## From the device tree to a frame
@@ -84,7 +85,7 @@ duplicates. Both boots require a clean exception log with precisely
 one contained fault. Logs are under `build/selftest-net/wire-{0,1}/`.
 
 The datagrams use ephemeral loopback ports and carry raw Ethernet II without FCS.
-Serial transports phase markers and diagnostics. There is no IP, forwarding, LAN
+Serial transports phase markers and diagnostics. There is no forwarding, LAN
 access, offload, link-state control, or support for noncoherent physical hardware.
 
 ## IPv4 library
@@ -109,5 +110,38 @@ to this interface or during a new resolution. An unsolicited reply cannot revive
 
 Run `make test-host FILTER=IPv4Tests` for controlled time and packet tests, including
 the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swift).
-The QEMU network profile exercises Ethernet only. A guest IPv4 service still needs
-a link grant, a way to wait on both input and time, and end-to-end tests across reset.
+
+## IPv4 service
+
+[IPv4Life](../../Kernel/Core/Boot/IPv4Life.swift) wires a fresh driver to
+[NetworkService](../../Domains/NetworkService/NetworkService.swift) on the same
+two queues after the Ethernet tests. The grant supplies 10.0.2.15/24 with gateway
+10.0.2.2. The driver's first report supplies the MAC. The service receives four
+message pages at most and owns an allowance for one TX page. It waits for the
+driver's receipt before sending again. Only the driver has the device capability.
+
+A capacity-one channel supplies nondecreasing nanosecond samples. The service
+sleeps waiting for a sample, handles due retries even without input, processes up
+to four queued frames and acknowledges the batch with cumulative counters. The
+next sample can then be sent. This bounds the work per wake and adds up to one
+sampling interval of input latency on an idle link. The test profile wakes the
+publisher once per scheduler tick. It controls protocol time independently of
+the rate at which QEMU runs. Normal boots have no clock publisher or network service.
+
+[NetworkStack](../../Domains/NetworkService/NetworkStack.swift) accepts Ethernet
+broadcasts and frames for its own station. UDP Echo on port 7 requires a local
+unicast destination and a nonzero source port. A single reusable output buffer
+holds one packet. The input span ends before a send can suspend. The interface
+tracks 32 neighbors, holds four packets, and allows three ARP attempts one
+second apart. No sockets, TCP, DHCP, DNS or IPv4 fragment reassembly are provided.
+
+The [independent peer](../../Tests/Network/ipv4.py) sends UDP before any ARP to
+prove that each life starts cold. It answers the resulting query, requests the
+guest's address, sends a bad UDP checksum, then checks an odd-length ping and
+a 1472-byte UDP echo. [IPv4Demonstration](../../Kernel/Core/Boot/IPv4Demonstration.swift)
+advances the clock by 60 seconds. A new UDP echo must wait for resolution.
+The peer ignores the first request and answers the retry one virtual second
+later. It checks the held reply and another ping. The boot thread stops the
+driver and sends one more tick. The service must notice the closed link and\nexit while the clock is still open. The boot thread repeats the exchange
+with fresh grants. Each boot checks 18 outgoing frames byte for byte, including
+padding, and requires the original resource balance after both lives.

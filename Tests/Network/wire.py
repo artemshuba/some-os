@@ -1,6 +1,7 @@
 """One loopback datagram per Ethernet frame. Serial carries only phase markers."""
 from pathlib import Path
 import os
+import runpy
 import secrets
 import selectors
 import signal
@@ -26,7 +27,7 @@ def packet(mac, number, reply=False):
     return mac + PEER + TYPE + body
 
 
-def exchange(process, wire, guest, mac, folder):
+def exchange(process, wire, guest, mac, folder, ipv4=None):
     deadline = time.monotonic() + TIMEOUT
     serial = bytearray()
     sent = set()
@@ -46,6 +47,9 @@ def exchange(process, wire, guest, mac, folder):
         if expected == 0 and not saw_fault_tx and 301 in sent and data == packet(mac, 301, True):
             saw_fault_tx = True
             return
+        if expected == 261 and ipv4 is not None:
+            ipv4.accept(data)
+            return
         if expected > 260 or data != packet(mac, expected, True):
             raise RuntimeError(f"bad frame {expected}: {len(data)} bytes, prefix {data[:20].hex()}")
         expected += 1
@@ -53,6 +57,8 @@ def exchange(process, wire, guest, mac, folder):
             send(expected)
 
     def advance():
+        if expected == 261 and ipv4 is not None:
+            ipv4.advance(serial)
         if waiting and expected == 1 and 1 not in sent:
             send(1)
         if b"net: pause\r\n" in serial and expected == 257 and 401 not in sent:
@@ -101,6 +107,10 @@ def exchange(process, wire, guest, mac, folder):
         except BlockingIOError:
             break
         accept(*frame)
+        advance()
+
+    if ipv4 is not None:
+        ipv4.finish(serial)
 
     required = (b"net: features 0x0000000100000020 queues 64 64", b"net: RX 274 delivered 261 dropped 13 TX 261", b"net: stopped, faulted, restarted, "
                 b"all pages, slots, stacks and lines returned", b": BOOT PASS")
@@ -130,7 +140,9 @@ def run(qemu, kernel, point, flags, order):
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT)
             try:
-                exchange(process, wire, guest, mac, folder)
+                peer = runpy.run_path(str(Path(__file__).with_name("ipv4.py")))["IPv4Peer"]
+                ipv4 = peer(PEER, mac, lambda data: wire.sendto(data, guest))
+                exchange(process, wire, guest, mac, folder, ipv4)
             except FileExistsError:
                 if attempt == 2:
                     raise
