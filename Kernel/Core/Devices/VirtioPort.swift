@@ -55,7 +55,7 @@ final class VirtioPort {
     private(set) var features: VirtioFeatures = []
 
     /// The queue's rings, and the driver's count of them.
-    private var queues: [SplitQueue]
+    private var queues: [SplitQueue] = []
 
     var isNetwork: Bool { transport.type == .network }
 
@@ -110,7 +110,7 @@ final class VirtioPort {
 
         do {
             let base = UInt(pages.first.rawValue)
-            (queues, features) = try device.transport.bringUp(ringsAt: base, pageCount: pages.count)
+            features = try device.transport.bringUp(ringsAt: base, pageCount: pages.count, queues: &queues)
         } catch {
             // The transport completed reset even if a previous queue was already live.
             KernelHeap.returnBufferPages(pages)
@@ -319,7 +319,7 @@ final class VirtioPort {
         guard !isLive else { return }
 
         do {
-            (queues, features) = try transport.bringUp(ringsAt: queues[0].base, pageCount: queues.count)
+            features = try transport.bringUp(ringsAt: queues[0].base, pageCount: queues.count, queues: &queues)
             isLive = true
         } catch {
             if isNetwork { throw .unavailable }

@@ -14,7 +14,8 @@ Run `make test-net` to boot twice with different device orders and MAC addresses
    bytes between matching configuration generations, with at most 16 attempts.
    Receive queue 0 and transmit queue 1 have independent sizes and ring pages.
    DRIVER_OK follows both QueueReady writes. A partial failure resets the device
-   before any ring memory is returned.
+   before any ring memory is returned. A restart clears the indices and chain masks
+   in place when the negotiated sizes and addresses are unchanged.
 2. [VirtioPort](../../Kernel/Core/Devices/VirtioPort.swift) owns the rings, interrupt
    line and request numbers. [DomainServices](../../Kernel/Core/Domains/DomainServices+Virtio.swift)
    checks the holder, bounds and selected direction. RX exposes a whole page to the
@@ -66,7 +67,9 @@ retained over reset belongs to the old delivery account until released.
 [NetworkProbe](../../Domains/NetworkProbe/NetworkProbe.swift) and the independent
 [host peer](../../Tests/Network/wire.py) check the restarted service. The guest
 transmits before receiving any packet in that life. The peer sends 256 numbered
-requests individually. The first 16 are long and the next 16 short to force page reuse.
+requests individually. The next RX can precede the previous TX receipt, so the client
+checks each TX number exactly and permits one RX ahead until the final totals.
+The first 16 are long and the next 16 short to force page reuse.
 The kernel verifies the returned DMA page numbers while the client checks the copied
 bytes and zeroed tails. Eight more arrive with consumption paused, filling four
 slots and dropping four frames. A TX during overload and a final exchange after

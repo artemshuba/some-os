@@ -73,9 +73,10 @@
         private static func refusedPartialSetup(_ transport: borrowing VirtioTransport) -> Bool {
             guard let page = KernelHeap.takeBufferPages(1) else { return false }
             let refused: Bool
+            var queues: [SplitQueue] = []
 
             do {
-                _ = try transport.bringUp(ringsAt: UInt(page.first.rawValue), pageCount: page.count)
+                _ = try transport.bringUp(ringsAt: UInt(page.first.rawValue), pageCount: page.count, queues: &queues)
                 refused = false
             } catch {
                 refused = error == .noRings && transport.isReset

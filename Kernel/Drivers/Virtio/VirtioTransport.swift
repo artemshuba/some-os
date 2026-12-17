@@ -104,8 +104,8 @@ public struct VirtioTransport: ~Copyable {
         while !isReset {}
     }
 
-    /// Resets the device and returns its live queues over contiguous pages at `base`, and the features
-    /// accepted. Queue discovery follows feature negotiation (virtio 1.3, 3.1.1 step 7 and
+    /// Resets the device and sets up its queues over contiguous pages. Reuse their storage
+    /// across resets. Queue discovery follows feature negotiation (virtio 1.3, 3.1.1 step 7 and
     /// 4.2.3.2).
     ///
     /// It accepts what the device offers of its type's features, `VIRTIO_F_VERSION_1` always among
@@ -116,22 +116,22 @@ public struct VirtioTransport: ~Copyable {
     /// - Important: The caller reserves the identity-mapped RAM pages at `base` for all queues
     ///   until the device has completed its next reset.
     /// - Throws: ``VirtioSetupError`` after reset if any step failed.
-    public func bringUp(ringsAt base: UInt, pageCount: Int) throws(VirtioSetupError) -> (
-        queues: [SplitQueue], features: VirtioFeatures
-    ) {
+    public func bringUp(
+        ringsAt base: UInt, pageCount: Int, queues: inout [SplitQueue]
+    ) throws(VirtioSetupError) -> VirtioFeatures {
+        precondition(queues.count <= queueCount)
         reset()
         status.store(.acknowledge)
         status.store([.acknowledge, .driver])
 
         let features: VirtioFeatures
-        var queues: [SplitQueue] = []
 
         do throws(VirtioSetupError) {
             features = try negotiateFeatures()
             for index in 0..<queueCount {
                 guard index < pageCount else { throw .noRings }
                 let address = base + UInt(index * SplitQueue.ringsByteCount)
-                queues.append(try setUpQueue(index, ringsAt: address))
+                try setUpQueue(index, ringsAt: address, queues: &queues)
             }
         } catch {
             status.store(status.load().union(.failed))
@@ -140,7 +140,7 @@ public struct VirtioTransport: ~Copyable {
         }
 
         status.store([.acknowledge, .driver, .featuresOK, .driverOK])
-        return (queues, features)
+        return features
     }
 
     /// Recognizes an input device with Enter, A and Space before assigning it to the keyboard.
@@ -287,7 +287,9 @@ public struct VirtioTransport: ~Copyable {
 
     /// Selects the queue, checks it is free and sizes it for this negotiation before publishing
     /// the cleared rings (virtio 1.3, 4.2.3.2).
-    private func setUpQueue(_ index: Int, ringsAt base: UInt) throws(VirtioSetupError) -> SplitQueue {
+    private func setUpQueue(
+        _ index: Int, ringsAt base: UInt, queues: inout [SplitQueue]
+    ) throws(VirtioSetupError) {
         queueSelect.store(Selector(rawValue: UInt32(index)))
 
         guard queueReady.load() == .notReady else {
@@ -295,17 +297,24 @@ public struct VirtioTransport: ~Copyable {
         }
 
         let maximum = queueSizeMaximumRegister.load().rawValue
-        guard var queue = SplitQueue(ringsAt: base, deviceMaximum: maximum) else {
-            throw .queueUnavailable
+        guard let size = VirtqueueIndices.size(forDeviceMaximum: maximum) else { throw .queueUnavailable }
+
+        if index == queues.count || queues[index].base != base || queues[index].size != size {
+            guard let fresh = SplitQueue(ringsAt: base, deviceMaximum: maximum) else { throw .queueUnavailable }
+            if index == queues.count {
+                queues.append(fresh)
+            } else {
+                queues[index] = fresh
+            }
         }
 
-        queue.restart()
+        queues[index].restart()
+        let queue = queues[index]
         queueSize.store(QueueSize(rawValue: UInt32(queue.size)))
         storeAddress(queue.descriptorArea, at: Self.queueDescriptorAreaOffset)
         storeAddress(queue.driverArea, at: Self.queueDriverAreaOffset)
         storeAddress(queue.deviceArea, at: Self.queueDeviceAreaOffset)
         queueReady.store(.ready)
-        return queue
     }
 
     /// Writes the 64-bit physical `address` to the register pair at `offset`: its lower half, then

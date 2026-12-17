@@ -44,7 +44,10 @@ public enum NetworkProbe: DomainProgram {
             if sequence == 1 { retained = consume frame }
             let reply = try await send(sequence, from: address, grant)
             last = reply
-            guard reply.accepted, reply.received == sequence, reply.dropped == 0 else { throw .closed }
+            // The peer can see this TX and send its next request before the actor reports completion.
+            guard reply.accepted, reply.transmitted == sequence + 1, reply.dropped == 0,
+                (sequence...min(sequence + 1, 256)).contains(reply.received)
+            else { throw .closed }
         }
 
         guard let last, let first = retained.take(), ProbePacket.matches(first, sequence: 1, address: address) else {
