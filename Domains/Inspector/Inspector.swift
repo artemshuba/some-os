@@ -55,6 +55,10 @@ public enum Inspector: DomainProgram {
             await console.write("lost objects: \(report.lostCount), the first at block \(block)")
         }
 
+        if report.skippedCount > 0 {
+            await console.write("passed over: \(report.skippedCount) parts whose allocation maps could not be read")
+        }
+
         await console.write(
             report.isStoreWhole ? "the store is whole" : "the store is not whole, and its clients go on with the rest")
     }

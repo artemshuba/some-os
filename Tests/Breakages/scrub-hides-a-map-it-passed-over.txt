@@ -1,0 +1,8 @@
+why: A scrub that could not read a map again passes over all maps under it and calls the store whole.
+file: Libraries/StoreFormat/Scrub/MapScrub.swift
+build: build-host-tests
+test: test-host FILTER=ScrubRecoveryTests
+sign: Test aScrubThatPassedOverAMapDoesNotCallTheStoreWhole() recorded an issue
+--- old
+            report.skippedCount += 1
+--- new

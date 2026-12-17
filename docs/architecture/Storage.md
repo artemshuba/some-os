@@ -270,10 +270,12 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
   (`StoreWalk`), which for a scrub reads values and pieces as well, notes damage and goes on past it. At the end
   it holds the maps against what it found: no block in use may be free. One bad copy is written again from
   the whole one, flushed and read back. A value has one copy: when that is bad, it is counted as lost, and
-  so is anything with two bad ones, and what only that leads to is not read.
+  so is anything with two bad ones, and what only that leads to is not read. A map that was whole may fail
+  when it is read again on the way to others, or to hold it against what was found: the report counts what was
+  passed over for that, and does not call the store whole.
 - **Who asks for it.** An inspector, over a right of its own (`StoreInspector`, `InspectionRight`), which leads
   to no collection. It hears a `ScrubReport`: how much was read, how many copies were bad and are whole
-  again, how many objects are lost, and the first block of each. The scrub takes the engine for a step
+  again, how many objects are lost, the first block of each, and what was passed over. The scrub takes the engine for a step
   as making room does, so sessions go on meanwhile (`SharedStore.scrub`). There is one set of marks: a scrub
   waits for a cycle that is under way, and a cycle that begins ends the scrub, as clients may wait for
   the room. Its report is then not complete, and asking again starts from the beginning. An inspector that waits no more has

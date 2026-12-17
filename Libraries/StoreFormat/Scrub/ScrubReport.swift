@@ -17,6 +17,10 @@ public struct ScrubReport: BitwiseCopyable, Equatable, Sendable {
     /// How many objects, maps and publications have no whole copy. What only they lead to was not read.
     public internal(set) var lostCount = 0
 
+    /// How many times a part of the store was passed over because an allocation map on the way to it could not be
+    /// read. That map was whole when the scrub came to it, or is counted as lost.
+    public internal(set) var skippedCount = 0
+
     /// How many blocks the maps say are free though something lies there.
     public internal(set) var freeInUseCount = 0
 
@@ -31,7 +35,8 @@ public struct ScrubReport: BitwiseCopyable, Equatable, Sendable {
 
     /// Whether all of the store was read, and all of it is whole now.
     public var isStoreWhole: Bool {
-        isComplete && badCopyCount == repairedCopyCount && lostCount == 0 && freeInUseCount == 0
+        isComplete && badCopyCount == repairedCopyCount && lostCount == 0 && skippedCount == 0
+            && freeInUseCount == 0
     }
 
     /// The report of a scrub that read nothing yet.

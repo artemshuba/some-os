@@ -1,0 +1,8 @@
+why: A scrub that could not read a map to hold it against what it found calls the store whole.
+file: Libraries/StoreFormat/Scrub/StoreEngine+Scrubbing.swift
+build: build-host-tests
+test: test-host FILTER=ScrubRecoveryTests
+sign: Test aScrubThatPassedOverAComparisonDoesNotCallTheStoreWhole() recorded an issue
+--- old
+            scrub.report.skippedCount += 1
+--- new
