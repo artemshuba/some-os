@@ -63,6 +63,18 @@ struct AddressAnsweringTests {
         #expect(bench.sent(transmission).destination == moved)
     }
 
+    @Test func anExpiredNeighborNeedsANewExchange() throws {
+        let bench = try InterfaceBench(limits: InterfaceLimits(neighborLifetimeNanoseconds: 10))
+        bench.introduce(SampleNetwork.peer, SampleNetwork.peerHardware)
+        bench.wait(nanoseconds: 10)
+
+        #expect(bench.answer(SampleNetwork.peer, SampleNetwork.peerHardware) == .dropped(.unsolicitedReply))
+        #expect(bench.send([1], to: SampleNetwork.peer) == .held)
+        #expect(bench.drain().map(\.linkProtocol) == [.arp])
+        #expect(bench.answer(SampleNetwork.peer, SampleNetwork.peerHardware) == .consumed)
+        #expect(bench.drain().map(\.linkProtocol) == [.ipv4])
+    }
+
     @Test func aReplyNobodyAskedForTeachesNothing() throws {
         let bench = try InterfaceBench()
 

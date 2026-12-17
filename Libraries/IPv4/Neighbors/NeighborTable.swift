@@ -96,6 +96,11 @@ struct NeighborTable {
         let state = State.resolved(hardwareAddress, expiresAt: expiresAt)
 
         if let index = index(of: address) {
+            // Expired entries still occupy table slots, but no longer count as known neighbors.
+            if !addsNeighbor, case .resolved(_, let expiresAt) = neighbors[index].state, now >= expiresAt {
+                return false
+            }
+
             neighbors[index].state = state
             return true
         }
