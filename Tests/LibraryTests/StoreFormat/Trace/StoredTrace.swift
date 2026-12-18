@@ -1,7 +1,7 @@
 import StoreFormat
 import StoreTrace
 
-/// A trace as the replayer finds it in a store (`Domains/Replayer/StoredTrace.swift`), which must agree.
+/// A trace as the replayer finds it in a store (`Tests/Guest/Domains/Replayer/StoredTrace.swift`), which must agree.
 struct StoredTrace: StoredValue {
     static var schema: Schema { Schema(name: "replayer.trace", version: 1) }
 

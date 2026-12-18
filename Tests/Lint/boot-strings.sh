@@ -104,7 +104,7 @@ require_literal() {
 # A literal prefix in either the producers or the expectations would survive a rename.
 system_name=$(sh Tools/system-name.sh) || exit 1
 if grep -rnF -e "$system_name: " -e "Welcome to $system_name" \
-    Kernel/Core Loader/EFI Domains Tests/Boot Tests/UEFI "$MAKEFILE" mk Loader/Makefile; then
+    Kernel/Core Loader/EFI Domains Tests/Guest/Domains Tests/Boot Tests/UEFI "$MAKEFILE" mk Loader/Makefile; then
     report "$THIS_FILE" "use the shared system name for diagnostics, document titles and expectations"
 fi
 

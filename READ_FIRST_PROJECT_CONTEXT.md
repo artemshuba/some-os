@@ -107,6 +107,9 @@ search paths separate kernel code, service protocols and domain implementations.
 follow the ABI in [Runtime/ABI](Runtime/ABI/) and run on a runtime beside it in [Runtime](Runtime/).
 Shipped commands live in [Commands](Commands/), and the programs tests run in
 [Tests/Guest/Programs](Tests/Guest/Programs/). The [inventory](mk/programs.mk) declares each one.
+Typed domains live in [Domains/Drivers](Domains/Drivers/), [Domains/Services](Domains/Services/)
+and, for those only tests start, [Tests/Guest/Domains](Tests/Guest/Domains/); the
+[module registry](mk/modules.mk) names each one's group.
 The [hardware domain guide](docs/architecture/Domains.md#hardware-domains)
 covers their build and calling convention.
 
@@ -244,7 +247,7 @@ and UDP Echo on both sides of a driver restart.
 ### Software graphics
 
 [SomeGraphics](Libraries/SomeGraphics/) records bounded local drawing lists and
-rasterizes into borrowed memory. [GraphicsDemo](Domains/GraphicsDemo/) presents
+rasterizes into borrowed memory. [GraphicsDemo](Tests/Guest/Domains/GraphicsDemo/) presents
 two frames through the existing compositor and display in a focused direct kernel.
 See [Graphics](docs/architecture/Graphics.md) for formats, limits and ownership.
 

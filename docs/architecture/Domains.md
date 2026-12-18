@@ -259,6 +259,13 @@ A typed domain runs in the kernel address space. The compiler, build configurati
 and source checks restrict which operations it can perform. The kernel manages its
 thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.swift).
 
+- **Folders.** [mk/modules.mk](../../mk/modules.mk) registers each domain once, in one of three
+  groups with a folder each: drivers in [Domains/Drivers](../../Domains/Drivers/), services in
+  [Domains/Services](../../Domains/Services/), and the domains only tests start in
+  [Tests/Guest/Domains](../../Tests/Guest/Domains/). The folder's name is the module's. The build
+  refuses a module name registered twice, a domain whose folder holds no source and a folder it
+  does not register. The groups share the domain rules below, so no driver or service can import
+  a guest domain.
 - **Imports.** A domain can import `someOS`, service protocols and the approved
   libraries. It compiles without the kernel's package name. The `someOS` module
   re-exports `_Concurrency` and defines `DomainProgram`. A program's entry point

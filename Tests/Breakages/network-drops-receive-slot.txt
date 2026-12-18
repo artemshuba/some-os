@@ -1,5 +1,5 @@
 why: The driver delivers the first frame without posting its page again, leaving one fewer RX at reset.
-file: Domains/NetworkDevice/Adapter.swift
+file: Domains/Drivers/NetworkDevice/Adapter.swift
 build: selftest-kernel-net
 test: test-net
 sign: net: reset or copy failed

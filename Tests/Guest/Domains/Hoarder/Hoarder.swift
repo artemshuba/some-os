@@ -6,7 +6,7 @@ import someOS
 /// that each is an error it gets, and never the storage domain's end.
 ///
 /// Only a kernel built with `SELFTEST_STORAGE_LIMITS` starts it, on a store of its own over a whole disk,
-/// which has room for it all: what a full one does is the churner's to find (`Domains/Churner`).
+/// which has room for it all: what a full one does is the churner's to find (`Tests/Guest/Domains/Churner`).
 /// `Tests/Boot/check-store.py` knows what it commits.
 public enum Hoarder: DomainProgram {
     public static let name: StaticString = "hoarder"

@@ -15,7 +15,7 @@ public enum Reader: DomainProgram {
     /// The pages of its allowance: the largest object it reads takes three, and it holds one at a time.
     public static let allowancePages = 4
 
-    /// What the author's diary says, guessed to the letter (`Domains/Author/Author.swift`).
+    /// What the author's diary says, guessed to the letter (`Tests/Guest/Domains/Author/Author.swift`).
     private static let guessedText = "Nobody but me can read this."
 
     public static func run(_ grant: borrowing ReaderGrant) async {

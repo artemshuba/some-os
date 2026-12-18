@@ -21,7 +21,7 @@ host's bytes still at the start, and zeros in the rest of the first mebibyte. Wh
 storage domain's, which `Tools/read-store.py` reads. It prints "DISK: ..." and exits 0, or 1 with what
 differs.
 
-The bytes are those of `Domains/Scribe/Scribe.swift`, `hostByte(at:)` and `scribeByte(at:)`: the same
+The bytes are those of `Tests/Guest/Domains/Scribe/Scribe.swift`, `hostByte(at:)` and `scribeByte(at:)`: the same
 formulas, the same constants. The mark is `FreshMark` of `Libraries/StoreFormat`, written here again.
 """
 

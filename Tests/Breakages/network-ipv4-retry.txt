@@ -1,5 +1,5 @@
 why: Skipping the exact retry deadline strands a held UDP reply on a silent link.
-file: Domains/NetworkService/NetworkStack.swift
+file: Domains/Services/NetworkService/NetworkStack.swift
 build: selftest-kernel-net
 test: test-net
 sign: ip: stalled after TX 6

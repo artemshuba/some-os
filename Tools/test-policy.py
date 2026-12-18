@@ -74,6 +74,11 @@ SELFTEST_LISTS = ("SELFTEST_KERNELS :=", "SELFTEST_KERNELS_EMPTY :=", "SELFTEST_
 # and the folders their sources are in.
 PROGRAM_DECLARATIONS = "$(call program,"
 PROGRAM_FOLDERS = ("Commands/", "Tests/Guest/Programs/")
+# The folders whose subfolders are Swift modules, each with the list in mk/modules.mk a new one is
+# registered in.
+MODULE_REGISTRIES = (("Libraries", "SWIFT_LIBRARIES :="), ("Protocols", "PROTOCOLS :="),
+                     ("Domains/Drivers", "DRIVER_DOMAINS :="), ("Domains/Services", "SERVICE_DOMAINS :="),
+                     ("Tests/Guest/Domains", "GUEST_DOMAINS :="))
 
 
 def build_scope(data, features, modules):
@@ -133,8 +138,7 @@ def feature_edit(path, versions, features, paths):
     if not features or len(versions) != 4 or len(set(versions)) == 1:
         return False
     modules = {}
-    for folder, var in (("Libraries", "SWIFT_LIBRARIES :="), ("Domains", "DOMAINS :="),
-                        ("Protocols", "PROTOCOLS :=")):
+    for folder, var in MODULE_REGISTRIES:
         modules[var] = {p[len(folder)+1:].split("/")[0].removesuffix(".swift")
                         for p in paths if p.startswith(folder + "/")}
     # A Swift program is declared by the lowercase name of its source, a command's or a test's.

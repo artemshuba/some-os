@@ -113,7 +113,8 @@ def classify(path):
         return "Firmware loader and handoff"
     if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
         return "Shared glyphs"
-    if path.startswith(("Libraries/SomeGraphics/", "Domains/GraphicsDemo/")) or path == "Kernel/Core/Boot/GraphicsBoot.swift":
+    if path.startswith(("Libraries/SomeGraphics/", "Tests/Guest/Domains/GraphicsDemo/")) or (
+            path == "Kernel/Core/Boot/GraphicsBoot.swift"):
         return "Graphics"
     if path.startswith("Tools/LayerViewer/") or path in (
         "Tests/Boot/check-layers.py", "Tests/Boot/motion-metrics.py",
@@ -136,7 +137,8 @@ def classify(path):
         path == "Tests/SupportTests/Formatting/ConsoleLineTests.swift"
     ):
         return "Console unit tests"
-    if path.startswith(("Domains/NetworkDevice/", "Domains/NetworkProbe/", "Domains/NetworkService/",
+    if path.startswith(("Domains/Drivers/NetworkDevice/", "Tests/Guest/Domains/NetworkProbe/",
+                        "Domains/Services/NetworkService/",
                         "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
         "Kernel/Core/Boot/NetworkDemonstration.swift", "Kernel/Core/Boot/NetworkLife.swift",
@@ -147,10 +149,10 @@ def classify(path):
         return "Network link"
     if path.startswith("Tests/SupportTests/"):
         return "Host unit tests"
-    if path.startswith(("Domains/Terminal/", "Libraries/RasterText/")):
+    if path.startswith(("Domains/Services/Terminal/", "Libraries/RasterText/")):
         return "Terminal"
     # The terminal guest tests also exercise input and import the keyboard test helpers.
-    if path.startswith(("Domains/Keyboard/", "Libraries/KeyboardLayout/")) or path in (
+    if path.startswith(("Domains/Drivers/Keyboard/", "Libraries/KeyboardLayout/")) or path in (
         "Kernel/Core/Boot/KeyboardInput.swift", "Tests/UEFI/keyboard.py"
     ):
         return "Keyboard and terminal"
@@ -168,9 +170,9 @@ def classify(path):
     if path.startswith("Tests/Programs/") or path == "Kernel/Core/Boot/ApplicationsDemonstration.swift" or (
             path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Swift application tests"
-    if path.startswith(("Domains/Compositor/", "Domains/Display/", "Protocols/Screen/")):
+    if path.startswith(("Domains/Services/Compositor/", "Domains/Drivers/Display/", "Protocols/Screen/")):
         return "Display and console"
-    if path.startswith("Domains/Painter/") or path == "Kernel/Core/Boot/DisplayDemonstration.swift":
+    if path.startswith("Tests/Guest/Domains/Painter/") or path == "Kernel/Core/Boot/DisplayDemonstration.swift":
         return "Direct display"
     if path.startswith("Loader/") or path in (
         "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py", "Tools/check-payload.py",
@@ -179,14 +181,15 @@ def classify(path):
         return "Firmware loader and handoff"
     if path == "Tests/Boot/unfit-disk.py":
         return "Disk refusal checks"
-    if path.startswith(("Domains/Disk/", "Domains/Scribe/", "Protocols/Block/")) or path in (
+    if path.startswith(("Domains/Drivers/Disk/", "Tests/Guest/Domains/Scribe/", "Protocols/Block/")) or path in (
         "Kernel/Core/Boot/DiskDemonstration.swift", "Tools/disk-image.py"
     ):
         return "Block device and storage"
-    if path.startswith(("Libraries/StoreTrace/", "Domains/Replayer/")):
+    if path.startswith(("Libraries/StoreTrace/", "Tests/Guest/Domains/Replayer/")):
         return "Storage traces"
-    if path.startswith(("Domains/Storage/", "Domains/Author/", "Domains/Reader/", "Domains/Hoarder/",
-                        "Domains/Inspector/", "Domains/Churner/", "Domains/Streamer/", "Protocols/Store/",
+    if path.startswith(("Domains/Services/Storage/", "Tests/Guest/Domains/Author/", "Tests/Guest/Domains/Reader/",
+                        "Tests/Guest/Domains/Hoarder/", "Tests/Guest/Domains/Inspector/", "Tests/Guest/Domains/Churner/",
+                        "Tests/Guest/Domains/Streamer/", "Protocols/Store/",
                         "Libraries/StoreFormat/", "Tests/LibraryTests/StoreFormat/")) or path in (
         "Kernel/Core/Boot/StorageTest.swift", "Kernel/Core/Boot/StorageDemonstration.swift",
         "Kernel/Core/Boot/StorageRound.swift", "Kernel/Core/Boot/StorageLives.swift",

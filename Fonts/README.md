@@ -1,7 +1,7 @@
 # Console artwork
 
 [SwiftBird.txt](SwiftBird.txt) is a 32-column text adaptation of the existing
-[Swift bird outline](../Domains/Painter/SwiftBird.swift), with the wingtips and
+[Swift bird outline](../Tests/Guest/Domains/Painter/SwiftBird.swift), with the wingtips and
 joins adjusted for half-cell spacing. The outline converts the elliptical arcs in
 Swift-DocC-Render's [SwiftFileIcon](https://github.com/swiftlang/swift-docc-render/blob/2b63cab97d090e61c28cc6c92e26df84a32b97c6/src/components/Icons/SwiftFileIcon.vue)
 to cubic curves. Copyright (c) 2021 Apple Inc. and the Swift project authors.

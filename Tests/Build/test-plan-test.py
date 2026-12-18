@@ -64,17 +64,17 @@ class SelectionTests(unittest.TestCase):
 
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
-            _, targets, count = plan([path, "Domains/Storage/Storage.swift", "Fonts/SwiftBird.txt"])
+            _, targets, count = plan([path, "Domains/Services/Storage/Storage.swift", "Fonts/SwiftBird.txt"])
             self.assertEqual(count, FULL_BOOTS)
             self.assertEqual(set(targets), {"lint", "test", "test-uefi", "test-uefi-direct", "test-uefi-kernel"})
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
-        keyboard = "Domains/Keyboard/Keyboard.swift"
+        keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
         self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 12)
-        _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Terminal/Terminal.swift"])
+        _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
         self.assertEqual(count, 17)
         self.assertFalse(planner["PRODUCT"] & set(targets))
-        _, targets, count = plan(["Domains/Storage/Storage.swift", "Domains/Display/Display.swift"])
+        _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
         self.assertEqual(count, 55)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
@@ -99,8 +99,9 @@ class SelectionTests(unittest.TestCase):
                      "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
                      "Kernel/Core/Boot/NetworkLife.swift", "Kernel/Core/Boot/NetworkObservations.swift",
                      "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
-                     "Domains/NetworkDevice/Adapter.swift", "Domains/NetworkService/NetworkService.swift",
-                     "Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
+                     "Domains/Drivers/NetworkDevice/Adapter.swift",
+                     "Domains/Services/NetworkService/NetworkService.swift",
+                     "Tests/Guest/Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
             _, targets, count = plan([path])
             self.assertEqual(count, 2)
             self.assertTrue({"test-net", "test-host", "test-hosted-seam"} <= set(targets))
@@ -108,7 +109,7 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
 
     def test_network_and_graphics_keep_all_direct_profiles(self):
-        _, targets, count = plan(["Domains/NetworkService/NetworkService.swift",
+        _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
         self.assertEqual(count, 9)
         for target in ("test-host", "test-hosted-seam", "test-net", "test-graphics", "test-layers"):
@@ -139,7 +140,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
     def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
-        for path in ["Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
+        for path in ["Tests/Guest/Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
                      "Kernel/Core/Boot/GraphicsBoot.swift"]:
             _, targets, count = plan([path])
             self.assertEqual(count, 7)
@@ -151,16 +152,18 @@ class SelectionTests(unittest.TestCase):
         for path in ["Tools/LayerViewer/Canvas.swift", "Kernel/Core/Boot/FrameTimer.swift",
                      "Tests/Boot/motion-metrics.py", "Tests/Boot/check-layers.py"]:
             self.assertEqual(plan([path])[2], 2)
-        self.assertNotIn("test-graphics", plan(["Domains/Painter/Painter.swift"])[1])
+        self.assertNotIn("test-graphics", plan(["Tests/Guest/Domains/Painter/Painter.swift"])[1])
 
     def test_console_imports_have_corresponding_checks(self):
         # A new consumer needs a decision about where its code runs.
         consumers = {"RasterText": set(), "KeyboardLayout": set(), "Screen": set()}
-        for tree in ("Kernel", "Domains", "Libraries", "Protocols"):
+        # A domain counts by its name, the folder its sources are in.
+        domain_trees = ("Domains/Drivers", "Domains/Services", "Tests/Guest/Domains")
+        for tree in ("Kernel", "Libraries", "Protocols", *domain_trees):
             for path in (ROOT / tree).rglob("*.swift"):
                 for module in re.findall(r"^\s*import (RasterText|KeyboardLayout|Screen)\b", path.read_text(), re.M):
                     name = path.relative_to(ROOT).as_posix()
-                    consumers[module].add(name.split("/")[1] if tree == "Domains" else name)
+                    consumers[module].add(path.relative_to(ROOT / tree).parts[0] if tree in domain_trees else name)
         self.assertEqual(consumers["RasterText"], {"Terminal"})
         self.assertEqual(consumers["KeyboardLayout"], {"Keyboard"})
         self.assertEqual(consumers["Screen"], {
@@ -370,7 +373,7 @@ class DaytimeTests(unittest.TestCase):
                              "Apps": {"test-swift-apps"}, "Layers": {"test-layers"}}
 
         def branch(paths, recipes, covered=frozenset()):
-            extra = {"Domains/Network/Net.swift": "Network link", "Tests/Programs/app.py": "Apps",
+            extra = {"Domains/Services/Network/Net.swift": "Network link", "Tests/Programs/app.py": "Apps",
                      "Tools/LayerViewer/view.swift": "Layers"}
             areas, targets, count = plan(set(paths) - extra.keys(), recipes, covered)
             for path in extra.keys() & set(paths):
@@ -385,7 +388,7 @@ class DaytimeTests(unittest.TestCase):
         return self.policy["select"](self.inv, paths, set(), phase, self.root, evidence)[1:]
 
     def test_device_consumers_and_core_escalation(self):
-        paths = {"Kernel/Drivers/Virtio/SplitQueue.swift", "Domains/Network/Net.swift"}
+        paths = {"Kernel/Drivers/Virtio/SplitQueue.swift", "Domains/Services/Network/Net.swift"}
         self.assertEqual(self.choose(paths, "dev")[1], 2)
         targets, count = self.choose(paths)
         self.assertTrue({"test-net", "test-disk-departures", "test-keyboard", "test-display",
@@ -466,7 +469,7 @@ class DaytimeTests(unittest.TestCase):
                b"SELFTEST_KERNELS_DIRECT := panic\nFLAGS := stable\n")
         new = (b"SELFTEST_KERNELS := panic hang net\nSELFTEST_KERNEL_DEFINES_net := -DSELFTEST_NET\n"
                b"SELFTEST_KERNELS_EMPTY := hang net\nSELFTEST_KERNELS_DIRECT := panic\nFLAGS := stable\n")
-        paths = {"Makefile", "Domains/Network/Net.swift"}
+        paths = {"Makefile", "Domains/Services/Network/Net.swift"}
         evidence = {"Makefile": [old, old, new, new]}
         # The network test's two boots and the ordinary boot for the domain's change.
         targets, count = self.choose(paths, evidence=evidence)
@@ -474,6 +477,16 @@ class DaytimeTests(unittest.TestCase):
         # A kernel moved between profiles changes what another kernel carries.
         evidence["Makefile"][2:] = [new.replace(b"EMPTY := hang net", b"EMPTY := net")
                                     .replace(b"DIRECT := panic", b"DIRECT := panic hang")] * 2
+        self.assertTrue(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
+
+    def test_domain_registration_is_a_registration_in_its_group(self):
+        old = b"SERVICE_DOMAINS := Storage Terminal\nDRIVER_DOMAINS := Clock\nFLAGS := stable\n"
+        new = b"SERVICE_DOMAINS := Storage Terminal Network\nDRIVER_DOMAINS := Clock\nFLAGS := stable\n"
+        paths = {"Makefile", "Domains/Services/Network/Net.swift"}
+        evidence = {"Makefile": [old, old, new, new]}
+        self.assertFalse(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
+        # A service registered as a driver is a shared edit: the driver list's readers change.
+        evidence["Makefile"][2:] = [old.replace(b"Clock\n", b"Clock Network\n")] * 2
         self.assertTrue(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
 
     def test_dispatch_does_not_hide_scheduler_edits(self):

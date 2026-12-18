@@ -1,5 +1,5 @@
 why: Sending only the useful bytes omits Ethernet padding from the first ARP request.
-file: Domains/NetworkService/NetworkStack.swift
+file: Domains/Services/NetworkService/NetworkStack.swift
 build: selftest-kernel-net
 test: test-net
 sign: bad IPv4 exchange at frame 1:

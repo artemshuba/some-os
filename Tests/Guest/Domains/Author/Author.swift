@@ -35,7 +35,7 @@ public enum Author: DomainProgram {
     /// How often the text repeats it: enough for an object of several blocks.
     private static let textLineCount = 120
 
-    /// What its diary says. The reader knows it to the letter (`Domains/Reader/Reader.swift`).
+    /// What its diary says. The reader knows it to the letter (`Tests/Guest/Domains/Reader/Reader.swift`).
     private static let diaryText = "Nobody but me can read this."
 
     public static func run(_ grant: borrowing AuthorGrant) async {

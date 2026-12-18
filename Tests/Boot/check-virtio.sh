@@ -10,9 +10,9 @@
 # devices are told apart by their queues, in the order they first took a chain:
 # - the entropy domain's first life submits one page whole, 1+0 (checked on serial), then faults.
 #   The reset may come before QEMU takes it (virtio 1.3, 3.3). The second life waits for each of
-#   its three fills as a chain of the page's two halves, 2+0 (Domains/Entropy/Entropy.swift);
+#   its three fills as a chain of the page's two halves, 2+0 (Domains/Drivers/Entropy/Entropy.swift);
 # - a chain for the block device is a read, a header, data and a status, 2+1; a write, 1+2; or a flush,
-#   a header and a status alone, 1+1 (Domains/Disk/VirtioBlockRequest.swift). Under the scribe it
+#   a header and a status alone, 1+1 (Domains/Drivers/Disk/VirtioBlockRequest.swift). Under the scribe it
 #   takes the disk domain's own read of a sector past the end and the scribe's read, its write and its
 #   flush. The scribe's read past the end never reaches the device. Every client waits for each answer
 #   before it asks again, so the device takes them in that order, which is checked too: a flush before
@@ -27,7 +27,7 @@
 #   How large the disk is takes no request of the device: the disk domain knows;
 # - each life of the display sends three commands of a command and a response, 1+1, to find the
 #   screen, make the resource and show it, and attaches its frame with a command, the memory entry
-#   the kernel writes and a response, 1+2 (Domains/Display/GPUControl.swift); then it shows each
+#   the kernel writes and a response, 1+2 (Domains/Drivers/Display/GPUControl.swift); then it shows each
 #   frame with two commands, 1+1: the first life frames 1 to 40, the second 41 to 120. So 246
 #   commands and two attachments.
 set -eu

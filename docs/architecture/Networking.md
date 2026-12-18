@@ -28,8 +28,8 @@ Run `make test-net` to boot twice with different device orders and MAC addresses
    acknowledges the shared cause before draining both used rings, and wakes peers
    if it found work ahead of IRQ delivery. Registering a wait rechecks the request
    number under the kernel lock. Cancellation leaves its page with the port.
-4. [NetworkDevice](../../Domains/NetworkDevice/NetworkDevice.swift) moves the device
-   into an [actor](../../Domains/NetworkDevice/Adapter.swift) in its own arena.
+4. [NetworkDevice](../../Domains/Drivers/NetworkDevice/NetworkDevice.swift) moves the device
+   into an [actor](../../Domains/Drivers/NetworkDevice/Adapter.swift) in its own arena.
    Eight receive tasks each await one slot independently. The root handles a single
    TX at a time, so receipts follow submission order even when no receiver wakes.
    [NetworkLink](../../Protocols/NetworkLink/LinkFrame.swift) transfers a message page
@@ -68,7 +68,7 @@ the number of unchanged fields. The Ethernet header still begins at offset 12.
 withholds the second ring page to check partial setup cleanup, then stops the
 driver with outstanding RX. The next life faults after TX publication. A copy
 retained over reset belongs to the old delivery account until released.
-[NetworkProbe](../../Domains/NetworkProbe/NetworkProbe.swift) and the independent
+[NetworkProbe](../../Tests/Guest/Domains/NetworkProbe/NetworkProbe.swift) and the independent
 [host peer](../../Tests/Network/wire.py) check the restarted service. The guest
 transmits before receiving any packet in that life. The peer sends 256 numbered
 requests individually. The next RX can precede the previous TX receipt, so the client
@@ -114,7 +114,7 @@ the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swif
 ## IPv4 service
 
 [IPv4Life](../../Kernel/Core/Boot/IPv4Life.swift) wires a fresh driver to
-[NetworkService](../../Domains/NetworkService/NetworkService.swift) on the same
+[NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) on the same
 two queues after the Ethernet tests. The grant supplies 10.0.2.15/24 with gateway
 10.0.2.2. The driver's first report supplies the MAC. The service receives four
 message pages at most and owns an allowance for one TX page. It waits for the
@@ -128,7 +128,7 @@ sampling interval of input latency on an idle link. The test profile wakes the
 publisher once per scheduler tick. It controls protocol time independently of
 the rate at which QEMU runs. Normal boots have no clock publisher or network service.
 
-[NetworkStack](../../Domains/NetworkService/NetworkStack.swift) accepts Ethernet
+[NetworkStack](../../Domains/Services/NetworkService/NetworkStack.swift) accepts Ethernet
 broadcasts and frames for its own station. UDP Echo on port 7 requires a local
 unicast destination and a nonzero source port. A single reusable output buffer
 holds one packet. The input span ends before a send can suspend. The interface

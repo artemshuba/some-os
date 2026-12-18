@@ -9,12 +9,12 @@ a 1280×720 scanout. Set `RESOLUTION=1920x1080` on the make command line to chan
 the initial mode. Resizing the host window leaves the guest grid unchanged.
 
 1. [GraphicalOutput](../../Kernel/Core/Boot/GraphicalOutput.swift) starts a supervised
-   [Display](../../Domains/Display/Display.swift) if the device tree contains a GPU.
+   [Display](../../Domains/Drivers/Display/Display.swift) if the device tree contains a GPU.
    The first enabled output must be scanout zero. The driver validates its size before
    calculating memory requirements, then reports it after attaching the frame and
    setting the scanout. Each axis is bounded independently, from 640×480 to 3840×2160.
    A restart requires the same mode. Only the direct demo requests a deliberate fault.
-2. [Terminal](../../Domains/Terminal/Terminal.swift) reserves a second, equal-sized
+2. [Terminal](../../Domains/Services/Terminal/Terminal.swift) reserves a second, equal-sized
    surface under its own page allowance and reports readiness. Each buffer is one
    contiguous run of pages. Two 4K buffers need about 63.3 MiB in addition to the
    firmware and kernel. The interactive launcher provides 256 MiB. Driver discovery
@@ -22,7 +22,7 @@ the initial mode. Resizing the host window leaves the guest grid unchanged.
    mode or failed allocation leaves the serial session usable.
 3. [BootSession](../../Kernel/Core/Boot/BootSession.swift) keeps verbose diagnostics
    on PL011. At boot and on `about`, it prints a plain serial summary and sends a
-   [BootInfo](../../Domains/Terminal/BootInfo.swift) value to the graphical terminal.
+   [BootInfo](../../Domains/Services/Terminal/BootInfo.swift) value to the graphical terminal.
    The snapshot records the target architecture, number of started cores, installed
    RAM from the boot frame count, active display mode and initial keyboard readiness.
    A timeout is visible even if the keyboard subsequently recovers.
@@ -50,7 +50,7 @@ There is no runtime font parser, shaping, scrollback or live mode switch.
 elements. The font compiler pads them to 32 columns and maps them to private slots
 after printable ASCII. The fifteen quadrant combinations and a horizontal rule
 come from Terminus. The line editor continues to accept only printable ASCII.
-[BootPanel](../../Domains/Terminal/BootPanel.swift) writes each row beside the
+[BootPanel](../../Domains/Services/Terminal/BootPanel.swift) writes each row beside the
 corresponding summary fields using the ordinary grid. The panel scrolls off with
 the rest of the text. Serial receives the same values without block characters.
 
@@ -76,8 +76,8 @@ Painter ─── Surface ──→ Compositor ─── drawn frame ──→ D
         ←─ returned ──             ←─ attached buffer ─
 ```
 
-Read [Screen](../../Protocols/Screen/), [Painter](../../Domains/Painter/),
-[Compositor](../../Domains/Compositor/) and [Display](../../Domains/Display/).
+Read [Screen](../../Protocols/Screen/), [Painter](../../Tests/Guest/Domains/Painter/),
+[Compositor](../../Domains/Services/Compositor/) and [Display](../../Domains/Drivers/Display/).
 The kernel connects a restarted display through
 [DisplayLives](../../Kernel/Core/Boot/DisplayLives.swift).
 
@@ -147,7 +147,7 @@ frame drawn into them; and `DisplayLink`, the two channel ends of one life of th
 elements. The font compiler pads them to 32 columns and maps them to private slots
 after printable ASCII. The fifteen quadrant combinations and a horizontal rule
 come from Terminus. The line editor continues to accept only printable ASCII.
-[BootPanel](../../Domains/Terminal/BootPanel.swift) writes each row beside the
+[BootPanel](../../Domains/Services/Terminal/BootPanel.swift) writes each row beside the
 corresponding summary fields using the ordinary grid. The panel scrolls off with
 the rest of the text. Serial receives the same values without block characters.
 

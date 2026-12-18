@@ -3,7 +3,7 @@
 [Architecture](../ARCHITECTURE.md) · [Invariants](../INVARIANTS.md) · [Testing](../TESTING.md)
 
 The direct boot profile uses a data disk separate from the UEFI boot disk. The
-[block driver](../../Domains/Disk/) owns the device. [Storage](../../Domains/Storage/)
+[block driver](../../Domains/Drivers/Disk/) owns the device. [Storage](../../Domains/Services/Storage/)
 uses its service to publish immutable objects and revisions. Applications hold
 collection capabilities and never need a block address.
 
@@ -19,8 +19,8 @@ check an existing image's size without overwriting it.
 
 ## The disk
 
-The disk domain (`Domains/Disk`) drives the virtio block device and serves its clients over a
-channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Domains/Scribe`) is its client.
+The disk domain (`Domains/Drivers/Disk`) drives the virtio block device and serves its clients over a
+channel of `BlockRequest`s (`Protocols/Block`); the scribe (`Tests/Guest/Domains/Scribe`) is its client.
 
 1. **What the disk is.** At its start the disk domain reads `capacity`, the configuration's first
    field, 64 bits, in 512-byte sectors, and the agreed features: `VIRTIO_BLK_F_RO`, which makes it
@@ -130,8 +130,8 @@ full store. Under pressure the commit can discard the preceding revision.
 ## The storage domain
 
 Four typed domains keep a typed value across boots, each with only the right it needs. The author
-(`Domains/Author`) may write two collections, its document's and its diary, and knows no disk; the
-reader (`Domains/Reader`) may read the first; the storage domain (`Domains/Storage`) keeps the store
+(`Tests/Guest/Domains/Author`) may write two collections, its document's and its diary, and knows no disk; the
+reader (`Tests/Guest/Domains/Reader`) may read the first; the storage domain (`Domains/Services/Storage`) keeps the store
 in its part of the disk and has no device; the disk domain drives the device and knows no store.
 `Protocols/Store` is what a client imports. `StorageDemonstration` starts the two clients, after the
 scribe's round, over the same port, on a `StorageRound`: the disk domain and the supervised storage
@@ -208,7 +208,7 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
   sessions at once, shows each at most 256 objects, and lets a transaction change at most 512 names;
   a collection has as many entries as were added, and a store 512 collections. Each limit is an error
   its client gets, and never the storage domain's end. `make test-storage-limits` gives the hoarder
-  (`Domains/Hoarder`) a store over the whole disk: it reaches each limit, fills four transactions on
+  (`Tests/Guest/Domains/Hoarder`) a store over the whole disk: it reaches each limit, fills four transactions on
   four collections at once, and commits them. That takes about 480 KiB of the storage domain's heap, and
   some 650 while it makes room on a disk that is short of it. At the end each of the 2,048 names stands for a
   large value that its transaction changed, whose pieces' tree the domain keeps from being freed: about 1
@@ -315,5 +315,5 @@ boots. For commit interruption, pressure, fragmented values and repair, see the
   last answered commit, or at the one that was under way, with all of it. There are two stores to do it. On
   the host it is the engine on a simulated disk, where the power goes, requests are refused, copies go bad
   and things are destroyed (`make test-storage-trace`). In the kernel it is the storage domain, as a client sees it:
-  the replayer (`Domains/Replayer`) reads its trace from the store by a right of its own, and the storage domain
+  the replayer (`Tests/Guest/Domains/Replayer`) reads its trace from the store by a right of its own, and the storage domain
   faults in the middle (`make test-storage-replay`).

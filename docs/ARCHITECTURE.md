@@ -18,16 +18,16 @@ implementation in this revision.
 | Interrupts, cores, threads and tasks | [Scheduling](architecture/Scheduling.md) | [InterruptPath.swift](../Kernel/Core/Interrupts/InterruptPath.swift), [Scheduler.swift](../Kernel/Core/Threads/Scheduler.swift), [KernelExecutor.swift](../Kernel/Core/Concurrency/KernelExecutor.swift) |
 | Isolation, channels and supervision | [Domains](architecture/Domains.md) | [TypedDomain.swift](../Kernel/Core/Domains/TypedDomain.swift), [Supervisor.swift](../Kernel/Core/Domains/Supervisor.swift), [Box](../Kernel/Arch/aarch64/Box/) |
 | Device discovery, interrupts and queues | [Drivers](architecture/Drivers.md) | [DeviceInventory.swift](../Kernel/Drivers/Discovery/DeviceInventory.swift), [VirtioPort.swift](../Kernel/Core/Devices/VirtioPort.swift) |
-| IPv4, ARP, ICMP Echo and UDP | [IPv4 service](architecture/Networking.md#ipv4-service) | [NetworkService](../Domains/NetworkService/), [IPv4Interface](../Libraries/IPv4/IPv4Interface.swift), [host tests](../Tests/LibraryTests/IPv4/) |
-| Ethernet and VirtIO Net | [Networking](architecture/Networking.md) | [NetworkDevice](../Domains/NetworkDevice/), [NetworkLink](../Protocols/NetworkLink/), [Ethernet](../Libraries/Ethernet/) |
-| Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../Kernel/Core/Boot/BootSession.swift), [Terminal](../Domains/Terminal/), [RasterText](../Libraries/RasterText/) |
+| IPv4, ARP, ICMP Echo and UDP | [IPv4 service](architecture/Networking.md#ipv4-service) | [NetworkService](../Domains/Services/NetworkService/), [IPv4Interface](../Libraries/IPv4/IPv4Interface.swift), [host tests](../Tests/LibraryTests/IPv4/) |
+| Ethernet and VirtIO Net | [Networking](architecture/Networking.md) | [NetworkDevice](../Domains/Drivers/NetworkDevice/), [NetworkLink](../Protocols/NetworkLink/), [Ethernet](../Libraries/Ethernet/) |
+| Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../Kernel/Core/Boot/BootSession.swift), [Terminal](../Domains/Services/Terminal/), [RasterText](../Libraries/RasterText/) |
 | Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift), [version](../Commands/Version/Version.swift), [runtime](../Runtime/Swift/) |
-| Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
-| Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Storage/) |
-| Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Domains/GraphicsDemo/), [GraphicsBoot](../Kernel/Core/Boot/GraphicsBoot.swift) |
-| Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
-| Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Kernel/Core/Boot/FrameTimer.swift), [FrameLoop](../Domains/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
-| Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Domains/Painter/), [Compositor](../Domains/Compositor/), [Display.swift](../Domains/Display/Display.swift) |
+| Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Drivers/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
+| Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Drivers/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Services/Storage/) |
+| Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Kernel/Core/Boot/GraphicsBoot.swift) |
+| Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Services/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
+| Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Kernel/Core/Boot/FrameTimer.swift), [FrameLoop](../Domains/Services/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
+| Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Tests/Guest/Domains/Painter/), [Compositor](../Domains/Services/Compositor/), [Display.swift](../Domains/Drivers/Display/Display.swift) |
 
 ## Boot profiles
 
@@ -73,8 +73,8 @@ driver domain, which tracks modifiers and translates key presses into ASCII byte
 Both paths share one [line editor](../Kernel/Support/Formatting/ConsoleLine.swift).
 For `version`, the interpreter launches an EL0 program and drains its console channel.
 The boot session sends output to a terminal domain over a bounded channel. At boot
-and on `about`, a [snapshot](../Domains/Terminal/BootInfo.swift) supplies both the
-plain serial summary and the [text logo panel](../Domains/Terminal/BootPanel.swift).
+and on `about`, a [snapshot](../Domains/Services/Terminal/BootInfo.swift) supplies both the
+plain serial summary and the [text logo panel](../Domains/Services/Terminal/BootPanel.swift).
 The terminal keeps a grid and renders a surface for the compositor. The direct boot
 demonstration uses the same compositor and display with a different painter.
 
@@ -131,7 +131,8 @@ graph makes the hardware boundary visible in the source.
 | [someOS](../Kernel/someOS/) | Domain-facing capabilities, channels and the link to kernel services |
 | [Libraries](../Libraries/) | Pure logic available to services and clients without access to capabilities |
 | [Protocols](../Protocols/) | Service messages, including messages that carry capabilities |
-| [Domains](../Domains/) | Individual drivers, services and clients |
+| [Domains](../Domains/) | [Drivers](../Domains/Drivers/) of one device each and [services](../Domains/Services/) for other domains and the user |
+| [Guest domains](../Tests/Guest/Domains/) | Clients and demonstrations that only the kernel's tests start |
 | [Core](../Kernel/Core/) | Kernel policy, resource accounting, service startup and execution |
 
 `Core` reaches the machine through `Arch` and `Drivers`. The

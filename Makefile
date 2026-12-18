@@ -11,6 +11,7 @@
 # rules of one part of the build live in mk/, each file included once, by path, where the variables
 # it reads are defined; its header says what it holds and where it is read:
 # - mk/programs.mk, in "Sources and output": the embedded programs and the bundle.
+# - mk/modules.mk, in "Sources and output": the libraries, the protocols and the typed domains.
 
 # MARK: - Location
 
@@ -219,30 +220,9 @@ include $(MAKEFILE_DIR)/mk/programs.mk
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE)) \
 	$(SOMEOS_MODULE)
 
-# The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
-# such as a format on the disk. Each is built by the domain rules and sees only the concurrency
-# runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := Ethernet IPv4 StoreFormat StoreTrace KeyboardLayout RasterText SomeGraphics
-SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
-SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
-
-# The typed domains: Swift modules in Domains/<Name>/, each built by the domain rules and imported by
-# Core, which starts them. A domain's module file goes into a directory every domain shares, which
-# only Core sees: a domain's own search path holds someOS, the protocols, the libraries and the
-# concurrency runtime, nothing else.
-DOMAINS := NetworkDevice NetworkProbe NetworkService Greeter Ping Pong Faulter Watcher Spinner Counter Client Clock Filler Checker Entropy Keyboard Disk Scribe \
-	Painter GraphicsDemo Compositor Display Terminal Storage Author Reader Hoarder Churner Streamer Inspector Replayer
-DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
-DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(DOMAINS))
-DOMAIN_CHECK := Tools/check-domain.sh
-
-# The protocols: Swift modules in Protocols/<Name>/, each the messages of one kind of service, which
-# the domains that serve it and those that use it import. A message that carries a capability needs
-# a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
-# follows the domain rules, importing someOS and the libraries alone.
-PROTOCOLS := NetworkLink Block Screen Store
-PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
-PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
+# The libraries, the protocols and the typed domains, each registered once with its folder:
+# mk/modules.mk. Read here, before the search paths below name their module directories.
+include $(MAKEFILE_DIR)/mk/modules.mk
 
 # The package Core and someOS share: what someOS declares `package`, such as a capability's
 # initializer, Core may use and a domain, built without it, may not.
@@ -682,7 +662,7 @@ BOX_TWINS_AT_ONCE_LINE := $(SYSTEM_NAME): boxes left and right: ran their code a
 BOX_TURNOVER_LINE := $(SYSTEM_NAME): boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
 
 # The typed domains' lines (Kernel/Core/Boot/TypedDomainDemonstration.swift, ChannelDemonstration.swift,
-# Domains/): greeter's own line, its ending, and the kernel's check that its heap and its jobs were its
+# Tests/Guest/Domains/): greeter's own line, its ending, and the kernel's check that its heap and its jobs were its
 # own; ping's and pong's lines, among them ping's checks of a cancelled wake and of the slots it sent
 # away, and pong's ready line, longer than a console's buffer.
 DOMAIN_GREETER_LINE := $(SYSTEM_NAME): domain greeter: hello from a typed domain: 512 numbers summed to 131328 in 4 tasks
@@ -702,8 +682,8 @@ DOMAIN_PONG_END_LINE := $(SYSTEM_NAME): domain pong: finished
 DOMAIN_CHANNELS_LINE := $(SYSTEM_NAME): domains ping and pong: every capability closed, no job left or woken late, and \
 	the task ping left waiting forgotten with its heap
 
-# The contained faults' lines (Kernel/Core/Boot/ContainmentDemonstration.swift, Domains/Faulter and
-# Domains/Watcher): the watcher's wait, how each of the five faulters ended, and the turnover's line.
+# The contained faults' lines (Kernel/Core/Boot/ContainmentDemonstration.swift, Tests/Guest/Domains/Faulter and
+# Tests/Guest/Domains/Watcher): the watcher's wait, how each of the five faulters ended, and the turnover's line.
 DOMAIN_WATCHER_LINE := $(SYSTEM_NAME): domain watcher: its channel closed when the domain holding the sender faulted
 DOMAIN_OVERFLOW_END_LINE := $(SYSTEM_NAME): domain overflow: stopped by a fault: a run-time check failed at 0x
 DOMAIN_INDEX_END_LINE := $(SYSTEM_NAME): domain index: stopped by a fault: a run-time check failed at 0x
@@ -714,8 +694,8 @@ DOMAIN_WATCHER_END_LINE := $(SYSTEM_NAME): domain watcher: finished
 DOMAIN_TURNOVER_LINE := $(SYSTEM_NAME): domains: 200 faulted in turn; every page frame, heap byte, thread stack and \
 	capability came back, and no task leaked into another thread
 
-# The supervised domains' lines (Kernel/Core/Boot/SupervisionDemonstration.swift, Domains/Spinner,
-# Domains/Counter and Domains/Client): the spinner stopped while the others ran, the counter
+# The supervised domains' lines (Kernel/Core/Boot/SupervisionDemonstration.swift, Tests/Guest/Domains/Spinner,
+# Tests/Guest/Domains/Counter and Tests/Guest/Domains/Client): the spinner stopped while the others ran, the counter
 # restarted with its receiver, the client answered across the restart, the crasher given up on.
 DOMAIN_SPINNER_END_LINE := $(SYSTEM_NAME): domain spinner: life 1 stopped by its parent
 DOMAIN_SPINNER_BESIDE_LINE := $(SYSTEM_NAME): domain spinner: spun without awaiting for ticks, while other domains ran \
@@ -728,7 +708,7 @@ DOMAIN_CRASHER_LAST_LINE := $(SYSTEM_NAME): domain crasher: life 4 stopped by a 
 DOMAIN_CRASHER_GAVE_UP_LINE := $(SYSTEM_NAME): domain crasher: its supervisor gave up after 3 restarts in 100 ticks
 DOMAIN_SUPERVISED_LINE := $(SYSTEM_NAME): domains under supervision: every capability and thread stack came back
 
-# The driver domain's lines (Kernel/Core/Boot/ClockDemonstration.swift and Domains/Clock): the
+# The driver domain's lines (Kernel/Core/Boot/ClockDemonstration.swift and Domains/Drivers/Clock): the
 # clock's two lives over the real-time clock, and what the kernel saw of its line between and after.
 DOMAIN_CLOCK_FIRST_LINE := $(SYSTEM_NAME): domain clock: set an alarm, and faults on purpose while it waits for it
 DOMAIN_CLOCK_ALARMS_LINE := $(SYSTEM_NAME): domain clock: woke at the alarm its first life left, then at its own, set \
@@ -737,8 +717,8 @@ DOMAIN_CLOCK_TAKEN_BACK_LINE := $(SYSTEM_NAME): domain clock: its first life fau
 	back disabled with nobody waiting
 DOMAIN_CLOCK_RETURNED_LINE := $(SYSTEM_NAME): domain clock: its second life finished, and its registers and line came back
 
-# The page buffers' lines (Kernel/Core/Boot/BufferDemonstration.swift, Domains/Filler and
-# Domains/Checker): one buffer passed both ways, the allowance, a buffer left queued and a page held
+# The page buffers' lines (Kernel/Core/Boot/BufferDemonstration.swift, Tests/Guest/Domains/Filler and
+# Tests/Guest/Domains/Checker): one buffer passed both ways, the allowance, a buffer left queued and a page held
 # through a fault, and what the kernel saw after.
 DOMAIN_FILLER_PASSES_LINE := $(SYSTEM_NAME): domain filler: passed 16 KiB of zeroed pages to the checker and back 50 \
 	times, every byte as written
@@ -754,7 +734,7 @@ DOMAIN_BUFFER_FRAMES_LINE := $(SYSTEM_NAME): domains filler and checker: passed 
 DOMAIN_BUFFER_RETURNED_LINE := $(SYSTEM_NAME): domains filler and checker: every page frame and slot came back, from a \
 	queued buffer and a fault
 
-# The virtio device's lines (Kernel/Core/Boot/EntropyDemonstration.swift and Domains/Entropy): the
+# The virtio device's lines (Kernel/Core/Boot/EntropyDemonstration.swift and Domains/Drivers/Entropy): the
 # supervised entropy domain's first life faulting with a page out, its next life on a fresh grant,
 # the request of that life the kernel refused, its's fills and its waits for the device's interrupt, and
 # what the kernel saw of the driver domains' holdings after.
@@ -769,7 +749,7 @@ DOMAIN_ENTROPY_FILLS_LINE := $(SYSTEM_NAME): domain entropy: the device filled 4
 DOMAIN_ENTROPY_INTERRUPTS_LINE := $(SYSTEM_NAME): domain entropy: its second life waited for the device, and woke at \
 	its interrupts, one for each wait
 
-# The disk's lines (Kernel/Core/Boot/DiskDemonstration.swift, Domains/Disk and Domains/Scribe): the
+# The disk's lines (Kernel/Core/Boot/DiskDemonstration.swift, Domains/Drivers/Disk and Tests/Guest/Domains/Scribe): the
 # kernel's refusal of a configuration field outside the device's window, the disk's size from its
 # device's configuration, the device's failed read past the end, the scribe's reads and writes
 # through the disk, the read past the end the disk refused, and how both ended.
@@ -787,12 +767,11 @@ DOMAIN_DISK_SERVED_LINE := $(SYSTEM_NAME): domain disk: served 5 requests, 3 of 
 DOMAIN_SCRIBE_END_LINE := $(SYSTEM_NAME): domain scribe: finished
 DOMAIN_DISK_END_LINE := $(SYSTEM_NAME): domain disk: finished
 
-# The store's lines (Kernel/Core/Boot/StorageDemonstration.swift, Domains/Storage, Domains/Author and
-# Domains/Reader): what the storage domain found in its blocks, what the author found, its commit, its
-# dropped transaction, its diary refused through its other collection, its cancelled commit, and its
-# way back to the first edition; what the reader read, what it was refused, and what its snapshots show
-# in the end; and how they ended. What the domains found, the commits and the edition read differ
-# between the boots on an image (test-store).
+# The store's lines (Kernel/Core/Boot/StorageDemonstration.swift, Domains/Services/Storage, Tests/Guest/Domains/Author
+# and Tests/Guest/Domains/Reader): what the storage domain found in its blocks, what the author found, its commit, its
+# dropped transaction, its diary refused through its other collection, its cancelled commit, and its way back to the
+# first edition; what the reader read, what it was refused, and what its snapshots show in the end; and how they ended.
+# What the domains found, the commits and the edition read differ between the boots on an image (test-store).
 STORE_EMPTY_LINE := $(SYSTEM_NAME): domain storage: opened an empty store of 3 MiB
 STORE_NO_DOCUMENT_LINE := $(SYSTEM_NAME): domain author: found no document of its own, and writes the first
 STORE_LARGE_EMPTY_LINE := $(SYSTEM_NAME): domain storage: opened an empty store of 1048575 MiB
@@ -834,7 +813,7 @@ STORE_STORAGE_END_LINE := $(SYSTEM_NAME): domain storage: finished
 
 # The lines of a storage domain whose first life faults in the commit (every boot on an image): the
 # author's loss, what it learned from the next life, the fault, and the kernel's word on the lives,
-# for each point of a commit (Domains/Storage/StorageFault.swift). Every boot faults before the
+# for each point of a commit (Domains/Services/Storage/StorageFault.swift). Every boot faults before the
 # superblock; test-storage-faults at the other points too.
 STORE_LOST_IN_COMMIT_LINE := $(SYSTEM_NAME): domain author: lost the storage domain in its commit, and waits for the next
 STORE_REPEATED_LINE := $(SYSTEM_NAME): domain author: found its commit not done by the next storage domain, and repeats it
@@ -867,7 +846,7 @@ unfit-reason-other-mark := $(UNFIT_NOT_NEW)
 STORE_LOST_LINE := $(SYSTEM_NAME): domain author: lost its store: the storage domain is gone
 STORE_UNSENT_LINE := $(SYSTEM_NAME): domain reader: was sent no snapshot: the author is gone
 
-# The lines of a client that reaches every limit of the store (test-storage-limits, Domains/Hoarder):
+# The lines of a client that reaches every limit of the store (test-storage-limits, Tests/Guest/Domains/Hoarder):
 # of an object, of a transaction, of none in a collection, of a collection's policy, of the sessions at
 # once, and of all of them together; and that of the storage domain before it, which may make no store.
 LIMITS_UNTRUSTED_LINE := $(SYSTEM_NAME): domain storage: opened no store: it holds no store and is not marked as new, and \
@@ -887,7 +866,7 @@ LIMITS_TOGETHER_LINE := $(SYSTEM_NAME): domain hoarder: filled 4 transactions on
 	values too, was refused a session more, and committed them all
 LIMITS_END_LINE := $(SYSTEM_NAME): domain hoarder: finished
 
-# The lines of a client that has the storage domain make room (test-storage-space, Domains/Churner): that it
+# The lines of a client that has the storage domain make room (test-storage-space, Tests/Guest/Domains/Churner): that it
 # found every commit, though the storage domain ended while it made room; that a full store takes removals, and
 # has room again once the snapshot is gone that kept what was removed; that a client may wait for room; that
 # what an open transaction stored stays; and those of the storage domain, which says what it freed, and of the kernel, which says where it faulted.
@@ -906,11 +885,11 @@ SPACE_LATER_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted at ste
 SPACE_AWAITED_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted making room that a client waited for, and the \
 	next opened
 
-# The lines of a client with values larger than any object (test-large-values, Domains/Streamer): that it wrote
-# over its own, unseen by others, more than the disk holds; that it wrote a film of 261 pieces, and changed, cut
-# and renamed it, all or nothing; that it was refused what it may not ask; that it went back from changes; that a
-# call it gave up was done whole or not at all; and that each commit is there once. Then the kernel's, which say
-# where the storage domain faulted.
+# The lines of a client with values larger than any object (test-large-values, Tests/Guest/Domains/Streamer): that it
+# wrote over its own, unseen by others, more than the disk holds; that it wrote a film of 261 pieces, and changed, cut
+# and renamed it, all or nothing; that it was refused what it may not ask; that it went back from changes; that a call
+# it gave up was done whole or not at all; and that each commit is there once. Then the kernel's, which say where the
+# storage domain faulted.
 LARGE_REWRITE_LINE := $(SYSTEM_NAME): domain streamer: wrote over what it had not committed, more than the disk holds
 LARGE_FILM_LINE := $(SYSTEM_NAME): domain streamer: committed a film of 17011474 bytes, written through one session
 LARGE_REFUSED_LINE := $(SYSTEM_NAME): domain streamer: was refused what a large value has not
@@ -923,26 +902,25 @@ LARGE_ROOM_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted at step
 LARGE_QUEUED_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted in a commit, with its superblock on its way
 LARGE_UNDONE_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted in a commit, before its superblock
 
-# The lines of the replayer (test-storage-replay, Domains/Replayer), one for each trace it did to its end, and the
-# kernel's, which say where the storage domain faulted under it.
+# The lines of the replayer (test-storage-replay, Tests/Guest/Domains/Replayer), one for each trace it did to its end,
+# and the kernel's, which say where the storage domain faulted under it.
 REPLAY_DONE_LINE := $(SYSTEM_NAME): domain replayer: replayed trace
 REPLAY_QUEUED_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted in commit 20, with its superblock on its way
 REPLAY_ROOM_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted at step 100 of making room, and the next opened
 REPLAY_FLUSH_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted in commit 25, before its first flush
 REPLAY_ANSWER_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted after commit 15, before its answer
 
-# The inspector's line after its second scrub (test-storage-recovery, Domains/Inspector). What it says of its first
-# one depends on the damage: `Tests/Boot/damage-store.py` writes those lines down. The second line is for a scrub that
-# gave way to making room (test-storage-space).
+# The inspector's line after its second scrub (test-storage-recovery, Tests/Guest/Domains/Inspector). What it says of
+# its first one depends on the damage: `Tests/Boot/damage-store.py` writes those lines down. The second line is for a
+# scrub that gave way to making room (test-storage-space).
 RECOVERY_SETTLED_LINE := $(SYSTEM_NAME): domain inspector: gave a scrub up, asked again, and found no copy bad any more
 RECOVERY_ANEW_LINE := $(SYSTEM_NAME): domain inspector: asked anew after a scrub gave way to making room
 
-# The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Domains/Painter, Domains/Compositor
-# and Domains/Display): the screen the GPU reports and the frame each life of the display attaches,
-# the first life's fault after frame 40, the frames each life showed, the painter's frames back in
-# order, how the domains ended, and the kernel's word on the display's lives and on its frames: the
-# first life's frame stopped being attached at the reset, and the frame the compositor let go of
-# waited for the device's next reset.
+# The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Tests/Guest/Domains/Painter,
+# Domains/Services/Compositor and Domains/Drivers/Display): the screen the GPU reports and the frame each life of the
+# display attaches, the first life's fault after frame 40, the frames each life showed, the painter's frames back in
+# order, how the domains ended, and the kernel's word on the display's lives and on its frames: the first life's frame
+# stopped being attached at the reset, and the frame the compositor let go of waited for the device's next reset.
 DOMAIN_DISPLAY_MODE_LINE := $(SYSTEM_NAME): domain display: found a 640x480 screen on its first scanout
 DOMAIN_DISPLAY_FRAME_LINE := $(SYSTEM_NAME): domain display: attached a frame of 300 pages, and hands it to the compositor
 DOMAIN_DISPLAY_FAULT_LINE := $(SYSTEM_NAME): domain display: showed 40 frames, and faults on purpose
@@ -1448,7 +1426,7 @@ debug: $(KERNEL)
 lint: check-tools
 	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
 		Tools/LayerViewer Package.swift
-	sh $(SOURCE_CHECKS)
+	sh $(SOURCE_CHECKS) '$(DOMAINS)'
 	sh $(BOOT_STRINGS_CHECK)
 
 # help: lists the targets with the first sentence of each one's comment. docs/TESTING.md says what
@@ -1949,7 +1927,7 @@ DISPLAY_TEST_DIR = $(BUILD_DIR)/boot-test/display
 DISPLAY_MONITOR = $(DISPLAY_TEST_DIR)/monitor.sock
 DISPLAY_SCREENSHOT = $(DISPLAY_TEST_DIR)/screen.ppm
 DISPLAY_CHECK := Tests/Boot/check-display.py
-DISPLAY_BIRD := Domains/Painter/SwiftBird.swift
+DISPLAY_BIRD := $(DOMAIN_FOLDER_Painter)/SwiftBird.swift
 
 # with-monitor: the machine flags $(1) with QEMU's monitor on the socket $(2), for a test to send it
 # commands, instead of none.
@@ -2352,13 +2330,13 @@ test-exception-migration:
 test-exception-paths: $(KERNEL) | check-tools
 	sh $(EXCEPTION_PATHS_CHECK) $(KERNEL) $(LLVM_OBJDUMP) $(SWIFT_DEMANGLE) $(BUILD_DIR)/exception-paths
 
-# test-hosted-seam: checks invariant 15, that everything above `Arch` builds for the hosted
-# application: builds Support, Platform, Drivers, someOS, the protocols, the domains and Core for macOS, as
-# Embedded Swift with the kernel's flags, against the stub Arch in Kernel/Arch/host-stub, which
-# declares the machine's interface and runs nothing. Objects only: nothing is linked or run. The
-# SDK is the one `xcrun` names.
+# test-hosted-seam: checks invariant 15, that everything above `Arch` builds for the hosted application: builds Support,
+# Platform, Drivers, someOS, the protocols, the domains each kernel builds (mk/modules.mk) and Core for macOS, as
+# Embedded Swift with the kernel's flags, against the stub Arch in Kernel/Arch/host-stub, which declares the machine's
+# interface and runs nothing. Objects only: nothing is linked or run. The SDK is the one `xcrun` names.
 test-hosted-seam: | check-tools
-	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam '$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' $(DOMAINS)
+	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam \
+		'$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' $(foreach domain,$(KERNEL_DOMAINS),$(DOMAIN_FOLDER_$(domain)))
 
 # Which of the build-system test's checks run: all when empty, or `inventory`.
 CHECKS :=
@@ -2437,7 +2415,7 @@ swift-library-sources = $(sort $(wildcard Libraries/$(1)/*.swift Libraries/$(1)/
 # compile without the kernel's package name.
 define swift-library-rule
 $(SWIFT_LIBRARY_MODULE_DIR)/$(1).swiftmodule: $(call swift-library-sources,$(1)) $(DOMAIN_CHECK) \
-		$(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+		$(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) Makefile mk/modules.mk FORCE | check-tools
 	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '_Concurrency' $(SWIFTC) $(call swift-library-sources,$(1)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(SWIFT_LIBRARY_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
 		$(call swift-library-sources,$(1))
@@ -2448,7 +2426,7 @@ $(foreach library,$(SWIFT_LIBRARIES),$(eval $(call swift-library-rule,$(library)
 # then compile in the kernel's package, so that its messages may carry capabilities.
 define protocol-rule
 $(PROTOCOL_MODULE_DIR)/$(1).swiftmodule: $(sort $(wildcard Protocols/$(1)/*.swift)) $(SOMEOS_MODULE) \
-		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile mk/modules.mk FORCE | check-tools
 	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES)' $(SWIFTC) $(sort $(wildcard Protocols/$(1)/*.swift)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(PROTOCOL_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name $(1) \
 		-emit-module -emit-module-path $$@ $(sort $(wildcard Protocols/$(1)/*.swift))
@@ -2461,23 +2439,21 @@ CONSOLE_STRIKES := $(foreach height,16 20 24 32,Fonts/Terminus/ter-u$(height)n.b
 $(CONSOLE_BITMAP): Tools/console-font.py Fonts/SwiftBird.txt $(CONSOLE_STRIKES) FORCE
 	@$(BUILD_STEP) python3 -I Tools/console-font.py $@
 
-domain-sources = $(sort $(wildcard Domains/$(1)/*.swift)) $(if $(filter Terminal GraphicsDemo,$(1)),$(CONSOLE_BITMAP))
-
 # Each domain: its sources must pass the domain rules, importing someOS, the protocols and the
 # libraries alone, then compile without the kernel's package name. One step does both, so a refused source never
 # leaves a module behind.
 define domain-rule
 $(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(call domain-sources,$(1)) $(SOMEOS_MODULE) $(PROTOCOL_MODULES) \
-		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile FORCE | check-tools
+		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile mk/modules.mk FORCE | check-tools
 	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES) $(PROTOCOLS)' $(SWIFTC) $(call domain-sources,$(1)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \
 		$(call domain-sources,$(1))
 endef
-$(foreach domain,$(DOMAINS),$(eval $(call domain-rule,$(domain))))
+$(foreach domain,$(KERNEL_DOMAINS),$(eval $(call domain-rule,$(domain))))
 
 # Embedded Swift generates the code of every imported module here, the domains' included.
 $(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(SWIFT_LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \
-		Makefile FORCE | check-tools
+		Makefile mk/modules.mk FORCE | check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name Core -c -o $@ \
 		$(CORE_SOURCES)
 

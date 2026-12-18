@@ -9,7 +9,10 @@
 # `_Concurrency` for macOS. Each becomes a module and an object; nothing is linked or run, as Core
 # defines `malloc` and the runtime's hooks, which would stand in for the host's.
 #
-# Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' domain...
+# Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' domain-folder...
+#
+# Each domain is the folder of its sources, as the build registers it (mk/modules.mk); the folder's
+# last component is the domain's module name.
 set -eu
 
 swiftc=$1
@@ -75,8 +78,8 @@ for protocol in $protocols; do
     build "$protocol" "-I $modules" "Protocols/$protocol"
 done
 
-for domain in "$@"; do
-    build "$domain" "-I $modules" "Domains/$domain"
+for folder in "$@"; do
+    build "${folder##*/}" "-I $modules" "$folder"
 done
 
 build Core "-I $modules" Kernel/Core

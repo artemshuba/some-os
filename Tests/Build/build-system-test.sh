@@ -9,6 +9,8 @@
 #   - the program inventory refuses a broken declaration, a kernel variant without a program profile,
 #     an unknown profile and a self-test kernel without one, and fails the image of a program whose
 #     source or linker script is gone;
+#   - the module registry refuses a module name registered twice, a domain whose folder holds no
+#     source and a domain folder that registers no domain;
 #   - a program profile changes what the bundle carries in the same build folder, to every program,
 #     back, to none and back again, and an edit to the Swift runtime relinks the Swift programs of
 #     the profile that carries them and leaves a direct build alone;
@@ -18,7 +20,7 @@
 #
 # Usage: sh Tests/Build/build-system-test.sh [inventory]   (from the repository root; `make
 #        test-build-system` runs it, and `make test-build-system CHECKS=inventory` runs only the
-#        inventory's checks, which build nothing)
+#        checks of the program inventory and the module registry, which build nothing)
 #
 # Prints one line per check, "BUILD SYSTEM TEST: ok <check>" or "BUILD SYSTEM TEST: FAIL <check>"
 # followed by make's output, then a summary line, and exits 0 only when every check is ok. Only the
@@ -92,6 +94,12 @@ DECLARATION_START='^\$(call program,1,intruder,asm,'"$DECLARED_SOURCE",
 SCRIPT_PROGRAM_IMAGE=build/programs/heapedge.elf
 PROGRAM_SCRIPT=Tests/Guest/Programs/Memory/heapedge.ld
 MISSING_SCRIPT_ERROR="the bundled program heapedge has no source or script it names: $PROGRAM_SCRIPT"
+
+# The rule file of the module registry, the start of the guest domains' list in it, and the folder
+# of the first guest domain.
+MODULE_RULES=mk/modules.mk
+GUEST_DOMAINS_START='^GUEST_DOMAINS := Greeter '
+GUEST_DOMAIN_FOLDER=Tests/Guest/Domains/Greeter
 
 # A self-test kernel of each profile's list in the Makefile.
 SELFTEST_PROFILE_LIST='^SELFTEST_KERNELS_SWIFT_APPS := swift-apps$'
@@ -282,6 +290,31 @@ check "the rules refuse a self-test kernel with no program profile" refuses_a_se
 check "the rules refuse a self-test kernel with two program profiles" refuses_a_selftest_with_two_profiles
 check "a program's missing source fails its image" missing_source_fails_the_image
 check "a program's missing linker script fails its image" missing_script_fails_the_image
+
+# MARK: - Checks: the module registry
+
+# Changes the start of the guest domains' list to $1: make must stop and print $2.
+refuses_guest_domains() { refuses_edit "$MODULE_RULES" "s|$GUEST_DOMAINS_START|$1|" "$2"; }
+
+refuses_a_driver_name_twice() {
+    refuses_guest_domains 'GUEST_DOMAINS := Greeter Clock ' 'the module name Clock is registered twice'
+}
+refuses_a_kernel_module_name() {
+    refuses_guest_domains 'GUEST_DOMAINS := Greeter Core ' 'the module name Core is registered twice'
+}
+refuses_a_domain_without_sources() {
+    refuses_guest_domains 'GUEST_DOMAINS := Greeter Missing ' \
+        'domain Missing: its folder Tests/Guest/Domains/Missing holds no Swift source'
+}
+refuses_an_unregistered_folder() {
+    refuses_guest_domains 'GUEST_DOMAINS := ' \
+        "these folders hold a domain's sources but register none: $GUEST_DOMAIN_FOLDER"
+}
+
+check "the registry refuses a module name registered twice" refuses_a_driver_name_twice
+check "the registry refuses a kernel module's name" refuses_a_kernel_module_name
+check "the registry refuses a domain whose folder holds no source" refuses_a_domain_without_sources
+check "the registry refuses a domain folder it does not register" refuses_an_unregistered_folder
 
 if [ "${1:-}" = inventory ]; then
     report

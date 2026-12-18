@@ -88,7 +88,7 @@ The main entry points are [DeviceInventory](../../Kernel/Drivers/Discovery/Devic
 ## Driver domains
 
 A device's driver can be a typed domain: it holds capabilities over the device's registers and its
-interrupt line, and the compiler checks it as any domain. The clock (`Domains/Clock`) drives the
+interrupt line, and the compiler checks it as any domain. The clock (`Domains/Drivers/Clock`) drives the
 PL031 so.
 
 1. **Claimed at boot.** The composition root claims the device in `discoverMachine`, before the
@@ -143,7 +143,7 @@ that pass from domain to domain without being copied.
 
 A device that writes memory on its own (DMA) writes wherever it is told. So the kernel keeps
 everything that tells it where: a driver domain gives the device page buffers, and never names an
-address. The entropy domain (`Domains/Entropy`) drives QEMU's virtio entropy device so.
+address. The entropy domain (`Domains/Drivers/Entropy`) drives QEMU's virtio entropy device so.
 
 1. **Found at boot, in one pass.** QEMU's `virt` describes 32 virtio MMIO slots alike, empty or
    not, so `VirtioInventory` (`Kernel/Drivers/Virtio/`) claims every one, maps each window and

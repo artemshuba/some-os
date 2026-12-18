@@ -6,7 +6,7 @@ Usage:
 
 `damage` changes one bit in one copy of everything the store has twice, the first of one thing and the second of the
 next, and in the only copy of one piece of a large value. It writes to <lines> what the inspector of
-`make test-storage-recovery` has to say of that (`Domains/Inspector/Inspector.swift`).
+`make test-storage-recovery` has to say of that (`Tests/Guest/Domains/Inspector/Inspector.swift`).
 
 `check` requires those lines in the log; every object that
 was damaged in one copy to be as it was, in both; the piece to be as the damage left it; and, with that piece put back

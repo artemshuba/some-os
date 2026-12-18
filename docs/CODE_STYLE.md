@@ -145,8 +145,8 @@ are working defaults pending confirmation **(default)**.
 
 ## Typed domains
 
-Code in `Domains/` is a typed domain's, and follows the rest of this guide; what the kernel may do
-by hand, it may not:
+Code in `Domains/` and `Tests/Guest/Domains/` is a typed domain's, and follows the rest of this guide; what the kernel
+may do by hand, it may not:
 
 - it imports `someOS`, the protocols of `Protocols/` and the libraries of `Libraries/`, and nothing
   else;
@@ -204,7 +204,8 @@ A rule that can be checked by a program is checked by one, and the check lands w
   not appear outside the bottom layer;
 - layout tests, for every structure shared with assembly or hardware;
 - a size check, for files past the limit;
-- the domain rules (`Tools/check-domain.sh`), for code in `Domains/`, `Protocols/` and `Libraries/`.
+- the domain rules (`Tools/check-domain.sh`), for code in `Domains/`, `Tests/Guest/Domains/`, `Protocols/`
+  and `Libraries/`.
 
 ## Commits
 

@@ -10,18 +10,19 @@ Usage:
     python3 -I Tests/Boot/check-store.py streamer <image> <rounds>
     python3 -I Tests/Boot/check-store.py replayer <image> <serial log>
 
-`author` requires what `Domains/Author` leaves after as many boots, or rounds of its storage domain, on one
-image: every revision of each, with its edition. A commit that was lost shows as a revision missing, one
-done twice as a revision too many. `old-author` requires it after so many boots that the store had to let
-old revisions go: as many commits, and every revision that is left whole. `holed-author` requires that on an
-image which held a store with no two free blocks side by side before the first boot
-(`StoreImageTests.aStoreWithHolesAlone`), where all revisions may be left: what was there is there still, and the author's text lies in pieces.
+`author` requires what `Tests/Guest/Domains/Author` leaves after as many boots, or rounds of its storage domain, on one
+image: every revision of each, with its edition. A commit that was lost shows as a revision missing, one done twice as a
+revision too many. `old-author` requires it after so many boots that the store had to let old revisions go: as many
+commits, and every revision that is left whole. `holed-author` requires that on an image which held a store with no two
+free blocks side by side before the first boot (`StoreImageTests.aStoreWithHolesAlone`), where all revisions may be
+left: what was there is there still, and the author's text lies in pieces.
 
-`hoarder` requires what `Domains/Hoarder` leaves on a disk that is all the store's. `churner` requires what
-`Domains/Churner` leaves there after as many rounds in which the storage domain made room: every commit once,
-each revision that is kept with its own page, and no leaf left. `streamer` requires what `Domains/Streamer` leaves
-there after as many commits: in each revision that is kept, every byte of its films. `replayer` requires the
-collections of each trace at the revisions that `Domains/Replayer` says in the boot's log it left them at.
+`hoarder` requires what `Tests/Guest/Domains/Hoarder` leaves on a disk that is all the store's. `churner` requires what
+`Tests/Guest/Domains/Churner` leaves there after as many rounds in which the storage domain made room: every commit
+once, each revision that is kept with its own page, and no leaf left. `streamer` requires what
+`Tests/Guest/Domains/Streamer` leaves there after as many commits: in each revision that is kept, every byte of its
+films. `replayer` requires the collections of each trace at the revisions that `Tests/Guest/Domains/Replayer` says in
+the boot's log it left them at.
 
 The store is read by `Tools/read-store.py`, which shares no code with the one that wrote it. Prints
 "STORE: ..." and exits 0, or 1 with what is wrong.
@@ -75,8 +76,8 @@ PAGE_SIZE = 9_000
 TRACES = "traces"
 TRACE_LEFT = re.compile(rf"^{re.escape(SYSTEM_NAME)}: domain replayer: left trace (\d+) at revisions((?: \d+)+)$", re.MULTILINE)
 
-# The streamer's collection, and its films (`Domains/Streamer/Film.swift`): the bytes of a piece, of a film as it was
-# shot and of what a cut keeps of it, changes in it and puts at its end; and how its bytes are made.
+# The streamer's collection, and its films (`Tests/Guest/Domains/Streamer/Film.swift`): the bytes of a piece, of a film
+# as it was shot and of what a cut keeps of it, changes in it and puts at its end; and how its bytes are made.
 FILMS = "films"
 PIECE = 65_424
 FILM_SIZE = 260 * PIECE + 1_234

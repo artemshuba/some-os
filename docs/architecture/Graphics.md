@@ -4,15 +4,15 @@
 
 Run `make run-graphics` for a 640×480 sample sheet in a QEMU window. The machine
 uses a null block device and powers off thirty seconds after the last presentation.
-The [scene](../../Domains/GraphicsDemo/Specimen.swift) lives entirely in a typed domain.
+The [scene](../../Tests/Guest/Domains/GraphicsDemo/Specimen.swift) lives entirely in a typed domain.
 The [graphics library](../../Libraries/SomeGraphics/) takes neither capabilities nor time.
 
 ## From hardware to the drawing
 
-1. [Display](../../Domains/Display/Display.swift) sets a fixed B8G8R8X8 scanout
+1. [Display](../../Domains/Drivers/Display/Display.swift) sets a fixed B8G8R8X8 scanout
    and attaches a 300-page frame. It keeps another page for command I/O.
    Each fenced transfer and flush covers the entire image (Virtio 1.3 §5.7.6).
-2. [Compositor](../../Domains/Compositor/Compositor.swift) copies a submitted surface
+2. [Compositor](../../Domains/Services/Compositor/Compositor.swift) copies a submitted surface
    into that frame and waits for Display to give the frame back before returning
    the surface. The final hold starts only after a presentation. Driver completion
    gives no information about physical refresh timing.
@@ -20,12 +20,12 @@ The [graphics library](../../Libraries/SomeGraphics/) takes neither capabilities
    participant. It grants the client exactly 300 pages, channels of capacity one
    and a capture-free function reading the virtual counter. The direct profile
    claims no disk for I/O. EFI and the driver's restart demonstration are separate.
-4. [GraphicsDemo](../../Domains/GraphicsDemo/GraphicsDemo.swift) borrows the
+4. [GraphicsDemo](../../Tests/Guest/Domains/GraphicsDemo/GraphicsDemo.swift) borrows the
    1,228,800 bytes of its one surface through `PageBuffer.withMutableBytes`.
    It checks the filler byte before sending. Moving a `Surface` consumes it, so
    the second draw requires a successful receive. An allocation failure, invalid
    recording or closed channel ends the client without claiming presentation.
-5. [Specimen](../../Domains/GraphicsDemo/Specimen.swift) builds both frames from
+5. [Specimen](../../Tests/Guest/Domains/GraphicsDemo/Specimen.swift) builds both frames from
    primitives, using the [Terminus](../../Fonts/Terminus/OFL.txt) bitmap rows
    generated at build time. The adapter expands each printable ASCII glyph into
    a mask and substitutes a question mark for each unsupported byte.
@@ -114,11 +114,11 @@ the retained image. Success copies the candidate into the owner's reserved
 A metadata-only commit reuses the retained pixels. A client can write again
 as soon as it receives its pages. Dropping the session releases outstanding pages.
 
-[LayerCompositor](../../Domains/Compositor/LayerCompositor.swift) serializes commits.
-Each [relay](../../Domains/Compositor/LayerSession.swift) forwards one request
+[LayerCompositor](../../Domains/Services/Compositor/LayerCompositor.swift) serializes commits.
+Each [relay](../../Domains/Services/Compositor/LayerSession.swift) forwards one request
 and waits for the private answer before taking another. Each external direction
 has capacity one. A blocked client cannot stall its peer. There is one output
-in flight. The last client leaving ends the demo. The [display relay](../../Domains/Compositor/DisplayRelay.swift)
+in flight. The last client leaving ends the demo. The [display relay](../../Domains/Services/Compositor/DisplayRelay.swift)
 wakes the compositor after a restart, including at idle. A new attachment starts
 with empty history. An interrupted presentation retries on the new attachment.
 
@@ -154,10 +154,10 @@ and hardware rasterization are outside this demo.
 in ARM counter units from the compositor. It sleeps with the kernel clock and checks
 the counter again before issuing a pulse. Reading the counter can resolve intervals
 much shorter than the scheduler's 10 ms tick. Waking a task still depends on that tick.
-[FrameRelay](../../Domains/Compositor/FrameRelay.swift) forwards this pulse alongside
+[FrameRelay](../../Domains/Services/Compositor/FrameRelay.swift) forwards this pulse alongside
 client and display events. At rest the timer is blocked on the request channel.
 
-[FrameLoop](../../Domains/Compositor/FrameLoop.swift) takes a target and the original
+[FrameLoop](../../Domains/Services/Compositor/FrameLoop.swift) takes a target and the original
 event count, answers `scheduled` and advances motion without the producer. A client
 can redirect immediately or use `waitForRest` to wait for the final fenced flush.
 The barrier consumes one completion and refuses an empty or repeated request.

@@ -6,13 +6,18 @@
 # single-owner facts live, who may name the platform's assumptions, who may say `unsafe`, that the
 # two copies of QEMU's machine flags agree, banned words, and file length.
 #
-# Usage: sh Tests/Lint/source-checks.sh   (from the repository root; `make lint` runs it)
+# Usage: sh Tests/Lint/source-checks.sh 'domain...'   (from the repository root; `make lint` runs it
+#        with every domain the build registers, mk/modules.mk)
 #
 # Prints one line per violation, "<file>:<line>: <rule>", then "SOURCE CHECKS: passed" or
 # "SOURCE CHECKS: <n> violation(s)", and exits 0 only when there are none. This file itself is not
 # checked, since it must spell out what it forbids.
 
 set -u
+
+# The typed domains' module names, as the build registers them: the domains are in three folders.
+[ $# -eq 1 ] && [ -n "$1" ] || { echo "usage: source-checks.sh 'domain...'" >&2; exit 2; }
+DOMAINS=$1
 
 # MARK: - Rules
 
@@ -28,9 +33,9 @@ PLATFORM_IMPORTS='Support'
 ARCH_IMPORTS='Support Platform ArchAssembly Synchronization'
 DRIVERS_IMPORTS='Support Platform _Volatile Synchronization'
 # Core imports someOS, the typed domains, which it starts, the protocols, whose messages it carries
-# between them, and the libraries those are built on: each folder of Domains/, Protocols/ and
-# Libraries/ is one module.
-CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency someOS $(echo $(ls Domains 2>/dev/null)) \
+# between them, and the libraries those are built on: each registered domain, and each folder of
+# Protocols/ and Libraries/, is one module.
+CORE_IMPORTS="Arch Drivers Support Synchronization _Concurrency someOS $DOMAINS \
 $(echo $(ls Protocols 2>/dev/null)) $(echo $(ls Libraries 2>/dev/null))"
 SOMEOS_IMPORTS='_Concurrency _Volatile'
 # A library imports the concurrency runtime alone, and a protocol someOS and the libraries: each

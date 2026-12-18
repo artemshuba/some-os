@@ -1,5 +1,5 @@
 why: The compositor silently skips the copy of the second client's pixels.
-file: Domains/Compositor/LayerImage.swift
+file: Domains/Services/Compositor/LayerImage.swift
 build: graphics-kernel
 test: test-layers
 sign: LAYERS: pass 3 differs from hosted frame

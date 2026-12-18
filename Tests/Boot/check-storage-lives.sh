@@ -4,7 +4,7 @@
 # and whether the author then found that commit done. A line apart from its round would not show a
 # commit repeated where it must not be, or lost where it must not be.
 #
-# Where a life faults decides which root the disk holds (Domains/Storage/StorageFault.swift): before
+# Where a life faults decides which root the disk holds (Domains/Services/Storage/StorageFault.swift): before
 # its superblock is on its way, the old one; from then on, the new one, since the disk domain serves
 # the queued superblock before anything the next life asks.
 #

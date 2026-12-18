@@ -9,9 +9,9 @@ capture <serial log> <monitor socket> <line> <screenshot> <timeout>
 
 check <screenshot> <bird>
     Requires the screenshot to be the machine's 640x480 screen showing the painter's last frame: the
-    Swift bird (Domains/Painter/SwiftLogo.swift) and under it the bar, full
-    (Domains/Painter/ProgressBar.swift). It draws the bird again, the same way, from its curves in
-    <bird> (Domains/Painter/SwiftBird.swift): every pixel of the bar, and every pixel wholly inside or
+    Swift bird (Tests/Guest/Domains/Painter/SwiftLogo.swift) and under it the bar, full
+    (Tests/Guest/Domains/Painter/ProgressBar.swift). It draws the bird again, the same way, from its curves in
+    <bird> (Tests/Guest/Domains/Painter/SwiftBird.swift): every pixel of the bar, and every pixel wholly inside or
     outside the bird, must be its colour exactly, and every pixel on the bird's border its colour
     within BORDER_SAMPLES samples of the coverage either way, as the domain computes in 32-bit floats
     and this check in 64. A frame before the last leaves track pixels at the bar's right end.
@@ -31,29 +31,29 @@ import time
 WIDTH = 640
 HEIGHT = 480
 
-# The colours of the screen, as red, green and blue (Domains/Painter/Colour.swift): the ground, and
+# The colours of the screen, as red, green and blue (Tests/Guest/Domains/Painter/Colour.swift): the ground, and
 # the bird and the bar's filled part.
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 
-# The bar's track, its colour where it is not filled (Domains/Painter/ProgressBar.swift).
+# The bar's track, its colour where it is not filled (Tests/Guest/Domains/Painter/ProgressBar.swift).
 TRACK = (0x40, 0x40, 0x40)
 
 # The bar's width, height and top row in pixels, centred across the screen
-# (Domains/Painter/ProgressBar.swift).
+# (Tests/Guest/Domains/Painter/ProgressBar.swift).
 BAR_WIDTH = 144
 BAR_HEIGHT = 4
 BAR_TOP = 312
 
 # The frames the painter draws, and the one the screenshot must show: the last
-# (Domains/Painter/Painter.swift).
+# (Tests/Guest/Domains/Painter/Painter.swift).
 FRAME_COUNT = 120
 SHOWN_FRAME = FRAME_COUNT
 
-# The bird's width as a share of the screen's height (Domains/Painter/SwiftLogo.swift).
+# The bird's width as a share of the screen's height (Tests/Guest/Domains/Painter/SwiftLogo.swift).
 BIRD_SHARE = 0.2
 
-# The bird's width and middle in its own units (Domains/Painter/SwiftBird.swift).
+# The bird's width and middle in its own units (Tests/Guest/Domains/Painter/SwiftBird.swift).
 BIRD_WIDTH = 15
 BIRD_MIDDLE = (7.5, 7.03)
 
@@ -62,7 +62,7 @@ BIRD_CASE = re.compile(r"^\s*(?:case \d+|default):\s*Cubic\((.*)\)\s*$")
 BIRD_POINT = re.compile(r"Point\((-?[0-9.]+), (-?[0-9.]+)\)")
 BIRD_CURVES = 16
 
-# How the domain fills (Domains/Painter/OutlineFiller.swift): samples along a pixel's side, and the
+# How the domain fills (Tests/Guest/Domains/Painter/OutlineFiller.swift): samples along a pixel's side, and the
 # straight edges each curve is cut into.
 SAMPLES_PER_SIDE = 4
 SAMPLES_PER_PIXEL = SAMPLES_PER_SIDE * SAMPLES_PER_SIDE
