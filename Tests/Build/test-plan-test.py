@@ -127,8 +127,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(count, 19)
         self.assertIn("test-swift-apps", targets)
         self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 19)
-        # Every image carries the Swift test programs, so they keep the commands' coverage.
-        self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[2], 19)
+        # Only the Swift programs' kernel carries the Swift test programs.
+        self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
+        # The bundle's check runs in every profile's boot, as shared code.
+        self.assertTrue(planner["FULL"] <= set(plan(["Tests/Programs/check-bundle.py"])[1]))
         # The assembly and C test programs and their runtimes are shared code, the ABI program loading.
         self.assertTrue(planner["FULL"] <= set(plan(["Tests/Guest/Programs/Isolation/sandbox.S"])[1]))
         self.assertTrue(planner["FULL"] <= set(plan(["Runtime/Picolibc/system.c"])[1]))

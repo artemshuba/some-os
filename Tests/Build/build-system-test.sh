@@ -9,6 +9,9 @@
 #   - the program inventory refuses a broken declaration, a kernel variant without a program profile,
 #     an unknown profile and a self-test kernel without one, and fails the image of a program whose
 #     source or linker script is gone;
+#   - a program profile changes what the bundle carries in the same build folder, to every program,
+#     back, to none and back again, and an edit to the Swift runtime relinks the Swift programs of
+#     the profile that carries them and leaves a direct build alone;
 #   - `make clean` refuses a build directory that is not `build` or below it, from the command
 #     line, from MAKEFLAGS or from the environment, cannot have its check replaced, and cleans
 #     the Makefile's own tree when started from another directory.
@@ -55,6 +58,15 @@ SWIFT_RUNTIME_HEADER=Runtime/Swift/output.h
 SWIFT_RUNTIME_ADDITION=Runtime/Swift/scratch.c
 SWIFT_HEAP_SOURCE=Kernel/Support/Memory/BlockHeap.swift
 SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree identity'
+
+# The bundle's list, and the IDs of the programs each profile the checks build with carries: the direct
+# programs, every program with the Swift ones, and none. The Swift programs are built with theirs.
+BUNDLE_LIST=build/programs/bundled-programs.h
+BUNDLE_LIST_STEP='bundle-list'
+DIRECT_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
+SWIFT_APPS_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24'
+EMPTY_IDS=''
+SWIFT_PROFILE=PROGRAM_PROFILE=swift-apps
 
 # Where the system's version is written, and another valid one, which every Swift program and the kernel
 # must carry once it is changed.
@@ -161,6 +173,11 @@ printed() {
 # Succeeds when make's last output is empty but for make's own "Nothing to be done" line.
 printed_nothing() {
     ! grep -v "^make: Nothing to be done for" "$output" | grep -q .
+}
+
+# Succeeds when the bundle's list names exactly the programs of IDs $1, in order.
+bundles() {
+    [ "$(grep -o 'row([0-9]*' "$scratch/$BUNDLE_LIST" | sed 's/row(//' | tr '\n' ' ' | sed 's/ $//')" = "$1" ]
 }
 
 # MARK: - Checks: the program inventory
@@ -335,6 +352,18 @@ program_edit_rebuilds_bundle() {
 check "editing a program rebuilds its image, the bundle and the link" program_edit_rebuilds_bundle
 check "then a build runs nothing" build_does_nothing
 
+# MARK: - Checks: program profiles and the Swift programs
+
+# A profile changes what the bundle carries in the same build folder: its list, the bundle and the link
+# are made again, and a repeat runs nothing.
+swift_apps_profile_builds() {
+    scratch_make build "$SWIFT_PROFILE" && printed "-o build/programs/version.elf" && printed "$BUNDLE_STEP" \
+        && printed "$LINK_STEP" && bundles "$SWIFT_APPS_IDS"
+}
+swift_apps_build_does_nothing() { scratch_make build "$SWIFT_PROFILE" && printed_nothing; }
+check "building with the Swift programs bundles every program" swift_apps_profile_builds
+check "then that build runs nothing" swift_apps_build_does_nothing
+
 # The Swift programs share a runtime of their own: an edit to it, and a source added to it, must relink
 # each of them and the bundle, and leave the C programs, which have another start, alone.
 swift_programs_relinked() {
@@ -346,38 +375,63 @@ swift_programs_relinked() {
 swift_runtime_edit_relinks() {
     sed 's/^#define OUTPUT_BUFFER_SIZE .*/#define OUTPUT_BUFFER_SIZE 512/' "$scratch/$SWIFT_RUNTIME_HEADER" \
         > "$scratch/header" && mv "$scratch/header" "$scratch/$SWIFT_RUNTIME_HEADER"
-    scratch_make build && swift_programs_relinked && printed "$BUNDLE_STEP" && printed "$LINK_STEP"
+    scratch_make build "$SWIFT_PROFILE" && swift_programs_relinked && printed "$BUNDLE_STEP" \
+        && printed "$LINK_STEP"
 }
 swift_heap_edit_relinks() {
     sed 's|largestRequest = Int.max / 4|largestRequest = Int.max / 8|' "$scratch/$SWIFT_HEAP_SOURCE" \
         > "$scratch/heap" && ! cmp -s "$scratch/heap" "$scratch/$SWIFT_HEAP_SOURCE" \
         && mv "$scratch/heap" "$scratch/$SWIFT_HEAP_SOURCE"
-    scratch_make build && swift_programs_relinked && printed "$CORE_STEP"
+    scratch_make build "$SWIFT_PROFILE" && swift_programs_relinked && printed "$CORE_STEP"
 }
 swift_identity_edit_relinks() {
     sed "s|let version: StaticString = \".*\"|let version: StaticString = \"$OTHER_VERSION\"|" \
         "$scratch/$SYSTEM_IDENTITY" > "$scratch/identity" && ! cmp -s "$scratch/identity" "$scratch/$SYSTEM_IDENTITY" \
         && mv "$scratch/identity" "$scratch/$SYSTEM_IDENTITY"
-    scratch_make build && swift_programs_relinked && printed "$LINK_STEP" \
+    scratch_make build "$SWIFT_PROFILE" && swift_programs_relinked && printed "$LINK_STEP" \
         && grep -qF "$OTHER_VERSION" "$scratch/build/programs/bundled/version.elf"
 }
 swift_runtime_addition_relinks() {
     printf 'const int build_system_test_scratch = 1;\n' > "$scratch/$SWIFT_RUNTIME_ADDITION"
-    scratch_make build && swift_programs_relinked
+    scratch_make build "$SWIFT_PROFILE" && swift_programs_relinked
 }
 swift_runtime_deletion_relinks() {
     rm "$scratch/$SWIFT_RUNTIME_ADDITION"
-    scratch_make build && swift_programs_relinked
+    scratch_make build "$SWIFT_PROFILE" && swift_programs_relinked
 }
 check "editing the Swift runtime's header relinks the Swift programs alone, and the bundle" swift_runtime_edit_relinks
-check "then a build runs nothing" build_does_nothing
+check "then a build runs nothing" swift_apps_build_does_nothing
 check "editing the blocks of both heaps relinks the Swift programs and rebuilds the kernel" swift_heap_edit_relinks
-check "then a build runs nothing" build_does_nothing
+check "then a build runs nothing" swift_apps_build_does_nothing
 check "a new version of the system relinks the Swift programs and the kernel, and is in their images" \
     swift_identity_edit_relinks
-check "then a build runs nothing" build_does_nothing
+check "then a build runs nothing" swift_apps_build_does_nothing
 check "adding a source to the Swift runtime relinks the Swift programs alone" swift_runtime_addition_relinks
 check "deleting it relinks them again" swift_runtime_deletion_relinks
+check "then a build runs nothing" swift_apps_build_does_nothing
+
+# Back to the direct programs, then to none, then back again: each time the list, the bundle and the link
+# follow, and a repeat runs nothing. The direct programs have no Swift one: an edit to the Swift runtime
+# leaves a direct build with nothing to do.
+direct_profile_builds() {
+    scratch_make build && printed "$BUNDLE_STEP" && printed "$LINK_STEP" && bundles "$DIRECT_IDS"
+}
+swift_edit_leaves_direct_alone() {
+    sed 's/^#define OUTPUT_BUFFER_SIZE .*/#define OUTPUT_BUFFER_SIZE 384/' "$scratch/$SWIFT_RUNTIME_HEADER" \
+        > "$scratch/header" && mv "$scratch/header" "$scratch/$SWIFT_RUNTIME_HEADER"
+    scratch_make build && printed_nothing
+}
+empty_profile_builds() {
+    scratch_make build PROGRAM_PROFILE=empty && printed "$BUNDLE_STEP" && printed "$LINK_STEP" \
+        && bundles "$EMPTY_IDS"
+}
+empty_build_does_nothing() { scratch_make build PROGRAM_PROFILE=empty && printed_nothing; }
+check "building with the direct programs again bundles only them" direct_profile_builds
+check "then a build runs nothing" build_does_nothing
+check "editing the Swift runtime leaves a direct build with nothing to do" swift_edit_leaves_direct_alone
+check "building with no program bundles none" empty_profile_builds
+check "then that build runs nothing" empty_build_does_nothing
+check "building with the direct programs once more bundles only them" direct_profile_builds
 check "then a build runs nothing" build_does_nothing
 
 # The program's old image is still in build/: the bundle must not carry it.
@@ -423,11 +477,12 @@ check "a changed flag rebuilds Core" changed_flag_rebuilds
 check "the flag changed back rebuilds Core" restored_flag_rebuilds
 
 # The program rules live in an included file. Its edits and its variables, overridden on the command
-# line, must reach the programs as an edit to the Makefile would.
+# line, must reach the programs and the bundle's list as an edit to the Makefile would. The bundle itself
+# is assembled again only when an image's bytes changed, which a comment does not change.
 included_rules_edit_rebuilds() {
     printf '\n# Build-system test.\n' >> "$scratch/$PROGRAM_RULES"
     touch -r "$scratch/build/programs/first.elf" "$scratch/$PROGRAM_RULES"
-    scratch_make build && printed "$PROGRAM_STEP" && printed "$C_PROGRAM_STEP" && printed "$BUNDLE_STEP"
+    scratch_make build && printed "$PROGRAM_STEP" && printed "$C_PROGRAM_STEP" && printed "$BUNDLE_LIST_STEP"
 }
 program_flags() {
     printf 'print-program-flags:\n\t@echo $(PROGRAM_C_FLAGS)\n' > "$scratch/$FLAGS_PRINTER"
@@ -439,7 +494,7 @@ overridden_program_flag_rebuilds() {
         && printed "$C_PROGRAM_STEP" && printed -DBUILD_SYSTEM_TEST_OVERRIDE && ! printed "$CORE_STEP"
 }
 restored_program_flag_rebuilds() { scratch_make build && printed "$C_PROGRAM_STEP"; }
-check "a same-timestamp edit to the included program rules rebuilds the programs and the bundle" \
+check "a same-timestamp edit to the included program rules rebuilds the programs and the bundle's list" \
     included_rules_edit_rebuilds
 check "then a build runs nothing" build_does_nothing
 check "a program flag overridden on the command line recompiles the programs and not Core" \

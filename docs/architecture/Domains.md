@@ -225,8 +225,13 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   scripts of its own. Make stops at a broken declaration, and a host test compares the declarations
   with both enums and the program folders (`BundleListTests`). Each kind of kernel is built with a
   program profile, the groups it carries: `direct`, `product`, `efi-test`, `swift-apps` or `empty`;
-  a kernel variant is pinned to its profile, and every self-test kernel has one. For now every
-  profile carries every program. The build makes
+  a kernel variant is pinned to its profile, and every self-test kernel has one. A kernel carries
+  each program in one of its profile's groups, once, in the order of their IDs: the direct programs
+  (IDs 0–15), the version command alone in the product, the command and the `hello` probe in the
+  instrumented EFI kernel, every program in the Swift programs' kernel, and none in the network, the
+  graphics and the early self-test kernels. Every program still has its build rules; a profile
+  changes only what is bundled. `Tests/Programs/check-bundle.py` checks each profile's linked kernel
+  against IDs it lists by hand. The build makes
   each image by its runtime's rule, fails for a program whose source or script is gone even when an
   old image is left, copies it without symbols and debug information, which the loader never reads
   and the kernel's 2 MiB has no room for, and writes the list as `bundled-programs.h`, from which

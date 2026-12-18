@@ -17,6 +17,8 @@ version = re.search(r'let version: StaticString = "([^"]+)"', identity)[1]
 prompt = f"{name}> "
 banner = f"{name} {version}"
 page = 4096
+# The label before the bytes of the `hello` probe in a kernel that carries it (Kernel/Arch/aarch64/Box/bundle.S).
+hello_label = b"\0arch_program_hello\0"
 
 
 def verify_memory(root, symbols, ram, output, guarded):
@@ -118,7 +120,7 @@ def interact(port, guarded, broken):
     # Instrumented boots report the result of joining each EL0 child. A built-in
     # printing the same banner must not satisfy this check.
     version_reply = banner + ("\nversion: exited with 0" if guarded else "")
-    # hello is in the direct boot bundle but is not a shell command.
+    # Only the instrumented kernel carries hello, and neither runs it: it is not a shell command.
     unknown = "Unknown command. Type help for commands."
 
     def expect(command, response):
@@ -168,6 +170,8 @@ def boot(root, disk, symbols, ram, *, guarded=False, broken=False):
 
 def main():
     out, product, instrumented = map(Path, sys.argv[1:])
+    check(hello_label not in product.read_bytes(), "the product kernel carries hello")
+    check(hello_label in instrumented.read_bytes(), "the instrumented kernel does not carry hello")
     symbols = {key: int(value, 16) for value, _, key in
                (line.split() for line in (out / "fixture.nm").read_text().splitlines() if len(line.split()) == 3)}
     for variant, ram in (("normal", 128), ("normal", 256), ("GUARD", 128), ("GUARD", 256), ("BAD_HEADER", 128)):

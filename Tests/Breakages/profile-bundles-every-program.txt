@@ -1,0 +1,9 @@
+why: Every kernel carries every program, whatever its profile.
+file: mk/programs.mk
+build: check-tools
+test: test-boot
+sign: BUNDLE: FAIL direct
+--- old
+	$(if $(filter $(PROGRAM_GROUPS_$(program)),$(PROGRAM_PROFILE_GROUPS_$(PROGRAM_PROFILE))),$(program))))
+--- new
+	$(program)))

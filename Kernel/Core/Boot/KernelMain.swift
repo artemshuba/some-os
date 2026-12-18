@@ -164,6 +164,7 @@ public func kernelMain() -> Never {
                 TaskDemonstration.switchThreadsFromATask()
             #elseif SELFTEST_CONSOLE_WRITERS
                 ConsoleWritersDemonstration.run(writingTo: &machine.console)
+                AbsentProgramDemonstration.run(writingTo: &machine.console)
                 endBoot(writingTo: machine.console)
             #elseif SELFTEST_SWIFT_APPS
                 ApplicationsDemonstration.run(writingTo: &machine.console)

@@ -130,9 +130,10 @@ $(if $(filter-out $(PROGRAM_PROFILE),$(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT
 	$(error the kernel variant '$(VARIANT_DEFINES)' is built with the $(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT)) \
 	programs, not $(PROGRAM_PROFILE)))
 
-# The programs this kernel carries, in the order of their IDs. Every profile carries every program while the
-# bundle finds a program by its row: a program left out would move the rows after it.
-BUNDLED_PROGRAMS := $(strip $(PROGRAM_NAMES))
+# The programs this kernel carries: each program in one of its profile's groups, once, in the order of
+# their IDs. The bundle finds a program by its ID, so a program left out moves no other.
+BUNDLED_PROGRAMS := $(strip $(foreach program,$(PROGRAM_NAMES), \
+	$(if $(filter $(PROGRAM_GROUPS_$(program)),$(PROGRAM_PROFILE_GROUPS_$(PROGRAM_PROFILE))),$(program))))
 
 # MARK: - Programs and their outputs
 

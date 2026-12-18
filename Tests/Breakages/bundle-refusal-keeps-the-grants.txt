@@ -1,0 +1,17 @@
+why: A box refused for a program the image does not carry ends without giving back the slots it was granted: its console's writer never closes, and the drain waits.
+file: Kernel/Core/Domains/HardwareDomain.swift
+build: selftest-kernel-console-writers
+test: test-console-writers
+sign: BOOT TEST: hang (expected pass)
+--- old
+        defer { DomainRegistry.end(holder) }
+
+        guard let bytes = program.bytes else {
+            return .notStarted(reason: Self.absentProgramReason)
+        }
+--- new
+        guard let bytes = program.bytes else {
+            return .notStarted(reason: Self.absentProgramReason)
+        }
+
+        defer { DomainRegistry.end(holder) }

@@ -130,6 +130,10 @@ STORE_READER := Tools/read-store.py
 STORE_CHECK := Tests/Boot/check-store.py
 STORE_IMAGES = $(BUILD_DIR)/store-images
 STORE_IMAGES_CHECK := Tests/LibraryTests/check-store-images.sh
+
+# The check of the programs a linked kernel carries against its profile's, apart from the inventory.
+BUNDLE_CHECK := Tests/Programs/check-bundle.py
+
 RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 
 # The size of the disk `make run-fresh` makes, and `make run` when there is none, as 64G or 1T: the image
@@ -549,6 +553,11 @@ THREAD_REGISTER_LINE := $(SYSTEM_NAME): threads: callee-saved registers survived
 # The lines of two writers on one full console channel (test-console-writers).
 CONSOLE_DRAIN_LINE := $(SYSTEM_NAME): console: one drain woke both writers
 CONSOLE_STOP_LINE := $(SYSTEM_NAME): console: stop reached the second writer
+
+# The lines of a box whose program the console writers kernel does not carry, refused with nothing kept,
+# and of one it carries, run after it (test-console-writers).
+ABSENT_PROGRAM_LINE := $(SYSTEM_NAME): bundle: version not started: not in this image, and everything it took came back
+PRESENT_PROGRAM_LINE := $(SYSTEM_NAME): bundle: first exited with 0 after the refusal
 
 # The lines of one round of the Swift programs (test-swift-apps), $(1) its number: printing, refused at
 # a line feed, at exit and at a full buffer, stopped while waiting for room, then printing again; with a
@@ -1223,6 +1232,8 @@ test-keyboard: efi-kernel
 test-uefi-kernel test-uefi-memory: efi-kernel
 	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-test VARIANT_DEFINES="-DEFI_KERNEL -DEFI_TEST" \
 		PROGRAM_PROFILE=efi-test
+	python3 -I $(BUNDLE_CHECK) product build/efi-kernel
+	python3 -I $(BUNDLE_CHECK) efi-test build/efi-test
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.
@@ -1559,6 +1570,7 @@ QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 # The block device's disk is a fresh image: after the boot, the image must hold the scribe's bytes and
 # the author's store.
 test-boot: $(KERNEL)
+	python3 -I $(BUNDLE_CHECK) direct $(BUILD_DIR)
 	mkdir -p $(dir $(BOOT_PASS_DISK_IMAGE))
 	python3 -I $(DISK_IMAGE_TOOL) make $(BOOT_PASS_DISK_IMAGE) $(TEST_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(BOOT_PASS_DISK_IMAGE))' \
@@ -1977,6 +1989,7 @@ test-layers: graphics-kernel layer-reference
 
 # test-graphics: captures the acknowledged graphics frame and checks pixels and resource returns.
 test-graphics: graphics-kernel
+	python3 -I $(BUNDLE_CHECK) empty $(GRAPHICS_DIR)
 	python3 -I Tests/Boot/check-graphics.py $(GRAPHICS_KERNEL) $(BOOT_TIMEOUT_SECONDS) \
 		$(call preemption-point,$(GRAPHICS_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)
 
@@ -2030,6 +2043,7 @@ test-disk-departures:
 test-net:
 	python3 -I Tests/Network/wire-test.py
 	@$(MAKE) --no-print-directory selftest-kernel-net
+	python3 -I $(BUNDLE_CHECK) empty $(BUILD_DIR)/selftest-net
 	python3 -I Tests/Network/wire.py "$(QEMU)" $(BUILD_DIR)/selftest-net/kernel.elf \
 		$(call preemption-point,$(BUILD_DIR)/selftest-net/kernel.elf) $(QEMU_MACHINE_FLAGS)
 
@@ -2178,11 +2192,14 @@ test-stack-starvation:
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-stack-starvation/kernel.elf) \
 		$(BUILD_DIR)/boot-test/stack-starvation/qemu.log
 
-# test-console-writers: checks that one drain of a full console channel wakes both waiting writers.
+# test-console-writers: checks that one drain of a full console channel wakes both waiting writers. Then
+# that a box whose program the image does not carry is refused and keeps nothing, and that one it carries
+# runs after it.
 test-console-writers:
 	@$(MAKE) --no-print-directory selftest-kernel-console-writers
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
 		--expect-line-start '$(CONSOLE_DRAIN_LINE)' --expect-line-start '$(CONSOLE_STOP_LINE)' \
+		--expect-line-start '$(ABSENT_PROGRAM_LINE)' --expect-line-start '$(PRESENT_PROGRAM_LINE)' \
 		$(BUILD_DIR)/selftest-console-writers/kernel.elf $(BUILD_DIR)/boot-test/console-writers
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-console-writers/kernel.elf) \
@@ -2212,6 +2229,7 @@ test-swift-apps:
 	$(CLANG) $(SWIFT_OUTPUT_TEST_FLAGS) -o $(SWIFT_OUTPUT_TEST) $(SWIFT_OUTPUT_TEST_SOURCES)
 	$(SWIFT_OUTPUT_TEST) '$(SWIFT_VERSION_BANNER)'
 	@$(MAKE) --no-print-directory selftest-kernel-swift-apps
+	python3 -I $(BUNDLE_CHECK) swift-apps $(BUILD_DIR)/selftest-swift-apps
 	python3 -I Tests/Programs/check-swift-programs.py \
 		$(patsubst $(PROGRAM_DIR)/%,$(BUILD_DIR)/selftest-swift-apps/programs/%,$(SWIFT_PROGRAM_IMAGES))
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \

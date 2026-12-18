@@ -1,0 +1,9 @@
+why: The kernel takes a program's ID for its row, which holds another program, or none, once an image carries fewer than all: the product's `version` is not found, and its terminal shows no banner.
+file: Kernel/Arch/aarch64/Box/BundledProgram.swift
+build: efi-kernel
+test: test-uefi-kernel
+sign: RuntimeError: keyboard edit
+--- old
+        guard let row = BundleTable.row(of: rawValue, rowCount: rowCount, idOfRow: arch_bundle_program_id) else {
+--- new
+        guard case let row = rawValue, row < rowCount else {
