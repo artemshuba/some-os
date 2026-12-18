@@ -33,6 +33,9 @@ final class HardwareDomain {
 
     private static let unendedReason: StaticString = "a joined box has no ending"
 
+    /// Why a box whose program the image does not carry never started.
+    private static let absentProgramReason: StaticString = "not in this image"
+
     /// The box's name, for its thread and its lines.
     let name: StaticString
 
@@ -93,6 +96,19 @@ final class HardwareDomain {
         self.argument = argument
     }
 
+    /// Checks the table of the programs the image carries, once, before any box can start one of
+    /// them, and panics with what is wrong otherwise: the image was linked wrong.
+    ///
+    /// - Context: Boot, once the kernel heap is up: the list of programs the table is checked against
+    ///   is made there.
+    static func verifyBundle() {
+        do {
+            try BundledProgram.verifyTable()
+        } catch {
+            panic(error.reason)
+        }
+    }
+
     /// A box named `name` that runs `program` with `capabilities` and nothing else, started on a
     /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`).
     static func start(
@@ -130,9 +146,14 @@ final class HardwareDomain {
 
     // MARK: - The box's life, on its thread
 
-    /// Makes the box, runs it to its end, and gives back what it had.
+    /// Makes the box, runs it to its end, and gives back what it had. A program the image does not
+    /// carry ends the domain before any of its address space is made.
     private func live() -> DomainEnd {
         defer { DomainRegistry.end(holder) }
+
+        guard let bytes = program.bytes else {
+            return .notStarted(reason: Self.absentProgramReason)
+        }
 
         var space: BoxAddressSpace
 
@@ -145,7 +166,7 @@ final class HardwareDomain {
         let ending: DomainEnd
 
         do throws(BoxError) {
-            let image = try load(into: &space)
+            let image = try load(bytes, into: &space)
             ending = serve(&space, startingAt: image)
         } catch {
             ending = .notStarted(reason: error.reason)
@@ -155,15 +176,14 @@ final class HardwareDomain {
         return ending
     }
 
-    /// Reads the program as an ELF executable, maps each of its segments for its use with its file
-    /// bytes first and zeroes after, and an empty stack at the top of the region; returns the image,
-    /// which says where the program starts. The heap starts empty, on the page above the last
+    /// Reads the program's bytes as an ELF executable, maps each of its segments for its use with its
+    /// file bytes first and zeroes after, and an empty stack at the top of the region; returns the
+    /// image, which says where the program starts. The heap starts empty, on the page above the last
     /// segment.
     ///
     /// - Throws: ``BoxError/invalidProgram(_:)`` when the bytes are not an executable a box can run;
     ///   any error of mapping.
-    private func load(into space: inout BoxAddressSpace) throws(BoxError) -> ELFImage {
-        let bytes = program.bytes
+    private func load(_ bytes: MappedBytes, into space: inout BoxAddressSpace) throws(BoxError) -> ELFImage {
         let image: ELFImage
 
         do {

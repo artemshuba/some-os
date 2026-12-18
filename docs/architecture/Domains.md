@@ -225,13 +225,17 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   scripts of its own. Make stops at a broken declaration, and a host test compares the declarations
   with both enums and the program folders (`BundleListTests`). Each kind of kernel is built with a
   program profile, the groups it carries: `direct`, `product`, `efi-test`, `swift-apps` or `empty`;
-  a kernel variant is pinned to its profile, and every self-test kernel has one. Until the bundle's
-  table carries the IDs, which are its rows, every profile carries every program. The build makes
+  a kernel variant is pinned to its profile, and every self-test kernel has one. For now every
+  profile carries every program. The build makes
   each image by its runtime's rule, fails for a program whose source or script is gone even when an
   old image is left, copies it without symbols and debug information, which the loader never reads
   and the kernel's 2 MiB has no room for, and writes the list as `bundled-programs.h`, from which
   `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
-  reads, whose length is checked against the cases. `heapedge` adds one section to the layout
+  reads: a row for each program, its ID, address and byte count (`include/BundleTable.h`). The boot
+  checks the table once, after the kernel heap exists (`BundleTable` in Support): no more rows than
+  programs, each naming one, no two the same. A program is then found by its ID. A box whose
+  program the image does not carry ends `not started: not in this image` before any of its address
+  space is made, and its grants are given back. `heapedge` adds one section to the layout
   with a script of its own, `Tests/Guest/Programs/Memory/heapedge.ld`.
 - **The C library.** The programs on the `picolibc` runtime are compiled against picolibc and
   linked with it and with its port, `Runtime/Picolibc/`: everything picolibc asks of an operating

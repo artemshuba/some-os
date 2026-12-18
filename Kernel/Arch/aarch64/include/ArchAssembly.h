@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "BoxFrame.h"
+#include "BundleTable.h"
 
 // Defined in Machine/cpu.S.
 
@@ -136,14 +137,17 @@ uint64_t arch_run_box(uint64_t frame, uint64_t table_base);
 
 // Defined in Box/bundle.S.
 
-/// How many programs the bundle holds.
+/// How many rows the bundle's table has: one for each program the image carries.
 uint64_t arch_bundle_program_count(void);
 
-/// The address of bundled program `index`, counted from 0 in the order of `BundledProgram`'s cases.
-uint64_t arch_bundle_program_start(uint64_t index);
+/// The program ID in row `row` of the bundle's table, below arch_bundle_program_count.
+uint64_t arch_bundle_program_id(uint64_t row);
 
-/// The byte count of bundled program `index`.
-uint64_t arch_bundle_program_size(uint64_t index);
+/// The address of the program in row `row` of the bundle's table.
+uint64_t arch_bundle_program_start(uint64_t row);
+
+/// The byte count of the program in row `row` of the bundle's table.
+uint64_t arch_bundle_program_size(uint64_t row);
 
 // Defined in Threads/context.S. A context word is the 64-bit word that holds a resting thread's
 // stack pointer; these take and give its address as a number.

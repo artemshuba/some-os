@@ -1,0 +1,9 @@
+why: A bundle whose table names one program twice is taken, and a lookup finds only its first row.
+file: Kernel/Support/Box/BundleTable.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aRepeatedIDIsRefused() recorded an issue
+--- old
+            for earlier in 0..<row where idOfRow(earlier) == id {
+--- new
+            for earlier in 0..<row where idOfRow(earlier) == id && earlier > row {

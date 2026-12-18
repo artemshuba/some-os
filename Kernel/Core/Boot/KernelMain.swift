@@ -52,8 +52,9 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// It takes the boot's one authority over the machine, opens the early console with the
 /// authority's grant for it, checks that the machine started the kernel in a state it supports,
 /// and says where it runs. Then it reads the device tree and takes from it what the machine has,
-/// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), becomes the boot
-/// thread (`Scheduler.start`), starts the executor and checks the timers on the other cores.
+/// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), checks the bundle
+/// (`HardwareDomain.verifyBundle`), becomes the boot thread (`Scheduler.start`), starts the executor
+/// and checks the timers on the other cores.
 /// EFI transfers the console to `ProductBoot`, which stays up. The direct profile runs the
 /// demonstrations, prints the boot test's pass marker and powers the machine off.
 ///
@@ -113,6 +114,7 @@ public func kernelMain() -> Never {
     #else
         var machine = discoverMachine(
             with: authority.devices, memory: authority.memory, timer: authority.timer, replacing: console)
+        HardwareDomain.verifyBundle()
         Scheduler.start()
         KernelExecutor.start()
 

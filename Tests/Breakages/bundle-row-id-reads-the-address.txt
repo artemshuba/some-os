@@ -1,0 +1,9 @@
+why: The kernel reads a program's ID from another word of its row than the table writes it to.
+file: Kernel/Arch/aarch64/Box/bundle.S
+build: build
+test: test-boot
+sign: PANIC: a row of the bundle's table names no program
+--- old
+    ldr     x0, [x1, #BUNDLE_ROW_ID]
+--- new
+    ldr     x0, [x1, #BUNDLE_ROW_ADDRESS]

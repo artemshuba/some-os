@@ -194,10 +194,12 @@ STANDARD_PROGRAM_IMAGES := $(call program-images,picolibc)
 STANDARD_PROGRAM_OBJECTS := $(patsubst $(PROGRAM_DIR)/%.elf,$(PROGRAM_DIR)/standard/%.o,$(STANDARD_PROGRAM_IMAGES))
 INCOMPLETE_PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(INCOMPLETE_PROGRAMS))
 
-# The bundle's list, made from BUNDLED_PROGRAMS: `BUNDLED_PROGRAMS(row)` expands to `row(name,
-# "bundled/name.elf")` for each program, in order, which `Box/bundle.S` uses for its labels and its table.
+# The bundle's list, made from BUNDLED_PROGRAMS: `BUNDLED_PROGRAMS(row)` expands to `row(id, name,
+# "bundled/name.elf")` for each program, in the order of their IDs, which `Box/bundle.S` uses for its
+# labels and its table.
 BUNDLE_LIST := $(PROGRAM_DIR)/bundled-programs.h
-BUNDLE_LIST_TEXT := \#define BUNDLED_PROGRAMS(row) $(foreach program,$(BUNDLED_PROGRAMS),row($(program), "bundled/$(program).elf"))
+BUNDLE_LIST_TEXT := \#define BUNDLED_PROGRAMS(row) \
+	$(foreach program,$(BUNDLED_PROGRAMS),row($(PROGRAM_ID_$(program)), $(program), "bundled/$(program).elf"))
 LIBC_PORT_DIR := Runtime/Picolibc
 LIBC_PORT_SOURCES := $(sort $(wildcard $(LIBC_PORT_DIR)/*.c))
 LIBC_PORT_HEADERS := $(sort $(wildcard $(LIBC_PORT_DIR)/*.h))

@@ -188,8 +188,9 @@ DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sor
 SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
 CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort)
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
-ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/module.modulemap
-ASSEMBLY_HEADERS := $(ARCH_INCLUDE_DIR)/CPUState.h $(ARCH_INCLUDE_DIR)/BoxFrame.h
+ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
+	$(ARCH_INCLUDE_DIR)/module.modulemap
+ASSEMBLY_HEADERS := $(ARCH_INCLUDE_DIR)/CPUState.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h
 
 # Each module file goes into a directory of its own, so a module's search path can hold exactly the
 # modules it may import and no others.
@@ -394,8 +395,8 @@ DOMAIN_SEARCH_PATHS := -I $(SOMEOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I
 	-I $(CONCURRENCY_MODULE_DIR)
 
 # The assembler's flags: the same target, with debug line information for the debugger, the
-# directory of CPUState.h and BoxFrame.h, the constants the assembly files share, and the directory
-# of the programs' images, which the bundle includes.
+# directory of CPUState.h, BoxFrame.h and BundleTable.h, the constants the assembly files share, and
+# the directory of the programs' images, which the bundle includes.
 ASSEMBLY_FLAGS := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES)) -target $(TARGET) -g -I $(ARCH_INCLUDE_DIR) -I $(PROGRAM_DIR)
 
 # The linker's flags: a static image with no C library, unused sections dropped, laid out by the

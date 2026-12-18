@@ -36,7 +36,11 @@ public enum BundledProgram: UInt64, CaseIterable {
         notHosted()
     }
 
-    public var bytes: MappedBytes {
+    public var bytes: MappedBytes? {
+        notHosted()
+    }
+
+    public static func verifyTable() throws(BundleTableError) {
         notHosted()
     }
 }

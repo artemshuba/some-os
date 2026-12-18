@@ -9,8 +9,9 @@ import Support
 /// list is every program a box can run.
 ///
 /// Each case's raw value is its program's ID in the inventory (mk/programs.mk), which a host test
-/// compares with the cases (BundleListTests). The table has a row for every program, in the order of
-/// their IDs, which are its rows: its length is checked against the cases before any program is read.
+/// compares with the cases (BundleListTests). The bundle's table has a row for each program the image
+/// carries, which names it by its ID (`include/BundleTable.h`); the boot checks the table once
+/// (``verifyTable()``) before any program is started, and a program is found by its ID.
 public enum BundledProgram: UInt64, CaseIterable {
     /// Writes one line and exits with 0: `Tests/Guest/Programs/Runtime/first.S`.
     case first = 0
@@ -92,8 +93,6 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// `Tests/Guest/Programs/Runtime/identity.swift`.
     case identity = 24
 
-    private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
-
     /// The word the program starts with in x0 when its parent gives none.
     ///
     /// The programs that test the kernel's protection get the address of the kernel's first page,
@@ -108,12 +107,27 @@ public enum BundledProgram: UInt64, CaseIterable {
         }
     }
 
-    /// The program's bytes, in the kernel's constants, read-only.
-    public var bytes: MappedBytes {
-        precondition(arch_bundle_program_count() == UInt64(Self.allCases.count), Self.tableMismatchReason)
+    /// The program's bytes, in the kernel's constants, read-only; `nil` when this image does not
+    /// carry the program. Read only after ``verifyTable()``.
+    public var bytes: MappedBytes? {
+        let rowCount = arch_bundle_program_count()
 
-        let start = arch_bundle_program_start(rawValue)
-        let end = start + arch_bundle_program_size(rawValue)
+        guard let row = BundleTable.row(of: rawValue, rowCount: rowCount, idOfRow: arch_bundle_program_id) else {
+            return nil
+        }
+
+        let start = arch_bundle_program_start(row)
+        let end = start + arch_bundle_program_size(row)
         return MappedBytes(addresses: PhysicalAddress(start)..<PhysicalAddress(end))
+    }
+
+    /// Checks the bundle's table as linked into the image: a row for each program it carries, each
+    /// naming one of the cases, no two the same one.
+    ///
+    /// - Throws: ``BundleTableError``, when the image was linked wrong.
+    public static func verifyTable() throws(BundleTableError) {
+        try BundleTable.verify(
+            rowCount: arch_bundle_program_count(), knownIDs: allCases.lazy.map { $0.rawValue },
+            idOfRow: arch_bundle_program_id)
     }
 }
