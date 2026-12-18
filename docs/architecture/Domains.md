@@ -265,7 +265,8 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
   [Tests/Guest/Domains](../../Tests/Guest/Domains/). The folder's name is the module's. The build
   refuses a module name registered twice, a domain whose folder holds no source and a folder it
   does not register. The groups share the domain rules below, so no driver or service can import
-  a guest domain.
+  a guest domain. Each group's modules are built into a folder of their own. The EFI kernels build
+  the drivers and services alone, and their `Core` searches only those two folders.
 - **Imports.** A domain can import `someOS`, service protocols and the approved
   libraries. It compiles without the kernel's package name. The `someOS` module
   re-exports `_Concurrency` and defines `DomainProgram`. A program's entry point

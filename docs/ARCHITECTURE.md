@@ -29,6 +29,52 @@ implementation in this revision.
 | Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Tests/Guest/Boot/Graphics/FrameTimer.swift), [FrameLoop](../Domains/Services/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Tests/Guest/Domains/Painter/), [Compositor](../Domains/Services/Compositor/), [Display.swift](../Domains/Drivers/Display/Display.swift) |
 
+## Where do I add…?
+
+Each kind of code has one home and one place that registers it. Make stops when a registration
+is broken, so a forgotten step fails the build instead of leaving code unbuilt.
+
+| What | Where it lives | What registers it | What checks it |
+| --- | --- | --- | --- |
+| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a `ConsoleLine.Action` case and a branch in [ProductBoot](../Kernel/Core/Boot/ProductBoot.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
+| A program only tests run | `Tests/Guest/Programs/<area>/` | A declaration in the `direct`, `efi-probe` or `swift-apps` group, and both enums | `test-boot` or `test-swift-apps` |
+| A runtime for programs | `Runtime/<Runtime>/`, on the ABI in [Runtime/ABI](../Runtime/ABI/) | The runtime's name in `PROGRAM_RUNTIMES` and its compile and link rules in mk/programs.mk | The boots of its programs |
+| A driver domain, one device each | `Domains/Drivers/<Name>/` | `DRIVER_DOMAINS` in [mk/modules.mk](../mk/modules.mk) | `test-fixture`, `test-hosted-seam` and its boot |
+| A service domain | `Domains/Services/<Name>/` | `SERVICE_DOMAINS` in mk/modules.mk | The same |
+| A domain only tests start | `Tests/Guest/Domains/<Name>/` | `GUEST_DOMAINS` in mk/modules.mk. Only the guest boot scenarios import it | The same. The EFI kernels never build it |
+| A library or a protocol | `Libraries/<Name>/` or `Protocols/<Name>/` | `SWIFT_LIBRARIES` or `PROTOCOLS` in mk/modules.mk | Host tests in `Tests/LibraryTests/` for a library |
+| A demonstration in the direct boot | `Tests/Guest/Boot/`, by area | A call in [DirectBoot](../Tests/Guest/Boot/DirectBoot.swift), and its lines in [mk/boot-lines.mk](../mk/boot-lines.mk) | `test-boot` and the boot-strings lint |
+| A self-test kernel | Its scenario in `Tests/Guest/Boot/`, its arm in `KernelMain` or `DirectBoot` | `SELFTEST_KERNELS`, its define and its profile list in the [Makefile](../Makefile), and a `test-<name>` target | [The self-test kernels](TESTING.md#the-self-test-kernels) |
+| Build rules | A public target and its `make help` comment in the root Makefile. The rules of one part of the build in `mk/<part>.mk` | The file's `include` line and the list in the Makefile's header | `test-build-system` and `test-selection` |
+
+Code in `Kernel/Core` that only a test needs belongs in `Tests/Guest/Boot`, behind the condition
+of the kernel that runs it. The EFI kernels compile `Kernel/Core` alone, so a call from the
+product's code into a scenario does not build there.
+
+### Worked example: `version`
+
+1. **Source.** [Version.swift](../Commands/Version/Version.swift) is a Swift program marked
+   `@main`. It prints `ProcessInfo`'s system name and version, which the
+   [Swift runtime](architecture/Domains.md#swift-application-runtime) reads from
+   [SystemIdentity](../Kernel/someOS/SystemIdentity.swift).
+2. **Registration.** One line in mk/programs.mk declares it:
+   `$(call program,16,version,swift,Commands/Version/Version.swift,commands swift-apps,)`.
+   ID 16 is the raw value of `BundledProgram.version` in
+   [Kernel/Arch/aarch64/Box](../Kernel/Arch/aarch64/Box/BundledProgram.swift) and in the
+   host stub. An ID is never given to another program, even after its program is removed.
+3. **Build.** The `swift` runtime's rules compile the program with
+   [Runtime/Swift](../Runtime/Swift/), link it with `Runtime/ABI/box.ld` and strip it. The
+   `commands` group puts it in the `product` and `efi-test` profiles, so the EFI kernels carry it.
+   The `swift-apps` group adds it to the Swift programs' self-test kernel.
+4. **Dispatch.** The console line editor recognizes the word as `ConsoleLine.Action.version`
+   ([ConsoleLine.swift](../Kernel/Support/Formatting/ConsoleLine.swift)). `ProductBoot.execute` runs
+   it with [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift) and lists it in `help`.
+   Carrying a program does not let a user run it: only a branch in `execute` does.
+5. **Tests.** `BundleListTests` compares the declaration with both enums.
+   [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.
+   `test-uefi-kernel` types `version` in the product. `test-swift-apps` runs it beside the test
+   programs, and `test-console-host` covers the line editor.
+
 ## Boot profiles
 
 The firmware and direct boot families share startup code, device discovery,
@@ -51,6 +97,24 @@ See [Firmware handoff v1](architecture/Boot.md#firmware-handoff-v1).
 The focused [graphics profile](architecture/Graphics.md) also boots directly,
 with a sample sheet or two independent clients. It uses a null disk and
 accepts a missing GPU. The normal direct profile still requires all three devices.
+
+### What each kernel carries
+
+Each kernel is built with one program profile from mk/programs.mk. The profile names the
+inventory groups whose programs the kernel bundles. Every program keeps its build rules
+whatever the profile.
+
+| Profile | Groups | Programs (IDs) | Kernels |
+| --- | --- | --- | --- |
+| `direct` | `direct` | 0–15 | `make build` and `run`, and the self-test kernels that run the direct sequence |
+| `product` | `commands` | 16 | `efi-kernel`, the image, `run-uefi` and `run-keyboard` |
+| `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel of `test-uefi-kernel` |
+| `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel |
+| `empty` | None | None | The graphics, network and domain-stops kernels, and the self-test kernels that stop first |
+
+The EFI kernels also compile less Swift. `Core` comes from `Kernel/Core` alone, and only the
+driver and service domains are built. Every other kernel adds the guest boot scenarios and
+the guest domains.
 
 ## From reset to a command
 
@@ -140,6 +204,13 @@ graph makes the hardware boundary visible in the source.
 [hosted build check](HOSTED_SEAM.md) compiles against the macOS stub to detect new
 dependencies on machine-specific interfaces. This check covers compilation only.
 
+[mk/modules.mk](../mk/modules.mk) registers each library, protocol and domain once, by group,
+and stops on a repeated name, an empty folder or a folder it does not register. Each group's
+modules are built into a folder of their own, and `Core` searches only the folders of the
+groups its kernel builds. A guest domain's module left in a reused build directory therefore
+cannot satisfy an import in an EFI kernel. `make test-efi-inputs` checks what both EFI kernels'
+`Core` was compiled from.
+
 The `someOS` module and service protocols share the kernel's package name.
 Driver and service domains compile outside that package, with only the allowed
 modules on their search paths. [check-domain.sh](../Tools/check-domain.sh) enforces
@@ -160,6 +231,11 @@ builds the pure logic and its tests separately.
 - [build-step.sh](../Tools/build-step.sh) records the command, input hashes and a
   generation in `.inputs`. Dependent steps check this record. A failed step invalidates
   it. `make -B` forces a rebuild and `make test-build-system` checks incremental builds.
+- The root [Makefile](../Makefile) is the only entry point. It holds every public target and
+  its `make help` comment, and includes the rules of one part of the build from `mk/`: the
+  program inventory ([programs.mk](../mk/programs.mk)), the module registry
+  ([modules.mk](../mk/modules.mk)) and the lines the boot tests require
+  ([boot-lines.mk](../mk/boot-lines.mk)). The test planner reads each revision's includes.
 - The [loader build](../Loader/Makefile) produces the EFI application and packages it
   with the firmware kernel. [Toolchain](TOOLCHAIN.md) lists the required archives.
 

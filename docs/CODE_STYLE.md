@@ -177,6 +177,11 @@ what it needs done it asks of a protocol it declares, such as `StoreMedium`. It 
 - The linker script comments every section and every symbol it exports, and says which Swift file
   reads that symbol.
 - A Makefile lists its variables first and gives every target a one-line description.
+- Public targets and their `make help` comments stay in the root Makefile. The rules or variables
+  of one part of the build may move to `mk/<part>.mk`, included once by path where the variables it
+  reads are defined. The file's header says what it holds and where it is included, and the root
+  header lists it. A rule there lists the file among its prerequisites when a change to it must
+  rerun the rule.
 
 ## Tests
 

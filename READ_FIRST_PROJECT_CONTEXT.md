@@ -68,6 +68,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make test-terminal` | Checks EFI terminal pixels at five resolutions, scrolling, command editing and three fallback paths. |
 | `make test-keyboard` | Exercises keyboard-only input, both input device orders, the serial fallback and switching sources while editing a line. |
 | `make efi-kernel` | Builds `build/efi-kernel/kernel.elf` with the handoff contract and the persistent boot path. |
+| `make test-efi-inputs` | Builds both EFI kernels and checks their bundles and that their `Core` was compiled without the guest scenarios and domains. Starts no guest. |
 | `make test-uefi-kernel` | Tests the real kernel on disposable writable disks, checking EFI memory ownership, both timers, serial and keyboard interaction, and disk preservation. |
 | `make test-uefi` | Runs the loader's Swift tests, disk checks and firmware boots, including refusals. Separate from the direct kernel suite. |
 | `make test-uefi-direct` | Builds the direct-boot kernel and verifies its refusal by the EFI loader on a temporary disk. |
@@ -111,7 +112,10 @@ Typed domains live in [Domains/Drivers](Domains/Drivers/), [Domains/Services](Do
 and, for those only tests start, [Tests/Guest/Domains](Tests/Guest/Domains/); the
 [module registry](mk/modules.mk) names each one's group.
 The boot scenarios only tests run, the direct boot's demonstrations among them, live in
-[Tests/Guest/Boot](Tests/Guest/Boot/) and are compiled into `Core`.
+[Tests/Guest/Boot](Tests/Guest/Boot/) and are compiled into `Core`. The EFI kernels compile
+`Kernel/Core` alone and build no guest domain. See
+[where to add each kind of code](docs/ARCHITECTURE.md#where-do-i-add) and the
+[worked example](docs/ARCHITECTURE.md#worked-example-version) of the `version` command.
 The [hardware domain guide](docs/architecture/Domains.md#hardware-domains)
 covers their build and calling convention.
 

@@ -137,6 +137,15 @@ Review the relevant sections before changing the build or the kernel.
   the command line; never from the environment, because `make clean` deletes it. The self-test
   builds set it to `build/selftest-*`. `clean` checks it whichever way it came, and the check is
   `override`, so the command line cannot replace it.
+- **The EFI kernels do not compile `Tests/Guest/Boot` or build a guest domain.** Their `Core`
+  comes from `Kernel/Core` alone, and searches only the drivers' and services' module folders.
+  A call from `Kernel/Core` into a demonstration, or an import of a guest domain, must stay behind
+  a condition the EFI kernels do not set (`#if !EFI_KERNEL` or a self-test's own). Otherwise the
+  direct kernel builds and the EFI kernels fail with "cannot find" or "no such module".
+  `make test-efi-inputs` reads what their `Core` was compiled from.
+- **An expected boot line lives in `mk/boot-lines.mk`, its test in the Makefile.** The root holds
+  each boot test's target and recipe, and the recipe names the lines the included file defines.
+  Change a line there, and its Swift constant with it: `make lint` compares the two.
 - **`.gitignore` anchors `/build/` to the root.** Git matches names without regard to case on
   macOS, and an unanchored `build/` hides the sources in `Tests/Build`.
 
