@@ -298,6 +298,10 @@ refuses_no_group() {
 refuses_an_unknown_profile() {
     ! scratch_make -n clean PROGRAM_PROFILE=bogus && printed "PROGRAM_PROFILE 'bogus' is not one of"
 }
+keeps_the_product_programs_with_trailing_spaces() {
+    programs=$(rules_value '$(BUNDLED_PROGRAMS)' VARIANT_DEFINES=-DEFI_KERNEL 'PROGRAM_PROFILE=product  ') \
+        && [ "$programs" = version ]
+}
 refuses_a_pattern_profile() {
     ! scratch_make -n clean 'PROGRAM_PROFILE=%' && printed "PROGRAM_PROFILE '%' is not one of" \
         && ! scratch_make -n clean 'PROGRAM_PROFILE=prod%' && printed "PROGRAM_PROFILE 'prod%' is not one of" \
@@ -352,6 +356,7 @@ check "the inventory refuses an unknown runtime" refuses_an_unknown_runtime
 check "the inventory refuses an unknown group" refuses_an_unknown_group
 check "the inventory refuses a program in no group" refuses_no_group
 check "the rules refuse an unknown program profile" refuses_an_unknown_profile
+check "trailing spaces in the product profile keep the version command" keeps_the_product_programs_with_trailing_spaces
 check "the rules refuse a program profile that is a pattern" refuses_a_pattern_profile
 check "the rules refuse a kernel variant with no program profile" refuses_an_unknown_variant
 check "the rules refuse another profile for a variant pinned to one" refuses_another_profile_for_a_pinned_variant

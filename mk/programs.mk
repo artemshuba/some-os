@@ -170,7 +170,7 @@ profile-programs = $(strip $(foreach program,$(PROGRAM_NAMES), \
 	$(if $(filter $(PROGRAM_GROUPS_$(program)),$(PROGRAM_PROFILE_GROUPS_$(1))),$(program))))
 
 # The programs this kernel carries.
-BUNDLED_PROGRAMS := $(call profile-programs,$(PROGRAM_PROFILE))
+BUNDLED_PROGRAMS := $(call profile-programs,$(strip $(PROGRAM_PROFILE)))
 
 # The Swift programs of the swift-apps kernel, whose images test-swift-apps checks in that kernel's folder
 # whatever this kernel's profile is: a Swift program in no group of that profile is not built there.

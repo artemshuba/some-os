@@ -4,6 +4,6 @@ build: check-tools
 test: test-boot
 sign: BUNDLE: FAIL direct
 --- old
-BUNDLED_PROGRAMS := $(call profile-programs,$(PROGRAM_PROFILE))
+BUNDLED_PROGRAMS := $(call profile-programs,$(strip $(PROGRAM_PROFILE)))
 --- new
 BUNDLED_PROGRAMS := $(PROGRAM_NAMES)
