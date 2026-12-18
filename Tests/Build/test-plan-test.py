@@ -132,6 +132,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
         # The bundle's check runs in every profile's boot, as shared code.
         self.assertTrue(planner["FULL"] <= set(plan(["Tests/Programs/check-bundle.py"])[1]))
+        self.assertTrue(planner["FULL"] <= set(plan(["Tests/Build/check-core-inputs.py"])[1]))
         # The assembly and C test programs and their runtimes are shared code, the ABI program loading.
         self.assertTrue(planner["FULL"] <= set(plan(["Tests/Guest/Programs/Isolation/sandbox.S"])[1]))
         self.assertTrue(planner["FULL"] <= set(plan(["Runtime/Picolibc/system.c"])[1]))

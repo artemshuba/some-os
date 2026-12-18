@@ -1,0 +1,9 @@
+why: A guest scenario folder whose imports all build slips into the EFI kernels' Core, so only the inputs show it.
+file: Makefile
+build: check-tools
+test: test-efi-inputs
+sign: CORE INPUTS: FAIL build/efi-kernel: Core was compiled from Tests/Guest/Boot/Graphics/
+--- old
+KERNEL_CORE_FOLDERS := $(if $(EFI_KERNEL_BUILD),Kernel/Core,$(CORE_FOLDERS))
+--- new
+KERNEL_CORE_FOLDERS := $(if $(EFI_KERNEL_BUILD),Kernel/Core Tests/Guest/Boot/Graphics,$(CORE_FOLDERS))

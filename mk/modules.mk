@@ -51,10 +51,28 @@ $(foreach group,$(DOMAIN_GROUPS),$(foreach domain,$($(group)), \
 	$(eval DOMAIN_FOLDER_$(domain) := $($(group)_FOLDER)/$(domain))))
 DOMAIN_FOLDERS := $(foreach domain,$(DOMAINS),$(DOMAIN_FOLDER_$(domain)))
 
-# The domains each kernel builds and Core may import: every registered one.
-KERNEL_DOMAINS := $(DOMAINS)
+# Each group's modules are built into a folder of their own, DOMAIN_MODULE_FOLDER_<name> for each
+# domain, so that Core searches only the folders of the groups its kernel builds: a guest domain's
+# module left in a reused build directory cannot satisfy an import the EFI kernels must not make.
 DOMAIN_MODULE_DIR := $(BUILD_DIR)/modules/Domains
-DOMAIN_MODULES := $(patsubst %,$(DOMAIN_MODULE_DIR)/%.swiftmodule,$(KERNEL_DOMAINS))
+DRIVER_DOMAINS_MODULE_FOLDER := $(DOMAIN_MODULE_DIR)/Drivers
+SERVICE_DOMAINS_MODULE_FOLDER := $(DOMAIN_MODULE_DIR)/Services
+GUEST_DOMAINS_MODULE_FOLDER := $(DOMAIN_MODULE_DIR)/Guest
+$(foreach group,$(DOMAIN_GROUPS),$(foreach domain,$($(group)), \
+	$(eval DOMAIN_MODULE_FOLDER_$(domain) := $($(group)_MODULE_FOLDER))))
+
+# The groups each kernel builds and Core may import. The EFI kernels (EFI_KERNEL_BUILD, in the
+# Makefile) boot the product, which needs the drivers and services alone; every other kernel builds
+# all three groups, the guest tests' too, for its boot scenarios.
+PRODUCT_DOMAIN_GROUPS := DRIVER_DOMAINS SERVICE_DOMAINS
+KERNEL_DOMAIN_GROUPS := $(if $(EFI_KERNEL_BUILD),$(PRODUCT_DOMAIN_GROUPS),$(DOMAIN_GROUPS))
+KERNEL_DOMAINS := $(foreach group,$(KERNEL_DOMAIN_GROUPS),$($(group)))
+DOMAIN_MODULES := $(foreach domain,$(KERNEL_DOMAINS),$(DOMAIN_MODULE_FOLDER_$(domain))/$(domain).swiftmodule)
+
+# domain-search-paths: the search paths of the module folders of the groups $(1).
+domain-search-paths = $(foreach group,$(1),-I $($(group)_MODULE_FOLDER))
+KERNEL_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(KERNEL_DOMAIN_GROUPS))
+PRODUCT_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(PRODUCT_DOMAIN_GROUPS))
 DOMAIN_CHECK := Tools/check-domain.sh
 
 # domain-sources: the sources of the domain $(1). The terminal and the graphics demonstration also

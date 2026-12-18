@@ -1,0 +1,9 @@
+why: The product's domain groups take in the guest tests' domains, so the EFI kernels' Core can import one.
+file: mk/modules.mk
+build: check-tools
+test: test-fixture
+sign: REJECTED SOURCE: Tests/Build/Rejected/Product/ImportsAGuestDomain.swift compiled, but the kernel's flags must reject it
+--- old
+PRODUCT_DOMAIN_GROUPS := DRIVER_DOMAINS SERVICE_DOMAINS
+--- new
+PRODUCT_DOMAIN_GROUPS := DRIVER_DOMAINS SERVICE_DOMAINS GUEST_DOMAINS

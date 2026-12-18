@@ -165,8 +165,9 @@ def classify(path):
     # test programs.
     if path.startswith(("Commands/", "Runtime/Swift/")) or path == "Kernel/Core/Boot/ForegroundProgram.swift":
         return "Foreground application"
-    # The bundle's check runs in the boot of every program profile.
-    if path == "Tests/Programs/check-bundle.py":
+    # The bundle's check runs in the boot of every program profile, and the check of the EFI kernels'
+    # Core inputs before their boots.
+    if path in ("Tests/Programs/check-bundle.py", "Tests/Build/check-core-inputs.py"):
         return FALLBACK
     if path.startswith("Tests/Programs/") or path == "Tests/Guest/Boot/ApplicationsDemonstration.swift" or (
             path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):

@@ -135,6 +135,9 @@ STORE_IMAGES_CHECK := Tests/LibraryTests/check-store-images.sh
 # The check of the programs a linked kernel carries against its profile's, apart from the inventory.
 BUNDLE_CHECK := Tests/Programs/check-bundle.py
 
+# The check of what an EFI kernel's Core was compiled from: no guest boot scenario and no guest domain.
+CORE_INPUTS_CHECK := Tests/Build/check-core-inputs.py
+
 RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
 
 # The size of the disk `make run-fresh` makes, and `make run` when there is none, as 64G or 1T: the image
@@ -192,12 +195,15 @@ ARCH_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.swift' 2>/dev/null | s
 DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sort)
 SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
 # Core: the kernel's own code in Kernel/Core, and the boot scenarios only its tests run, in
-# Tests/Guest/Boot, which are Core's too and keep its rules. The exception migration's source joins
-# only the kernel of its test (below).
+# Tests/Guest/Boot, which are Core's too and keep its rules: lint checks both folders. The EFI kernels
+# boot the product and compile Kernel/Core alone, as they build no guest domain (mk/modules.mk). The
+# exception migration's source joins only the kernel of its test (below).
+EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
 CORE_FOLDERS := Kernel/Core Tests/Guest/Boot
+KERNEL_CORE_FOLDERS := $(if $(EFI_KERNEL_BUILD),Kernel/Core,$(CORE_FOLDERS))
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 CORE_SOURCES := $(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
-	$(shell find $(CORE_FOLDERS) -name '*.swift' 2>/dev/null | sort))
+	$(shell find $(KERNEL_CORE_FOLDERS) -name '*.swift' 2>/dev/null | sort))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
 	$(ARCH_INCLUDE_DIR)/module.modulemap
@@ -363,7 +369,7 @@ SWIFT_FLAGS := \
 # - Arch sees Support, Platform and its own assembly's Clang module, ArchAssembly.
 # - Drivers sees Support and Platform. `_Volatile` comes with the toolchain.
 # - someOS, what typed domains import, sees only `_Concurrency`.
-# - Core sees Support, Arch, Drivers, someOS and the domains. It also needs the directories of
+# - Core sees Support, Arch, Drivers, someOS and the domains its kernel builds. It also needs the directories of
 #   Platform and of ArchAssembly: Embedded Swift compiles the code of Arch and Drivers inside Core's
 #   build, and that code uses both. Lint keeps Core from importing either itself. Core, someOS and
 #   the domains see `_Concurrency`, which the build makes (see the concurrency runtime below).
@@ -376,9 +382,12 @@ PLATFORM_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR)
 ARCH_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_INCLUDE_DIR)
 DRIVERS_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR)
 SOMEOS_SEARCH_PATHS := -I $(CONCURRENCY_MODULE_DIR)
-CORE_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) -I $(ARCH_INCLUDE_DIR) \
-	$(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR) -I $(SOMEOS_MODULE_DIR) \
-	-I $(SWIFT_LIBRARY_MODULE_DIR) -I $(PROTOCOL_MODULE_DIR) -I $(DOMAIN_MODULE_DIR)
+CORE_KERNEL_SEARCH_PATHS := -I $(SUPPORT_MODULE_DIR) -I $(PLATFORM_MODULE_DIR) -I $(ARCH_MODULE_DIR) \
+	-I $(ARCH_INCLUDE_DIR) $(if $(DRIVERS_SOURCES),-I $(DRIVERS_MODULE_DIR)) -I $(CONCURRENCY_MODULE_DIR) \
+	-I $(SOMEOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I $(PROTOCOL_MODULE_DIR)
+CORE_SEARCH_PATHS := $(CORE_KERNEL_SEARCH_PATHS) $(KERNEL_DOMAIN_SEARCH_PATHS)
+# What the EFI kernels' Core sees, whatever kernel this build makes: test-fixture checks with it.
+PRODUCT_CORE_SEARCH_PATHS := $(CORE_KERNEL_SEARCH_PATHS) $(PRODUCT_DOMAIN_SEARCH_PATHS)
 SWIFT_LIBRARY_SEARCH_PATHS := -I $(CONCURRENCY_MODULE_DIR)
 PROTOCOL_SEARCH_PATHS := -I $(SOMEOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I $(CONCURRENCY_MODULE_DIR)
 DOMAIN_SEARCH_PATHS := -I $(SOMEOS_MODULE_DIR) -I $(SWIFT_LIBRARY_MODULE_DIR) -I $(PROTOCOL_MODULE_DIR) \
@@ -422,11 +431,16 @@ MAKE_HELP := Tools/make-help.sh
 # with a line `// expect-error: <text>`, and test-fixture requires the compiler to fail with <text>.
 REJECTED_SOURCES_DIR := Tests/Build/Rejected
 REJECTED_SOURCES := $(sort $(wildcard $(REJECTED_SOURCES_DIR)/*.swift $(REJECTED_SOURCES_DIR)/Drivers/*.swift \
-	$(REJECTED_SOURCES_DIR)/Core/*.swift $(REJECTED_SOURCES_DIR)/Domain/*.swift))
+	$(REJECTED_SOURCES_DIR)/Core/*.swift $(REJECTED_SOURCES_DIR)/Domain/*.swift \
+	$(REJECTED_SOURCES_DIR)/Product/*.swift))
 
 # Sources a typed domain may hold, which must build as a domain does: the domain rules must not refuse
 # what a domain needs.
 ACCEPTED_DOMAIN_SOURCES := $(sort $(wildcard Tests/Build/Accepted/Domain/*.swift))
+
+# Sources the EFI kernels' Core may hold, which must build against the modules those kernels see: the
+# rejected product sources fail for the guest domain they import, not for the search paths.
+ACCEPTED_PRODUCT_SOURCES := $(sort $(wildcard Tests/Build/Accepted/Product/*.swift))
 
 # The panic a task gives when its code switches its thread: the text of `taskSwitchesReason` in
 # Kernel/Core/Threads/Scheduler.swift. test-task-switch requires it, raised in that file.
@@ -1186,6 +1200,7 @@ build: $(KERNEL)
 
 # Keep the firmware build independent of the direct kernel graph.
 .PHONY: image run-uefi run-keyboard test-keyboard test-uefi test-uefi-direct efi-kernel test-uefi-kernel test-uefi-memory
+.PHONY: test-efi-inputs
 
 # efi-kernel: build the real kernel that requires the firmware memory map.
 efi-kernel:
@@ -1214,12 +1229,17 @@ test-keyboard: efi-kernel
 
 # test-uefi-kernel: checks the real EFI kernel, its memory ownership and its console.
 # test-uefi-memory: only the part that compares the kernel's page frames with the firmware's map.
-test-uefi-kernel test-uefi-memory: efi-kernel
+test-uefi-kernel test-uefi-memory: test-efi-inputs
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+# test-efi-inputs: builds both EFI kernels and checks what they were made of. Each must bundle its
+# profile's programs and compile Core without the guest boot scenarios and the guest domains.
+test-efi-inputs: efi-kernel
 	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-test VARIANT_DEFINES="-DEFI_KERNEL -DEFI_TEST" \
 		PROGRAM_PROFILE=efi-test
 	python3 -I $(BUNDLE_CHECK) product build/efi-kernel
 	python3 -I $(BUNDLE_CHECK) efi-test build/efi-test
-	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+	python3 -I $(CORE_INPUTS_CHECK) build/efi-kernel build/efi-test
 
 # test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.
 test-uefi:
@@ -1510,6 +1530,8 @@ test-fixture: $(LIBRARY_MODULES) $(SWIFT_LIBRARY_MODULES) $(PROTOCOL_MODULES) $(
 				$(DRIVERS_SOURCES) ;; \
 			*/Core/*) set -- $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) $(KERNEL_PACKAGE_FLAGS) -module-name Core \
 				$(CORE_SOURCES) ;; \
+			*/Product/*) set -- $(SWIFTC) $(SWIFT_FLAGS) -DEFI_KERNEL $(PRODUCT_CORE_SEARCH_PATHS) \
+				-module-name "$$name" ;; \
 			*) set -- $(SWIFTC) $(SWIFT_FLAGS) $(CORE_SEARCH_PATHS) -module-name "$$name" ;; \
 		esac; \
 		if "$$@" -emit-sil -o /dev/null "$$source" > "$$log" 2>&1; then \
@@ -1532,6 +1554,17 @@ test-fixture: $(LIBRARY_MODULES) $(SWIFT_LIBRARY_MODULES) $(PROTOCOL_MODULES) $(
 			echo "ACCEPTED SOURCE: $$source did not build as a typed domain"; exit 1; \
 		fi; \
 		echo "ACCEPTED SOURCE: $$source built as a typed domain"; \
+	done
+	@if [ -z "$(ACCEPTED_PRODUCT_SOURCES)" ]; then echo "ACCEPTED SOURCES: none in Tests/Build/Accepted/Product"; exit 1; fi
+	@for source in $(ACCEPTED_PRODUCT_SOURCES); do \
+		name=$$(basename "$$source" .swift); \
+		log="$(BUILD_DIR)/fixture/accepted-$$name.log"; \
+		if ! $(SWIFTC) $(SWIFT_FLAGS) -DEFI_KERNEL $(PRODUCT_CORE_SEARCH_PATHS) -module-name "$$name" \
+			-emit-sil -o /dev/null "$$source" > "$$log" 2>&1; then \
+			cat "$$log"; \
+			echo "ACCEPTED SOURCE: $$source did not build against the EFI kernels' modules"; exit 1; \
+		fi; \
+		echo "ACCEPTED SOURCE: $$source built against the EFI kernels' modules"; \
 	done
 
 # The directory under build/boot-test that test-boot leaves its logs in; test-boot-smp4 names its
@@ -2451,7 +2484,7 @@ $(CONSOLE_BITMAP): Tools/console-font.py Fonts/SwiftBird.txt $(CONSOLE_STRIKES) 
 # libraries alone, then compile without the kernel's package name. One step does both, so a refused source never
 # leaves a module behind.
 define domain-rule
-$(DOMAIN_MODULE_DIR)/$(1).swiftmodule: $(call domain-sources,$(1)) $(SOMEOS_MODULE) $(PROTOCOL_MODULES) \
+$(DOMAIN_MODULE_FOLDER_$(1))/$(1).swiftmodule: $(call domain-sources,$(1)) $(SOMEOS_MODULE) $(PROTOCOL_MODULES) \
 		$(SWIFT_LIBRARY_MODULES) $(DOMAIN_CHECK) $(CONCURRENCY_MODULE) Makefile mk/modules.mk FORCE | check-tools
 	@$$(BUILD_STEP) sh $(DOMAIN_CHECK) --imports '$(SWIFT_LIBRARIES) $(PROTOCOLS)' $(SWIFTC) $(call domain-sources,$(1)) -- \
 		$(SWIFTC) $(SWIFT_FLAGS) $(DOMAIN_SEARCH_PATHS) -module-name $(1) -emit-module -emit-module-path $$@ \

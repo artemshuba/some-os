@@ -1,0 +1,9 @@
+why: The EFI kernels build the guest domains again, and their Core may import a guest test's domain.
+file: mk/modules.mk
+build: check-tools
+test: test-efi-inputs
+sign: CORE INPUTS: FAIL build/efi-kernel: Core was compiled from
+--- old
+KERNEL_DOMAIN_GROUPS := $(if $(EFI_KERNEL_BUILD),$(PRODUCT_DOMAIN_GROUPS),$(DOMAIN_GROUPS))
+--- new
+KERNEL_DOMAIN_GROUPS := $(DOMAIN_GROUPS)
