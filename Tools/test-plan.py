@@ -359,8 +359,10 @@ def changes(base, cwd=".", evidence=None):
     diff = ("diff", "--no-renames", "--name-only", "-z")
     paths = (names(*diff, ancestor, "HEAD", "--") | names(*diff, "--cached", "HEAD", "--")
             | names(*diff, "--") | names("ls-files", "-z", "--others", "--exclude-standard"))
-    entry = "Kernel/Core/Boot/KernelMain.swift"
-    if evidence is not None and entry in paths:
+    # The boot's dispatch files (ENTRIES in the policy). A file missing from any snapshot leaves no evidence.
+    for entry in ("Kernel/Core/Boot/KernelMain.swift", "Kernel/Core/Boot/DirectBoot.swift"):
+        if evidence is None or entry not in paths:
+            continue
         file = Path(cwd) / entry
         modes = [git("ls-tree", rev, "--", entry) for rev in (ancestor, "HEAD")]
         modes.append(git("ls-files", "--stage", "--", entry))

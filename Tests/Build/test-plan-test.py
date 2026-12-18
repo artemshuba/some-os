@@ -489,6 +489,17 @@ class DaytimeTests(unittest.TestCase):
         evidence["Makefile"][2:] = [old.replace(b"Clock\n", b"Clock Network\n")] * 2
         self.assertTrue(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
 
+    def test_direct_boot_arm_is_a_registration_only_with_its_snapshots(self):
+        direct = self.policy["ENTRIES"][1]
+        old = b"            #else\n                endBoot(writingTo: machine.console)\n"
+        new = (b"            #elseif SELFTEST_SWIFT_APPS\n                ApplicationsDemonstration.run(writingTo: &machine.console)\n"
+               b"                endBoot(writingTo: machine.console)\n") + old
+        paths = {direct, "Tests/Programs/app.py"}
+        self.assertEqual(self.choose(paths, evidence={direct: [old, old, new, new]})[1], 2)
+        # Callers that supply only the entry's and the Makefile's snapshots keep broad coverage.
+        self.assertTrue(planner["FULL"] <= set(self.choose(paths)[0]))
+        self.assertTrue(planner["FULL"] <= set(self.choose(paths, evidence={direct: [old, new, new]})[0]))
+
     def test_dispatch_does_not_hide_scheduler_edits(self):
         entry = self.policy["ENTRY"]
         old = b"    Scheduler.start()\n"

@@ -55,8 +55,8 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), checks the bundle
 /// (`HardwareDomain.verifyBundle`), becomes the boot thread (`Scheduler.start`), starts the executor
 /// and checks the timers on the other cores.
-/// EFI transfers the console to `ProductBoot`, which stays up. The direct profile runs the
-/// demonstrations, prints the boot test's pass marker and powers the machine off.
+/// EFI transfers the console to `ProductBoot`, which stays up. The direct profile runs
+/// `DirectBoot`: the demonstrations, then the boot test's pass marker and the power-off.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
@@ -138,43 +138,7 @@ public func kernelMain() -> Never {
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
         #else
-            // Only the direct test image accepts a focused run. Normal boots exercise every driver.
-            if let test = StorageTest() {
-                test.run(over: machine.block, writingTo: &machine.console)
-                endBoot(writingTo: machine.console)
-            }
-
-            CoresDemonstration.run(onCores: coreCount, writingTo: &machine.console)
-            HeapDemonstration.run(writingTo: &machine.console)
-            ThreadDemonstration.run(writingTo: &machine.console)
-            TaskDemonstration.run(writingTo: &machine.console)
-            DomainDemonstration.run(onCores: coreCount, writingTo: &machine.console)
-            TypedDomainDemonstration.run(writingTo: &machine.console)
-            ChannelDemonstration.run(writingTo: &machine.console)
-            ContainmentDemonstration.run(writingTo: &machine.console)
-            SupervisionDemonstration.run(writingTo: &machine.console)
-            ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
-            BufferDemonstration.run(writingTo: &machine.console)
-            DriverDemonstration.run(
-                entropy: machine.entropy, block: machine.block, gpu: machine.gpu, writingTo: &machine.console)
-
-            #if SELFTEST_THREAD_OVERFLOW
-                ThreadDemonstration.overflowAThreadStack()
-            #elseif SELFTEST_TASK_SWITCH
-                TaskDemonstration.switchThreadsFromATask()
-            #elseif SELFTEST_CONSOLE_WRITERS
-                ConsoleWritersDemonstration.run(writingTo: &machine.console)
-                AbsentProgramDemonstration.run(writingTo: &machine.console)
-                endBoot(writingTo: machine.console)
-            #elseif SELFTEST_SWIFT_APPS
-                ApplicationsDemonstration.run(writingTo: &machine.console)
-                endBoot(writingTo: machine.console)
-            #elseif SELFTEST_STACK_STARVATION
-                StarvationDemonstration.run(writingTo: &machine.console)
-                endBoot(writingTo: machine.console)
-            #else
-                endBoot(writingTo: machine.console)
-            #endif
+            DirectBoot.run(on: machine, cores: coreCount)
         #endif
     #endif
 }
@@ -288,7 +252,7 @@ private func discoverMachine(
 /// kernel built with `-D SELFTEST_PANIC` panics here instead.
 ///
 /// - Context: Thread. Never returns.
-private func endBoot(writingTo console: consuming Console) -> Never {
+func endBoot(writingTo console: consuming Console) -> Never {
     #if SELFTEST_PANIC
         panic(deliberatePanicReason)
     #else

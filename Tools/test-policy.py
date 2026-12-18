@@ -27,6 +27,9 @@ def breakages(paths, root, changed_only=False):
 
 POLICY_VERSION = 2
 ENTRY = "Kernel/Core/Boot/KernelMain.swift"
+# The boot's dispatch: the entry, and the direct boot it hands the self-test arms of the direct image to.
+# A change to either is a registration only when every snapshot of that file shows it is one.
+ENTRIES = (ENTRY, "Kernel/Core/Boot/DirectBoot.swift")
 DEVICE_FILES = {
     "Kernel/Core/Boot/DiscoveredMachine.swift", "Kernel/Core/Devices/DeviceLine.swift",
     "Kernel/Core/Devices/VirtioPort.swift", "Kernel/Core/Domains/DomainServices+Virtio.swift",
@@ -145,7 +148,7 @@ def feature_edit(path, versions, features, paths):
     modules[PROGRAM_DECLARATIONS] = {Path(p).stem.lower() for p in paths
                                      if p.startswith(PROGRAM_FOLDERS) and p.endswith(".swift")}
     try:
-        scopes = [entry_scope(v, features) if path == ENTRY else build_scope(v, features, modules)
+        scopes = [entry_scope(v, features) if path in ENTRIES else build_scope(v, features, modules)
                   for v in versions]
         return all(s == scopes[0] for s in scopes[1:])
     except ValueError:
@@ -178,7 +181,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
             area = "Lint"
         elif path in covered and feature_edit("Makefile", evidence.get("Makefile", []), features, paths):
             area = "Feature registration"
-        elif path in (ENTRY, "Makefile") and feature_edit(path, evidence.get(path, []), features, paths):
+        elif path in (*ENTRIES, "Makefile") and feature_edit(path, evidence.get(path, []), features, paths):
             area = "Feature registration"
         elif path in DEVICE_FILES or path.startswith(("Kernel/Drivers/Virtio/", "Kernel/Support/Virtio/")):
             area = "Shared VirtIO"
