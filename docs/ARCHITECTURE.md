@@ -61,7 +61,10 @@ product's code into a scenario does not build there.
    `$(call program,16,version,swift,Commands/Version/Version.swift,commands swift-apps,)`.
    ID 16 is the raw value of `BundledProgram.version` in
    [Kernel/Arch/aarch64/Box](../Kernel/Arch/aarch64/Box/BundledProgram.swift) and in the
-   host stub. An ID is never given to another program, even after its program is removed.
+   host stub. IDs rise in the order of the declarations and may skip numbers. A new program
+   takes an ID above the last one. Removing a program deletes its declaration and both enum
+   cases and adds its ID to `PROGRAM_RETIRED_IDS`, which make refuses to give out again. No
+   other program's ID changes.
 3. **Build.** The `swift` runtime's rules compile the program with
    [Runtime/Swift](../Runtime/Swift/), link it with `Runtime/ABI/box.ld` and strip it. The
    `commands` group puts it in the `product` and `efi-test` profiles, so the EFI kernels carry it.

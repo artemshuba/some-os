@@ -1,0 +1,9 @@
+why: The Swift ELF check of the swift-apps kernel asks for a Swift command that kernel does not carry.
+file: mk/programs.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL a Swift command outside swift-apps is not checked there
+--- old
+SWIFT_APPS_SWIFT_PROGRAMS := $(foreach program,$(call profile-programs,swift-apps), \
+--- new
+SWIFT_APPS_SWIFT_PROGRAMS := $(foreach program,$(PROGRAM_NAMES), \

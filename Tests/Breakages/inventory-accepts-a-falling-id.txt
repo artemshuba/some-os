@@ -1,0 +1,9 @@
+why: An ID below the one before it is accepted, so the table's rows no longer rise with the declarations.
+file: mk/programs.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL the inventory refuses an ID not above the one before it
+--- old
+	$(if $(PROGRAM_IDS),$(if $(call decimal-less,$(lastword $(PROGRAM_IDS)),$(strip $(1))),, \
+--- new
+	$(if $(PROGRAM_IDS),$(if $(call decimal-less,$(firstword $(PROGRAM_IDS)),$(strip $(1))),, \

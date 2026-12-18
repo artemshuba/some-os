@@ -6,9 +6,11 @@
 #     when something did;
 #   - a restored source rebuilds again and succeeds;
 #   - a changed flag rebuilds, whether in an included rule file or on the command line;
-#   - the program inventory refuses a broken declaration, a kernel variant without a program profile,
-#     an unknown profile and a self-test kernel without one, and fails the image of a program whose
-#     source or linker script is gone;
+#   - the program inventory refuses a broken declaration, an ID that is not a rising UInt64 or was a
+#     removed program's, a kernel variant without a program profile, an unknown or pattern profile
+#     and a self-test kernel without one, accepts a removed program's unused ID, checks only the Swift
+#     programs the swift-apps kernel carries, and fails the image of a program whose source or
+#     linker script is gone;
 #   - the module registry refuses a module name registered twice, a domain whose folder holds no
 #     source and a domain folder that registers no domain;
 #   - a program profile changes what the bundle carries in the same build folder, to every program,
@@ -60,12 +62,14 @@ SWIFT_RUNTIME_HEADER=Runtime/Swift/output.h
 SWIFT_RUNTIME_ADDITION=Runtime/Swift/scratch.c
 SWIFT_HEAP_SOURCE=Kernel/Support/Memory/BlockHeap.swift
 SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree identity'
+SWIFT_TEST_PROGRAMS='printer longline statistics objects copies exhaustion doublefree identity'
 
 # The bundle's list, and the IDs of the programs each profile the checks build with carries: the direct
 # programs, every program with the Swift ones, and none. The Swift programs are built with theirs.
 BUNDLE_LIST=build/programs/bundled-programs.h
 BUNDLE_LIST_STEP='bundle-list'
 DIRECT_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
+DIRECT_IDS_WITHOUT_DECLARED='0 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
 SWIFT_APPS_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24'
 EMPTY_IDS=''
 SWIFT_PROFILE=PROGRAM_PROFILE=swift-apps
@@ -91,6 +95,9 @@ MISSING_PROGRAM_SOURCE_ERROR="the bundled program first has no source or script 
 DECLARED_SOURCE=Tests/Guest/Programs/Isolation/intruder.S
 DECLARATION="\$(call program,1,intruder,asm,$DECLARED_SOURCE,direct,)"
 DECLARATION_START='^\$(call program,1,intruder,asm,'"$DECLARED_SOURCE",
+RETIRED_IDS_LINE='^PROGRAM_RETIRED_IDS :=$'
+LARGEST_ID_PLUS_ONE=18446744073709551616
+VERSION_GROUPS='s|^\(\$(call program,16,version,swift,[^,]*,\)commands swift-apps,|\1commands,|'
 SCRIPT_PROGRAM_IMAGE=build/programs/heapedge.elf
 PROGRAM_SCRIPT=Tests/Guest/Programs/Memory/heapedge.ld
 MISSING_SCRIPT_ERROR="the bundled program heapedge has no source or script it names: $PROGRAM_SCRIPT"
@@ -193,22 +200,41 @@ bundles() {
 # Make stops while it reads the rules, before it builds anything, so `make -n clean` is enough to see it.
 reads_rules() { scratch_make -n clean; }
 
-# Changes one line of the file $1 with the sed command $2, reads the rules, and puts the file back. Succeeds
-# when make stopped and printed $3, and the line had been changed.
-refuses_edit() {
+# Changes the file $1 with the sed script $2, runs the command that follows, and puts the file back.
+# Succeeds when the script changed the file and the command succeeded.
+with_edit() {
     file="$scratch/$1"
+    script=$2
+    shift 2
     cp "$file" "$file.saved" || return 1
-    sed -e "$2" "$file.saved" > "$file"
+    sed -e "$script" "$file.saved" > "$file"
     if cmp -s "$file" "$file.saved"; then
-        echo "the sed command $2 changed nothing in $1" > "$output"
+        echo "the sed script $script changed nothing in $1" > "$output"
         status=1
     else
-        ! reads_rules && printed "$3"
+        "$@"
         status=$?
     fi
     mv "$file.saved" "$file"
     return $status
 }
+
+# Succeeds when make stops while it reads the rules and prints $1.
+rules_refused() { ! reads_rules && printed "$1"; }
+
+# Changes the file $1 with the sed script $2: make must stop and print $3.
+refuses_edit() { with_edit "$1" "$2" rules_refused "$3"; }
+
+# Prints what the make expression $1 expands to once the rules are read, with the make arguments after it.
+rules_value() {
+    expression=$1
+    shift
+    printf 'print-rules-value:\n\t@echo %s\n' "$expression" > "$scratch/$FLAGS_PRINTER"
+    make -C "$scratch" -s --no-print-directory -f Makefile -f "$FLAGS_PRINTER" print-rules-value "$@" 2> "$output"
+}
+
+# Succeeds when the make expression $1 expands to $2 once the rules are read.
+rules_give() { [ "$(rules_value "$1")" = "$2" ]; }
 
 # Changes the declaration of DECLARATION with the sed replacement $1: make must stop and print $2.
 refuses_declaration() { refuses_edit "$PROGRAM_RULES" "s|$DECLARATION_START|$1|" "$2"; }
@@ -220,8 +246,38 @@ refuses_a_second_name() {
 refuses_a_second_id() {
     refuses_declaration "\$(call program,0,intruder,asm,$DECLARED_SOURCE," "program intruder: ID 0 is another program's"
 }
-refuses_a_skipped_row() {
-    refuses_declaration "\$(call program,26,intruder,asm,$DECLARED_SOURCE," "program intruder: ID '26' is not its row 1"
+refuses_an_id_below_the_last() {
+    refuses_declaration "\$(call program,3,intruder,asm,$DECLARED_SOURCE," \
+        'program hijacker: ID 2 is not above 3 of the program before it'
+}
+refuses_a_leading_zero() {
+    refuses_declaration "\$(call program,01,intruder,asm,$DECLARED_SOURCE," \
+        "program intruder: ID '01' is not a decimal number without a leading zero"
+}
+refuses_an_id_above_uint64() {
+    refuses_declaration "\$(call program,$LARGEST_ID_PLUS_ONE,intruder,asm,$DECLARED_SOURCE," \
+        "program intruder: ID $LARGEST_ID_PLUS_ONE is above the largest UInt64"
+}
+refuses_a_retired_id() {
+    refuses_edit "$PROGRAM_RULES" "s|$RETIRED_IDS_LINE|PROGRAM_RETIRED_IDS := 1|" \
+        "program intruder: ID 1 was a removed program's"
+}
+
+# Removes the declaration of DECLARATION and retires its ID, as removing a program does: the rules still
+# read, and the direct kernel carries the other direct programs by their own IDs.
+accepts_a_removed_program() {
+    with_edit "$PROGRAM_RULES" "\\|$DECLARATION_START|d
+s|$RETIRED_IDS_LINE|PROGRAM_RETIRED_IDS := 1|" \
+        rules_give '$(foreach p,$(BUNDLED_PROGRAMS),$(PROGRAM_ID_$(p)))' "$DIRECT_IDS_WITHOUT_DECLARED"
+}
+
+# The Swift programs test-swift-apps checks are those the swift-apps kernel carries: version too while it
+# is in that kernel's group, and the others alone once it is only a command.
+checks_the_swift_apps_programs() {
+    rules_give '$(SWIFT_APPS_SWIFT_PROGRAMS)' "$SWIFT_PROGRAMS"
+}
+checks_only_the_swift_apps_programs() {
+    with_edit "$PROGRAM_RULES" "$VERSION_GROUPS" rules_give '$(SWIFT_APPS_SWIFT_PROGRAMS)' "$SWIFT_TEST_PROGRAMS"
 }
 refuses_a_second_source() {
     refuses_declaration "\$(call program,1,intruder,asm,$PROGRAM_SOURCE," \
@@ -241,6 +297,12 @@ refuses_no_group() {
 }
 refuses_an_unknown_profile() {
     ! scratch_make -n clean PROGRAM_PROFILE=bogus && printed "PROGRAM_PROFILE 'bogus' is not one of"
+}
+refuses_a_pattern_profile() {
+    ! scratch_make -n clean 'PROGRAM_PROFILE=%' && printed "PROGRAM_PROFILE '%' is not one of" \
+        && ! scratch_make -n clean 'PROGRAM_PROFILE=prod%' && printed "PROGRAM_PROFILE 'prod%' is not one of" \
+        && ! scratch_make -n clean VARIANT_DEFINES=-DEFI_KERNEL 'PROGRAM_PROFILE=prod%' \
+        && printed "PROGRAM_PROFILE 'prod%' is not one of"
 }
 refuses_an_unknown_variant() {
     ! scratch_make -n clean VARIANT_DEFINES=-DBUILD_SYSTEM_TEST_VARIANT \
@@ -278,12 +340,19 @@ missing_script_fails_the_image() {
 check "the rules read the inventory" reads_the_inventory
 check "the inventory refuses a name declared twice" refuses_a_second_name
 check "the inventory refuses an ID declared twice" refuses_a_second_id
-check "the inventory refuses an ID that is not the program's row" refuses_a_skipped_row
+check "the inventory refuses an ID not above the one before it" refuses_an_id_below_the_last
+check "the inventory refuses an ID with a leading zero" refuses_a_leading_zero
+check "the inventory refuses an ID above the largest UInt64" refuses_an_id_above_uint64
+check "the inventory refuses a removed program's ID" refuses_a_retired_id
+check "the inventory accepts a removed program's unused ID" accepts_a_removed_program
+check "the Swift programs checked are the swift-apps kernel's" checks_the_swift_apps_programs
+check "a Swift command outside swift-apps is not checked there" checks_only_the_swift_apps_programs
 check "the inventory refuses a source declared twice" refuses_a_second_source
 check "the inventory refuses an unknown runtime" refuses_an_unknown_runtime
 check "the inventory refuses an unknown group" refuses_an_unknown_group
 check "the inventory refuses a program in no group" refuses_no_group
 check "the rules refuse an unknown program profile" refuses_an_unknown_profile
+check "the rules refuse a program profile that is a pattern" refuses_a_pattern_profile
 check "the rules refuse a kernel variant with no program profile" refuses_an_unknown_variant
 check "the rules refuse another profile for a variant pinned to one" refuses_another_profile_for_a_pinned_variant
 check "the rules refuse a self-test kernel with no program profile" refuses_a_selftest_without_a_profile

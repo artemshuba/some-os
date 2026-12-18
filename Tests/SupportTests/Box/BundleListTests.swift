@@ -50,11 +50,12 @@ struct BundleListTests {
         #expect(stub.map(\.1) == bundle.map(\.1))
     }
 
-    /// The bundle finds a program by its row, so the IDs are the rows until its table carries them.
-    @Test func theIDsAreTheRows() throws {
+    /// The bundle's table lists the programs in the order of the declarations, so the IDs rise in that
+    /// order. They may skip a removed program's ID.
+    @Test func theIDsRiseInTheOrderOfTheDeclarations() throws {
         let ids = try Self.inventory().map(\.id)
 
-        #expect(ids == Array(0..<UInt64(ids.count)))
+        #expect(zip(ids, ids.dropFirst()).allSatisfy { $0 < $1 })
     }
 
     /// Anchors the inventory does not derive: the IDs and groups the product and its probes rely on.

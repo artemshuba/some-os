@@ -15,8 +15,9 @@
 #     $(call program,ID,name,runtime,source,groups,extra linker scripts)
 #
 # - ID: the raw value of the program's `BundledProgram` case in both architectures (Kernel/Arch/*/Box/), a
-#   decimal number never given to another program, even a removed one. While the bundle finds a program
-#   by its row, the IDs are 0, 1, 2, ... in the order of the declarations, as the rows are.
+#   decimal UInt64 with no leading zero. The IDs rise in the order of the declarations, which is the order
+#   of the bundle's table, and may skip numbers: a removed program's ID goes to PROGRAM_RETIRED_IDS and is
+#   never given again, and no other program's ID changes.
 # - name: one word, the program's name in the bundle and its case's name.
 # - runtime: one of PROGRAM_RUNTIMES. `asm` is assembled alone; `c` is freestanding C, started by
 #   Runtime/C/; `picolibc` is C on the C library and its port, Runtime/Picolibc/; `swift` is Embedded
@@ -39,17 +40,47 @@ PROGRAM_IDS :=
 PROGRAM_NAMES :=
 PROGRAM_SOURCES :=
 
+# The IDs of the programs removed from the inventory, in no order. No declaration may take one again.
+PROGRAM_RETIRED_IDS :=
+
+# The largest ID, the largest UInt64: a `BundledProgram` raw value and a row's first word.
+PROGRAM_LARGEST_ID := 18446744073709551615
+
 # Stops make: the declaration of program $(2) breaks the rule $(1).
 program-error = $(error mk/programs.mk: program $(strip $(2)): $(1))
+
+# The word $(1) as its digits, each a word, so that `words` counts them; and the word without its digits.
+decimal-digits = $(subst 9,9 ,$(subst 8,8 ,$(subst 7,7 ,$(subst 6,6 ,$(subst 5,5 ,$(decimal-digits-0-4))))))
+decimal-digits-0-4 = $(subst 4,4 ,$(subst 3,3 ,$(subst 2,2 ,$(subst 1,1 ,$(subst 0,0 ,$(strip $(1)))))))
+non-digits = $(subst 9,,$(subst 8,,$(subst 7,,$(subst 6,,$(subst 5,,$(non-digits-0-4))))))
+non-digits-0-4 = $(subst 4,,$(subst 3,,$(subst 2,,$(subst 1,,$(subst 0,,$(strip $(1)))))))
+
+# Nothing when $(1) is one word of digits without a leading zero, as 0 and 16 are; otherwise `not`.
+not-decimal = $(strip $(if $(filter 1,$(words $(1))),$(if $(call non-digits,$(1)),not, \
+	$(if $(filter-out 0,$(filter 0%,$(strip $(1)))),not)),not))
+
+# `less` when the decimal $(1) is below the decimal $(2): it has fewer digits, or as many and sorts first.
+decimal-less = $(strip $(if $(filter $(words $(call decimal-digits,$(1))),$(words $(call decimal-digits,$(2)))), \
+	$(if $(filter $(1),$(2)),,$(if $(filter $(1),$(firstword $(sort $(1) $(2)))),less)), \
+	$(if $(word $(words $(call decimal-digits,$(2))),$(call decimal-digits,$(1))),,less)))
+
+$(foreach id,$(PROGRAM_RETIRED_IDS),$(if $(call not-decimal,$(id)), \
+	$(error mk/programs.mk: the retired ID '$(id)' is not a decimal number without a leading zero)))
 
 # Checks one declaration, the arguments of `program`, and records it as PROGRAM_<field>_<name>.
 program = $(strip \
 	$(if $(filter 1,$(words $(2))),,$(call program-error,a name is one word,$(2))) \
 	$(if $(filter $(2),$(PROGRAM_NAMES)),$(call program-error,its name is declared twice,$(2))) \
+	$(if $(call not-decimal,$(1)), \
+		$(call program-error,ID '$(strip $(1))' is not a decimal number without a leading zero,$(2))) \
+	$(if $(call decimal-less,$(PROGRAM_LARGEST_ID),$(strip $(1))), \
+		$(call program-error,ID $(strip $(1)) is above the largest UInt64,$(2))) \
 	$(if $(filter $(strip $(1)),$(PROGRAM_IDS)), \
 		$(call program-error,ID $(strip $(1)) is another program's,$(2))) \
-	$(if $(filter $(words $(PROGRAM_IDS)),$(strip $(1))),, \
-		$(call program-error,ID '$(strip $(1))' is not its row $(words $(PROGRAM_IDS)),$(2))) \
+	$(if $(filter $(strip $(1)),$(PROGRAM_RETIRED_IDS)), \
+		$(call program-error,ID $(strip $(1)) was a removed program's,$(2))) \
+	$(if $(PROGRAM_IDS),$(if $(call decimal-less,$(lastword $(PROGRAM_IDS)),$(strip $(1))),, \
+		$(call program-error,ID $(strip $(1)) is not above $(lastword $(PROGRAM_IDS)) of the program before it,$(2)))) \
 	$(if $(filter $(PROGRAM_RUNTIMES),$(3)),, \
 		$(call program-error,runtime '$(strip $(3))' is not one of $(PROGRAM_RUNTIMES),$(2))) \
 	$(if $(filter 1,$(words $(3))),,$(call program-error,it has one runtime,$(2))) \
@@ -124,16 +155,27 @@ PROGRAM_PROFILE ?= $(or $(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT)),direct)
 
 $(if $(filter undefined,$(origin PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT))), \
 	$(error the kernel variant '$(VARIANT_DEFINES)' has no program profile in mk/programs.mk))
-$(if $(and $(filter 1,$(words $(PROGRAM_PROFILE))),$(filter $(PROGRAM_PROFILE),$(PROGRAM_PROFILES))),, \
+
+# A profile is one of PROGRAM_PROFILES, word for word: the given profile is the text `filter` reads, never
+# its pattern, so that `prod%` names no profile.
+$(if $(and $(filter 1,$(words $(PROGRAM_PROFILE))),$(filter $(PROGRAM_PROFILES),$(PROGRAM_PROFILE))),, \
 	$(error PROGRAM_PROFILE '$(PROGRAM_PROFILE)' is not one of $(PROGRAM_PROFILES)))
 $(if $(filter-out $(PROGRAM_PROFILE),$(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT))), \
 	$(error the kernel variant '$(VARIANT_DEFINES)' is built with the $(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT)) \
 	programs, not $(PROGRAM_PROFILE)))
 
-# The programs this kernel carries: each program in one of its profile's groups, once, in the order of
-# their IDs. The bundle finds a program by its ID, so a program left out moves no other.
-BUNDLED_PROGRAMS := $(strip $(foreach program,$(PROGRAM_NAMES), \
-	$(if $(filter $(PROGRAM_GROUPS_$(program)),$(PROGRAM_PROFILE_GROUPS_$(PROGRAM_PROFILE))),$(program))))
+# The programs a kernel of profile $(1) carries: each program in one of the profile's groups, once, in the
+# order of their IDs. The bundle finds a program by its ID, so a program left out moves no other.
+profile-programs = $(strip $(foreach program,$(PROGRAM_NAMES), \
+	$(if $(filter $(PROGRAM_GROUPS_$(program)),$(PROGRAM_PROFILE_GROUPS_$(1))),$(program))))
+
+# The programs this kernel carries.
+BUNDLED_PROGRAMS := $(call profile-programs,$(PROGRAM_PROFILE))
+
+# The Swift programs of the swift-apps kernel, whose images test-swift-apps checks in that kernel's folder
+# whatever this kernel's profile is: a Swift program in no group of that profile is not built there.
+SWIFT_APPS_SWIFT_PROGRAMS := $(foreach program,$(call profile-programs,swift-apps), \
+	$(if $(filter swift,$(PROGRAM_RUNTIME_$(program))),$(program)))
 
 # MARK: - Programs and their outputs
 

@@ -1,0 +1,9 @@
+why: A program profile is matched as a pattern, so `prod%` builds a kernel with no program.
+file: mk/programs.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL the rules refuse a program profile that is a pattern
+--- old
+$(if $(and $(filter 1,$(words $(PROGRAM_PROFILE))),$(filter $(PROGRAM_PROFILES),$(PROGRAM_PROFILE))),, \
+--- new
+$(if $(and $(filter 1,$(words $(PROGRAM_PROFILE))),$(filter $(PROGRAM_PROFILE),$(PROGRAM_PROFILES))),, \

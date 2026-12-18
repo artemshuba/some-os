@@ -1524,7 +1524,7 @@ test-swift-apps:
 	@$(MAKE) --no-print-directory selftest-kernel-swift-apps
 	python3 -I $(BUNDLE_CHECK) swift-apps $(BUILD_DIR)/selftest-swift-apps
 	python3 -I Tests/Programs/check-swift-programs.py \
-		$(patsubst $(PROGRAM_DIR)/%,$(BUILD_DIR)/selftest-swift-apps/programs/%,$(SWIFT_PROGRAM_IMAGES))
+		$(patsubst %,$(BUILD_DIR)/selftest-swift-apps/programs/%.elf,$(SWIFT_APPS_SWIFT_PROGRAMS))
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) \
 		--expect-line-start '$(SWIFT_APPS_END_LINE)' \

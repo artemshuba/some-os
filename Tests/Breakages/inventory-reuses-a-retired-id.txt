@@ -1,0 +1,9 @@
+why: A removed program's ID can be declared again, so an old caller would start another program.
+file: mk/programs.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL the inventory refuses a removed program's ID
+--- old
+	$(if $(filter $(strip $(1)),$(PROGRAM_RETIRED_IDS)), \
+--- new
+	$(if $(filter $(strip $(1)),$(PROGRAM_RETIRED_ID)), \

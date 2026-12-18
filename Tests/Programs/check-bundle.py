@@ -13,10 +13,14 @@ import pathlib
 import struct
 import sys
 
-# The programs by ID: the raw values of `BundledProgram`'s cases, and the IDs each profile carries.
-NAMES = ("first", "intruder", "hijacker", "stackrunner", "undefined", "sandbox", "spinner", "twin", "hello",
-         "grower", "writablecode", "recycler", "primes", "fpstate", "heapedge", "flooder", "version", "printer",
-         "longline", "statistics", "objects", "copies", "exhaustion", "doublefree", "identity")
+# The programs by ID: the raw values of `BundledProgram`'s cases, each written beside its name so that a
+# removed program leaves a gap rather than moving the others, and the IDs each profile carries.
+NAMES = {
+    0: "first", 1: "intruder", 2: "hijacker", 3: "stackrunner", 4: "undefined", 5: "sandbox", 6: "spinner",
+    7: "twin", 8: "hello", 9: "grower", 10: "writablecode", 11: "recycler", 12: "primes", 13: "fpstate",
+    14: "heapedge", 15: "flooder", 16: "version", 17: "printer", 18: "longline", 19: "statistics",
+    20: "objects", 21: "copies", 22: "exhaustion", 23: "doublefree", 24: "identity",
+}
 EXPECTED = {
     "direct": tuple(range(0, 16)),
     "product": (16,),
