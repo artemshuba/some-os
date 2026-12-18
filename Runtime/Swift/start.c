@@ -3,7 +3,7 @@
  * `@main`, then writes what is left of the output and exits. The program itself knows neither the
  * trap interface nor its console's handle.
  *
- * As for a C program (Programs/runtime/start.c), the kernel has set the stack and zeroed `.bss`, so
+ * As for a C program (Runtime/C/start.c), the kernel has set the stack and zeroed `.bss`, so
  * there is nothing to set up.
  */
 
@@ -21,7 +21,7 @@ long output_write(const char *bytes, unsigned long length) {
     return trap_write(CONSOLE_HANDLE, bytes, length);
 }
 
-/* The first instruction a box runs, placed first in the image by Programs/box.ld. The word the
+/* The first instruction a box runs, placed first in the image by Runtime/ABI/box.ld. The word the
  * kernel leaves in x0 is not an argument count, so it is not passed on: a program has no arguments,
  * and their list holds only the null pointer that ends it. */
 __attribute__((noreturn, used, section(".text.start"))) void _start(void) {

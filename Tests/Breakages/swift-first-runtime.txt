@@ -6,6 +6,6 @@ sign: Extra.c: use Embedded Swift
 --- old
 # MARK: - Swift first
 --- new
-fixture=$(mktemp -d Programs/swift/runtime/fixture.XXXXXX) || exit 2
+fixture=$(mktemp -d Runtime/Swift/fixture.XXXXXX) || exit 2
 trap 'rm -f "$fixture/Extra.c"; rmdir "$fixture"' EXIT
 touch "$fixture/Extra.c"

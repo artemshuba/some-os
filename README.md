@@ -57,10 +57,10 @@ Resizing the window scales the picture. Use `make run-uefi` for a headless sessi
 ## First Swift application
 
 Type `version` at the prompt. The shell starts a fresh copy of
-[version.swift](Programs/swift/version.swift) in its own address space at EL0.
+[version.swift](Commands/Version/Version.swift) in its own address space at EL0.
 It is ordinary Swift, with `@main` and the standard library's `print`, and it asks
 `ProcessInfo` for the system's name and version.
-[statistics.swift](Programs/swift/statistics.swift) shows an array and an interpolated string.
+[statistics.swift](Tests/Guest/Programs/Runtime/statistics.swift) shows an array and an interpolated string.
 The program receives one capability for standard output. When it exits, the
 shell displays the next prompt. The other three commands are built into the shell.
 

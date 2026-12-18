@@ -99,7 +99,7 @@ and deviations from the design. Address defects in this repository.
 
 - Support each finding with a QEMU measurement or a regression test under `Tests/` that fails
   before the fix and passes afterwards. Include the file, line, impact and proposed fix.
-- Self-test kernels deliberately trigger faults, traps and panics. Programs in `Programs/`
+- Self-test kernels deliberately trigger faults, traps and panics. Programs in `Tests/Guest/Programs/`
   exercise restrictions on hardware-isolated domains. Read and run these tests during review.
 - Write the local report in `artifacts/review/<date>-<commit>/REPORT.md`. Keep evidence
   in an adjacent `evidence/` directory.

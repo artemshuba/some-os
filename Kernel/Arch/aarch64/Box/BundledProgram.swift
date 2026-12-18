@@ -3,89 +3,93 @@ import Support
 
 /// A program the kernel image carries, to run in a box.
 ///
-/// The Makefile builds each from `Programs/` into an ELF executable and links its bytes into the
-/// kernel's constants (`Box/bundle.S`). The hosted layer will give files instead; until then this
+/// The build makes each from its source, a command in `Commands/` or a test program in
+/// `Tests/Guest/Programs/`, into an ELF executable and links its bytes into the kernel's constants
+/// (`Box/bundle.S`). The hosted layer will give files instead; until then this
 /// list is every program a box can run.
 ///
 /// Each case's raw value is its program's ID in the inventory (mk/programs.mk), which a host test
 /// compares with the cases (BundleListTests). The table has a row for every program, in the order of
 /// their IDs, which are its rows: its length is checked against the cases before any program is read.
 public enum BundledProgram: UInt64, CaseIterable {
-    /// Writes one line and exits with 0: `Programs/first.S`.
+    /// Writes one line and exits with 0: `Tests/Guest/Programs/Runtime/first.S`.
     case first = 0
 
-    /// Stores to the kernel's first page, and faults: `Programs/intruder.S`.
+    /// Stores to the kernel's first page, and faults: `Tests/Guest/Programs/Isolation/intruder.S`.
     case intruder = 1
 
-    /// Branches to the kernel's first page, and faults: `Programs/hijacker.S`.
+    /// Branches to the kernel's first page, and faults: `Tests/Guest/Programs/Isolation/hijacker.S`.
     case hijacker = 2
 
-    /// Branches to instructions it copied to its stack, and faults: `Programs/stackrunner.S`.
+    /// Branches to instructions it copied to its stack, and faults: `Tests/Guest/Programs/Isolation/stackrunner.S`.
     case stackrunner = 3
 
-    /// Runs an undefined instruction, and faults: `Programs/undefined.S`.
+    /// Runs an undefined instruction, and faults: `Tests/Guest/Programs/Isolation/undefined.S`.
     case undefined = 4
 
-    /// Asks for what it was not given, and checks each refusal: `Programs/sandbox.S`.
+    /// Asks for what it was not given, and checks each refusal: `Tests/Guest/Programs/Isolation/sandbox.S`.
     case sandbox = 5
 
-    /// Branches to itself for ever: `Programs/spinner.S`.
+    /// Branches to itself for ever: `Tests/Guest/Programs/Scheduling/spinner.S`.
     case spinner = 6
 
-    /// Keeps the word it starts with through three rounds of spinning: `Programs/twin.S`.
+    /// Keeps the word it starts with through three rounds of spinning: `Tests/Guest/Programs/Scheduling/twin.S`.
     case twin = 7
 
-    /// Writes one line from C, with no library: `Programs/hello.c`.
+    /// Writes one line from C, with no library: `Tests/Guest/Programs/Runtime/hello.c`.
     case hello = 8
 
-    /// Grows its heap, checks the pages, and is refused more than its budget: `Programs/grower.c`.
+    /// Grows its heap, checks the pages, and is refused more than its budget: `Tests/Guest/Programs/Memory/grower.c`.
     case grower = 9
 
-    /// Has a segment both writable and executable, which the loader refuses: `Programs/writablecode.S`.
+    /// Has a segment both writable and executable, which the loader refuses:
+    /// `Tests/Guest/Programs/Isolation/writablecode.S`.
     case writablecode = 10
 
-    /// Checks its zeroed data and a page of heap are zero, then dirties them: `Programs/recycler.c`.
+    /// Checks its zeroed data and a page of heap are zero, then dirties them: `Tests/Guest/Programs/Memory/recycler.c`.
     case recycler = 11
 
-    /// Sieves, prints, sorts and copies with the C library: `Programs/standard/primes.c`.
+    /// Sieves, prints, sorts and copies with the C library: `Tests/Guest/Programs/Runtime/primes.c`.
     case primes = 12
 
     /// Sets the registers it shares with the kernel and checks they stay its own:
-    /// `Programs/fpstate.c`.
+    /// `Tests/Guest/Programs/Scheduling/fpstate.c`.
     case fpstate = 13
 
-    /// Grows its heap past a table line with the last of its budget: `Programs/heapedge.c`.
+    /// Grows its heap past a table line with the last of its budget: `Tests/Guest/Programs/Memory/heapedge.c`.
     case heapedge = 14
 
-    /// Writes to its console for ever, until it waits for room: `Programs/flooder.c`.
+    /// Writes to its console for ever, until it waits for room: `Tests/Guest/Programs/Scheduling/flooder.c`.
     case flooder = 15
 
-    /// Prints the system's name and version from `ProcessInfo` at EL0: `Programs/swift/version.swift`.
+    /// Prints the system's name and version from `ProcessInfo` at EL0: `Commands/Version/Version.swift`.
     case version = 16
 
-    /// Prints values of several kinds and returns without ending its line: `Programs/swift/printer.swift`.
+    /// Prints values of several kinds and returns without ending its line:
+    /// `Tests/Guest/Programs/Runtime/printer.swift`.
     case printer = 17
 
-    /// Prints one line longer than its buffer, without ending it: `Programs/swift/longline.swift`.
+    /// Prints one line longer than its buffer, without ending it: `Tests/Guest/Programs/Runtime/longline.swift`.
     case longline = 18
 
-    /// Grows an array, sums it and prints a string made from both: `Programs/swift/statistics.swift`.
+    /// Grows an array, sums it and prints a string made from both: `Tests/Guest/Programs/Runtime/statistics.swift`.
     case statistics = 19
 
-    /// Makes and drops objects that come to several budgets: `Programs/swift/objects.swift`.
+    /// Makes and drops objects that come to several budgets: `Tests/Guest/Programs/Runtime/objects.swift`.
     case objects = 20
 
-    /// Changes copies of an array and of long strings: `Programs/swift/copies.swift`.
+    /// Changes copies of an array and of long strings: `Tests/Guest/Programs/Runtime/copies.swift`.
     case copies = 21
 
-    /// Keeps every object it makes until its memory runs out, and faults: `Programs/swift/exhaustion.swift`.
+    /// Keeps every object it makes until its memory runs out, and faults:
+    /// `Tests/Guest/Programs/Runtime/exhaustion.swift`.
     case exhaustion = 22
 
-    /// Gives a block of memory back twice, and faults: `Programs/swift/doublefree.swift`.
+    /// Gives a block of memory back twice, and faults: `Tests/Guest/Programs/Runtime/doublefree.swift`.
     case doublefree = 23
 
     /// Prints what `ProcessInfo` says about the system and how its versions compare:
-    /// `Programs/swift/identity.swift`.
+    /// `Tests/Guest/Programs/Runtime/identity.swift`.
     case identity = 24
 
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"

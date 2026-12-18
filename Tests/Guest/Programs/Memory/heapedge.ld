@@ -1,6 +1,6 @@
 /*
- * What Programs/heapedge.c adds to the layout of Programs/box.ld: its `.edge` section, after the
- * zeroed data, on the second page before the next 2 MiB line, which is the most one level 3
+ * What heapedge.c, beside this file, adds to the layout of Runtime/ABI/box.ld: its `.edge` section,
+ * after the zeroed data, on the second page before the next 2 MiB line, which is the most one level 3
  * translation table covers. So the program's last segment ends on the line's last page, where its
  * heap starts, and the heap needs a new table to grow past the line.
  */

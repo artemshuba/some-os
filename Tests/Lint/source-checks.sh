@@ -136,7 +136,7 @@ NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift Kernel/Core/Concurrency/KernelExecutor.swift \
 Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift \
-Kernel/someOS/KernelLink.swift Programs/swift/runtime/heap.swift"
+Kernel/someOS/KernelLink.swift Runtime/Swift/heap.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs, and which makes
@@ -153,7 +153,7 @@ Kernel/Arch/host-stub/Threads/Machine+Threads.swift"
 # The C names Swift's runtime allocates through: defined once for the kernel, by its heap, and once for
 # the Swift programs in boxes, by theirs. The two are never linked together.
 RUNTIME_HOOK='@c\((posix_memalign|free|arc4random_buf)\)'
-RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift Programs/swift/runtime/heap.swift'
+RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift Runtime/Swift/heap.swift'
 
 # The heap's own allocation and release, which only the runtime's hooks call: kernel code allocates
 # by writing Swift.
@@ -208,7 +208,7 @@ Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machi
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
 Kernel/Support/Memory/Heap.swift Kernel/Support/Memory/BlockHeap.swift Kernel/Support/Box/BoxHeap.swift \
-Programs/swift/runtime/heap.swift Programs/swift/doublefree.swift \
+Runtime/Swift/heap.swift Tests/Guest/Programs/Runtime/doublefree.swift \
 Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \
@@ -263,7 +263,9 @@ report() {
 # scripts, the Makefile and the rule files it includes, and the package manifest. Build output is not source.
 source_files() {
     {
-        find Kernel Libraries Protocols Domains Tests Tools Loader/EFI Loader/Support Loader/Tests -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
+        find Kernel Libraries Protocols Domains Commands Runtime Tests Tools Loader/EFI Loader/Support \
+            Loader/Tests -type f \
+            \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
             -o -name '*.modulemap' -o -name '*.ld' -o -name '*.sh' \)
         echo Makefile
         find mk -type f -name '*.mk'
@@ -398,18 +400,20 @@ check_confined() {
 
 # Check guest implementation files even before the build lists them. Keep exceptions
 # specific so a new source beside an existing adapter still gets reviewed.
-implementations=$(find Kernel Loader/EFI Loader/Support Domains Protocols Libraries Programs \
+implementations=$(find Kernel Loader/EFI Loader/Support Domains Protocols Libraries Commands Runtime Tests/Guest \
     \( -type f -o -type l \) \( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' \)) || exit 2
 while IFS= read -r file; do
     case "$file" in
         '') continue ;;
         # EL0 exercises for the C ABI, with and without picolibc.
-        Programs/flooder.c|Programs/fpstate.c|Programs/grower.c|Programs/heapedge.c|\
-        Programs/hello.c|Programs/recycler.c|Programs/standard/primes.c) continue ;;
+        Tests/Guest/Programs/Scheduling/flooder.c|Tests/Guest/Programs/Scheduling/fpstate.c|\
+        Tests/Guest/Programs/Memory/grower.c|Tests/Guest/Programs/Memory/heapedge.c|\
+        Tests/Guest/Programs/Runtime/hello.c|Tests/Guest/Programs/Memory/recycler.c|\
+        Tests/Guest/Programs/Runtime/primes.c) continue ;;
         # The two C runtime profiles.
-        Programs/runtime/start.c|Programs/libc/start.c|Programs/libc/console.c|Programs/libc/system.c) continue ;;
+        Runtime/C/start.c|Runtime/Picolibc/start.c|Runtime/Picolibc/console.c|Runtime/Picolibc/system.c) continue ;;
         # Existing entry and stdout adapters in Swift executables.
-        Programs/swift/runtime/start.c|Programs/swift/runtime/output.c) continue ;;
+        Runtime/Swift/start.c|Runtime/Swift/output.c) continue ;;
     esac
     report "$file" "use Embedded Swift or document the exception and list this file in $THIS_FILE"
 done <<EOF
@@ -505,7 +509,8 @@ check_confined "$PLATFORM_MEMBER" "$PLATFORM_MEMBER_FILES" \
 
 # MARK: - Unsafe code
 
-for file in $(swift_files_in Kernel) $(swift_files_in Loader/EFI) $(swift_files_in Loader/Support) $(swift_files_in Programs/swift); do
+for file in $(swift_files_in Kernel) $(swift_files_in Loader/EFI) $(swift_files_in Loader/Support) \
+    $(swift_files_in Commands) $(swift_files_in Runtime) $(swift_files_in Tests/Guest); do
     if ! is_listed "$file" "$UNSAFE_FILES"; then
         for line in $(sed 's|//.*||' "$file" | grep -nw 'unsafe' | cut -d: -f1); do
             report "$file:$line" "unsafe code outside the files listed in UNSAFE_FILES of $THIS_FILE"

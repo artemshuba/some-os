@@ -7,7 +7,7 @@
 #define SOMEOS_SWIFT_OUTPUT_H
 
 /* How many bytes wait at most before they are written, as in the C library's port
- * (Programs/libc/console.c): more than the kernel's console channel holds, so one call can fill the
+ * (Runtime/Picolibc/console.c): more than the kernel's console channel holds, so one call can fill the
  * channel and wait for it to drain. */
 #define OUTPUT_BUFFER_SIZE 1024
 

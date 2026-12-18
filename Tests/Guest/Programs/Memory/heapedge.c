@@ -5,8 +5,9 @@
  * table does not must be refused whole, leaving nothing mapped, so that the next, smaller one is
  * given from the same heap end. Then it checks every page it got is zero and writable.
  *
- * Programs/heapedge.ld adds its `.edge` section to the layout of Programs/box.ld, on the second
- * page before the line, as the last of its segments, so its heap starts on the line's last page.
+ * heapedge.ld, beside this file, adds its `.edge` section to the layout of Runtime/ABI/box.ld, on the
+ * second page before the line, as the last of its segments, so its heap starts on the line's last
+ * page.
  */
 
 #include "Trap.h"

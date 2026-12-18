@@ -25,9 +25,9 @@ set -u
 
 # MARK: - Constants
 
-# What the scratch copy holds: everything `make build` reads, the concurrency runtime's source
-# archive included, at the path the Makefile names.
-COPIED_PATHS='Makefile mk Kernel Libraries Protocols Domains Programs Fonts Tools'
+# What the scratch copy holds: everything `make build` reads, each at its own path, the concurrency
+# runtime's source archive included, at the path the Makefile names.
+COPIED_PATHS='Makefile mk Kernel Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools'
 DOWNLOADS_DIR=artifacts/downloads
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.
@@ -44,15 +44,15 @@ LINK_STEP='ld.lld'
 
 # A program a box runs, and what make prints for its image's link and for the bundle's assembly:
 # an edit to the program must reach the kernel through both.
-PROGRAM_SOURCE=Programs/first.S
+PROGRAM_SOURCE=Tests/Guest/Programs/Runtime/first.S
 PROGRAM_IMAGE=build/programs/first.elf
-PROGRAM_STEP='-T Programs/box.ld -o build/programs/first.elf'
+PROGRAM_STEP='-T Runtime/ABI/box.ld -o build/programs/first.elf'
 BUNDLE_STEP='Box/bundle.S'
 
 # The Swift programs' own runtime: its header, a source to add to it, a source its heap shares with the
 # kernel's, the programs linked with it, and a C program that is not.
-SWIFT_RUNTIME_HEADER=Programs/swift/runtime/output.h
-SWIFT_RUNTIME_ADDITION=Programs/swift/runtime/scratch.c
+SWIFT_RUNTIME_HEADER=Runtime/Swift/output.h
+SWIFT_RUNTIME_ADDITION=Runtime/Swift/scratch.c
 SWIFT_HEAP_SOURCE=Kernel/Support/Memory/BlockHeap.swift
 SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree identity'
 
@@ -70,15 +70,16 @@ FLAGS_PRINTER=build-system-test-flags.mk
 
 # What make prints when a bundled program has no source, and which source it names.
 SOURCELESS_PROGRAM_ERROR='the bundled program first has no source'
-MISSING_PROGRAM_SOURCE_ERROR='the bundled program first has no source or script it names: Programs/first.S'
+MISSING_PROGRAM_SOURCE_ERROR="the bundled program first has no source or script it names: $PROGRAM_SOURCE"
 
 # A program declared in the inventory and its declaration's start, which the inventory's checks change,
 # and a program linked with a script of its own and what make prints when that script is gone.
-DECLARATION='$(call program,1,intruder,asm,Programs/intruder.S,direct,)'
-DECLARATION_START='^\$(call program,1,intruder,asm,Programs/intruder.S,'
+DECLARED_SOURCE=Tests/Guest/Programs/Isolation/intruder.S
+DECLARATION="\$(call program,1,intruder,asm,$DECLARED_SOURCE,direct,)"
+DECLARATION_START='^\$(call program,1,intruder,asm,'"$DECLARED_SOURCE",
 SCRIPT_PROGRAM_IMAGE=build/programs/heapedge.elf
-PROGRAM_SCRIPT=Programs/heapedge.ld
-MISSING_SCRIPT_ERROR='the bundled program heapedge has no source or script it names: Programs/heapedge.ld'
+PROGRAM_SCRIPT=Tests/Guest/Programs/Memory/heapedge.ld
+MISSING_SCRIPT_ERROR="the bundled program heapedge has no source or script it names: $PROGRAM_SCRIPT"
 
 # A self-test kernel of each profile's list in the Makefile.
 SELFTEST_PROFILE_LIST='^SELFTEST_KERNELS_SWIFT_APPS := swift-apps$'
@@ -107,8 +108,10 @@ trap 'rm -rf "$scratch"' EXIT
 # The scratch directory as make sees it from inside: its real path, without symbolic links, which
 # is what `clean` prints.
 scratch=$(cd "$scratch" && pwd -P) || exit 1
-# shellcheck disable=SC2086
-cp -R $COPIED_PATHS "$scratch/"
+for path in $COPIED_PATHS; do
+    mkdir -p "$scratch/$(dirname "$path")"
+    cp -R "$path" "$scratch/$path"
+done
 mkdir -p "$scratch/$(dirname "$DOWNLOADS_DIR")"
 cp -R "$DOWNLOADS_DIR" "$scratch/$DOWNLOADS_DIR"
 
@@ -187,27 +190,28 @@ refuses_declaration() { refuses_edit "$PROGRAM_RULES" "s|$DECLARATION_START|$1|"
 
 reads_the_inventory() { reads_rules && grep -qF -e "$DECLARATION" "$scratch/$PROGRAM_RULES"; }
 refuses_a_second_name() {
-    refuses_declaration '$(call program,1,first,asm,Programs/intruder.S,' 'program first: its name is declared twice'
+    refuses_declaration "\$(call program,1,first,asm,$DECLARED_SOURCE," 'program first: its name is declared twice'
 }
 refuses_a_second_id() {
-    refuses_declaration '$(call program,0,intruder,asm,Programs/intruder.S,' "program intruder: ID 0 is another program's"
+    refuses_declaration "\$(call program,0,intruder,asm,$DECLARED_SOURCE," "program intruder: ID 0 is another program's"
 }
 refuses_a_skipped_row() {
-    refuses_declaration '$(call program,26,intruder,asm,Programs/intruder.S,' "program intruder: ID '26' is not its row 1"
+    refuses_declaration "\$(call program,26,intruder,asm,$DECLARED_SOURCE," "program intruder: ID '26' is not its row 1"
 }
 refuses_a_second_source() {
-    refuses_declaration '$(call program,1,intruder,asm,Programs/first.S,' \
-        "program intruder: Programs/first.S is another program's source"
+    refuses_declaration "\$(call program,1,intruder,asm,$PROGRAM_SOURCE," \
+        "program intruder: $PROGRAM_SOURCE is another program's source"
 }
 refuses_an_unknown_runtime() {
-    refuses_declaration '$(call program,1,intruder,rust,Programs/intruder.S,' "program intruder: runtime 'rust' is not one of"
+    refuses_declaration "\$(call program,1,intruder,rust,$DECLARED_SOURCE," \
+        "program intruder: runtime 'rust' is not one of"
 }
 refuses_an_unknown_group() {
-    refuses_edit "$PROGRAM_RULES" 's|^\(\$(call program,1,intruder,asm,Programs/intruder.S,\)direct,|\1drect,|' \
+    refuses_edit "$PROGRAM_RULES" 's|^\(\$(call program,1,intruder,asm,'"$DECLARED_SOURCE"',\)direct,|\1drect,|' \
         "program intruder: group 'drect' is not one of"
 }
 refuses_no_group() {
-    refuses_edit "$PROGRAM_RULES" 's|^\(\$(call program,1,intruder,asm,Programs/intruder.S,\)direct,|\1,|' \
+    refuses_edit "$PROGRAM_RULES" 's|^\(\$(call program,1,intruder,asm,'"$DECLARED_SOURCE"',\)direct,|\1,|' \
         'program intruder: it is in no group'
 }
 refuses_an_unknown_profile() {

@@ -5,8 +5,9 @@ import Support
 /// The boot's proof that a box's floating-point control, flags and thread word stay the box's: the
 /// CPU has one FPCR, FPSR and TPIDR_EL0, which the box sets at EL0 and the kernel uses too.
 ///
-/// The box (`Programs/fpstate.c`) sets all three to values the kernel never uses and checks, round
-/// after round, that its calls and the ticks that take the CPU from it leave them as it set them.
+/// The box (`Tests/Guest/Programs/Scheduling/fpstate.c`) sets all three to values the kernel never
+/// uses and checks, round after round, that its calls and the ticks that take the CPU from it leave
+/// them as it set them.
 /// Meanwhile its parent wakes between the box's runs and checks that the kernel's own values never
 /// changed, and once more after the box ended.
 ///
@@ -19,8 +20,8 @@ enum SharedRegisterDemonstration {
     private static let lineStart: StaticString = "box fpstate: "
 
     /// The FPSR flags the box sets and nothing in the kernel does: the saturation flag (QC, bit 27)
-    /// and the invalid-operation flag (IOC, bit 0), as `Programs/fpstate.c` names them. The kernel's
-    /// own arithmetic may set the other flags, so only these two are compared.
+    /// and the invalid-operation flag (IOC, bit 0), as `Tests/Guest/Programs/Scheduling/fpstate.c`
+    /// names them. The kernel's own arithmetic may set the other flags, so only these two are compared.
     private static let boxStatusFlags: UInt64 = 0x800_0001
 
     /// How many times the parent wakes while the box runs, and how many ticks it sleeps before each.

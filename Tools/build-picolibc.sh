@@ -17,8 +17,8 @@
 #
 # picolibc's CMake build is the one its sources describe besides meson; this script gives it a
 # toolchain file for the target and the configuration below, and builds the library alone: no
-# tests, no picocrt (a box's `_start` is Programs/libc/start.c) and no semihosting. The system
-# functions picolibc calls are not in it either: Programs/libc/ provides them over the trap
+# tests, no picocrt (a box's `_start` is Runtime/Picolibc/start.c) and no semihosting. The system
+# functions picolibc calls are not in it either: Runtime/Picolibc/ provides them over the trap
 # interface.
 set -euo pipefail
 

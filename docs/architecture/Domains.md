@@ -21,7 +21,7 @@ The EFI command interpreter in [ProductBoot](../../Kernel/Core/Boot/ProductBoot.
 selects an executable explicitly. Only `version` launches a program. Typing a name
 from the direct-boot test bundle does not run it.
 
-1. The build compiles [version.swift](../../Programs/swift/version.swift) as Embedded Swift
+1. The build compiles [version.swift](../../Commands/Version/Version.swift) as Embedded Swift
    with the [Swift application runtime](#swift-application-runtime), whose `ProcessInfo` reads
    [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift). The linker makes a standalone ELF
    of it. The same build supplies the identity to the boot banner and the executable.
@@ -41,16 +41,16 @@ or separate on-disk files yet. All program images live in the read-only bundle.
 
 ### Swift application runtime
 
-A program in `Programs/swift/` is a type marked `@main` with a synchronous
-`static func main()`. It prints with the standard library's `print` and names no handle,
-address or trap. [Programs/swift/runtime](../../Programs/swift/runtime/) supplies the rest.
+A Swift program, a command in `Commands/` or a test program in `Tests/Guest/Programs/`, is a type
+marked `@main` with a synchronous `static func main()`. It prints with the standard library's `print`
+and names no handle, address or trap. [Runtime/Swift](../../Runtime/Swift/) supplies the rest.
 
 - **Start.** The compiler turns `@main` into a C function, `int main(int, char **)`.
-  `_start` in [start.c](../../Programs/swift/runtime/start.c) calls it with no arguments
+  `_start` in [start.c](../../Runtime/Swift/start.c) calls it with no arguments
   and a list holding only the null pointer that ends it. The word the kernel leaves in x0
   is not passed on.
 - **Output.** Embedded Swift's `print` calls `putchar` for every byte.
-  [output.c](../../Programs/swift/runtime/output.c) collects the bytes in 1 KiB of the
+  [output.c](../../Runtime/Swift/output.c) collects the bytes in 1 KiB of the
   program's zeroed data and makes one `write` call per line or full buffer. The kernel
   copies them into the console channel before the call returns.
 - **Exit.** When `main` returns, the runtime writes what is left, without adding a line
@@ -61,7 +61,7 @@ address or trap. [Programs/swift/runtime](../../Programs/swift/runtime/) supplie
   write is not continued. The kernel makes one only when it stops the box.
 
 - **Heap.** Swift allocates through `posix_memalign` and `free`, which
-  [heap.swift](../../Programs/swift/runtime/heap.swift) defines over one
+  [heap.swift](../../Runtime/Swift/heap.swift) defines over one
   [BoxHeap](../../Kernel/Support/Box/BoxHeap.swift). Its blocks are the
   [kernel heap's](Memory.md#the-heap) `BlockHeap`, compiled into the program, so both keep
   the same headers, free list and checks. The box's heap only grows at its end. When no
@@ -92,8 +92,8 @@ copy needs both at once: an array of `Int` stops at about 8 thousand elements.
 The linker keeps only the routines the entry reaches. `memset`, `memcpy` and `memmove` come
 from the kernel's [CompilerRuntime.S](../../Kernel/Arch/aarch64/Runtime/CompilerRuntime.S).
 `print` of an integer calls the last. `make test-swift-apps` checks the runtime, the images
-and the running programs. The programs it runs, from [printer](../../Programs/swift/printer.swift) to
-[statistics](../../Programs/swift/statistics.swift), are in the bundle but are not shell commands.
+and the running programs. The programs it runs, from [printer](../../Tests/Guest/Programs/Runtime/printer.swift) to
+[statistics](../../Tests/Guest/Programs/Runtime/statistics.swift), are in the bundle but are not shell commands.
 A program that never allocates is linked without the heap, which the test checks too.
 
 ### System information
@@ -102,8 +102,8 @@ A program that never allocates is linked without the heap, which the test checks
 types: `operatingSystemVersionString` (`0.1.0-dev`), `operatingSystemVersion`
 (`OperatingSystemVersion`, 0.1.0), `isOperatingSystemAtLeast(_:)`, and someOS's own
 `operatingSystemName` (`someOS`). Nothing else of Foundation is there, nor its binary
-interface. [ProcessInfo.swift](../../Programs/swift/runtime/ProcessInfo.swift) and
-[OperatingSystemVersion.swift](../../Programs/swift/runtime/OperatingSystemVersion.swift)
+interface. [ProcessInfo.swift](../../Runtime/Swift/ProcessInfo.swift) and
+[OperatingSystemVersion.swift](../../Runtime/Swift/OperatingSystemVersion.swift)
 are compiled with every Swift program, and the linker drops their code from those that do not
 use them. A program that uses another class keeps the 148 bytes of `ProcessInfo`'s class
 metadata, as the compiler puts a module's data in one section
@@ -117,7 +117,7 @@ and hyphens. The suffix shows in the text and does not count in a comparison, wh
 the numbers in order, major first. The host tests check the version in `SystemIdentity.swift`
 against this grammar, and a program built with another traps when it first asks.
 
-The information is compiled in: [RunningSystem](../../Programs/swift/runtime/RunningSystem.swift)
+The information is compiled in: [RunningSystem](../../Runtime/Swift/RunningSystem.swift)
 reads `SystemIdentity`, which is the running system's only because every program is built into
 its image. A program loaded from a disk will need the system that starts it to hand this over
 in what describes the launch, so that a program built for version X and run on Y says Y.
@@ -180,7 +180,7 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   a negated `TrapError`, comes back in x0. `TrapCall` decodes the registers into a typed request,
   in `Support`, tested on the host. Today there are three calls, `write(handle, address, length)`,
   `exit(status)` and `growHeap(pages)`. A call runs on the box's thread in thread context, so it may block; the kernel
-  does not. A program includes `Programs/include/Trap.h` for the numbers and, in C, an inline
+  does not. A program includes `Runtime/ABI/Trap.h` for the numbers and, in C, an inline
   function per call; a host test (`TrapHeaderTests`) fails when the header and the Swift enums
   differ.
 - **Starting and stopping.** A box starts with one word in x0: its parent's, or the program's own
@@ -211,10 +211,12 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
 - **The end.** On the box's thread, after its last run: `TTBR0_EL1` back to the kernel's tree
   (`arch_kernel_translation_table`, identifier zero), `TLBI ASIDE1IS` for the box's identifier,
   then the frames and the identifier go back, and its channels close.
-- **Programs.** `Programs/` holds what boxes run, built apart from the kernel with the same
-  toolchain. Each assembly, C or Swift program is an ELF linked at the start of a box's region by
-  `Programs/box.ld`, which gives code, constants and data pages of their own and so a segment
-  each. Freestanding C programs share `_start` in `Programs/runtime/start.c`. It
+- **Programs.** What boxes run is built apart from the kernel with the same toolchain: the
+  commands the system ships, in `Commands/`, and the programs only tests run, in
+  `Tests/Guest/Programs/`, by what they test (`Isolation/`, `Memory/`, `Runtime/`, `Scheduling/`).
+  `Runtime/` holds the ABI they share, `Runtime/ABI/`, and their runtimes. Each assembly, C or Swift program is an ELF linked at the start of a box's region by
+  `Runtime/ABI/box.ld`, which gives code, constants and data pages of their own and so a segment
+  each. Freestanding C programs share `_start` in `Runtime/C/start.c`. It
   calls `main` with the box's word and exits with its result. Swift programs have a
   [runtime of their own](#swift-application-runtime). The kernel has already set the stack
   and zeroed `.bss`. The inventory in [mk/programs.mk](../../mk/programs.mk) declares each program
@@ -230,9 +232,9 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   and the kernel's 2 MiB has no room for, and writes the list as `bundled-programs.h`, from which
   `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
   reads, whose length is checked against the cases. `heapedge` adds one section to the layout
-  with a script of its own, `Programs/heapedge.ld`.
-- **The C library.** The programs in `Programs/standard/` are compiled against picolibc and
-  linked with it and with its port, `Programs/libc/`: everything picolibc asks of an operating
+  with a script of its own, `Tests/Guest/Programs/Memory/heapedge.ld`.
+- **The C library.** The programs on the `picolibc` runtime are compiled against picolibc and
+  linked with it and with its port, `Runtime/Picolibc/`: everything picolibc asks of an operating
   system, over the trap interface. `start.c` is `_start`, which runs the constructors, then `main`,
   then `exit`; `system.c` gives `sbrk`, the program break `malloc` moves, over `growHeap`, and
   `_exit`; `console.c` gives `stdin`, `stdout` and `stderr`, one stream whose characters gather in a

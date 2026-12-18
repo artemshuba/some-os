@@ -4,7 +4,10 @@ set -eu
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/someos-bitmap.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-cp -R Makefile mk Kernel Libraries Protocols Domains Programs Fonts Tools "$scratch/"
+for path in Makefile mk Kernel Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools; do
+    mkdir -p "$scratch/$(dirname "$path")"
+    cp -R "$path" "$scratch/$path"
+done
 cd "$scratch"
 
 bitmap=build/generated/ConsoleBitmap.swift

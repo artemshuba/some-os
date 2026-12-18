@@ -617,7 +617,7 @@ TASK_QUEUE_LINE := $(SYSTEM_NAME): tasks: a sleeper woke while the queue stayed 
 #   recipe reads from the image, a fetch from the box's stack 16 bytes below its top
 #   (BoxLayout.stack), and an undefined instruction, the first of the box's program
 #   (BoxLayout.programBase);
-# - the sandbox's four refusals (Programs/sandbox.S);
+# - the sandbox's four refusals (Tests/Guest/Programs/Isolation/sandbox.S);
 # - the spinner, stopped by its parent;
 # - the twins' last rounds, their endings and that they ran interleaved;
 # - the boxes that ran in turn and gave everything back.
@@ -1434,8 +1434,8 @@ debug: $(KERNEL)
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Programs/swift Tools/LayerViewer \
-		Package.swift
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
+		Tools/LayerViewer Package.swift
 	sh $(SOURCE_CHECKS)
 	sh $(BOOT_STRINGS_CHECK)
 
@@ -2190,9 +2190,9 @@ test-console-writers:
 # The host test of the Swift programs' output, compiled from the runtime's own source for macOS. Without
 # -fno-builtin, the compiler may turn the test's own printf into a call of the runtime's putchar.
 SWIFT_OUTPUT_TEST := $(BUILD_DIR)/swift-output-test
-SWIFT_OUTPUT_TEST_SOURCES := Tests/Programs/swift-output-test.c Programs/swift/runtime/output.c
+SWIFT_OUTPUT_TEST_SOURCES := Tests/Programs/swift-output-test.c Runtime/Swift/output.c
 SWIFT_OUTPUT_TEST_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -fsanitize=address,undefined \
-	-Wall -Wextra -Werror -I Programs/swift/runtime
+	-Wall -Wextra -Werror -I Runtime/Swift
 
 # The line `version` prints, read from the source it is compiled with.
 SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let version: StaticString = "\(.*\)"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
@@ -2365,7 +2365,7 @@ test-breakages: check-tools
 # concurrency: builds the embedded concurrency runtime, which every kernel build does first.
 concurrency: $(CONCURRENCY_LIBRARY)
 
-# picolibc: builds the C library the programs in Programs/standard link; every kernel build does.
+# picolibc: builds the C library the programs on the `picolibc` runtime link; every kernel build does.
 picolibc: $(PICOLIBC_LIBRARY)
 
 # MARK: - Build steps

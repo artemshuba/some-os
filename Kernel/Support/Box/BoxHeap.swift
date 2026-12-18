@@ -1,7 +1,7 @@
 /// The heap of a Swift program in a box: one ``BlockHeap`` over the pages the kernel maps at the end
 /// of the box's heap, which only ever grows there.
 ///
-/// Part of the program, not of the kernel: the program's runtime (`Programs/swift/runtime/`) is
+/// Part of the program, not of the kernel: the program's runtime (`Runtime/Swift/`) is
 /// compiled with it and makes the calls that map the pages. It lies here to share the kernel's
 /// blocks and to be tested on the host.
 ///

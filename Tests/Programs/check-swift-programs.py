@@ -26,14 +26,14 @@ EXECUTE, WRITE, READ = 1, 2, 4
 # Every program has exactly one of each: the kernel's entry, the compiler's and the one `print` calls.
 SINGLE_SYMBOLS = ("_start", "main", "putchar")
 
-# The runtime's buffer (Programs/swift/runtime/output.c), which needs zeroed writable memory.
+# The runtime's buffer (Runtime/Swift/output.c), which needs zeroed writable memory.
 BUFFER_SYMBOL = "output_buffer"
 
 # The programs that allocate, and those that must not carry a heap they never use.
 ALLOCATING = {"statistics", "objects", "copies", "exhaustion", "doublefree", "version", "identity"}
 WITHOUT_HEAP = {"printer", "longline"}
 
-# The programs that use `ProcessInfo` (Programs/swift/runtime/ProcessInfo.swift), and what is in the name
+# The programs that use `ProcessInfo` (Runtime/Swift/ProcessInfo.swift), and what is in the name
 # of each of its symbols.
 PROCESS_INFO = {"version", "identity"}
 PROCESS_INFO_NAME = "ProcessInfo"
@@ -43,7 +43,7 @@ PROCESS_INFO_NAME = "ProcessInfo"
 # linker keeps the metadata of every class of the module once any class of it is used.
 CLASS_METADATA_ENDINGS = ("CMf", "CN", "CfD", "Cfd")
 
-# What the program's heap (Programs/swift/runtime/heap.swift) defines, and what else in a program
+# What the program's heap (Runtime/Swift/heap.swift) defines, and what else in a program
 # without one would mean that it allocates.
 HEAP_SYMBOLS = ("posix_memalign", "free")
 ALLOCATION_SYMBOLS = (*HEAP_SYMBOLS, "swift_slowAlloc", "swift_allocObject", "swift_slowDealloc")

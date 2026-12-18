@@ -37,9 +37,11 @@ CHANNEL_FILES = {
     "Kernel/Core/Domains/Channel.swift", "Kernel/Core/Domains/SlotContent.swift",
     "Kernel/someOS/KernelServices.swift", "Kernel/someOS/WaitSide.swift",
 }
+# What runs in the guest: a change to any of it boots the kernel at least once.
+GUEST_FOLDERS = ("Domains/", "Libraries/", "Kernel/", "Protocols/", "Commands/", "Runtime/", "Tests/Guest/")
 APP_FILES = {
     "Kernel/Arch/aarch64/Box/BundledProgram.swift", "Kernel/Arch/host-stub/Box/BundledProgram.swift",
-    "Kernel/Core/Domains/HardwareDomain.swift", "Programs/box.ld", "Programs/runtime/start.c",
+    "Kernel/Core/Domains/HardwareDomain.swift", "Runtime/ABI/box.ld", "Runtime/C/start.c",
 }
 # Only Swift programs in boxes run this heap. The blocks under it are the kernel's too.
 APP_HEAP_FILES = {"Kernel/Support/Box/BoxHeap.swift", "Kernel/Support/Box/BoxHeapRefusal.swift"}
@@ -68,8 +70,10 @@ def entry_scope(data, features):
 # The lists a self-test kernel is registered in: all of them, and the one of its program profile.
 SELFTEST_LISTS = ("SELFTEST_KERNELS :=", "SELFTEST_KERNELS_EMPTY :=", "SELFTEST_KERNELS_SWIFT_APPS :=",
                   "SELFTEST_KERNELS_DIRECT :=")
-# The key of the Swift programs a change adds, whose declarations in mk/programs.mk are registrations.
+# The key of the Swift programs a change adds, whose declarations in mk/programs.mk are registrations,
+# and the folders their sources are in.
 PROGRAM_DECLARATIONS = "$(call program,"
+PROGRAM_FOLDERS = ("Commands/", "Tests/Guest/Programs/")
 
 
 def build_scope(data, features, modules):
@@ -130,9 +134,12 @@ def feature_edit(path, versions, features, paths):
         return False
     modules = {}
     for folder, var in (("Libraries", "SWIFT_LIBRARIES :="), ("Domains", "DOMAINS :="),
-                        ("Protocols", "PROTOCOLS :="), ("Programs/swift", PROGRAM_DECLARATIONS)):
+                        ("Protocols", "PROTOCOLS :=")):
         modules[var] = {p[len(folder)+1:].split("/")[0].removesuffix(".swift")
                         for p in paths if p.startswith(folder + "/")}
+    # A Swift program is declared by the lowercase name of its source, a command's or a test's.
+    modules[PROGRAM_DECLARATIONS] = {Path(p).stem.lower() for p in paths
+                                     if p.startswith(PROGRAM_FOLDERS) and p.endswith(".swift")}
     try:
         scopes = [entry_scope(v, features) if path == ENTRY else build_scope(v, features, modules)
                   for v in versions]
@@ -243,7 +250,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
         targets.add("lint")
         if build:
             targets.add("test-build-system")
-        if any(p.startswith(("Domains/", "Libraries/", "Kernel/", "Protocols/", "Programs/")) for p in paths):
+        if any(p.startswith(GUEST_FOLDERS) for p in paths):
             targets.add("test-boot")
     if paths and not targets:
         targets.add("lint")

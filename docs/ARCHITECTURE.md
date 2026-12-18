@@ -21,7 +21,7 @@ implementation in this revision.
 | IPv4, ARP, ICMP Echo and UDP | [IPv4 service](architecture/Networking.md#ipv4-service) | [NetworkService](../Domains/NetworkService/), [IPv4Interface](../Libraries/IPv4/IPv4Interface.swift), [host tests](../Tests/LibraryTests/IPv4/) |
 | Ethernet and VirtIO Net | [Networking](architecture/Networking.md) | [NetworkDevice](../Domains/NetworkDevice/), [NetworkLink](../Protocols/NetworkLink/), [Ethernet](../Libraries/Ethernet/) |
 | Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../Kernel/Core/Boot/BootSession.swift), [Terminal](../Domains/Terminal/), [RasterText](../Libraries/RasterText/) |
-| Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift), [version](../Programs/swift/version.swift), [runtime](../Programs/swift/runtime/) |
+| Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift), [version](../Commands/Version/Version.swift), [runtime](../Runtime/Swift/) |
 | Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Domains/GraphicsDemo/), [GraphicsBoot](../Kernel/Core/Boot/GraphicsBoot.swift) |
@@ -153,8 +153,8 @@ builds the pure logic and its tests separately.
   `libswift_Concurrency.a` from the pinned Swift sources. The runtime depends on
   [per-thread state](architecture/Scheduling.md#threads).
 - [build-picolibc.sh](../Tools/build-picolibc.sh) provides headers and `libc.a` for
-  programs in [Programs/standard](../Programs/standard/). The kernel supplies its
-  own compiler memory routines and allocation hooks.
+  programs on the `picolibc` runtime, with its port in [Runtime/Picolibc](../Runtime/Picolibc/). The
+  kernel supplies its own compiler memory routines and allocation hooks.
 - [build-step.sh](../Tools/build-step.sh) records the command, input hashes and a
   generation in `.inputs`. Dependent steps check this record. A failed step invalidates
   it. `make -B` forces a rebuild and `make test-build-system` checks incremental builds.

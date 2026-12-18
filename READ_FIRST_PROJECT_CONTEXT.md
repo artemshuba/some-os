@@ -104,7 +104,10 @@ Regular storage tests use [focused direct boots](docs/architecture/Boot.md#focus
 The [module map](docs/ARCHITECTURE.md#modules-and-the-build) explains how Swift
 search paths separate kernel code, service protocols and domain implementations.
 [Invariant 1](docs/INVARIANTS.md) defines permitted imports. Programs running at EL0
-live in [Programs](Programs/). The [hardware domain guide](docs/architecture/Domains.md#hardware-domains)
+follow the ABI in [Runtime/ABI](Runtime/ABI/) and run on a runtime beside it in [Runtime](Runtime/).
+Shipped commands live in [Commands](Commands/), and the programs tests run in
+[Tests/Guest/Programs](Tests/Guest/Programs/). The [inventory](mk/programs.mk) declares each one.
+The [hardware domain guide](docs/architecture/Domains.md#hardware-domains)
 covers their build and calling convention.
 
 The [system name](docs/ARCHITECTURE.md#system-name) used in diagnostics, new documents and
@@ -223,7 +226,7 @@ retains the demonstrations and storage tests.
 
 ### Foreground applications
 
-The firmware shell starts [version](Programs/swift/version.swift) as an independent
+The firmware shell starts [version](Commands/Version/Version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
 for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays, strings and
 a small `ProcessInfo`. The

@@ -26,10 +26,12 @@ struct BundleListTests {
     private static let declarationSuffix = ")"
     private static let declarationFields = 6
 
-    /// The runtime of a source in each program folder, by its extension.
-    private static let runtimes: [String: [String: String]] = [
-        "Programs": ["S": "asm", "c": "c"], "Programs/standard": ["c": "picolibc"],
-        "Programs/swift": ["swift": "swift"],
+    /// The folders of program sources: the commands the system ships and the programs only tests run.
+    private static let programFolders = ["Commands", "Tests/Guest/Programs"]
+
+    /// The runtimes a program source may be on, by its extension.
+    private static let runtimes: [String: Set<String>] = [
+        "S": ["asm"], "c": ["c", "picolibc"], "swift": ["swift"],
     ]
 
     @Test func theInventoryIsTheEnumsCases() throws {
@@ -65,7 +67,8 @@ struct BundleListTests {
         #expect(byName["identity"]?.id == 24)
         #expect(byName["version"]?.groups == ["commands", "swift-apps"])
         #expect(byName["hello"]?.groups == ["direct", "efi-probe"])
-        #expect(byName["heapedge"]?.scripts == ["Programs/heapedge.ld"])
+        #expect(byName["heapedge"]?.scripts == ["Tests/Guest/Programs/Memory/heapedge.ld"])
+        #expect(byName["version"]?.source == "Commands/Version/Version.swift")
     }
 
     @Test func everyProgramSourceIsDeclaredWithItsRuntime() throws {
@@ -76,7 +79,7 @@ struct BundleListTests {
         #expect(Set(inventory.map(\.source)).count == inventory.count, "no two programs share a source")
 
         for declaration in inventory {
-            #expect(sources[declaration.source] == declaration.runtime, "\(declaration.name)'s runtime")
+            #expect(sources[declaration.source]?.contains(declaration.runtime) == true, "\(declaration.name)'s runtime")
         }
     }
 
@@ -114,17 +117,17 @@ struct BundleListTests {
         return declarations
     }
 
-    /// Every program source in the program folders, with the runtime its folder and extension mean.
-    private static func programSources() throws -> [String: String] {
+    /// Every program source below the program folders, with the runtimes its extension allows.
+    private static func programSources() throws -> [String: Set<String>] {
         let manager = FileManager.default
-        var sources: [String: String] = [:]
+        var sources: [String: Set<String>] = [:]
 
-        for (folder, extensions) in runtimes {
-            let names = try manager.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)
+        for folder in programFolders {
+            let paths = try manager.subpathsOfDirectory(atPath: root.appendingPathComponent(folder).path)
 
-            for name in names {
-                if let runtime = extensions[(name as NSString).pathExtension] {
-                    sources["\(folder)/\(name)"] = runtime
+            for path in paths {
+                if let allowed = runtimes[(path as NSString).pathExtension] {
+                    sources["\(folder)/\(path)"] = allowed
                 }
             }
         }

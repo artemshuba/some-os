@@ -158,7 +158,9 @@ def classify(path):
                 "Kernel/Core/Boot/GraphicalOutput.swift", "Kernel/Support/Formatting/ConsoleLine.swift",
                 "Tests/UEFI/product.py"):
         return "Console session"
-    if path.startswith("Programs/swift/") or path == "Kernel/Core/Boot/ForegroundProgram.swift":
+    # Commands and the Swift runtime run in the product. Every image carries the Swift test programs too.
+    if path.startswith(("Commands/", "Runtime/Swift/")) or path == "Kernel/Core/Boot/ForegroundProgram.swift" or (
+            path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Foreground application"
     if path.startswith("Tests/Programs/") or path == "Kernel/Core/Boot/ApplicationsDemonstration.swift":
         return "Swift application tests"

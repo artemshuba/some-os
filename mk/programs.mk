@@ -19,9 +19,11 @@
 #   by its row, the IDs are 0, 1, 2, ... in the order of the declarations, as the rows are.
 # - name: one word, the program's name in the bundle and its case's name.
 # - runtime: one of PROGRAM_RUNTIMES. `asm` is assembled alone; `c` is freestanding C, started by
-#   Programs/runtime/; `picolibc` is C on the C library and its port, Programs/libc/; `swift` is Embedded
-#   Swift on the Swift programs' runtime, Programs/swift/runtime/.
-# - source: the program's one source, from the repository root; no two programs share one.
+#   Runtime/C/; `picolibc` is C on the C library and its port, Runtime/Picolibc/; `swift` is Embedded
+#   Swift on the Swift programs' runtime, Runtime/Swift/. All of them follow the ABI in Runtime/ABI/.
+# - source: the program's one source, from the repository root; no two programs share one. A command
+#   the system ships is in Commands/<Name>/, and a program only tests run in Tests/Guest/Programs/,
+#   in the folder of what it tests.
 # - groups: one or more of PROGRAM_GROUPS; a profile carries the programs of its groups (Profiles, below).
 # - extra linker scripts: scripts linked after the runtime's own, in that order, each also a prerequisite.
 #
@@ -44,14 +46,19 @@ program-error = $(error mk/programs.mk: program $(strip $(2)): $(1))
 program = $(strip \
 	$(if $(filter 1,$(words $(2))),,$(call program-error,a name is one word,$(2))) \
 	$(if $(filter $(2),$(PROGRAM_NAMES)),$(call program-error,its name is declared twice,$(2))) \
-	$(if $(filter $(strip $(1)),$(PROGRAM_IDS)),$(call program-error,ID $(strip $(1)) is another program's,$(2))) \
-	$(if $(filter $(words $(PROGRAM_IDS)),$(strip $(1))),,$(call program-error,ID '$(strip $(1))' is not its row $(words $(PROGRAM_IDS)),$(2))) \
-	$(if $(filter $(PROGRAM_RUNTIMES),$(3)),,$(call program-error,runtime '$(strip $(3))' is not one of $(PROGRAM_RUNTIMES),$(2))) \
+	$(if $(filter $(strip $(1)),$(PROGRAM_IDS)), \
+		$(call program-error,ID $(strip $(1)) is another program's,$(2))) \
+	$(if $(filter $(words $(PROGRAM_IDS)),$(strip $(1))),, \
+		$(call program-error,ID '$(strip $(1))' is not its row $(words $(PROGRAM_IDS)),$(2))) \
+	$(if $(filter $(PROGRAM_RUNTIMES),$(3)),, \
+		$(call program-error,runtime '$(strip $(3))' is not one of $(PROGRAM_RUNTIMES),$(2))) \
 	$(if $(filter 1,$(words $(3))),,$(call program-error,it has one runtime,$(2))) \
 	$(if $(filter 1,$(words $(4))),,$(call program-error,it has one source,$(2))) \
-	$(if $(filter $(strip $(4)),$(PROGRAM_SOURCES)),$(call program-error,$(strip $(4)) is another program's source,$(2))) \
+	$(if $(filter $(strip $(4)),$(PROGRAM_SOURCES)), \
+		$(call program-error,$(strip $(4)) is another program's source,$(2))) \
 	$(if $(strip $(5)),,$(call program-error,it is in no group,$(2))) \
-	$(if $(filter-out $(PROGRAM_GROUPS),$(5)),$(call program-error,group '$(filter-out $(PROGRAM_GROUPS),$(5))' is not one of $(PROGRAM_GROUPS),$(2))) \
+	$(if $(filter-out $(PROGRAM_GROUPS),$(5)), \
+		$(call program-error,group '$(filter-out $(PROGRAM_GROUPS),$(5))' is not one of $(PROGRAM_GROUPS),$(2))) \
 	$(eval PROGRAM_IDS += $(strip $(1))) \
 	$(eval PROGRAM_NAMES += $(strip $(2))) \
 	$(eval PROGRAM_SOURCES += $(strip $(4))) \
@@ -62,31 +69,31 @@ program = $(strip \
 	$(eval PROGRAM_EXTRA_SCRIPTS_$(strip $(2)) := $(strip $(6))))
 
 #              id,name,runtime,source,groups,extra linker scripts
-$(call program,0,first,asm,Programs/first.S,direct,)
-$(call program,1,intruder,asm,Programs/intruder.S,direct,)
-$(call program,2,hijacker,asm,Programs/hijacker.S,direct,)
-$(call program,3,stackrunner,asm,Programs/stackrunner.S,direct,)
-$(call program,4,undefined,asm,Programs/undefined.S,direct,)
-$(call program,5,sandbox,asm,Programs/sandbox.S,direct,)
-$(call program,6,spinner,asm,Programs/spinner.S,direct,)
-$(call program,7,twin,asm,Programs/twin.S,direct,)
-$(call program,8,hello,c,Programs/hello.c,direct efi-probe,)
-$(call program,9,grower,c,Programs/grower.c,direct,)
-$(call program,10,writablecode,asm,Programs/writablecode.S,direct,)
-$(call program,11,recycler,c,Programs/recycler.c,direct,)
-$(call program,12,primes,picolibc,Programs/standard/primes.c,direct,)
-$(call program,13,fpstate,c,Programs/fpstate.c,direct,)
-$(call program,14,heapedge,c,Programs/heapedge.c,direct,Programs/heapedge.ld)
-$(call program,15,flooder,c,Programs/flooder.c,direct,)
-$(call program,16,version,swift,Programs/swift/version.swift,commands swift-apps,)
-$(call program,17,printer,swift,Programs/swift/printer.swift,swift-apps,)
-$(call program,18,longline,swift,Programs/swift/longline.swift,swift-apps,)
-$(call program,19,statistics,swift,Programs/swift/statistics.swift,swift-apps,)
-$(call program,20,objects,swift,Programs/swift/objects.swift,swift-apps,)
-$(call program,21,copies,swift,Programs/swift/copies.swift,swift-apps,)
-$(call program,22,exhaustion,swift,Programs/swift/exhaustion.swift,swift-apps,)
-$(call program,23,doublefree,swift,Programs/swift/doublefree.swift,swift-apps,)
-$(call program,24,identity,swift,Programs/swift/identity.swift,swift-apps,)
+$(call program,0,first,asm,Tests/Guest/Programs/Runtime/first.S,direct,)
+$(call program,1,intruder,asm,Tests/Guest/Programs/Isolation/intruder.S,direct,)
+$(call program,2,hijacker,asm,Tests/Guest/Programs/Isolation/hijacker.S,direct,)
+$(call program,3,stackrunner,asm,Tests/Guest/Programs/Isolation/stackrunner.S,direct,)
+$(call program,4,undefined,asm,Tests/Guest/Programs/Isolation/undefined.S,direct,)
+$(call program,5,sandbox,asm,Tests/Guest/Programs/Isolation/sandbox.S,direct,)
+$(call program,6,spinner,asm,Tests/Guest/Programs/Scheduling/spinner.S,direct,)
+$(call program,7,twin,asm,Tests/Guest/Programs/Scheduling/twin.S,direct,)
+$(call program,8,hello,c,Tests/Guest/Programs/Runtime/hello.c,direct efi-probe,)
+$(call program,9,grower,c,Tests/Guest/Programs/Memory/grower.c,direct,)
+$(call program,10,writablecode,asm,Tests/Guest/Programs/Isolation/writablecode.S,direct,)
+$(call program,11,recycler,c,Tests/Guest/Programs/Memory/recycler.c,direct,)
+$(call program,12,primes,picolibc,Tests/Guest/Programs/Runtime/primes.c,direct,)
+$(call program,13,fpstate,c,Tests/Guest/Programs/Scheduling/fpstate.c,direct,)
+$(call program,14,heapedge,c,Tests/Guest/Programs/Memory/heapedge.c,direct,Tests/Guest/Programs/Memory/heapedge.ld)
+$(call program,15,flooder,c,Tests/Guest/Programs/Scheduling/flooder.c,direct,)
+$(call program,16,version,swift,Commands/Version/Version.swift,commands swift-apps,)
+$(call program,17,printer,swift,Tests/Guest/Programs/Runtime/printer.swift,swift-apps,)
+$(call program,18,longline,swift,Tests/Guest/Programs/Runtime/longline.swift,swift-apps,)
+$(call program,19,statistics,swift,Tests/Guest/Programs/Runtime/statistics.swift,swift-apps,)
+$(call program,20,objects,swift,Tests/Guest/Programs/Runtime/objects.swift,swift-apps,)
+$(call program,21,copies,swift,Tests/Guest/Programs/Runtime/copies.swift,swift-apps,)
+$(call program,22,exhaustion,swift,Tests/Guest/Programs/Runtime/exhaustion.swift,swift-apps,)
+$(call program,23,doublefree,swift,Tests/Guest/Programs/Runtime/doublefree.swift,swift-apps,)
+$(call program,24,identity,swift,Tests/Guest/Programs/Runtime/identity.swift,swift-apps,)
 
 # MARK: - Profiles
 
@@ -133,11 +140,11 @@ BUNDLED_PROGRAMS := $(strip $(PROGRAM_NAMES))
 # carried in the kernel's image (the bundle), whose table is made from BUNDLED_PROGRAMS: a name has its
 # row and its image or the build fails.
 PROGRAM_DIR := $(BUILD_DIR)/programs
-PROGRAM_LINKER_SCRIPT := Programs/box.ld
-PROGRAM_INCLUDE_DIR := Programs/include
+PROGRAM_LINKER_SCRIPT := Runtime/ABI/box.ld
+PROGRAM_INCLUDE_DIR := Runtime/ABI
 PROGRAM_HEADERS := $(PROGRAM_INCLUDE_DIR)/Trap.h
-PROGRAM_RUNTIME_SOURCES := $(sort $(wildcard Programs/runtime/*.c))
-PROGRAM_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(PROGRAM_RUNTIME_SOURCES))
+PROGRAM_RUNTIME_SOURCES := $(sort $(wildcard Runtime/C/*.c))
+PROGRAM_RUNTIME_OBJECTS := $(patsubst %.c,$(PROGRAM_DIR)/%.o,$(PROGRAM_RUNTIME_SOURCES))
 
 # The inputs of program $(1), its source and extra scripts, that are not there, from the source root.
 program-missing = $(filter-out $(patsubst $(MAKEFILE_DIR)/%,%,$(wildcard $(addprefix $(MAKEFILE_DIR)/, \
@@ -158,25 +165,25 @@ SWIFT_PROGRAM_IMAGES := $(call program-images,swift)
 SWIFT_PROGRAM_OBJECTS := $(SWIFT_PROGRAM_IMAGES:.elf=.o)
 
 # What every Swift program is linked with: its start, its output and its heap, from
-# Programs/swift/runtime/, and the kernel's own `memset`, `memcpy` and `memmove`, which the compiler
+# Runtime/Swift/, and the kernel's own `memset`, `memcpy` and `memmove`, which the compiler
 # calls (`print` of an integer moves its digits).
-SWIFT_RUNTIME_SOURCES := $(sort $(wildcard Programs/swift/runtime/*.c))
-SWIFT_RUNTIME_HEADERS := $(sort $(wildcard Programs/swift/runtime/*.h))
-SWIFT_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(SWIFT_RUNTIME_SOURCES))
+SWIFT_RUNTIME_SOURCES := $(sort $(wildcard Runtime/Swift/*.c))
+SWIFT_RUNTIME_HEADERS := $(sort $(wildcard Runtime/Swift/*.h))
+SWIFT_RUNTIME_OBJECTS := $(patsubst %.c,$(PROGRAM_DIR)/%.o,$(SWIFT_RUNTIME_SOURCES))
 
 # The heap is Swift, one module of the program's allocation hooks and the blocks they share with the
 # kernel's heap. A program that allocates nothing is linked without it.
-SWIFT_HEAP_SOURCES := Programs/swift/runtime/heap.swift Kernel/Support/Box/BoxHeap.swift \
+SWIFT_HEAP_SOURCES := Runtime/Swift/heap.swift Kernel/Support/Box/BoxHeap.swift \
 	Kernel/Support/Box/BoxHeapRefusal.swift Kernel/Support/Memory/BlockHeap.swift \
 	Kernel/Support/Memory/HeapMisuse.swift Kernel/Support/Memory/PageGeometry.swift
-SWIFT_HEAP_HEADER := Programs/swift/runtime/heap.h
+SWIFT_HEAP_HEADER := Runtime/Swift/heap.h
 
 # The Swift sources compiled into every Swift program with its own: the system's identity, what
 # `ProcessInfo` makes of it, and the other Swift files of the runtime, which are not the heap's. What a
 # program does not use is left out of its image.
 SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift $(sort $(wildcard Kernel/Support/Identity/*.swift)) \
-	$(filter-out $(SWIFT_HEAP_SOURCES),$(sort $(wildcard Programs/swift/runtime/*.swift)))
-SWIFT_HEAP_OBJECT := $(PROGRAM_DIR)/swift/runtime/heap.o
+	$(filter-out $(SWIFT_HEAP_SOURCES),$(sort $(wildcard Runtime/Swift/*.swift)))
+SWIFT_HEAP_OBJECT := $(PROGRAM_DIR)/Runtime/Swift/heap.o
 SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) \
 	$(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
 ASSEMBLY_PROGRAM_IMAGES := $(call program-images,asm)
@@ -191,10 +198,10 @@ INCOMPLETE_PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(INCOMPLETE_PROG
 # "bundled/name.elf")` for each program, in order, which `Box/bundle.S` uses for its labels and its table.
 BUNDLE_LIST := $(PROGRAM_DIR)/bundled-programs.h
 BUNDLE_LIST_TEXT := \#define BUNDLED_PROGRAMS(row) $(foreach program,$(BUNDLED_PROGRAMS),row($(program), "bundled/$(program).elf"))
-LIBC_PORT_DIR := Programs/libc
+LIBC_PORT_DIR := Runtime/Picolibc
 LIBC_PORT_SOURCES := $(sort $(wildcard $(LIBC_PORT_DIR)/*.c))
 LIBC_PORT_HEADERS := $(sort $(wildcard $(LIBC_PORT_DIR)/*.h))
-LIBC_PORT_OBJECTS := $(patsubst $(LIBC_PORT_DIR)/%.c,$(PROGRAM_DIR)/libc/%.o,$(LIBC_PORT_SOURCES))
+LIBC_PORT_OBJECTS := $(patsubst %.c,$(PROGRAM_DIR)/%.o,$(LIBC_PORT_SOURCES))
 PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(BUNDLED_PROGRAMS))
 
 # The programs as the kernel carries them: the same segments without symbols and debug information,
@@ -237,7 +244,7 @@ BUNDLE_OBJECT := $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Box/bundle.o
 
 # The programs the bundle carries (Kernel/Arch/aarch64/Box/bundle.S): each assembled or compiled by its
 # runtime's rule from the source its declaration names, which is a prerequisite of its object, and
-# linked at the start of a box's region by `Programs/box.ld` into an ELF executable, which the kernel's
+# linked at the start of a box's region by `Runtime/ABI/box.ld` into an ELF executable, which the kernel's
 # loader reads (Kernel/Support/Box/ELFImage.swift).
 $(foreach name,$(COMPLETE_PROGRAMS),$(eval $(call program-object,$(name)): $(PROGRAM_SOURCE_$(name))))
 
@@ -247,7 +254,7 @@ $(ASSEMBLY_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(PROGRAM_HEADERS) Makefile mk/
 $(C_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $(PROGRAM_SOURCE_$*)
 
-$(PROGRAM_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/%.c $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
+$(PROGRAM_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: %.c $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<
 
 $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_LINKER_SCRIPT) Makefile mk/programs.mk FORCE | check-tools
@@ -257,7 +264,7 @@ $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_L
 $(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(SWIFT_PROGRAM_SUPPORT) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -c -o $@ $(PROGRAM_SOURCE_$*) $(SWIFT_PROGRAM_SUPPORT)
 
-$(SWIFT_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/%.c $(SWIFT_RUNTIME_HEADERS) $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
+$(SWIFT_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: %.c $(SWIFT_RUNTIME_HEADERS) $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<
 
 $(SWIFT_HEAP_OBJECT): $(SWIFT_HEAP_SOURCES) $(SWIFT_HEAP_HEADER) $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
@@ -273,7 +280,7 @@ $(SWIFT_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(SWIFT_PROGRA
 $(C_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_RUNTIME_OBJECTS) $(PROGRAM_LINKER_SCRIPT) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $< $(PROGRAM_RUNTIME_OBJECTS)
 
-$(LIBC_PORT_OBJECTS): $(PROGRAM_DIR)/libc/%.o: $(LIBC_PORT_DIR)/%.c $(LIBC_PORT_HEADERS) $(PROGRAM_HEADERS) \
+$(LIBC_PORT_OBJECTS): $(PROGRAM_DIR)/%.o: %.c $(LIBC_PORT_HEADERS) $(PROGRAM_HEADERS) \
 	$(PICOLIBC_LIBRARY) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(STANDARD_C_FLAGS) -c -o $@ $<
 

@@ -123,10 +123,15 @@ class SelectionTests(unittest.TestCase):
 
     def test_firmware_and_application_changes(self):
         self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 33)
-        _, targets, count = plan(["Programs/swift/runtime/output.c"])
+        _, targets, count = plan(["Runtime/Swift/output.c"])
         self.assertEqual(count, 19)
         self.assertIn("test-swift-apps", targets)
-        self.assertEqual(plan(["Programs/swift/version.swift"])[2], 19)
+        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 19)
+        # Every image carries the Swift test programs, so they keep the commands' coverage.
+        self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[2], 19)
+        # The assembly and C test programs and their runtimes are shared code, the ABI program loading.
+        self.assertTrue(planner["FULL"] <= set(plan(["Tests/Guest/Programs/Isolation/sandbox.S"])[1]))
+        self.assertTrue(planner["FULL"] <= set(plan(["Runtime/Picolibc/system.c"])[1]))
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 12)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
@@ -410,7 +415,7 @@ class DaytimeTests(unittest.TestCase):
 
     def test_application_heap_registration_is_not_a_shared_build_edit(self):
         old = b"PROGRAM_OBJECTS := $(SWIFT_RUNTIME_OBJECTS) $(LIBC)\nFLAGS := stable\n"
-        new = (b"SWIFT_HEAP_SOURCES := Programs/swift/runtime/heap.swift\nSWIFT_HEAP_OBJECT := heap.o\n"
+        new = (b"SWIFT_HEAP_SOURCES := Runtime/Swift/heap.swift\nSWIFT_HEAP_OBJECT := heap.o\n"
                b"PROGRAM_OBJECTS := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) $(LIBC)\nFLAGS := stable\n"
                b"$(SWIFT_HEAP_OBJECT): $(SWIFT_HEAP_SOURCES)\n\t@compile\n")
         paths = {"Makefile", "Tests/Programs/app.py"}
@@ -421,7 +426,8 @@ class DaytimeTests(unittest.TestCase):
 
     def test_integration_only_checks_guest_changes(self):
         self.assertEqual(self.choose(["README.md", "Tools/test-policy.py"], "integration"), ([], 0))
-        self.assertEqual(self.choose(["Programs/swift/version.swift"], "integration"), (["test-boot"], 1))
+        self.assertEqual(self.choose(["Commands/Version/Version.swift"], "integration"), (["test-boot"], 1))
+        self.assertEqual(self.choose(["Tests/Guest/Programs/Memory/grower.c"], "integration"), (["test-boot"], 1))
         self.assertEqual(self.choose([], "integration"), ([], 0))
 
     def test_feature_registration_preserves_shared_build_edits(self):
@@ -444,9 +450,9 @@ class DaytimeTests(unittest.TestCase):
         self.assertTrue(planner["FULL"] <= set(self.choose(paths)[0]))
 
     def test_swift_program_declaration_is_a_registration(self):
-        old = b"$(call program,15,flooder,c,Programs/flooder.c,direct,)\nFLAGS := stable\n"
-        new = old + b"$(call program,16,greeter,swift,Programs/swift/greeter.swift,swift-apps,)\n"
-        paths = {"Makefile", "Programs/swift/greeter.swift", "Tests/Programs/app.py"}
+        old = b"$(call program,15,flooder,c,Tests/Guest/Programs/Scheduling/flooder.c,direct,)\nFLAGS := stable\n"
+        new = old + b"$(call program,16,greeter,swift,Commands/Greeter/Greeter.swift,swift-apps,)\n"
+        paths = {"Makefile", "Commands/Greeter/Greeter.swift", "Tests/Programs/app.py"}
         evidence = {"Makefile": [old, old, new, new]}
         self.assertFalse(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
         # Only the added Swift program's declaration is a registration, not another program's.

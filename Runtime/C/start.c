@@ -12,7 +12,7 @@
 /* The program's own entry, which each freestanding program defines. */
 int main(long argument);
 
-/* The first instruction a box runs, placed first in the image by Programs/box.ld. */
+/* The first instruction a box runs, placed first in the image by Runtime/ABI/box.ld. */
 __attribute__((noreturn, used, section(".text.start"))) void _start(long argument) {
     trap_exit(main(argument));
 }

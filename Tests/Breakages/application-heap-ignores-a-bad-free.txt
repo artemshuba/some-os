@@ -1,5 +1,5 @@
 why: A Swift program that gives a block back twice goes on as if nothing were wrong.
-file: Programs/swift/runtime/heap.swift
+file: Runtime/Swift/heap.swift
 build: build
 test: test-swift-apps
 sign: round 1: doublefree: not every byte as expected, refused memory: 0, exited with 0
