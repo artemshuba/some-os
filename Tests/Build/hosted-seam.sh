@@ -9,8 +9,10 @@
 # `_Concurrency` for macOS. Each becomes a module and an object; nothing is linked or run, as Core
 # defines `malloc` and the runtime's hooks, which would stand in for the host's.
 #
-# Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' domain-folder...
+# Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' 'core-source...' \
+#            domain-folder...
 #
+# Core's sources are the direct kernel's (CORE_SOURCES in the Makefile), its boot scenarios included.
 # Each domain is the folder of its sources, as the build registers it (mk/modules.mk); the folder's
 # last component is the domain's module name.
 set -eu
@@ -20,7 +22,8 @@ sdk=$2
 build=$3
 libraries=$4
 protocols=$5
-shift 5
+core_sources=$6
+shift 6
 
 # The host's triple: arm64 macOS 26, the first whose standard library has `InlineArray`, as the
 # host tests' package says.
@@ -39,13 +42,14 @@ modules=$build/modules
 rm -rf "$build"
 mkdir -p "$modules"
 
-# build name search-paths source-directory: builds the module `name` from every Swift file under
-# the directory, seeing only the modules its search paths name; prints the errors and fails if it
-# does not build.
+# build name search-paths source-directory [sources]: builds the module `name` from every Swift file
+# under the directory, or from the sources when they are given, seeing only the modules its search
+# paths name; prints the errors and fails if it does not build.
 build() {
     name=$1
     paths=$2
     directory=$3
+    sources=${4:-$(find "$directory" -name '*.swift' | sort)}
     log=$build/$name.log
     extra=""
     if [ "$name" = Terminal ] || [ "$name" = GraphicsDemo ]; then
@@ -57,7 +61,7 @@ build() {
     # shellcheck disable=SC2086
     if ! "$swiftc" $FLAGS $PACKAGE $paths -module-name "$name" \
         -emit-module -emit-module-path "$modules/$name.swiftmodule" -c -o "$build/$name.o" \
-        $(find "$directory" -name '*.swift' | sort) $extra > "$log" 2>&1; then
+        $sources $extra > "$log" 2>&1; then
         grep 'error:' "$log" >&2 || cat "$log" >&2
         echo "HOSTED SEAM: $name does not build for $HOST_TARGET against the stub Arch" >&2
         exit 1
@@ -82,5 +86,5 @@ for folder in "$@"; do
     build "${folder##*/}" "-I $modules" "$folder"
 done
 
-build Core "-I $modules" Kernel/Core
+build Core "-I $modules" Kernel/Core "$core_sources"
 echo "HOSTED SEAM: Support, Platform, Drivers, someOS, the libraries, the protocols, $# domains and Core build for $HOST_TARGET against the stub Arch"

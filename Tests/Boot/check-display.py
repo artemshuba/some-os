@@ -5,7 +5,7 @@ capture <serial log> <monitor socket> <line> <screenshot> <timeout>
     on the screen, then has QEMU's monitor write the screen to <screenshot> (`screendump`, a binary
     PPM: `P6`, the width, the height and 255, then the pixels' red, green and blue bytes). The
     kernel keeps the last frame on the screen for a second after the line
-    (Kernel/Core/Boot/DisplayDemonstration.swift, `screenHold`). Gives up after <timeout> seconds.
+    (Tests/Guest/Boot/DisplayDemonstration.swift, `screenHold`). Gives up after <timeout> seconds.
 
 check <screenshot> <bird>
     Requires the screenshot to be the machine's 640x480 screen showing the painter's last frame: the

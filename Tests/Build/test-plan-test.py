@@ -97,8 +97,8 @@ class SelectionTests(unittest.TestCase):
     def test_network_uses_both_device_orders_and_shared_transport_keeps_every_consumer(self):
         for path in ("Libraries/IPv4/IPv4Interface.swift", "Tests/LibraryTests/IPv4/EchoTests.swift",
                      "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
-                     "Kernel/Core/Boot/NetworkLife.swift", "Kernel/Core/Boot/NetworkObservations.swift",
-                     "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
+                     "Tests/Guest/Boot/Network/NetworkLife.swift", "Tests/Guest/Boot/Network/NetworkObservations.swift",
+                     "Tests/Guest/Boot/Network/IPv4Demonstration.swift", "Tests/Guest/Boot/Network/IPv4Life.swift",
                      "Domains/Drivers/NetworkDevice/Adapter.swift",
                      "Domains/Services/NetworkService/NetworkService.swift",
                      "Tests/Guest/Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
@@ -141,7 +141,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
         for path in ["Tests/Guest/Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
-                     "Kernel/Core/Boot/GraphicsBoot.swift"]:
+                     "Tests/Guest/Boot/Graphics/GraphicsBoot.swift"]:
             _, targets, count = plan([path])
             self.assertEqual(count, 7)
             self.assertTrue({"test-host", "test-hosted-seam", "test-graphics", "test-layers"} <= set(targets))
@@ -149,7 +149,7 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(plan([path])[2], 13)
         self.assertEqual(plan(["Tests/Boot/check-graphics.py"])[2], 5)
         self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 8)
-        for path in ["Tools/LayerViewer/Canvas.swift", "Kernel/Core/Boot/FrameTimer.swift",
+        for path in ["Tools/LayerViewer/Canvas.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
                      "Tests/Boot/motion-metrics.py", "Tests/Boot/check-layers.py"]:
             self.assertEqual(plan([path])[2], 2)
         self.assertNotIn("test-graphics", plan(["Tests/Guest/Domains/Painter/Painter.swift"])[1])
@@ -159,7 +159,7 @@ class SelectionTests(unittest.TestCase):
         consumers = {"RasterText": set(), "KeyboardLayout": set(), "Screen": set()}
         # A domain counts by its name, the folder its sources are in.
         domain_trees = ("Domains/Drivers", "Domains/Services", "Tests/Guest/Domains")
-        for tree in ("Kernel", "Libraries", "Protocols", *domain_trees):
+        for tree in ("Kernel", "Tests/Guest/Boot", "Libraries", "Protocols", *domain_trees):
             for path in (ROOT / tree).rglob("*.swift"):
                 for module in re.findall(r"^\s*import (RasterText|KeyboardLayout|Screen)\b", path.read_text(), re.M):
                     name = path.relative_to(ROOT).as_posix()
@@ -168,9 +168,9 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(consumers["KeyboardLayout"], {"Keyboard"})
         self.assertEqual(consumers["Screen"], {
             "Terminal", "Display", "Compositor", "Painter", "Kernel/Core/Boot/BootSession.swift",
-            "Kernel/Core/Boot/GraphicalOutput.swift", "Kernel/Core/Boot/DisplayDemonstration.swift",
-            "Kernel/Core/Boot/DisplayLives.swift", "GraphicsDemo", "Kernel/Core/Boot/GraphicsBoot.swift",
-            "Kernel/Core/Boot/LayerBoot.swift",
+            "Kernel/Core/Boot/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
+            "Kernel/Core/Boot/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",
+            "Tests/Guest/Boot/Graphics/LayerBoot.swift",
         })
         _, targets, _ = plan(["Protocols/Screen/Screen.swift"])
         self.assertTrue({"test-graphics", "test-layers", "test-display", "test-display-refused", "test-short-replies",
@@ -492,7 +492,8 @@ class DaytimeTests(unittest.TestCase):
     def test_direct_boot_arm_is_a_registration_only_with_its_snapshots(self):
         direct = self.policy["ENTRIES"][1]
         old = b"            #else\n                endBoot(writingTo: machine.console)\n"
-        new = (b"            #elseif SELFTEST_SWIFT_APPS\n                ApplicationsDemonstration.run(writingTo: &machine.console)\n"
+        new = (b"            #elseif SELFTEST_SWIFT_APPS\n"
+               b"                ApplicationsDemonstration.run(writingTo: &machine.console)\n"
                b"                endBoot(writingTo: machine.console)\n") + old
         paths = {direct, "Tests/Programs/app.py"}
         self.assertEqual(self.choose(paths, evidence={direct: [old, old, new, new]})[1], 2)

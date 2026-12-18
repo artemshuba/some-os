@@ -154,21 +154,24 @@ board is a second directory; `boot.S` and `kernel.ld` are the same on every AArc
 
 The boot thread starts the scheduler, Swift executor and domain services. After the
 initial timer ticks, [CoreStartup](Scheduling.md#cores) starts the other cores.
-The normal direct boot runs the kernel and service demonstrations. Self-test builds
-can replace this sequence or end earlier. The normal completion path prints the
-pass marker and calls `Machine.powerOff`.
+The normal direct boot hands the machine to [DirectBoot](../../Tests/Guest/Boot/DirectBoot.swift),
+which runs the kernel and service demonstrations. Self-test builds can replace this sequence or
+end earlier. These scenarios live in [Tests/Guest/Boot](../../Tests/Guest/Boot/), by area
+(`Storage/`, `Network/`, `Graphics/`, `DomainStops/`). They are compiled into `Core` and keep its
+import and lint rules. Startup, device discovery and the EFI console stay in `Kernel/Core/Boot`.
+The normal completion path prints the pass marker and calls `Machine.powerOff`.
 
 ### Focused storage boots
 
 After the cores start, [KernelMain](../../Kernel/Core/Boot/KernelMain.swift) checks for a
-[StorageTest](../../Kernel/Core/Boot/StorageTest.swift). The direct kernel reads the
+[StorageTest](../../Tests/Guest/Boot/Storage/StorageTest.swift). The direct kernel reads the
 device tree's unique `/chosen/bootargs` property. Only a complete, NUL-terminated
 command line selects a test. Missing, ambiguous or unknown arguments leave the normal
 path unchanged. EFI always enters the persistent console.
 
 - `test=storage` starts the storage round directly. The [refusal tests](../TESTING.md#storage-only-boots)
   need an untouched disk, so the scribe never runs.
-- `test=disk` starts [DiskDemonstration](../../Kernel/Core/Boot/DiskDemonstration.swift).
+- `test=disk` starts [DiskDemonstration](../../Tests/Guest/Boot/Storage/DiskDemonstration.swift).
   The ordinary disk path runs the scribe and resets the device before starting storage.
   Specialized kernels retain their own choice of [storage clients](../TESTING.md#disk-tests).
 

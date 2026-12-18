@@ -64,7 +64,7 @@ writes a marker before each submission. This single-descriptor profile accepts
 one or the unchanged marker, rejects an explicit zero and other counts, and reports
 the number of unchanged fields. The Ethernet header still begins at offset 12.
 
-[NetworkDemonstration](../../Kernel/Core/Boot/NetworkDemonstration.swift) first
+[NetworkDemonstration](../../Tests/Guest/Boot/Network/NetworkDemonstration.swift) first
 withholds the second ring page to check partial setup cleanup, then stops the
 driver with outstanding RX. The next life faults after TX publication. A copy
 retained over reset belongs to the old delivery account until released.
@@ -113,7 +113,7 @@ the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swif
 
 ## IPv4 service
 
-[IPv4Life](../../Kernel/Core/Boot/IPv4Life.swift) wires a fresh driver to
+[IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wires a fresh driver to
 [NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) on the same
 two queues after the Ethernet tests. The grant supplies 10.0.2.15/24 with gateway
 10.0.2.2. The driver's first report supplies the MAC. The service receives four
@@ -138,7 +138,7 @@ second apart. No sockets, TCP, DHCP, DNS or IPv4 fragment reassembly are provide
 The [independent peer](../../Tests/Network/ipv4.py) sends UDP before any ARP to
 prove that each life starts cold. It answers the resulting query, requests the
 guest's address, sends a bad UDP checksum, then checks an odd-length ping and
-a 1472-byte UDP echo. [IPv4Demonstration](../../Kernel/Core/Boot/IPv4Demonstration.swift)
+a 1472-byte UDP echo. [IPv4Demonstration](../../Tests/Guest/Boot/Network/IPv4Demonstration.swift)
 advances the clock by 60 seconds. A new UDP echo must wait for resolution.
 The peer ignores the first request and answers the retry one virtual second
 later. It checks the held reply and another ping. The boot thread stops the

@@ -16,7 +16,7 @@ The [graphics library](../../Libraries/SomeGraphics/) takes neither capabilities
    into that frame and waits for Display to give the frame back before returning
    the surface. The final hold starts only after a presentation. Driver completion
    gives no information about physical refresh timing.
-3. [GraphicsBoot](../../Kernel/Core/Boot/GraphicsBoot.swift) wires one life of each
+3. [GraphicsBoot](../../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) wires one life of each
    participant. It grants the client exactly 300 pages, channels of capacity one
    and a capture-free function reading the virtual counter. The direct profile
    claims no disk for I/O. EFI and the driver's restart demonstration are separate.
@@ -102,7 +102,7 @@ and the G1 rasterizer to draw each source once.
 
 ### Ownership and recovery
 
-[LayerBoot](../../Kernel/Core/Boot/LayerBoot.swift) introduces two private
+[LayerBoot](../../Tests/Guest/Boot/Graphics/LayerBoot.swift) introduces two private
 [request channels](../../Protocols/Screen/LayerRequest.swift) and the supervised
 display. The channel assigns the grant. An upload moves one complete 320×240
 premultiplied BGRA image (75 pages). The first waits in the pending slot.
@@ -118,8 +118,9 @@ as soon as it receives its pages. Dropping the session releases outstanding page
 Each [relay](../../Domains/Services/Compositor/LayerSession.swift) forwards one request
 and waits for the private answer before taking another. Each external direction
 has capacity one. A blocked client cannot stall its peer. There is one output
-in flight. The last client leaving ends the demo. The [display relay](../../Domains/Services/Compositor/DisplayRelay.swift)
-wakes the compositor after a restart, including at idle. A new attachment starts
+in flight. The last client leaving ends the demo. The
+[display relay](../../Domains/Services/Compositor/DisplayRelay.swift) wakes the compositor
+after a restart, including at idle. A new attachment starts
 with empty history. An interrupted presentation retries on the new attachment.
 
 ### Graph and damage
@@ -150,7 +151,7 @@ and hardware rasterization are outside this demo.
 
 ## Frame timing and motion
 
-[FrameTimer](../../Kernel/Core/Boot/FrameTimer.swift) receives one absolute deadline
+[FrameTimer](../../Tests/Guest/Boot/Graphics/FrameTimer.swift) receives one absolute deadline
 in ARM counter units from the compositor. It sleeps with the kernel clock and checks
 the counter again before issuing a pulse. Reading the counter can resolve intervals
 much shorter than the scheduler's 10 ms tick. Waking a task still depends on that tick.

@@ -110,6 +110,8 @@ Shipped commands live in [Commands](Commands/), and the programs tests run in
 Typed domains live in [Domains/Drivers](Domains/Drivers/), [Domains/Services](Domains/Services/)
 and, for those only tests start, [Tests/Guest/Domains](Tests/Guest/Domains/); the
 [module registry](mk/modules.mk) names each one's group.
+The boot scenarios only tests run, the direct boot's demonstrations among them, live in
+[Tests/Guest/Boot](Tests/Guest/Boot/) and are compiled into `Core`.
 The [hardware domain guide](docs/architecture/Domains.md#hardware-domains)
 covers their build and calling convention.
 

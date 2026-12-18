@@ -130,7 +130,7 @@ require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
 require_literal "$DISCOVERY_ERROR" "$(make_value SECOND_OWNER_PANIC_REASON)" \
     "the second owner's reason (SECOND_OWNER_PANIC_REASON)"
 
-require_literal Tests/Boot/ExceptionMigration.swift "$(make_line EXCEPTION_MIGRATION_LINE)\n" \
+require_literal Tests/Guest/Boot/ExceptionMigration.swift "$(make_line EXCEPTION_MIGRATION_LINE)\n" \
     "the migration line (EXCEPTION_MIGRATION_LINE)"
 
 # The timer line is the kernel's start, the timer's interrupt ID from QEMU's device tree, then the
@@ -150,17 +150,17 @@ require_equal "$MAKEFILE" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
     "$(make_value TICK_INTERRUPTS)" \
     "the number of ticks (ticksBeforeEnd, TICK_INTERRUPTS)"
 
-require_literal Kernel/Core/Boot/StorageTest.swift "$(make_line STORAGE_PROFILE_LINE)\\n" \
+require_literal Tests/Guest/Boot/Storage/StorageTest.swift "$(make_line STORAGE_PROFILE_LINE)\\n" \
     "the focused storage run's resource check (STORAGE_PROFILE_LINE)"
 
 # The cores' demonstration's lines, and the line a panic prints when a core did not stop, are the
 # kernel's literals without their line feed.
-CORES_DEMONSTRATION=Kernel/Core/Boot/CoresDemonstration.swift
+CORES_DEMONSTRATION=Tests/Guest/Boot/CoresDemonstration.swift
 require_literal "$CORES_DEMONSTRATION" "$(make_line CORES_AT_ONCE_LINE)\\n" \
     "the line of two domains at once (spinnersLine, CORES_AT_ONCE_LINE)"
 require_literal "$CORES_DEMONSTRATION" "$(make_line CORES_WAKE_LINE)\\n" \
     "the line of the idle core woken (wakeLine, CORES_WAKE_LINE)"
-require_literal Kernel/Core/Boot/TwinDemonstration.swift "$(make_line BOX_TWINS_AT_ONCE_LINE)\\n" \
+require_literal Tests/Guest/Boot/TwinDemonstration.swift "$(make_line BOX_TWINS_AT_ONCE_LINE)\\n" \
     "the line of the twins at once (atOnceLine, BOX_TWINS_AT_ONCE_LINE)"
 require_literal "$PANIC" "$(make_line CORES_NOT_STOPPED_LINE)\\n" \
     "the line of a core that did not stop (coresNotStoppedLine, CORES_NOT_STOPPED_LINE)"

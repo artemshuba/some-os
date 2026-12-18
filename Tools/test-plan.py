@@ -114,11 +114,11 @@ def classify(path):
     if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
         return "Shared glyphs"
     if path.startswith(("Libraries/SomeGraphics/", "Tests/Guest/Domains/GraphicsDemo/")) or (
-            path == "Kernel/Core/Boot/GraphicsBoot.swift"):
+            path == "Tests/Guest/Boot/Graphics/GraphicsBoot.swift"):
         return "Graphics"
     if path.startswith("Tools/LayerViewer/") or path in (
         "Tests/Boot/check-layers.py", "Tests/Boot/motion-metrics.py",
-        "Kernel/Core/Boot/LayerBoot.swift", "Kernel/Core/Boot/FrameTimer.swift",
+        "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
     ):
         return "Layers"
     if path == "Kernel/Core/Boot/DisplayLives.swift":
@@ -127,7 +127,8 @@ def classify(path):
         return "Host unit tests"
     if path == "Tests/Boot/check-graphics.py":
         return "Graphics capture"
-    if path in ("Tests/Boot/check-display.py", "Kernel/Core/Boot/ScreenHold.swift", "Tests/Boot/graphics-reference.py"):
+    if path in ("Tests/Boot/check-display.py", "Tests/Guest/Boot/Graphics/ScreenHold.swift",
+                "Tests/Boot/graphics-reference.py"):
         return "Shared capture"
     if path in ("Fonts/SwiftBird.txt", "Tests/UEFI/terminal.py") or (
         path.startswith("Fonts/Terminus/") and path.endswith(".bdf.gz")
@@ -141,9 +142,9 @@ def classify(path):
                         "Domains/Services/NetworkService/",
                         "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
-        "Kernel/Core/Boot/NetworkDemonstration.swift", "Kernel/Core/Boot/NetworkLife.swift",
-        "Kernel/Core/Boot/NetworkObservations.swift",
-        "Kernel/Core/Boot/IPv4Demonstration.swift", "Kernel/Core/Boot/IPv4Life.swift",
+        "Tests/Guest/Boot/Network/NetworkDemonstration.swift", "Tests/Guest/Boot/Network/NetworkLife.swift",
+        "Tests/Guest/Boot/Network/NetworkObservations.swift",
+        "Tests/Guest/Boot/Network/IPv4Demonstration.swift", "Tests/Guest/Boot/Network/IPv4Life.swift",
         "Kernel/Support/Virtio/NetworkLayout.swift", "Kernel/someOS/NetworkQueue.swift",
     ):
         return "Network link"
@@ -167,12 +168,12 @@ def classify(path):
     # The bundle's check runs in the boot of every program profile.
     if path == "Tests/Programs/check-bundle.py":
         return FALLBACK
-    if path.startswith("Tests/Programs/") or path == "Kernel/Core/Boot/ApplicationsDemonstration.swift" or (
+    if path.startswith("Tests/Programs/") or path == "Tests/Guest/Boot/ApplicationsDemonstration.swift" or (
             path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Swift application tests"
     if path.startswith(("Domains/Services/Compositor/", "Domains/Drivers/Display/", "Protocols/Screen/")):
         return "Display and console"
-    if path.startswith("Tests/Guest/Domains/Painter/") or path == "Kernel/Core/Boot/DisplayDemonstration.swift":
+    if path.startswith("Tests/Guest/Domains/Painter/") or path == "Tests/Guest/Boot/DisplayDemonstration.swift":
         return "Direct display"
     if path.startswith("Loader/") or path in (
         "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py", "Tools/check-payload.py",
@@ -182,21 +183,22 @@ def classify(path):
     if path == "Tests/Boot/unfit-disk.py":
         return "Disk refusal checks"
     if path.startswith(("Domains/Drivers/Disk/", "Tests/Guest/Domains/Scribe/", "Protocols/Block/")) or path in (
-        "Kernel/Core/Boot/DiskDemonstration.swift", "Tools/disk-image.py"
+        "Tests/Guest/Boot/Storage/DiskDemonstration.swift", "Tools/disk-image.py"
     ):
         return "Block device and storage"
     if path.startswith(("Libraries/StoreTrace/", "Tests/Guest/Domains/Replayer/")):
         return "Storage traces"
     if path.startswith(("Domains/Services/Storage/", "Tests/Guest/Domains/Author/", "Tests/Guest/Domains/Reader/",
-                        "Tests/Guest/Domains/Hoarder/", "Tests/Guest/Domains/Inspector/", "Tests/Guest/Domains/Churner/",
-                        "Tests/Guest/Domains/Streamer/", "Protocols/Store/",
+                        "Tests/Guest/Domains/Hoarder/", "Tests/Guest/Domains/Inspector/",
+                        "Tests/Guest/Domains/Churner/", "Tests/Guest/Domains/Streamer/", "Protocols/Store/",
                         "Libraries/StoreFormat/", "Tests/LibraryTests/StoreFormat/")) or path in (
-        "Kernel/Core/Boot/StorageTest.swift", "Kernel/Core/Boot/StorageDemonstration.swift",
-        "Kernel/Core/Boot/StorageRound.swift", "Kernel/Core/Boot/StorageLives.swift",
-        "Kernel/Core/Boot/StoreRight.swift", "Kernel/Core/Boot/StoreInspection.swift",
-        "Kernel/Core/Boot/InspectionRight.swift", "Kernel/Core/Boot/StorageLimitsDemonstration.swift",
-        "Kernel/Core/Boot/StorageSpaceDemonstration.swift", "Kernel/Core/Boot/LargeValuesDemonstration.swift",
-        "Kernel/Core/Boot/StorageReplayDemonstration.swift", "Tests/Boot/check-store.py",
+        "Tests/Guest/Boot/Storage/StorageTest.swift", "Tests/Guest/Boot/Storage/StorageDemonstration.swift",
+        "Tests/Guest/Boot/Storage/StorageRound.swift", "Tests/Guest/Boot/Storage/StorageLives.swift",
+        "Tests/Guest/Boot/Storage/StoreRight.swift", "Tests/Guest/Boot/Storage/StoreInspection.swift",
+        "Tests/Guest/Boot/Storage/InspectionRight.swift", "Tests/Guest/Boot/Storage/StorageLimitsDemonstration.swift",
+        "Tests/Guest/Boot/Storage/StorageSpaceDemonstration.swift",
+        "Tests/Guest/Boot/Storage/LargeValuesDemonstration.swift",
+        "Tests/Guest/Boot/Storage/StorageReplayDemonstration.swift", "Tests/Boot/check-store.py",
         "Tests/Boot/check-storage-lives.sh", "Tests/Boot/check-store-images.sh", "Tests/Boot/damage-store.py",
         "Tests/Boot/keep-disk.py", "Tools/read-store.py"
     ):
@@ -360,7 +362,7 @@ def changes(base, cwd=".", evidence=None):
     paths = (names(*diff, ancestor, "HEAD", "--") | names(*diff, "--cached", "HEAD", "--")
             | names(*diff, "--") | names("ls-files", "-z", "--others", "--exclude-standard"))
     # The boot's dispatch files (ENTRIES in the policy). A file missing from any snapshot leaves no evidence.
-    for entry in ("Kernel/Core/Boot/KernelMain.swift", "Kernel/Core/Boot/DirectBoot.swift"):
+    for entry in ("Kernel/Core/Boot/KernelMain.swift", "Tests/Guest/Boot/DirectBoot.swift"):
         if evidence is None or entry not in paths:
             continue
         file = Path(cwd) / entry

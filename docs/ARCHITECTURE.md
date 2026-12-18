@@ -24,9 +24,9 @@ implementation in this revision.
 | Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift), [version](../Commands/Version/Version.swift), [runtime](../Runtime/Swift/) |
 | Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Drivers/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Drivers/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Services/Storage/) |
-| Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Kernel/Core/Boot/GraphicsBoot.swift) |
+| Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) |
 | Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Services/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
-| Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Kernel/Core/Boot/FrameTimer.swift), [FrameLoop](../Domains/Services/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
+| Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Tests/Guest/Boot/Graphics/FrameTimer.swift), [FrameLoop](../Domains/Services/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Tests/Guest/Domains/Painter/), [Compositor](../Domains/Services/Compositor/), [Display.swift](../Domains/Drivers/Display/Display.swift) |
 
 ## Boot profiles
@@ -134,6 +134,7 @@ graph makes the hardware boundary visible in the source.
 | [Domains](../Domains/) | [Drivers](../Domains/Drivers/) of one device each and [services](../Domains/Services/) for other domains and the user |
 | [Guest domains](../Tests/Guest/Domains/) | Clients and demonstrations that only the kernel's tests start |
 | [Core](../Kernel/Core/) | Kernel policy, resource accounting, service startup and execution |
+| [Guest boot scenarios](../Tests/Guest/Boot/) | Demonstrations and self-test boots, compiled into Core under its rules |
 
 `Core` reaches the machine through `Arch` and `Drivers`. The
 [hosted build check](HOSTED_SEAM.md) compiles against the macOS stub to detect new

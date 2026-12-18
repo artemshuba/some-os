@@ -6,8 +6,8 @@
 # single-owner facts live, who may name the platform's assumptions, who may say `unsafe`, that the
 # two copies of QEMU's machine flags agree, banned words, and file length.
 #
-# Usage: sh Tests/Lint/source-checks.sh 'domain...'   (from the repository root; `make lint` runs it
-#        with every domain the build registers, mk/modules.mk)
+# Usage: sh Tests/Lint/source-checks.sh 'domain...' 'core-folder...'   (from the repository root;
+#        `make lint` runs it with every domain the build registers, mk/modules.mk, and Core's folders)
 #
 # Prints one line per violation, "<file>:<line>: <rule>", then "SOURCE CHECKS: passed" or
 # "SOURCE CHECKS: <n> violation(s)", and exits 0 only when there are none. This file itself is not
@@ -15,9 +15,15 @@
 
 set -u
 
-# The typed domains' module names, as the build registers them: the domains are in three folders.
-[ $# -eq 1 ] && [ -n "$1" ] || { echo "usage: source-checks.sh 'domain...'" >&2; exit 2; }
+# The typed domains' module names, as the build registers them: the domains are in three folders. Core's
+# folders: the kernel's own code, and the boot scenarios only its tests run, which are compiled into
+# Core (CORE_FOLDERS in the Makefile) and keep every rule of Core's.
+if [ $# -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
+    echo "usage: source-checks.sh 'domain...' 'core-folder...'" >&2
+    exit 2
+fi
 DOMAINS=$1
+CORE_FOLDERS=$2
 
 # MARK: - Rules
 
@@ -50,7 +56,7 @@ IMPORT_DECLARATION='^[[:space:]]*((@[A-Za-z_]+(\([^)]*\))?|[a-z]+)[[:space:]]+)*
 # The kind keyword of a scoped import, such as `import struct Module.Type`.
 IMPORT_KIND='(typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+'
 
-# Bottom-layer names that must not appear under Kernel/Core: `Core` reaches the machine only
+# Bottom-layer names that must not appear in Core's folders: `Core` reaches the machine only
 # through `Machine` and the console only as a `ByteSink`, and never reads the platform's
 # assumptions, so a second bottom layer can stand under it unchanged: it names `Console` and
 # `InterruptController`, not the drivers behind them. `Platform` also covers the types nested in it,
@@ -282,6 +288,13 @@ swift_files_in() {
     find "$1" -type f -name '*.swift' 2>/dev/null | sort
 }
 
+# Core's Swift files, in each of its folders.
+core_swift_files() {
+    for folder in $CORE_FOLDERS; do
+        swift_files_in "$folder"
+    done
+}
+
 # The source files a confinement or single-owner check reads: all of them but the rejected sources.
 confined_files() {
     source_files | grep -v "^$REJECTED_SOURCES_DIR/"
@@ -434,7 +447,9 @@ import_violations=$(
     check_imports Kernel/Platforms "$PLATFORM_IMPORTS"
     check_imports Kernel/Arch "$ARCH_IMPORTS"
     check_imports Kernel/Drivers "$DRIVERS_IMPORTS"
-    check_imports Kernel/Core "$CORE_IMPORTS"
+    for folder in $CORE_FOLDERS; do
+        check_imports "$folder" "$CORE_IMPORTS"
+    done
     check_imports Kernel/someOS "$SOMEOS_IMPORTS"
     check_imports Libraries "$LIBRARY_IMPORTS"
     check_imports Protocols "$PROTOCOL_IMPORTS"
@@ -444,15 +459,15 @@ if [ -n "$import_violations" ]; then
     violations=$((violations + $(echo "$import_violations" | wc -l)))
 fi
 
-for file in $(swift_files_in Kernel/Core); do
+for file in $(core_swift_files); do
     for word in $CORE_FORBIDDEN_WORDS; do
         for line in $(grep -nw "$word" "$file" | cut -d: -f1); do
-            report "$file:$line" "Kernel/Core names the bottom-layer type $word"
+            report "$file:$line" "Core names the bottom-layer type $word"
         done
     done
 
     for line in $(grep -nE "$ASSEMBLY_SYMBOL_PATTERN" "$file" | cut -d: -f1); do
-        report "$file:$line" "Kernel/Core names an assembly symbol (arch_...)"
+        report "$file:$line" "Core names an assembly symbol (arch_...)"
     done
 done
 
@@ -464,7 +479,7 @@ for file in $(swift_files_in Protocols); do
     done
 done
 
-for file in $(swift_files_in Kernel/Core) $(swift_files_in Kernel/Support); do
+for file in $(core_swift_files) $(swift_files_in Kernel/Support); do
     for line in $(grep -nE "$HOST_CONDITION_PATTERN" "$file" | cut -d: -f1); do
         report "$file:$line" "conditional compilation on the host system"
     done

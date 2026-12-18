@@ -29,7 +29,7 @@ POLICY_VERSION = 2
 ENTRY = "Kernel/Core/Boot/KernelMain.swift"
 # The boot's dispatch: the entry, and the direct boot it hands the self-test arms of the direct image to.
 # A change to either is a registration only when every snapshot of that file shows it is one.
-ENTRIES = (ENTRY, "Kernel/Core/Boot/DirectBoot.swift")
+ENTRIES = (ENTRY, "Tests/Guest/Boot/DirectBoot.swift")
 DEVICE_FILES = {
     "Kernel/Core/Boot/DiscoveredMachine.swift", "Kernel/Core/Devices/DeviceLine.swift",
     "Kernel/Core/Devices/VirtioPort.swift", "Kernel/Core/Domains/DomainServices+Virtio.swift",

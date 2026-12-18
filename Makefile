@@ -191,7 +191,13 @@ PLATFORM_SOURCES := $(shell find $(PLATFORM_DIR) -name '*.swift' 2>/dev/null | s
 ARCH_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.swift' 2>/dev/null | sort)
 DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sort)
 SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
-CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort)
+# Core: the kernel's own code in Kernel/Core, and the boot scenarios only its tests run, in
+# Tests/Guest/Boot, which are Core's too and keep its rules. The exception migration's source joins
+# only the kernel of its test (below).
+CORE_FOLDERS := Kernel/Core Tests/Guest/Boot
+EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
+CORE_SOURCES := $(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
+	$(shell find $(CORE_FOLDERS) -name '*.swift' 2>/dev/null | sort))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
 	$(ARCH_INCLUDE_DIR)/module.modulemap
@@ -318,7 +324,7 @@ MACOS_SDK = $(shell xcrun --show-sdk-path)
 SELFTEST_DEFINES ?=
 
 ifneq ($(filter -DSELFTEST_EXCEPTION_MIGRATION,$(SELFTEST_DEFINES)),)
-CORE_SOURCES += Tests/Boot/ExceptionMigration.swift
+CORE_SOURCES += $(EXCEPTION_MIGRATION_SOURCE)
 endif
 
 # Compile-time conditions for a kernel built for one way of watching it, such as
@@ -498,7 +504,7 @@ LAST_TICK_LINE := $(SYSTEM_NAME): tick $(TICK_INTERRUPTS)
 CORES_LINE := $(SYSTEM_NAME): cpus: $(QEMU_CORES) started, each ticking on its own timer
 
 # The two lines of the cores' demonstration, which the normal boot prints after the cores' line when
-# more than one core runs: `spinnersLine` and `wakeLine` in Kernel/Core/Boot/CoresDemonstration.swift.
+# more than one core runs: `spinnersLine` and `wakeLine` in Tests/Guest/Boot/CoresDemonstration.swift.
 # test-boot requires both, and the twins' BOX_TWINS_AT_ONCE_LINE, with QEMU_CORES above 1.
 CORES_AT_ONCE_LINE := $(SYSTEM_NAME): domains spinner and twin: ran their own code at once, on two cores
 CORES_WAKE_LINE := $(SYSTEM_NAME): cores: a thread made ready while another core idled ran there before its next tick
@@ -511,7 +517,7 @@ cores-line-arguments = $(if $(filter-out 1,$(QEMU_CORES)),--expect-line-start '$
 CORES_NOT_STOPPED_LINE := $(SYSTEM_NAME): a core did not stop before the panic
 
 # The four lines of the heap's demonstration, which the normal boot prints after its ticks: the text
-# of `lineStart` and the lines' words in Kernel/Core/Boot/HeapDemonstration.swift. The first region
+# of `lineStart` and the lines' words in Tests/Guest/Boot/HeapDemonstration.swift. The first region
 # is 64 pages, `pagesPerGrowth` in Kernel/Core/Memory/KernelHeap.swift. test-boot requires all four.
 HEAP_REGION_LINE := $(SYSTEM_NAME): heap: 1 region of 262144 bytes
 HEAP_COLLECTIONS_LINE := $(SYSTEM_NAME): heap: list sum 5050, array count 100, squares[12] = 144
@@ -519,7 +525,7 @@ HEAP_COPY_LINE := $(SYSTEM_NAME): heap: a changed copy left its original alone
 HEAP_RETURNED_LINE := $(SYSTEM_NAME): heap: all memory of the demonstration was returned
 
 # The six lines of the threads' demonstration, which the normal boot prints after the heap's: the
-# text of `lineStart` and the lines' words in Kernel/Core/Boot/ThreadDemonstration.swift, whose two
+# text of `lineStart` and the lines' words in Tests/Guest/Boot/ThreadDemonstration.swift, whose two
 # threads write three rounds each, taking turns, whose boot thread sleeps `sleepTicks`, 5, whose
 # producer hands `roundCount`, 3, numbers to the consumer, and whose two threads check the
 # callee-saved registers across switches. test-boot requires all six.
@@ -587,9 +593,9 @@ STOPS_CONSOLE_LINE := $(STOPS_LINE) a domain waiting in a full console ended
 STOPS_FAULTS_LINE := $(STOPS_LINE) faults contained:
 
 # The six lines of the tasks' demonstrations, which the normal boot prints after the threads': the
-# text of `lineStart` and the lines' words in Kernel/Core/Boot/TaskDemonstration.swift, whose ten
+# text of `lineStart` and the lines' words in Tests/Guest/Boot/TaskDemonstration.swift, whose ten
 # tasks increment an actor a hundred times each and whose group sums 1 to `groupLimit`, 100, and in
-# Kernel/Core/Boot/TaskSleepDemonstration.swift, whose task sleeps `sleepTicks`, 3, then
+# Tests/Guest/Boot/TaskSleepDemonstration.swift, whose task sleeps `sleepTicks`, 3, then
 # `sleepMilliseconds`, 10, from three points of a tick, and which cancels one task and
 # `cancelledGroupSize`, 40, more. test-boot requires all six.
 TASK_ACTOR_LINE := $(SYSTEM_NAME): tasks: actor counted 1000
@@ -599,7 +605,7 @@ TASK_DURATION_LINE := $(SYSTEM_NAME): tasks: slept 10 ms from three points of a 
 TASK_CANCEL_LINE := $(SYSTEM_NAME): tasks: cancelled 41 sleepers
 TASK_QUEUE_LINE := $(SYSTEM_NAME): tasks: a sleeper woke while the queue stayed full
 
-# The lines of the boxes' demonstrations (Kernel/Core/Boot/DomainDemonstration.swift, with
+# The lines of the boxes' demonstrations (Tests/Guest/Boot/DomainDemonstration.swift, with
 # TwinDemonstration and BoxTurnoverDemonstration), each with how its box ended:
 # - the first box's line, written at EL0 through its console capability;
 # - the C boxes' lines, and the box whose writable code the loader refused;
@@ -657,11 +663,11 @@ BOX_LEFT_EXIT_LINE := $(SYSTEM_NAME): box left: exited with 0
 BOX_RIGHT_EXIT_LINE := $(SYSTEM_NAME): box right: exited with 0
 BOX_TWINS_LINE := $(SYSTEM_NAME): boxes left and right: ran interleaved, each keeping its own word at the same address
 # The line the twins print when more than one core runs: `atOnceLine` in
-# Kernel/Core/Boot/TwinDemonstration.swift. test-boot requires it with QEMU_CORES above 1.
+# Tests/Guest/Boot/TwinDemonstration.swift. test-boot requires it with QEMU_CORES above 1.
 BOX_TWINS_AT_ONCE_LINE := $(SYSTEM_NAME): boxes left and right: ran their code at once, on two cores
 BOX_TURNOVER_LINE := $(SYSTEM_NAME): boxes: 300 ran in turn, and every page frame, heap byte, thread stack and identifier came back
 
-# The typed domains' lines (Kernel/Core/Boot/TypedDomainDemonstration.swift, ChannelDemonstration.swift,
+# The typed domains' lines (Tests/Guest/Boot/TypedDomainDemonstration.swift, ChannelDemonstration.swift,
 # Tests/Guest/Domains/): greeter's own line, its ending, and the kernel's check that its heap and its jobs were its
 # own; ping's and pong's lines, among them ping's checks of a cancelled wake and of the slots it sent
 # away, and pong's ready line, longer than a console's buffer.
@@ -682,7 +688,7 @@ DOMAIN_PONG_END_LINE := $(SYSTEM_NAME): domain pong: finished
 DOMAIN_CHANNELS_LINE := $(SYSTEM_NAME): domains ping and pong: every capability closed, no job left or woken late, and \
 	the task ping left waiting forgotten with its heap
 
-# The contained faults' lines (Kernel/Core/Boot/ContainmentDemonstration.swift, Tests/Guest/Domains/Faulter and
+# The contained faults' lines (Tests/Guest/Boot/ContainmentDemonstration.swift, Tests/Guest/Domains/Faulter and
 # Tests/Guest/Domains/Watcher): the watcher's wait, how each of the five faulters ended, and the turnover's line.
 DOMAIN_WATCHER_LINE := $(SYSTEM_NAME): domain watcher: its channel closed when the domain holding the sender faulted
 DOMAIN_OVERFLOW_END_LINE := $(SYSTEM_NAME): domain overflow: stopped by a fault: a run-time check failed at 0x
@@ -694,7 +700,7 @@ DOMAIN_WATCHER_END_LINE := $(SYSTEM_NAME): domain watcher: finished
 DOMAIN_TURNOVER_LINE := $(SYSTEM_NAME): domains: 200 faulted in turn; every page frame, heap byte, thread stack and \
 	capability came back, and no task leaked into another thread
 
-# The supervised domains' lines (Kernel/Core/Boot/SupervisionDemonstration.swift, Tests/Guest/Domains/Spinner,
+# The supervised domains' lines (Tests/Guest/Boot/SupervisionDemonstration.swift, Tests/Guest/Domains/Spinner,
 # Tests/Guest/Domains/Counter and Tests/Guest/Domains/Client): the spinner stopped while the others ran, the counter
 # restarted with its receiver, the client answered across the restart, the crasher given up on.
 DOMAIN_SPINNER_END_LINE := $(SYSTEM_NAME): domain spinner: life 1 stopped by its parent
@@ -708,7 +714,7 @@ DOMAIN_CRASHER_LAST_LINE := $(SYSTEM_NAME): domain crasher: life 4 stopped by a 
 DOMAIN_CRASHER_GAVE_UP_LINE := $(SYSTEM_NAME): domain crasher: its supervisor gave up after 3 restarts in 100 ticks
 DOMAIN_SUPERVISED_LINE := $(SYSTEM_NAME): domains under supervision: every capability and thread stack came back
 
-# The driver domain's lines (Kernel/Core/Boot/ClockDemonstration.swift and Domains/Drivers/Clock): the
+# The driver domain's lines (Tests/Guest/Boot/ClockDemonstration.swift and Domains/Drivers/Clock): the
 # clock's two lives over the real-time clock, and what the kernel saw of its line between and after.
 DOMAIN_CLOCK_FIRST_LINE := $(SYSTEM_NAME): domain clock: set an alarm, and faults on purpose while it waits for it
 DOMAIN_CLOCK_ALARMS_LINE := $(SYSTEM_NAME): domain clock: woke at the alarm its first life left, then at its own, set \
@@ -717,7 +723,7 @@ DOMAIN_CLOCK_TAKEN_BACK_LINE := $(SYSTEM_NAME): domain clock: its first life fau
 	back disabled with nobody waiting
 DOMAIN_CLOCK_RETURNED_LINE := $(SYSTEM_NAME): domain clock: its second life finished, and its registers and line came back
 
-# The page buffers' lines (Kernel/Core/Boot/BufferDemonstration.swift, Tests/Guest/Domains/Filler and
+# The page buffers' lines (Tests/Guest/Boot/BufferDemonstration.swift, Tests/Guest/Domains/Filler and
 # Tests/Guest/Domains/Checker): one buffer passed both ways, the allowance, a buffer left queued and a page held
 # through a fault, and what the kernel saw after.
 DOMAIN_FILLER_PASSES_LINE := $(SYSTEM_NAME): domain filler: passed 16 KiB of zeroed pages to the checker and back 50 \
@@ -734,7 +740,7 @@ DOMAIN_BUFFER_FRAMES_LINE := $(SYSTEM_NAME): domains filler and checker: passed 
 DOMAIN_BUFFER_RETURNED_LINE := $(SYSTEM_NAME): domains filler and checker: every page frame and slot came back, from a \
 	queued buffer and a fault
 
-# The virtio device's lines (Kernel/Core/Boot/EntropyDemonstration.swift and Domains/Drivers/Entropy): the
+# The virtio device's lines (Tests/Guest/Boot/EntropyDemonstration.swift and Domains/Drivers/Entropy): the
 # supervised entropy domain's first life faulting with a page out, its next life on a fresh grant,
 # the request of that life the kernel refused, its's fills and its waits for the device's interrupt, and
 # what the kernel saw of the driver domains' holdings after.
@@ -749,10 +755,10 @@ DOMAIN_ENTROPY_FILLS_LINE := $(SYSTEM_NAME): domain entropy: the device filled 4
 DOMAIN_ENTROPY_INTERRUPTS_LINE := $(SYSTEM_NAME): domain entropy: its second life waited for the device, and woke at \
 	its interrupts, one for each wait
 
-# The disk's lines (Kernel/Core/Boot/DiskDemonstration.swift, Domains/Drivers/Disk and Tests/Guest/Domains/Scribe): the
-# kernel's refusal of a configuration field outside the device's window, the disk's size from its
-# device's configuration, the device's failed read past the end, the scribe's reads and writes
-# through the disk, the read past the end the disk refused, and how both ended.
+# The disk's lines (Tests/Guest/Boot/Storage/DiskDemonstration.swift, Domains/Drivers/Disk and
+# Tests/Guest/Domains/Scribe): the kernel's refusal of a configuration field outside the device's window, the disk's
+# size from its device's configuration, the device's failed read past the end, the scribe's reads and writes through the
+# disk, the read past the end the disk refused, and how both ended.
 DOMAIN_DISK_WINDOW_LINE := $(SYSTEM_NAME): domain disk: the kernel refused a configuration field outside the window \
 	of its device
 DOMAIN_DISK_SIZE_LINE := $(SYSTEM_NAME): domain disk: found 8192 sectors of 512 bytes, writable, with a write cache it \
@@ -767,11 +773,12 @@ DOMAIN_DISK_SERVED_LINE := $(SYSTEM_NAME): domain disk: served 5 requests, 3 of 
 DOMAIN_SCRIBE_END_LINE := $(SYSTEM_NAME): domain scribe: finished
 DOMAIN_DISK_END_LINE := $(SYSTEM_NAME): domain disk: finished
 
-# The store's lines (Kernel/Core/Boot/StorageDemonstration.swift, Domains/Services/Storage, Tests/Guest/Domains/Author
-# and Tests/Guest/Domains/Reader): what the storage domain found in its blocks, what the author found, its commit, its
-# dropped transaction, its diary refused through its other collection, its cancelled commit, and its way back to the
-# first edition; what the reader read, what it was refused, and what its snapshots show in the end; and how they ended.
-# What the domains found, the commits and the edition read differ between the boots on an image (test-store).
+# The store's lines (Tests/Guest/Boot/Storage/StorageDemonstration.swift, Domains/Services/Storage,
+# Tests/Guest/Domains/Author and Tests/Guest/Domains/Reader): what the storage domain found in its blocks, what the
+# author found, its commit, its dropped transaction, its diary refused through its other collection, its cancelled
+# commit, and its way back to the first edition; what the reader read, what it was refused, and what its snapshots show
+# in the end; and how they ended. What the domains found, the commits and the edition read differ between the boots on
+# an image (test-store).
 STORE_EMPTY_LINE := $(SYSTEM_NAME): domain storage: opened an empty store of 3 MiB
 STORE_NO_DOCUMENT_LINE := $(SYSTEM_NAME): domain author: found no document of its own, and writes the first
 STORE_LARGE_EMPTY_LINE := $(SYSTEM_NAME): domain storage: opened an empty store of 1048575 MiB
@@ -916,7 +923,7 @@ REPLAY_ANSWER_FAULT_LINE := $(SYSTEM_NAME): storage: its first life faulted afte
 RECOVERY_SETTLED_LINE := $(SYSTEM_NAME): domain inspector: gave a scrub up, asked again, and found no copy bad any more
 RECOVERY_ANEW_LINE := $(SYSTEM_NAME): domain inspector: asked anew after a scrub gave way to making room
 
-# The screen's lines (Kernel/Core/Boot/DisplayDemonstration.swift, Tests/Guest/Domains/Painter,
+# The screen's lines (Tests/Guest/Boot/DisplayDemonstration.swift, Tests/Guest/Domains/Painter,
 # Domains/Services/Compositor and Domains/Drivers/Display): the screen the GPU reports and the frame each life of the
 # display attaches, the first life's fault after frame 40, the frames each life showed, the painter's frames back in
 # order, how the domains ended, and the kernel's word on the display's lives and on its frames: the first life's frame
@@ -940,7 +947,7 @@ DISPLAY_DETACHED_LINE := $(SYSTEM_NAME): display: the frame the first life hande
 DISPLAY_KEPT_LINE := $(SYSTEM_NAME): display: the frame the compositor let go of went back only after its device was reset
 
 # What the kernel saw of the driver domains' holdings after the entropy, the disk and the display
-# demonstrations (Kernel/Core/Boot/DriverDemonstration.swift).
+# demonstrations (Tests/Guest/Boot/DriverDemonstration.swift).
 DOMAINS_UNDER_DRIVERS_LINE := $(SYSTEM_NAME): domains under drivers: every page frame, buffer and interrupt line came back
 
 # The lines of a display that refuses its screen and ends without a fault (test-display-refused,
@@ -950,10 +957,10 @@ DISPLAY_REFUSED_MODE_LINE := $(SYSTEM_NAME): domain display: shows only a 640x48
 COMPOSITOR_NO_DISPLAY_LINE := $(SYSTEM_NAME): domain compositor: found no display
 PAINTER_NO_COMPOSITOR_LINE := $(SYSTEM_NAME): domain painter: lost its compositor
 
-# The lines of the disk's departures on purpose (test-disk-departures, Kernel/Core/Boot/DiskDemonstration.swift):
-# the disk leaves around the scribe's write, request 2, before receiving it, with it received and
-# with it served; the scribe finds its answer's channel closed, and the kernel says after each round
-# that the scribe ended and the device and every page came back.
+# The lines of the disk's departures on purpose (test-disk-departures,
+# Tests/Guest/Boot/Storage/DiskDemonstration.swift): the disk leaves around the scribe's write, request 2, before
+# receiving it, with it received and with it served; the scribe finds its answer's channel closed, and the kernel says
+# after each round that the scribe ended and the device and every page came back.
 DISK_DEPARTURE_BEFORE_LINE := $(SYSTEM_NAME): domain disk: leaves on purpose before it receives request 2
 DISK_DEPARTURE_RECEIVED_LINE := $(SYSTEM_NAME): domain disk: leaves on purpose with request 2 received, before serving it
 DISK_DEPARTURE_SERVED_LINE := $(SYSTEM_NAME): domain disk: leaves on purpose with request 2 served, before answering it
@@ -1426,7 +1433,7 @@ debug: $(KERNEL)
 lint: check-tools
 	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
 		Tools/LayerViewer Package.swift
-	sh $(SOURCE_CHECKS) '$(DOMAINS)'
+	sh $(SOURCE_CHECKS) '$(DOMAINS)' '$(CORE_FOLDERS)'
 	sh $(BOOT_STRINGS_CHECK)
 
 # help: lists the targets with the first sentence of each one's comment. docs/TESTING.md says what
@@ -2145,7 +2152,7 @@ test-domain-kernel-trap:
 	sh Tests/Boot/check-fault.sh domain-kernel-trap $(BUILD_DIR)/boot-test/domain-kernel-trap \
 		$(BUILD_DIR)/selftest-domain-kernel-trap/kernel.elf "$(LLVM_NM)" "$(LLVM_SYMBOLIZER)"
 
-# The stack-starvation self-test's lines (Kernel/Core/Boot/StarvationDemonstration.swift): each typed
+# The stack-starvation self-test's lines (Tests/Guest/Boot/StarvationDemonstration.swift): each typed
 # domain ends not started, for the reason the memory gives, which the machine's size decides: with
 # QEMU's memory the page frames run out before the slots do. Then the kernel's check that every thread
 # stack and capability came back.
@@ -2336,7 +2343,8 @@ test-exception-paths: $(KERNEL) | check-tools
 # interface and runs nothing. Objects only: nothing is linked or run. The SDK is the one `xcrun` names.
 test-hosted-seam: | check-tools
 	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam \
-		'$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' $(foreach domain,$(KERNEL_DOMAINS),$(DOMAIN_FOLDER_$(domain)))
+		'$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' '$(CORE_SOURCES)' \
+		$(foreach domain,$(KERNEL_DOMAINS),$(DOMAIN_FOLDER_$(domain)))
 
 # Which of the build-system test's checks run: all when empty, or `inventory`.
 CHECKS :=
