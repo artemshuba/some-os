@@ -1,0 +1,9 @@
+why: A domain folder the registry does not name is left out of every build without a word.
+file: mk/modules.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL the registry refuses a domain folder it does not register
+--- old
+$(if $(UNREGISTERED_DOMAIN_FOLDERS), \
+--- new
+$(if $(filter-out $(UNREGISTERED_DOMAIN_FOLDERS),$(UNREGISTERED_DOMAIN_FOLDERS)), \

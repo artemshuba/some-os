@@ -1,0 +1,9 @@
+why: The planner reads only kernelMain as the boot's dispatch, and misses arms the direct boot adds.
+file: Tools/test-policy.py
+build: check-tools
+test: test-selection
+sign: test_direct_boot_arm_is_a_registration_only_with_its_snapshots
+--- old
+ENTRIES = (ENTRY, "Tests/Guest/Boot/DirectBoot.swift")
+--- new
+ENTRIES = (ENTRY,)

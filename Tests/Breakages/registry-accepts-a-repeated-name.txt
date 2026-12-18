@@ -1,0 +1,9 @@
+why: The module registry lets a domain's name be registered twice, so two folders compete for one module.
+file: mk/modules.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL the registry refuses a module name registered twice
+--- old
+	$(if $(filter-out 1,$(words $(filter $(name),$(REGISTERED_MODULE_NAMES)))), \
+--- new
+	$(if $(filter-out 1 2,$(words $(filter $(name),$(REGISTERED_MODULE_NAMES)))), \

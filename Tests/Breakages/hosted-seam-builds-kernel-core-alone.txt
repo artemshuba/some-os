@@ -1,0 +1,9 @@
+why: The hosted seam builds Core from Kernel/Core alone, so the guest boot scenarios Core compiles escape it.
+file: Tests/Build/hosted-seam.sh
+build: check-tools
+test: test-hosted-seam
+sign: HOSTED SEAM: Core does not build
+--- old
+build Core "-I $modules" Kernel/Core "$core_sources"
+--- new
+build Core "-I $modules" Kernel/Core
