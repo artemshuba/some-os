@@ -6,6 +6,8 @@ import re
 BUILD_INPUTS = {"Tools/build-step.sh", "Tools/build-picolibc.sh", "Tools/build-concurrency.sh",
                 "Tools/check-domain.sh", "Tools/system-name.sh"}
 PLANNER = {"Tools/test-plan.py", "Tools/test-policy.py", "Tests/Build/test-plan-test.py"}
+# The scripts of the build's own checks: test-build-system runs the first, which runs the second.
+BUILD_CHECKS = {"Tests/Build/build-system-test.sh", "Tests/Build/bitmap-inputs.sh"}
 
 
 def breakages(paths, root, changed_only=False):
@@ -168,14 +170,14 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
     areas, _, _ = inventory["plan"](paths, recipes, covered)
     features = {goal for area in areas for goal in inventory["RULES"][area]
                 if goal in {"test-layers", "test-net", "test-swift-apps"}}
-    build = bool(paths & (BUILD_INPUTS | {"Tests/Build/build-system-test.sh"}))
+    build = bool(paths & (BUILD_INPUTS | BUILD_CHECKS))
     for path in areas.pop(fallback, []):
         if path in PLANNER or path == "Tools/check-breakages.py" or (
                 path.startswith("Tests/Breakages/") and path.endswith(".txt")):
             area = "Test harness"
         elif path == "Package.swift":
             area = "Host unit tests"
-        elif path == "Tests/Build/build-system-test.sh":
+        elif path in BUILD_CHECKS:
             area = "Build checks"
         elif path in ("Tests/Lint/source-checks.sh", "Tests/Lint/boot-strings.sh"):
             area = "Lint"
@@ -212,7 +214,8 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
         "Domain services": {"test-host", "test-domain-stops", "test-boot"},
         "Shared VirtIO": {"test-host", "test-boot", "test-display", "test-short-replies",
                           "test-disk-departures", "test-keyboard"} | ({"test-net"} & guests.keys()),
-        "Program loading": {"test-boot", "test-domain-kernel-trap", "test-domain-stops"}
+        # Only the console writers kernel asks for a program its image does not carry.
+        "Program loading": {"test-boot", "test-domain-kernel-trap", "test-domain-stops", "test-console-writers"}
                            | ({"test-swift-apps"} & guests.keys()),
         "Application heap": {"test-host"} | ({"test-swift-apps"} & guests.keys()),
         "Application identity": {"test-host"} | ({"test-swift-apps"} & guests.keys()),

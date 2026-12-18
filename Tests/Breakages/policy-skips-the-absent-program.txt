@@ -1,0 +1,9 @@
+why: A change to program loading leaves out the only boot that refuses a program its image lacks.
+file: Tools/test-policy.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_program_loading_boots_the_refusal_of_an_absent_program
+--- old
+        "Program loading": {"test-boot", "test-domain-kernel-trap", "test-domain-stops", "test-console-writers"}
+--- new
+        "Program loading": {"test-boot", "test-domain-kernel-trap", "test-domain-stops"}

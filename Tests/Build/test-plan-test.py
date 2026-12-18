@@ -388,6 +388,14 @@ class DaytimeTests(unittest.TestCase):
     def choose(self, paths, phase="merge", evidence=None):
         return self.policy["select"](self.inv, paths, set(), phase, self.root, evidence)[1:]
 
+    def test_program_loading_boots_the_refusal_of_an_absent_program(self):
+        targets, _ = self.choose({"Kernel/Arch/aarch64/Box/BundledProgram.swift"})
+        self.assertTrue({"test-boot", "test-swift-apps", "test-console-writers"} <= set(targets))
+
+    def test_the_bitmap_check_runs_with_the_build_checks(self):
+        targets, _ = self.choose({"Tests/Build/bitmap-inputs.sh"})
+        self.assertIn("test-build-system", targets)
+
     def test_device_consumers_and_core_escalation(self):
         paths = {"Kernel/Drivers/Virtio/SplitQueue.swift", "Domains/Services/Network/Net.swift"}
         self.assertEqual(self.choose(paths, "dev")[1], 2)
