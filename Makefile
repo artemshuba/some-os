@@ -2264,7 +2264,8 @@ SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let ver
 
 # The numbers of that version, without its suffix: what `ProcessInfo.operatingSystemVersion` holds. Read
 # apart from the programs' own reading, so that one cannot vouch for the other.
-SWIFT_VERSION_NUMBERS = $(shell sed -n 's/^ *public static let version: StaticString = "\([0-9]*\.[0-9]*\.[0-9]*\).*"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
+# Each component keeps at least one digit when leading zeros are stripped.
+SWIFT_VERSION_NUMBERS = $(shell sed -En 's/^ *public static let version: StaticString = "0*([0-9]+)\.0*([0-9]+)\.0*([0-9]+).*"$$/\1.\2.\3/p' Kernel/someOS/SystemIdentity.swift)
 
 # test-swift-apps: checks what Swift programs print. First the runtime's output on the host: each request's
 # length, and every kind of failure. Then the programs' linked images, and which of them may allocate.

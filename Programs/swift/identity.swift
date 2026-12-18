@@ -30,9 +30,9 @@ struct Identity {
             ("zero", info.isOperatingSystemAtLeast(OperatingSystemVersion())),
             ("earlier minor", minor == 0 || info.isOperatingSystemAtLeast(at(major, minor - 1, .max))),
             ("earlier major", major == 0 || info.isOperatingSystemAtLeast(at(major - 1, .max, .max))),
-            ("next patch", !info.isOperatingSystemAtLeast(at(major, minor, patch + 1))),
-            ("next minor", !info.isOperatingSystemAtLeast(at(major, minor + 1, 0))),
-            ("next major", !info.isOperatingSystemAtLeast(at(major + 1, 0, 0))),
+            ("next patch", patch == .max || !info.isOperatingSystemAtLeast(at(major, minor, patch + 1))),
+            ("next minor", minor == .max || !info.isOperatingSystemAtLeast(at(major, minor + 1, 0))),
+            ("next major", major == .max || !info.isOperatingSystemAtLeast(at(major + 1, 0, 0))),
         ]
         var failures = ""
 
