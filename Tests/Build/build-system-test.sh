@@ -5,7 +5,7 @@
 #   - a deleted source rebuilds its step, which succeeds when nothing needed the file and fails
 #     when something did;
 #   - a restored source rebuilds again and succeeds;
-#   - a changed flag rebuilds;
+#   - a changed flag rebuilds, whether in an included rule file or on the command line;
 #   - `make clean` refuses a build directory that is not `build` or below it, from the command
 #     line, from MAKEFLAGS or from the environment, cannot have its check replaced, and cleans
 #     the Makefile's own tree when started from another directory.
@@ -23,7 +23,7 @@ set -u
 
 # What the scratch copy holds: everything `make build` reads, the concurrency runtime's source
 # archive included, at the path the Makefile names.
-COPIED_PATHS='Makefile Kernel Libraries Protocols Domains Programs Fonts Tools'
+COPIED_PATHS='Makefile mk Kernel Libraries Protocols Domains Programs Fonts Tools'
 DOWNLOADS_DIR=artifacts/downloads
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.
@@ -56,6 +56,12 @@ SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion do
 SYSTEM_IDENTITY=Kernel/someOS/SystemIdentity.swift
 OTHER_VERSION=2.10.3-rc.1
 C_PROGRAM=hello
+
+# The rule file of the programs, which the Makefile includes, a C program compiled under its flags, and a
+# make file of the test's own that prints those flags.
+PROGRAM_RULES=mk/programs.mk
+C_PROGRAM_STEP='-o build/programs/hello.o'
+FLAGS_PRINTER=build-system-test-flags.mk
 
 # What make prints when a bundled program has no source.
 SOURCELESS_PROGRAM_ERROR='the bundled program first has no source'
@@ -277,6 +283,31 @@ restored_flag_rebuilds() {
 }
 check "a changed flag rebuilds Core" changed_flag_rebuilds
 check "the flag changed back rebuilds Core" restored_flag_rebuilds
+
+# The program rules live in an included file. Its edits and its variables, overridden on the command
+# line, must reach the programs as an edit to the Makefile would.
+included_rules_edit_rebuilds() {
+    printf '\n# Build-system test.\n' >> "$scratch/$PROGRAM_RULES"
+    touch -r "$scratch/build/programs/first.elf" "$scratch/$PROGRAM_RULES"
+    scratch_make build && printed "$PROGRAM_STEP" && printed "$C_PROGRAM_STEP" && printed "$BUNDLE_STEP"
+}
+program_flags() {
+    printf 'print-program-flags:\n\t@echo $(PROGRAM_C_FLAGS)\n' > "$scratch/$FLAGS_PRINTER"
+    make -C "$scratch" -s --no-print-directory -f Makefile -f "$FLAGS_PRINTER" print-program-flags
+}
+overridden_program_flag_rebuilds() {
+    flags=$(program_flags) && [ -n "$flags" ] || return 1
+    scratch_make build "PROGRAM_C_FLAGS=$flags -DBUILD_SYSTEM_TEST_OVERRIDE" \
+        && printed "$C_PROGRAM_STEP" && printed -DBUILD_SYSTEM_TEST_OVERRIDE && ! printed "$CORE_STEP"
+}
+restored_program_flag_rebuilds() { scratch_make build && printed "$C_PROGRAM_STEP"; }
+check "a same-timestamp edit to the included program rules rebuilds the programs and the bundle" \
+    included_rules_edit_rebuilds
+check "then a build runs nothing" build_does_nothing
+check "a program flag overridden on the command line recompiles the programs and not Core" \
+    overridden_program_flag_rebuilds
+check "the flag restored recompiles them again" restored_program_flag_rebuilds
+check "then a build runs nothing" build_does_nothing
 
 # MARK: - Checks: clean
 

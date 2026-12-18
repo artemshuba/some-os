@@ -1,0 +1,9 @@
+why: A shared setting in an included rule file passes for a recipe edit, because the included text is never compared.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_shared_setting_in_an_include_beside_a_root_recipe
+--- old
+            lines.append(content.removesuffix(b"\n"))
+--- new
+            lines.append(line)

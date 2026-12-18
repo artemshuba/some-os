@@ -4,7 +4,7 @@ set -eu
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/someos-bitmap.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-cp -R Makefile Kernel Libraries Protocols Domains Programs Fonts Tools "$scratch/"
+cp -R Makefile mk Kernel Libraries Protocols Domains Programs Fonts Tools "$scratch/"
 cd "$scratch"
 
 bitmap=build/generated/ConsoleBitmap.swift

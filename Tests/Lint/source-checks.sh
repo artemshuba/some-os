@@ -260,12 +260,13 @@ report() {
 }
 
 # Every source file the checks read: Swift, assembly, headers, module maps, linker scripts, shell
-# scripts, the Makefile and the package manifest. Build output is not source.
+# scripts, the Makefile and the rule files it includes, and the package manifest. Build output is not source.
 source_files() {
     {
         find Kernel Libraries Protocols Domains Tests Tools Loader/EFI Loader/Support Loader/Tests -type f \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
             -o -name '*.modulemap' -o -name '*.ld' -o -name '*.sh' \)
         echo Makefile
+        find mk -type f -name '*.mk'
         echo Package.swift
     } | grep -vx "$THIS_FILE" | sort
 }

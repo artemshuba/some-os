@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// The kernel's programs are listed twice: the Makefile's BUNDLED_PROGRAMS, which the bundle's table
+/// The kernel's programs are listed twice: BUNDLED_PROGRAMS in the program rules, which the bundle's table
 /// is made from, and `BundledProgram`'s cases, whose raw values index that table. Both lists must
 /// name the same programs in the same order, and every program source must be in them.
 struct BundleListTests {
@@ -38,9 +38,10 @@ struct BundleListTests {
         #expect(sources.count == listed.count, "no two sources share a name")
     }
 
-    /// The names of `BUNDLED_PROGRAMS := ...` in the Makefile, with its continued lines.
+    /// The names of `BUNDLED_PROGRAMS := ...` in the program rules the Makefile includes, with its continued
+    /// lines.
     private static func makefileList() throws -> [String] {
-        let text = try String(contentsOf: root.appendingPathComponent("Makefile"), encoding: .utf8)
+        let text = try String(contentsOf: root.appendingPathComponent("mk/programs.mk"), encoding: .utf8)
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
 
         guard let start = lines.firstIndex(where: { $0.hasPrefix("BUNDLED_PROGRAMS :=") }) else {

@@ -1,0 +1,11 @@
+why: A staged change to an included rule file disappears when the working tree restores it.
+file: Tools/test-plan.py
+build: check-tools
+test: test-selection
+sign: FAIL: test_staged_include_setting_reverted_in_the_worktree
+--- old
+    readers = [partial(revision_file, git, rev) for rev in (ancestor, "HEAD", "")]
+    readers.append(partial(worktree_file, cwd))
+--- new
+    readers = [partial(revision_file, git, rev) for rev in (ancestor, "HEAD")]
+    readers += [partial(worktree_file, cwd)] * 2

@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-# The scratch build only copies the root Makefile and direct kernel inputs.
+# The scratch build only copies the root Makefile, the rule files in mk/ and direct kernel inputs.
 BUILD_INPUTS = {"Tools/build-step.sh", "Tools/build-picolibc.sh", "Tools/build-concurrency.sh",
                 "Tools/check-domain.sh", "Tools/system-name.sh"}
 PLANNER = {"Tools/test-plan.py", "Tools/test-policy.py", "Tests/Build/test-plan-test.py"}
@@ -138,7 +138,9 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
     evidence = evidence or {}
     guests = inventory["GUESTS"]
     fallback = inventory["FALLBACK"]
-    areas, _, _ = inventory["plan"](paths, recipes)
+    # Included rule files count as the Makefile only where the evidence expanded them at every boundary.
+    covered = set(evidence.get(inventory.get("INCLUDES"), ())) & paths
+    areas, _, _ = inventory["plan"](paths, recipes, covered)
     features = {goal for area in areas for goal in inventory["RULES"][area]
                 if goal in {"test-layers", "test-net", "test-swift-apps"}}
     build = bool(paths & (BUILD_INPUTS | {"Tests/Build/build-system-test.sh"}))
@@ -152,6 +154,8 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
             area = "Build checks"
         elif path in ("Tests/Lint/source-checks.sh", "Tests/Lint/boot-strings.sh"):
             area = "Lint"
+        elif path in covered and feature_edit("Makefile", evidence.get("Makefile", []), features, paths):
+            area = "Feature registration"
         elif path in (ENTRY, "Makefile") and feature_edit(path, evidence.get(path, []), features, paths):
             area = "Feature registration"
         elif path in DEVICE_FILES or path.startswith(("Kernel/Drivers/Virtio/", "Kernel/Support/Virtio/")):
@@ -166,7 +170,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
             area = "Application identity"
         else:
             area = fallback
-            build |= path == "Makefile"
+            build |= path == "Makefile" or path.startswith("mk/")
         areas[area].append(path)
 
     if phase == "integration":

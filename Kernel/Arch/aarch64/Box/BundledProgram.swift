@@ -7,7 +7,7 @@ import Support
 /// kernel's constants (`Box/bundle.S`). The hosted layer will give files instead; until then this
 /// list is every program a box can run.
 ///
-/// The cases are the Makefile's BUNDLED_PROGRAMS, in its order, which the bundle's table follows: a
+/// The cases are BUNDLED_PROGRAMS (mk/programs.mk), in its order, which the bundle's table follows: a
 /// host test compares the two lists (BundleListTests), and the table's length is checked against
 /// the cases before any program is read.
 public enum BundledProgram: UInt64, CaseIterable {

@@ -1,5 +1,6 @@
 """Select development checks from a local Git checkout. Explicit paths only preview a plan."""
 import argparse
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -197,6 +198,61 @@ def classify(path):
     return FALLBACK
 
 
+# The root Makefile includes rule files in this form only, one level deep. Each revision's own
+# include lines decide which files that revision's rules consist of.
+INCLUDE_LINE = re.compile(rb"include \$\(MAKEFILE_DIR\)/(mk/[a-z0-9-]+\.mk)")
+OTHER_INCLUDE = re.compile(rb"^ *(?:-|s)?include\b")
+# Evidence key: the included files whose every change the expanded rules account for.
+INCLUDES = "Included rule files"
+
+
+def expand(data, read):
+    """Splice each included rule file into the root text. None when an include is unusual or unreadable."""
+    lines, included = [], []
+    for line in data.split(b"\n"):
+        match = INCLUDE_LINE.fullmatch(line)
+        if match:
+            name = match[1].decode()
+            content = read(name)
+            if content is None or name in included or any(
+                    OTHER_INCLUDE.match(inner) for inner in content.split(b"\n")):
+                return None
+            included.append(name)
+            lines.append(content.removesuffix(b"\n"))
+        elif OTHER_INCLUDE.match(line):
+            return None
+        else:
+            lines.append(line)
+    return b"\n".join(lines), included
+
+
+def revision_file(git, rev, name):
+    """A regular file of a revision, or of the index when `rev` is empty."""
+    entry = git("ls-tree", rev, "--", name) if rev else git("ls-files", "--stage", "--", name)
+    return git("show", rev + ":" + name) if entry.startswith(b"100644 ") else None
+
+
+def worktree_file(cwd, name):
+    file = Path(cwd) / name
+    if file.is_symlink() or not file.is_file() or file.stat().st_mode & stat.S_IXUSR:
+        return None
+    return file.read_bytes()
+
+
+def expanded_snapshots(git, ancestor, cwd, snapshots):
+    """Expand the merge base, HEAD, index and working tree, each with its own included files."""
+    readers = [partial(revision_file, git, rev) for rev in (ancestor, "HEAD", "")]
+    readers.append(partial(worktree_file, cwd))
+    expanded, included = [], set()
+    for data, read in zip(snapshots, readers):
+        result = expand(data, read)
+        if result is None:
+            return None
+        expanded.append(result[0])
+        included.update(result[1])
+    return expanded, included
+
+
 def split_recipes(data):
     """Keep every byte outside simple, top-level test command blocks."""
     if any(token in data for token in (b"\0", b"\r", b".RECIPEPREFIX")):
@@ -249,7 +305,14 @@ def changed_recipes(git, ancestor, cwd, evidence=None):
     snapshots = [git("show", rev + ":Makefile") for rev in (ancestor, "HEAD", "")]
     snapshots.append(path.read_bytes())
     if evidence is not None:
+        # Only a local checkout can read the included files at each boundary. Without them a change to
+        # an included file is never a recipe edit, and the root's own recipes are compared alone.
+        expansion = expanded_snapshots(git, ancestor, cwd, snapshots)
+        if expansion is None:
+            return set()
+        snapshots, included = expansion
         evidence["Makefile"] = snapshots
+        evidence[INCLUDES] = sorted(included)
     changed = set()
     original = split_recipes(snapshots[0])
     if original is None:
@@ -295,13 +358,15 @@ def changes(base, cwd=".", evidence=None):
         if (file.is_file() and not file.is_symlink() and not file.stat().st_mode & stat.S_IXUSR
                 and all(mode.startswith(b"100644 ") for mode in modes)):
             evidence[entry] = [git("show", rev + ":" + entry) for rev in (ancestor, "HEAD", "")] + [file.read_bytes()]
-    return paths, changed_recipes(git, ancestor, cwd, evidence) if "Makefile" in paths else set()
+    rules = "Makefile" in paths or any(p.startswith("mk/") for p in paths)
+    return paths, changed_recipes(git, ancestor, cwd, evidence) if rules else set()
 
 
-def plan(paths, recipes=frozenset()):
+def plan(paths, recipes=frozenset(), covered=frozenset()):
+    """`covered` lists the included rule files whose changes are proven to be recipe edits."""
     by_area = defaultdict(list)
     for path in sorted(set(paths)):
-        if path == "Makefile" and recipes:
+        if (path == "Makefile" or path in covered) and recipes:
             for target in sorted(recipes):
                 by_area[f"Recipe for {target}"].append(path)
         else:

@@ -362,10 +362,10 @@ class DaytimeTests(unittest.TestCase):
         self.inv["RULES"] = {**planner["RULES"], "Network link": {"test-host", "test-net"},
                              "Apps": {"test-swift-apps"}, "Layers": {"test-layers"}}
 
-        def branch(paths, recipes):
+        def branch(paths, recipes, covered=frozenset()):
             extra = {"Domains/Network/Net.swift": "Network link", "Tests/Programs/app.py": "Apps",
                      "Tools/LayerViewer/view.swift": "Layers"}
-            areas, targets, count = plan(set(paths) - extra.keys(), recipes)
+            areas, targets, count = plan(set(paths) - extra.keys(), recipes, covered)
             for path in extra.keys() & set(paths):
                 areas[extra[path]].append(path)
             return areas, targets, count
@@ -456,13 +456,33 @@ class DaytimeTests(unittest.TestCase):
 
 
 class RecipeTests(TemporaryCheckout):
+    FULL_PLAN = "test test-uefi-kernel test-uefi test-uefi-direct test-build-system"
+
     def setUp(self):
         super().setUp()
         self.file = self.root / "Makefile"
         self.original = (ROOT / "Makefile").read_text()
         self.file.write_text(self.original)
-        self.git("commit", "-qam", "test rules")
+        (self.root / "mk").mkdir()
+        for rules in sorted((ROOT / "mk").glob("*.mk")):
+            (self.root / "mk" / rules.name).write_text(rules.read_text())
+        self.programs = self.root / "mk/programs.mk"
+        self.program_rules = self.programs.read_text()
+        self.git("add", ".")
+        self.git("commit", "-qm", "test rules")
         self.git("branch", "-f", "main")
+
+    def move_host_recipe_to_an_include(self):
+        """Commit a base whose test-host recipe lives in a new included file."""
+        recipe = re.search(r"(?m)^test-host: check-tools\n(?:\t.*\n)+", self.original)[0]
+        include = "include $(MAKEFILE_DIR)/mk/programs.mk\n"
+        root = self.original.replace(recipe, "").replace(include, include + "include $(MAKEFILE_DIR)/mk/host.mk\n")
+        (self.root / "mk/host.mk").write_text(recipe)
+        self.file.write_text(root)
+        self.git("add", ".")
+        self.git("commit", "-qm", "included recipe")
+        self.git("branch", "-f", "main")
+        return recipe
 
     def check_plan(self, targets, boots):
         result = self.invoke("--run")
@@ -496,6 +516,65 @@ class RecipeTests(TemporaryCheckout):
         self.git("add", "Makefile")
         self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
         self.check_plan("test test-uefi-kernel test-uefi test-uefi-direct test-build-system", FULL_BOOTS)
+
+    def test_included_recipe_alone(self):
+        recipe = self.move_host_recipe_to_an_include()
+        (self.root / "mk/host.mk").write_text(recipe + "\t@echo host\n")
+        self.check_plan("test-host", 0)
+
+    def test_included_and_root_recipes_together(self):
+        recipe = self.move_host_recipe_to_an_include()
+        (self.root / "mk/host.mk").write_text(recipe + "\t@echo host\n")
+        self.file.write_text(self.file.read_text().replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
+        self.check_plan("test-host test-uefi", 15)
+
+    def test_shared_setting_in_an_include_requires_full_coverage(self):
+        self.programs.write_text(self.program_rules + "FLAGS := changed\n")
+        self.check_plan(self.FULL_PLAN, FULL_BOOTS)
+
+    def test_shared_setting_in_an_include_beside_a_root_recipe(self):
+        self.programs.write_text(self.program_rules.replace("PROGRAM_C_FLAGS := ", "PROGRAM_C_FLAGS := -DCHANGED "))
+        self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
+        self.check_plan(self.FULL_PLAN, FULL_BOOTS)
+
+    def test_staged_include_setting_reverted_in_the_worktree(self):
+        self.programs.write_text(self.program_rules + "FLAGS := changed\n")
+        self.git("add", "mk/programs.mk")
+        self.programs.write_text(self.program_rules)
+        self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
+        self.check_plan(self.FULL_PLAN, FULL_BOOTS)
+
+    def test_added_or_removed_include_requires_full_coverage(self):
+        include = "include $(MAKEFILE_DIR)/mk/programs.mk\n"
+        (self.root / "mk/extra.mk").write_text("EXTRA := value\n")
+        self.file.write_text(self.original.replace(include, include + "include $(MAKEFILE_DIR)/mk/extra.mk\n"))
+        self.check_plan(self.FULL_PLAN, FULL_BOOTS)
+        (self.root / "mk/extra.mk").unlink()
+        self.file.write_text(self.original.replace(include, ""))
+        self.check_plan(self.FULL_PLAN, FULL_BOOTS)
+
+    def test_unusual_or_missing_includes_keep_full_coverage(self):
+        include = "include $(MAKEFILE_DIR)/mk/programs.mk\n"
+        for edit in ("-include $(MAKEFILE_DIR)/mk/programs.mk\n", "include mk/programs.mk\n",
+                     include + include):
+            with self.subTest(edit=edit):
+                self.file.write_text(self.original.replace(include, edit).replace(
+                    "test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
+                self.check_plan(self.FULL_PLAN, FULL_BOOTS)
+        self.file.write_text(self.original.replace("test-uefi:\n", "test-uefi:\n\t@echo loader\n"))
+        self.programs.unlink()
+        self.check_plan(self.FULL_PLAN, FULL_BOOTS)
+
+    def test_partial_evidence_never_narrows_an_include(self):
+        """A caller with only the root Makefile's snapshots cannot see an included recipe."""
+        recipe = self.move_host_recipe_to_an_include()
+        (self.root / "mk/host.mk").write_text(recipe + "\t@echo host\n")
+        paths, recipes = planner["changes"]("main", self.root)
+        self.assertEqual((paths, recipes), ({"mk/host.mk"}, set()))
+        self.assertEqual(set(plan(paths, recipes)[1]), planner["FULL"] | {"lint"})
+        policy = runpy.run_path(str(ROOT / "Tools/test-policy.py"))
+        targets = policy["select"](planner, paths, recipes, "merge", str(self.root), {})[1]
+        self.assertTrue(planner["FULL"] | {"test-build-system"} <= set(targets))
 
     def test_ambiguous_edits_keep_full_coverage(self):
         for edit in ["test-store: new-dependency\n", "test-store: $(KERNEL)\n\t@echo disk\nGLOBAL := x\n",

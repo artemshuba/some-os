@@ -217,7 +217,7 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   each. Freestanding C programs share `_start` in `Programs/runtime/start.c`. It
   calls `main` with the box's word and exits with its result. Swift programs have a
   [runtime of their own](#swift-application-runtime). The kernel has already set the stack
-  and zeroed `.bss`. The Makefile's `BUNDLED_PROGRAMS` lists the programs the kernel carries, in
+  and zeroed `.bss`. `BUNDLED_PROGRAMS` in [mk/programs.mk](../../mk/programs.mk) lists the programs the kernel carries, in
   the order of `BundledProgram`'s cases, which a host test compares (`BundleListTests`, which also
   finds every source listed); the build makes each image from it, fails for a name with no source
   even when an old image is left, copies it without symbols and debug information, which the loader
