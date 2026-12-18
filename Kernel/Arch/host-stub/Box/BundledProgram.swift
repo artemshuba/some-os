@@ -4,33 +4,33 @@ import Support
 /// runs nothing. The check of the hosted seam builds against it; see that file for what each
 /// member means.
 ///
-/// Its cases repeat the bundle's, as the modules above name them; their order means nothing here.
+/// Its cases and their raw values, the programs' IDs, repeat the bundle's, as the modules above name them.
 public enum BundledProgram: UInt64, CaseIterable {
-    case first
-    case intruder
-    case hijacker
-    case stackrunner
-    case undefined
-    case sandbox
-    case spinner
-    case twin
-    case hello
-    case grower
-    case writablecode
-    case recycler
-    case primes
-    case fpstate
-    case heapedge
-    case flooder
-    case version
-    case printer
-    case longline
-    case statistics
-    case objects
-    case copies
-    case exhaustion
-    case doublefree
-    case identity
+    case first = 0
+    case intruder = 1
+    case hijacker = 2
+    case stackrunner = 3
+    case undefined = 4
+    case sandbox = 5
+    case spinner = 6
+    case twin = 7
+    case hello = 8
+    case grower = 9
+    case writablecode = 10
+    case recycler = 11
+    case primes = 12
+    case fpstate = 13
+    case heapedge = 14
+    case flooder = 15
+    case version = 16
+    case printer = 17
+    case longline = 18
+    case statistics = 19
+    case objects = 20
+    case copies = 21
+    case exhaustion = 22
+    case doublefree = 23
+    case identity = 24
 
     public var argument: UInt64 {
         notHosted()

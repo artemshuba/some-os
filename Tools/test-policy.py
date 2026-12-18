@@ -65,6 +65,13 @@ def entry_scope(data, features):
     return text
 
 
+# The lists a self-test kernel is registered in: all of them, and the one of its program profile.
+SELFTEST_LISTS = ("SELFTEST_KERNELS :=", "SELFTEST_KERNELS_EMPTY :=", "SELFTEST_KERNELS_SWIFT_APPS :=",
+                  "SELFTEST_KERNELS_DIRECT :=")
+# The key of the Swift programs a change adds, whose declarations in mk/programs.mk are registrations.
+PROGRAM_DECLARATIONS = "$(call program,"
+
+
 def build_scope(data, features, modules):
     """Keep shared definitions and recipes while ignoring registered feature additions."""
     if any(token in data for token in (b"\0", b"\r", b".RECIPEPREFIX")):
@@ -94,6 +101,9 @@ def build_scope(data, features, modules):
                         for name in names}:
                 continue
             if "test-swift-apps" in features:
+                declared = re.match(r"^\$\(call program,[0-9]+,([a-z0-9]+),swift,", line)
+                if declared and declared[1] in modules.get(PROGRAM_DECLARATIONS, ()):
+                    continue
                 if re.match(r"^(SWIFT_(PROGRAM_(SUPPORT|LIBRARY)|RUNTIME_(HEADERS|SOURCES|OBJECTS)|"
                             r"HEAP_(SOURCES|HEADER|OBJECT)|"
                             r"OUTPUT_TEST(_SOURCES|_FLAGS)?|APPS_(LINE|WELL|END_LINE)|VERSION_(BANNER|NUMBERS))"
@@ -106,7 +116,8 @@ def build_scope(data, features, modules):
                 if line.startswith("PROGRAM_OBJECTS :="):
                     line = line.replace(" $(SWIFT_RUNTIME_OBJECTS)", "").replace(" $(SWIFT_HEAP_OBJECT)", "")
             # Only the modules present in this change can be newly registered.
-            for header, additions in {**modules, ".PHONY:": rules, "SELFTEST_KERNELS :=": names}.items():
+            selftests = {header: names for header in SELFTEST_LISTS}
+            for header, additions in {**modules, ".PHONY:": rules, **selftests}.items():
                 if line.startswith(header + " "):
                     line = header + " " + " ".join(x for x in line[len(header):].split() if x not in additions)
                     break
@@ -118,10 +129,10 @@ def feature_edit(path, versions, features, paths):
     if not features or len(versions) != 4 or len(set(versions)) == 1:
         return False
     modules = {}
-    for folder, var in (("Libraries", "SWIFT_LIBRARIES"), ("Domains", "DOMAINS"),
-                        ("Protocols", "PROTOCOLS"), ("Programs/swift", "BUNDLED_PROGRAMS")):
-        modules[var + " :="] = {p[len(folder)+1:].split("/")[0].removesuffix(".swift")
-                                for p in paths if p.startswith(folder + "/")}
+    for folder, var in (("Libraries", "SWIFT_LIBRARIES :="), ("Domains", "DOMAINS :="),
+                        ("Protocols", "PROTOCOLS :="), ("Programs/swift", PROGRAM_DECLARATIONS)):
+        modules[var] = {p[len(folder)+1:].split("/")[0].removesuffix(".swift")
+                        for p in paths if p.startswith(folder + "/")}
     try:
         scopes = [entry_scope(v, features) if path == ENTRY else build_scope(v, features, modules)
                   for v in versions]

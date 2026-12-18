@@ -1,0 +1,9 @@
+why: The inventory compares a new name with the IDs, so a program declared twice under one name is accepted.
+file: mk/programs.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL the inventory refuses a name declared twice
+--- old
+	$(if $(filter $(2),$(PROGRAM_NAMES)),$(call program-error,its name is declared twice,$(2))) \
+--- new
+	$(if $(filter $(2),$(PROGRAM_IDS)),$(call program-error,its name is declared twice,$(2))) \

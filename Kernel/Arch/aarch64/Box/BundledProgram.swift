@@ -7,86 +7,86 @@ import Support
 /// kernel's constants (`Box/bundle.S`). The hosted layer will give files instead; until then this
 /// list is every program a box can run.
 ///
-/// The cases are BUNDLED_PROGRAMS (mk/programs.mk), in its order, which the bundle's table follows: a
-/// host test compares the two lists (BundleListTests), and the table's length is checked against
-/// the cases before any program is read.
+/// Each case's raw value is its program's ID in the inventory (mk/programs.mk), which a host test
+/// compares with the cases (BundleListTests). The table has a row for every program, in the order of
+/// their IDs, which are its rows: its length is checked against the cases before any program is read.
 public enum BundledProgram: UInt64, CaseIterable {
     /// Writes one line and exits with 0: `Programs/first.S`.
-    case first
+    case first = 0
 
     /// Stores to the kernel's first page, and faults: `Programs/intruder.S`.
-    case intruder
+    case intruder = 1
 
     /// Branches to the kernel's first page, and faults: `Programs/hijacker.S`.
-    case hijacker
+    case hijacker = 2
 
     /// Branches to instructions it copied to its stack, and faults: `Programs/stackrunner.S`.
-    case stackrunner
+    case stackrunner = 3
 
     /// Runs an undefined instruction, and faults: `Programs/undefined.S`.
-    case undefined
+    case undefined = 4
 
     /// Asks for what it was not given, and checks each refusal: `Programs/sandbox.S`.
-    case sandbox
+    case sandbox = 5
 
     /// Branches to itself for ever: `Programs/spinner.S`.
-    case spinner
+    case spinner = 6
 
     /// Keeps the word it starts with through three rounds of spinning: `Programs/twin.S`.
-    case twin
+    case twin = 7
 
     /// Writes one line from C, with no library: `Programs/hello.c`.
-    case hello
+    case hello = 8
 
     /// Grows its heap, checks the pages, and is refused more than its budget: `Programs/grower.c`.
-    case grower
+    case grower = 9
 
     /// Has a segment both writable and executable, which the loader refuses: `Programs/writablecode.S`.
-    case writablecode
+    case writablecode = 10
 
     /// Checks its zeroed data and a page of heap are zero, then dirties them: `Programs/recycler.c`.
-    case recycler
+    case recycler = 11
 
     /// Sieves, prints, sorts and copies with the C library: `Programs/standard/primes.c`.
-    case primes
+    case primes = 12
 
     /// Sets the registers it shares with the kernel and checks they stay its own:
     /// `Programs/fpstate.c`.
-    case fpstate
+    case fpstate = 13
 
     /// Grows its heap past a table line with the last of its budget: `Programs/heapedge.c`.
-    case heapedge
+    case heapedge = 14
 
     /// Writes to its console for ever, until it waits for room: `Programs/flooder.c`.
-    case flooder
+    case flooder = 15
 
     /// Prints the system's name and version from `ProcessInfo` at EL0: `Programs/swift/version.swift`.
-    case version
+    case version = 16
 
     /// Prints values of several kinds and returns without ending its line: `Programs/swift/printer.swift`.
-    case printer
+    case printer = 17
 
     /// Prints one line longer than its buffer, without ending it: `Programs/swift/longline.swift`.
-    case longline
+    case longline = 18
 
     /// Grows an array, sums it and prints a string made from both: `Programs/swift/statistics.swift`.
-    case statistics
+    case statistics = 19
 
     /// Makes and drops objects that come to several budgets: `Programs/swift/objects.swift`.
-    case objects
+    case objects = 20
 
     /// Changes copies of an array and of long strings: `Programs/swift/copies.swift`.
-    case copies
+    case copies = 21
 
     /// Keeps every object it makes until its memory runs out, and faults: `Programs/swift/exhaustion.swift`.
-    case exhaustion
+    case exhaustion = 22
 
     /// Gives a block of memory back twice, and faults: `Programs/swift/doublefree.swift`.
-    case doublefree
+    case doublefree = 23
 
     /// Prints what `ProcessInfo` says about the system and how its versions compare:
     /// `Programs/swift/identity.swift`.
-    case identity
+    case identity = 24
 
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 

@@ -1,0 +1,9 @@
+why: Every declared program counts as complete, so a missing source reaches the compiler instead of its own error.
+file: mk/programs.mk
+build: check-tools
+test: test-build-system CHECKS=inventory
+sign: BUILD SYSTEM TEST: FAIL a program's missing source fails its image
+--- old
+COMPLETE_PROGRAMS := $(foreach name,$(PROGRAM_NAMES),$(if $(call program-missing,$(name)),,$(name)))
+--- new
+COMPLETE_PROGRAMS := $(PROGRAM_NAMES)

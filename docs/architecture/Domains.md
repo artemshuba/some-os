@@ -217,12 +217,18 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   each. Freestanding C programs share `_start` in `Programs/runtime/start.c`. It
   calls `main` with the box's word and exits with its result. Swift programs have a
   [runtime of their own](#swift-application-runtime). The kernel has already set the stack
-  and zeroed `.bss`. `BUNDLED_PROGRAMS` in [mk/programs.mk](../../mk/programs.mk) lists the programs the kernel carries, in
-  the order of `BundledProgram`'s cases, which a host test compares (`BundleListTests`, which also
-  finds every source listed); the build makes each image from it, fails for a name with no source
-  even when an old image is left, copies it without symbols and debug information, which the loader
-  never reads and the kernel's 2 MiB has no room for, and writes the list as `bundled-programs.h`,
-  from which `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
+  and zeroed `.bss`. The inventory in [mk/programs.mk](../../mk/programs.mk) declares each program
+  once: its ID, which is the raw value of its `BundledProgram` case, its name, its runtime (`asm`,
+  `c`, `picolibc` or `swift`), its source, the groups of kernels that carry it and any linker
+  scripts of its own. Make stops at a broken declaration, and a host test compares the declarations
+  with both enums and the program folders (`BundleListTests`). Each kind of kernel is built with a
+  program profile, the groups it carries: `direct`, `product`, `efi-test`, `swift-apps` or `empty`;
+  a kernel variant is pinned to its profile, and every self-test kernel has one. Until the bundle's
+  table carries the IDs, which are its rows, every profile carries every program. The build makes
+  each image by its runtime's rule, fails for a program whose source or script is gone even when an
+  old image is left, copies it without symbols and debug information, which the loader never reads
+  and the kernel's 2 MiB has no room for, and writes the list as `bundled-programs.h`, from which
+  `Box/bundle.S` makes the labels around each image's bytes (`.incbin`) and the table the kernel
   reads, whose length is checked against the cases. `heapedge` adds one section to the layout
   with a script of its own, `Programs/heapedge.ld`.
 - **The C library.** The programs in `Programs/standard/` are compiled against picolibc and

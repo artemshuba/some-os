@@ -1,76 +1,150 @@
 import Foundation
 import Testing
 
-/// The kernel's programs are listed twice: BUNDLED_PROGRAMS in the program rules, which the bundle's table
-/// is made from, and `BundledProgram`'s cases, whose raw values index that table. Both lists must
-/// name the same programs in the same order, and every program source must be in them.
+/// The kernel's programs are declared twice: once each in the inventory of the program rules
+/// (mk/programs.mk), which the bundle's table is made from, and as `BundledProgram`'s cases, whose raw
+/// values are the programs' IDs. Both must name the same programs with the same IDs, every program source
+/// must be declared, and each declaration must name its runtime and inputs as its files are.
 struct BundleListTests {
+    /// One `$(call program,ID,name,runtime,source,groups,extra linker scripts)` of the inventory.
+    private struct Declaration {
+        let id: UInt64
+        let name: String
+        let runtime: String
+        let source: String
+        let groups: [String]
+        let scripts: [String]
+    }
+
     /// The repository, whose root is four folders up from this file.
     private static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    @Test func theMakefilesListIsTheEnumsCases() throws {
-        let listed = try Self.makefileList()
+    /// How a declaration starts and ends, and how many fields it has.
+    private static let declarationPrefix = "$(call program,"
+    private static let declarationSuffix = ")"
+    private static let declarationFields = 6
 
-        #expect(!listed.isEmpty)
-        #expect(listed == (try Self.enumCases(in: "aarch64")))
+    /// The runtime of a source in each program folder, by its extension.
+    private static let runtimes: [String: [String: String]] = [
+        "Programs": ["S": "asm", "c": "c"], "Programs/standard": ["c": "picolibc"],
+        "Programs/swift": ["swift": "swift"],
+    ]
+
+    @Test func theInventoryIsTheEnumsCases() throws {
+        let declared = try Self.inventory().map { ($0.name, $0.id) }
+
+        #expect(!declared.isEmpty)
+        #expect(declared.map(\.0) == (try Self.enumCases(in: "aarch64")).map(\.0))
+        #expect(declared.map(\.1) == (try Self.enumCases(in: "aarch64")).map(\.1))
     }
 
-    @Test func hostedStubIncludesTheSamePrograms() throws {
-        #expect(try Self.enumCases(in: "host-stub") == Self.enumCases(in: "aarch64"))
+    @Test func hostedStubHasTheSameCasesAndIDs() throws {
+        let stub = try Self.enumCases(in: "host-stub")
+        let bundle = try Self.enumCases(in: "aarch64")
+
+        #expect(stub.map(\.0) == bundle.map(\.0))
+        #expect(stub.map(\.1) == bundle.map(\.1))
     }
 
-    @Test func everyProgramSourceIsBundled() throws {
-        let listed = Set(try Self.makefileList())
-        let manager = FileManager.default
-        var sources: [String] = []
+    /// The bundle finds a program by its row, so the IDs are the rows until its table carries them.
+    @Test func theIDsAreTheRows() throws {
+        let ids = try Self.inventory().map(\.id)
 
-        for (folder, extensions) in [
-            ("Programs", ["S", "c"]), ("Programs/standard", ["c"]), ("Programs/swift", ["swift"]),
-        ] {
-            let names = try manager.contentsOfDirectory(atPath: Self.root.appendingPathComponent(folder).path)
-            sources += names.filter { extensions.contains(($0 as NSString).pathExtension) }
-                .map { ($0 as NSString).deletingPathExtension }
+        #expect(ids == Array(0..<UInt64(ids.count)))
+    }
+
+    /// Anchors the inventory does not derive: the IDs and groups the product and its probes rely on.
+    @Test func theCommandsAndTheProbeKeepTheirIDsAndGroups() throws {
+        let byName = Dictionary(uniqueKeysWithValues: try Self.inventory().map { ($0.name, $0) })
+
+        #expect(byName["first"]?.id == 0)
+        #expect(byName["hello"]?.id == 8)
+        #expect(byName["version"]?.id == 16)
+        #expect(byName["identity"]?.id == 24)
+        #expect(byName["version"]?.groups == ["commands", "swift-apps"])
+        #expect(byName["hello"]?.groups == ["direct", "efi-probe"])
+        #expect(byName["heapedge"]?.scripts == ["Programs/heapedge.ld"])
+    }
+
+    @Test func everyProgramSourceIsDeclaredWithItsRuntime() throws {
+        let inventory = try Self.inventory()
+        let sources = try Self.programSources()
+
+        #expect(Set(inventory.map(\.source)) == Set(sources.keys), "each program source has one declaration")
+        #expect(Set(inventory.map(\.source)).count == inventory.count, "no two programs share a source")
+
+        for declaration in inventory {
+            #expect(sources[declaration.source] == declaration.runtime, "\(declaration.name)'s runtime")
         }
-
-        #expect(Set(sources) == listed, "each program source has one bundle entry")
-        #expect(sources.count == listed.count, "no two sources share a name")
     }
 
-    /// The names of `BUNDLED_PROGRAMS := ...` in the program rules the Makefile includes, with its continued
-    /// lines.
-    private static func makefileList() throws -> [String] {
+    @Test func everyExtraLinkerScriptIsThere() throws {
+        for declaration in try Self.inventory() {
+            for script in declaration.scripts {
+                #expect(script.hasSuffix(".ld"), "\(declaration.name): \(script)")
+                #expect(FileManager.default.fileExists(atPath: Self.root.appendingPathComponent(script).path))
+            }
+        }
+    }
+
+    /// The declarations of the inventory, in order. A line that starts as one and is not one fails the test.
+    private static func inventory() throws -> [Declaration] {
         let text = try String(contentsOf: root.appendingPathComponent("mk/programs.mk"), encoding: .utf8)
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var declarations: [Declaration] = []
 
-        guard let start = lines.firstIndex(where: { $0.hasPrefix("BUNDLED_PROGRAMS :=") }) else {
-            return []
+        for line in text.split(separator: "\n") where line.hasPrefix(declarationPrefix) {
+            let fields = line.dropFirst(declarationPrefix.count).dropLast(declarationSuffix.count)
+                .split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+
+            guard line.hasSuffix(declarationSuffix), fields.count == declarationFields, let id = UInt64(fields[0])
+            else {
+                Issue.record("not a declaration: \(line)")
+                continue
+            }
+
+            declarations.append(
+                Declaration(
+                    id: id, name: fields[1], runtime: fields[2], source: fields[3],
+                    groups: fields[4].split(separator: " ").map(String.init),
+                    scripts: fields[5].split(separator: " ").map(String.init)))
         }
 
-        var words: [String] = []
+        return declarations
+    }
 
-        for line in lines[start...] {
-            let content =
-                line.hasPrefix("BUNDLED_PROGRAMS :=") ? line.dropFirst("BUNDLED_PROGRAMS :=".count) : line[...]
-            words += content.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init).filter { $0 != "\\" }
+    /// Every program source in the program folders, with the runtime its folder and extension mean.
+    private static func programSources() throws -> [String: String] {
+        let manager = FileManager.default
+        var sources: [String: String] = [:]
 
-            if !line.hasSuffix("\\") {
-                break
+        for (folder, extensions) in runtimes {
+            let names = try manager.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)
+
+            for name in names {
+                if let runtime = extensions[(name as NSString).pathExtension] {
+                    sources["\(folder)/\(name)"] = runtime
+                }
             }
         }
 
-        return words
+        return sources
     }
 
-    /// The case names of `BundledProgram`, in order.
-    private static func enumCases(in architecture: String) throws -> [String] {
+    /// The case names of `BundledProgram` and their raw values, in order.
+    private static func enumCases(in architecture: String) throws -> [(String, UInt64)] {
         let url = root.appendingPathComponent("Kernel/Arch/\(architecture)/Box/BundledProgram.swift")
         let text = try String(contentsOf: url, encoding: .utf8)
 
         return text.split(separator: "\n").compactMap { line in
             let words = line.split(separator: " ")
-            return words.count == 2 && words[0] == "case" ? String(words[1]) : nil
+
+            guard words.count == 4, words[0] == "case", words[2] == "=", let value = UInt64(words[3]) else {
+                return nil
+            }
+
+            return (String(words[1]), value)
         }
     }
 }

@@ -1194,7 +1194,7 @@ build: $(KERNEL)
 
 # efi-kernel: build the real kernel that requires the firmware memory map.
 efi-kernel:
-	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-kernel VARIANT_DEFINES=-DEFI_KERNEL
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-kernel VARIANT_DEFINES=-DEFI_KERNEL PROGRAM_PROFILE=product
 
 # image: writes a new build/uefi/someOS.img containing the loader and the persistent kernel.
 image: efi-kernel
@@ -1220,7 +1220,8 @@ test-keyboard: efi-kernel
 # test-uefi-kernel: checks the real EFI kernel, its memory ownership and its console.
 # test-uefi-memory: only the part that compares the kernel's page frames with the firmware's map.
 test-uefi-kernel test-uefi-memory: efi-kernel
-	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-test VARIANT_DEFINES="-DEFI_KERNEL -DEFI_TEST"
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/efi-test VARIANT_DEFINES="-DEFI_KERNEL -DEFI_TEST" \
+		PROGRAM_PROFILE=efi-test
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.
@@ -1251,7 +1252,8 @@ RUN_DISPLAY_DIR = $(BUILD_DIR)/run-display
 # keeps the display's Swift logo on it for thirty seconds instead of one, time to resize the window,
 # which shows the whole screen only after that. The window closes when the kernel powers off.
 run-display:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(RUN_DISPLAY_DIR) VARIANT_DEFINES=-DDISPLAY_WATCHED
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(RUN_DISPLAY_DIR) VARIANT_DEFINES=-DDISPLAY_WATCHED \
+		PROGRAM_PROFILE=direct
 	python3 -I $(DISK_IMAGE_TOOL) keep $(RUN_DISK_IMAGE) $(DISK_SIZE)
 	$(QEMU) $(call with-disk-image,$(call with-window,$(QEMU_MACHINE_FLAGS)),$(RUN_DISK_IMAGE)) -serial stdio \
 		-kernel $(RUN_DISPLAY_DIR)/kernel.elf
@@ -1291,6 +1293,29 @@ SELFTEST_KERNEL_DEFINES_large-values := -DSELFTEST_LARGE_VALUES
 SELFTEST_KERNEL_DEFINES_storage-recovery := -DSELFTEST_STORAGE_RECOVERY
 SELFTEST_KERNEL_DEFINES_storage-replay := -DSELFTEST_STORAGE_REPLAY
 
+# The programs each self-test kernel carries, by its profile (mk/programs.mk). empty: the kernels that stop
+# before any program starts, or take a path of their own; swift-apps: the Swift applications' test, after
+# the ordinary sequence; direct: the rest, which run the ordinary sequence, or the part of it a boot
+# argument picks. Every self-test kernel is in exactly one list, or make stops.
+SELFTEST_KERNELS_EMPTY := net domain-stops hang trap fault fault-null fault-write fault-execute fault-overflow \
+	second-owner early-allocation interrupt-allocation
+SELFTEST_KERNELS_SWIFT_APPS := swift-apps
+SELFTEST_KERNELS_DIRECT := panic core-fault thread-overflow domain-kernel-trap stack-starvation console-writers \
+	task-switch exception-migration disk-departures short-replies storage-faults storage-limits storage-space \
+	large-values storage-recovery storage-replay
+SELFTEST_PROFILED_KERNELS := $(SELFTEST_KERNELS_EMPTY) $(SELFTEST_KERNELS_SWIFT_APPS) $(SELFTEST_KERNELS_DIRECT)
+
+$(if $(filter-out $(SELFTEST_KERNELS),$(SELFTEST_PROFILED_KERNELS)),$(error self-test kernels with a program \
+	profile but no entry in SELFTEST_KERNELS: $(filter-out $(SELFTEST_KERNELS),$(SELFTEST_PROFILED_KERNELS))))
+$(if $(filter-out $(SELFTEST_PROFILED_KERNELS),$(SELFTEST_KERNELS)),$(error self-test kernels with no program \
+	profile: $(filter-out $(SELFTEST_PROFILED_KERNELS),$(SELFTEST_KERNELS))))
+$(if $(filter $(words $(SELFTEST_KERNELS)),$(words $(SELFTEST_PROFILED_KERNELS))),,$(error a self-test kernel \
+	has more than one program profile))
+
+# The program profile of self-test kernel $(1).
+selftest-profile = $(if $(filter $(1),$(SELFTEST_KERNELS_EMPTY)),empty,$(if \
+	$(filter $(1),$(SELFTEST_KERNELS_SWIFT_APPS)),swift-apps,direct))
+
 # Default to eight concurrent self-test builds. Each build uses
 # `-j1` because whole-module compilation of Core already occupies a core.
 TEST_JOBS ?= 8
@@ -1301,7 +1326,7 @@ SELFTEST_KERNEL_TARGETS := $(addprefix selftest-kernel-,$(SELFTEST_KERNELS))
 # selftest-kernel-<name>: builds the self-test kernel <name> in $(BUILD_DIR)/selftest-<name>.
 $(SELFTEST_KERNEL_TARGETS): selftest-kernel-%:
 	@$(MAKE) -j1 --no-print-directory build BUILD_DIR=$(BUILD_DIR)/selftest-$* \
-		SELFTEST_DEFINES='$(SELFTEST_KERNEL_DEFINES_$*)'
+		SELFTEST_DEFINES='$(SELFTEST_KERNEL_DEFINES_$*)' PROGRAM_PROFILE=$(call selftest-profile,$*)
 
 # test-kernels: builds the normal kernel, then every self-test kernel, $(TEST_JOBS) at once, so that
 # the boot tests after it find them built. The normal kernel goes first: it builds the concurrency
@@ -1922,7 +1947,7 @@ GRAPHICS_KERNEL = $(GRAPHICS_DIR)/kernel.elf
 
 # graphics-kernel: builds the standalone graphics profile.
 graphics-kernel:
-	@$(MAKE) --no-print-directory build BUILD_DIR=$(GRAPHICS_DIR) VARIANT_DEFINES=-DGRAPHICS_DEMO
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(GRAPHICS_DIR) VARIANT_DEFINES=-DGRAPHICS_DEMO PROGRAM_PROFILE=empty
 
 # Keep interactive serial I/O in the terminal's foreground process group for both windowed demos.
 # run-graphics: shows the graphics samples for thirty seconds on a disposable machine.
@@ -2316,11 +2341,15 @@ test-exception-paths: $(KERNEL) | check-tools
 test-hosted-seam: | check-tools
 	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam '$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' $(DOMAINS)
 
-# test-build-system: checks the build's own rules in a scratch copy of the tree: rebuilds after a
-# deleted source or a changed flag, nothing to do when nothing changed, and `clean`'s refusals.
-# Not part of `test`: it builds the kernel several times.
+# Which of the build-system test's checks run: all when empty, or `inventory`.
+CHECKS :=
+
+# test-build-system: checks the build's own rules in a scratch copy of the tree: the program inventory's
+# refusals, rebuilds after a deleted source or a changed flag, nothing to do when nothing changed, and
+# `clean`'s refusals. Not part of `test`: it builds the kernel several times. `CHECKS=inventory` runs only
+# the inventory's checks, which build nothing.
 test-build-system:
-	sh $(BUILD_SYSTEM_TEST)
+	sh $(BUILD_SYSTEM_TEST) $(CHECKS)
 
 # What test-breakages reads and runs, and the breakages it tries: all when empty.
 BREAKAGES_DIR := Tests/Breakages

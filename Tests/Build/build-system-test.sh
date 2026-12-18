@@ -6,12 +6,16 @@
 #     when something did;
 #   - a restored source rebuilds again and succeeds;
 #   - a changed flag rebuilds, whether in an included rule file or on the command line;
+#   - the program inventory refuses a broken declaration, a kernel variant without a program profile,
+#     an unknown profile and a self-test kernel without one, and fails the image of a program whose
+#     source or linker script is gone;
 #   - `make clean` refuses a build directory that is not `build` or below it, from the command
 #     line, from MAKEFLAGS or from the environment, cannot have its check replaced, and cleans
 #     the Makefile's own tree when started from another directory.
 #
-# Usage: sh Tests/Build/build-system-test.sh   (from the repository root; `make test-build-system`
-#        runs it)
+# Usage: sh Tests/Build/build-system-test.sh [inventory]   (from the repository root; `make
+#        test-build-system` runs it, and `make test-build-system CHECKS=inventory` runs only the
+#        inventory's checks, which build nothing)
 #
 # Prints one line per check, "BUILD SYSTEM TEST: ok <check>" or "BUILD SYSTEM TEST: FAIL <check>"
 # followed by make's output, then a summary line, and exits 0 only when every check is ok. Only the
@@ -41,6 +45,7 @@ LINK_STEP='ld.lld'
 # A program a box runs, and what make prints for its image's link and for the bundle's assembly:
 # an edit to the program must reach the kernel through both.
 PROGRAM_SOURCE=Programs/first.S
+PROGRAM_IMAGE=build/programs/first.elf
 PROGRAM_STEP='-T Programs/box.ld -o build/programs/first.elf'
 BUNDLE_STEP='Box/bundle.S'
 
@@ -63,8 +68,20 @@ PROGRAM_RULES=mk/programs.mk
 C_PROGRAM_STEP='-o build/programs/hello.o'
 FLAGS_PRINTER=build-system-test-flags.mk
 
-# What make prints when a bundled program has no source.
+# What make prints when a bundled program has no source, and which source it names.
 SOURCELESS_PROGRAM_ERROR='the bundled program first has no source'
+MISSING_PROGRAM_SOURCE_ERROR='the bundled program first has no source or script it names: Programs/first.S'
+
+# A program declared in the inventory and its declaration's start, which the inventory's checks change,
+# and a program linked with a script of its own and what make prints when that script is gone.
+DECLARATION='$(call program,1,intruder,asm,Programs/intruder.S,direct,)'
+DECLARATION_START='^\$(call program,1,intruder,asm,Programs/intruder.S,'
+SCRIPT_PROGRAM_IMAGE=build/programs/heapedge.elf
+PROGRAM_SCRIPT=Programs/heapedge.ld
+MISSING_SCRIPT_ERROR='the bundled program heapedge has no source or script it names: Programs/heapedge.ld'
+
+# A self-test kernel of each profile's list in the Makefile.
+SELFTEST_PROFILE_LIST='^SELFTEST_KERNELS_SWIFT_APPS := swift-apps$'
 
 # A header picolibc's step installs, and what make prints for that step.
 PICOLIBC_HEADER=build/picolibc/install/include/stdio.h
@@ -122,6 +139,17 @@ scratch_make() {
     make -C "$scratch" --no-print-directory "$@" > "$output" 2>&1
 }
 
+# Prints the summary line and exits: 0 only when every check was ok.
+report() {
+    if [ "$failures" -eq 0 ]; then
+        echo "BUILD SYSTEM TEST: passed, $checks checks"
+        exit 0
+    fi
+
+    echo "BUILD SYSTEM TEST: $failures of $checks checks failed"
+    exit 1
+}
+
 # Succeeds when make's last output contains the text $1.
 printed() {
     grep -qF -e "$1" "$output"
@@ -131,6 +159,112 @@ printed() {
 printed_nothing() {
     ! grep -v "^make: Nothing to be done for" "$output" | grep -q .
 }
+
+# MARK: - Checks: the program inventory
+
+# Make stops while it reads the rules, before it builds anything, so `make -n clean` is enough to see it.
+reads_rules() { scratch_make -n clean; }
+
+# Changes one line of the file $1 with the sed command $2, reads the rules, and puts the file back. Succeeds
+# when make stopped and printed $3, and the line had been changed.
+refuses_edit() {
+    file="$scratch/$1"
+    cp "$file" "$file.saved" || return 1
+    sed -e "$2" "$file.saved" > "$file"
+    if cmp -s "$file" "$file.saved"; then
+        echo "the sed command $2 changed nothing in $1" > "$output"
+        status=1
+    else
+        ! reads_rules && printed "$3"
+        status=$?
+    fi
+    mv "$file.saved" "$file"
+    return $status
+}
+
+# Changes the declaration of DECLARATION with the sed replacement $1: make must stop and print $2.
+refuses_declaration() { refuses_edit "$PROGRAM_RULES" "s|$DECLARATION_START|$1|" "$2"; }
+
+reads_the_inventory() { reads_rules && grep -qF -e "$DECLARATION" "$scratch/$PROGRAM_RULES"; }
+refuses_a_second_name() {
+    refuses_declaration '$(call program,1,first,asm,Programs/intruder.S,' 'program first: its name is declared twice'
+}
+refuses_a_second_id() {
+    refuses_declaration '$(call program,0,intruder,asm,Programs/intruder.S,' "program intruder: ID 0 is another program's"
+}
+refuses_a_skipped_row() {
+    refuses_declaration '$(call program,26,intruder,asm,Programs/intruder.S,' "program intruder: ID '26' is not its row 1"
+}
+refuses_a_second_source() {
+    refuses_declaration '$(call program,1,intruder,asm,Programs/first.S,' \
+        "program intruder: Programs/first.S is another program's source"
+}
+refuses_an_unknown_runtime() {
+    refuses_declaration '$(call program,1,intruder,rust,Programs/intruder.S,' "program intruder: runtime 'rust' is not one of"
+}
+refuses_an_unknown_group() {
+    refuses_edit "$PROGRAM_RULES" 's|^\(\$(call program,1,intruder,asm,Programs/intruder.S,\)direct,|\1drect,|' \
+        "program intruder: group 'drect' is not one of"
+}
+refuses_no_group() {
+    refuses_edit "$PROGRAM_RULES" 's|^\(\$(call program,1,intruder,asm,Programs/intruder.S,\)direct,|\1,|' \
+        'program intruder: it is in no group'
+}
+refuses_an_unknown_profile() {
+    ! scratch_make -n clean PROGRAM_PROFILE=bogus && printed "PROGRAM_PROFILE 'bogus' is not one of"
+}
+refuses_an_unknown_variant() {
+    ! scratch_make -n clean VARIANT_DEFINES=-DBUILD_SYSTEM_TEST_VARIANT \
+        && printed "the kernel variant '-DBUILD_SYSTEM_TEST_VARIANT' has no program profile"
+}
+refuses_another_profile_for_a_pinned_variant() {
+    ! scratch_make -n clean VARIANT_DEFINES=-DEFI_KERNEL PROGRAM_PROFILE=direct \
+        && printed "the kernel variant '-DEFI_KERNEL' is built with the product programs, not direct"
+}
+refuses_a_selftest_without_a_profile() {
+    refuses_edit Makefile "s/$SELFTEST_PROFILE_LIST/SELFTEST_KERNELS_SWIFT_APPS :=/" \
+        'self-test kernels with no program profile: swift-apps'
+}
+refuses_a_selftest_with_two_profiles() {
+    refuses_edit Makefile "s/$SELFTEST_PROFILE_LIST/SELFTEST_KERNELS_SWIFT_APPS := swift-apps panic/" \
+        'a self-test kernel has more than one program profile'
+}
+
+# Moves the file $1 aside, builds the image $2, and puts the file back. Succeeds when the build failed and
+# printed $3. The image's rule fails before it compiles, so nothing else need be built.
+missing_input_fails() {
+    mv "$scratch/$1" "$scratch/program-input"
+    ! scratch_make "$2" && printed "$3"
+    status=$?
+    mv "$scratch/program-input" "$scratch/$1"
+    return $status
+}
+missing_source_fails_the_image() {
+    missing_input_fails "$PROGRAM_SOURCE" "$PROGRAM_IMAGE" "$MISSING_PROGRAM_SOURCE_ERROR"
+}
+missing_script_fails_the_image() {
+    missing_input_fails "$PROGRAM_SCRIPT" "$SCRIPT_PROGRAM_IMAGE" "$MISSING_SCRIPT_ERROR"
+}
+
+check "the rules read the inventory" reads_the_inventory
+check "the inventory refuses a name declared twice" refuses_a_second_name
+check "the inventory refuses an ID declared twice" refuses_a_second_id
+check "the inventory refuses an ID that is not the program's row" refuses_a_skipped_row
+check "the inventory refuses a source declared twice" refuses_a_second_source
+check "the inventory refuses an unknown runtime" refuses_an_unknown_runtime
+check "the inventory refuses an unknown group" refuses_an_unknown_group
+check "the inventory refuses a program in no group" refuses_no_group
+check "the rules refuse an unknown program profile" refuses_an_unknown_profile
+check "the rules refuse a kernel variant with no program profile" refuses_an_unknown_variant
+check "the rules refuse another profile for a variant pinned to one" refuses_another_profile_for_a_pinned_variant
+check "the rules refuse a self-test kernel with no program profile" refuses_a_selftest_without_a_profile
+check "the rules refuse a self-test kernel with two program profiles" refuses_a_selftest_with_two_profiles
+check "a program's missing source fails its image" missing_source_fails_the_image
+check "a program's missing linker script fails its image" missing_script_fails_the_image
+
+if [ "${1:-}" = inventory ]; then
+    report
+fi
 
 # MARK: - Checks: up to date
 
@@ -351,9 +485,4 @@ check "clean started from another directory cleans the Makefile's tree" cleans_f
 
 # MARK: - Report
 
-if [ "$failures" -eq 0 ]; then
-    echo "BUILD SYSTEM TEST: passed, $checks checks"
-else
-    echo "BUILD SYSTEM TEST: $failures of $checks checks failed"
-    exit 1
-fi
+report

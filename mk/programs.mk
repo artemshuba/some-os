@@ -1,5 +1,6 @@
-# The embedded programs: the list the kernel's bundle carries, where each program's source is, how
-# each kind is compiled and linked, and the stripped copies and generated list the bundle includes.
+# The embedded programs: the inventory of every program the kernel can carry, the profile that picks the
+# programs of each kind of kernel, how each runtime's programs are compiled and linked, and the stripped
+# copies and generated list the bundle includes.
 #
 # Included by the root Makefile in its "Sources and output" section, after the kernel's module paths and
 # before the flags: ASSEMBLY_FLAGS reads PROGRAM_DIR when it is defined, and the kernel's rules use
@@ -7,17 +8,130 @@
 # Every rule here lists this file beside the Makefile, so a change to a flag or a list here reruns the
 # steps that read it.
 
+# MARK: - Inventory
+
+# Every program the kernel can carry, declared once:
+#
+#     $(call program,ID,name,runtime,source,groups,extra linker scripts)
+#
+# - ID: the raw value of the program's `BundledProgram` case in both architectures (Kernel/Arch/*/Box/), a
+#   decimal number never given to another program, even a removed one. While the bundle finds a program
+#   by its row, the IDs are 0, 1, 2, ... in the order of the declarations, as the rows are.
+# - name: one word, the program's name in the bundle and its case's name.
+# - runtime: one of PROGRAM_RUNTIMES. `asm` is assembled alone; `c` is freestanding C, started by
+#   Programs/runtime/; `picolibc` is C on the C library and its port, Programs/libc/; `swift` is Embedded
+#   Swift on the Swift programs' runtime, Programs/swift/runtime/.
+# - source: the program's one source, from the repository root; no two programs share one.
+# - groups: one or more of PROGRAM_GROUPS; a profile carries the programs of its groups (Profiles, below).
+# - extra linker scripts: scripts linked after the runtime's own, in that order, each also a prerequisite.
+#
+# A declaration that breaks one of these rules stops make. A source or script that is missing fails the
+# build of the program's image instead, even with an image left from an earlier build, so that `clean`
+# still runs. BundleListTests compares the declarations with both enums and the program folders.
+#
+# Carrying a program lets no one start it: the command interpreter starts only the commands it names
+# (Kernel/Core/Boot/ProductBoot.swift), and a test only the cases it asks for.
+PROGRAM_RUNTIMES := asm c picolibc swift
+PROGRAM_GROUPS := direct commands efi-probe swift-apps
+PROGRAM_IDS :=
+PROGRAM_NAMES :=
+PROGRAM_SOURCES :=
+
+# Stops make: the declaration of program $(2) breaks the rule $(1).
+program-error = $(error mk/programs.mk: program $(strip $(2)): $(1))
+
+# Checks one declaration, the arguments of `program`, and records it as PROGRAM_<field>_<name>.
+program = $(strip \
+	$(if $(filter 1,$(words $(2))),,$(call program-error,a name is one word,$(2))) \
+	$(if $(filter $(2),$(PROGRAM_NAMES)),$(call program-error,its name is declared twice,$(2))) \
+	$(if $(filter $(strip $(1)),$(PROGRAM_IDS)),$(call program-error,ID $(strip $(1)) is another program's,$(2))) \
+	$(if $(filter $(words $(PROGRAM_IDS)),$(strip $(1))),,$(call program-error,ID '$(strip $(1))' is not its row $(words $(PROGRAM_IDS)),$(2))) \
+	$(if $(filter $(PROGRAM_RUNTIMES),$(3)),,$(call program-error,runtime '$(strip $(3))' is not one of $(PROGRAM_RUNTIMES),$(2))) \
+	$(if $(filter 1,$(words $(3))),,$(call program-error,it has one runtime,$(2))) \
+	$(if $(filter 1,$(words $(4))),,$(call program-error,it has one source,$(2))) \
+	$(if $(filter $(strip $(4)),$(PROGRAM_SOURCES)),$(call program-error,$(strip $(4)) is another program's source,$(2))) \
+	$(if $(strip $(5)),,$(call program-error,it is in no group,$(2))) \
+	$(if $(filter-out $(PROGRAM_GROUPS),$(5)),$(call program-error,group '$(filter-out $(PROGRAM_GROUPS),$(5))' is not one of $(PROGRAM_GROUPS),$(2))) \
+	$(eval PROGRAM_IDS += $(strip $(1))) \
+	$(eval PROGRAM_NAMES += $(strip $(2))) \
+	$(eval PROGRAM_SOURCES += $(strip $(4))) \
+	$(eval PROGRAM_ID_$(strip $(2)) := $(strip $(1))) \
+	$(eval PROGRAM_RUNTIME_$(strip $(2)) := $(strip $(3))) \
+	$(eval PROGRAM_SOURCE_$(strip $(2)) := $(strip $(4))) \
+	$(eval PROGRAM_GROUPS_$(strip $(2)) := $(strip $(5))) \
+	$(eval PROGRAM_EXTRA_SCRIPTS_$(strip $(2)) := $(strip $(6))))
+
+#              id,name,runtime,source,groups,extra linker scripts
+$(call program,0,first,asm,Programs/first.S,direct,)
+$(call program,1,intruder,asm,Programs/intruder.S,direct,)
+$(call program,2,hijacker,asm,Programs/hijacker.S,direct,)
+$(call program,3,stackrunner,asm,Programs/stackrunner.S,direct,)
+$(call program,4,undefined,asm,Programs/undefined.S,direct,)
+$(call program,5,sandbox,asm,Programs/sandbox.S,direct,)
+$(call program,6,spinner,asm,Programs/spinner.S,direct,)
+$(call program,7,twin,asm,Programs/twin.S,direct,)
+$(call program,8,hello,c,Programs/hello.c,direct efi-probe,)
+$(call program,9,grower,c,Programs/grower.c,direct,)
+$(call program,10,writablecode,asm,Programs/writablecode.S,direct,)
+$(call program,11,recycler,c,Programs/recycler.c,direct,)
+$(call program,12,primes,picolibc,Programs/standard/primes.c,direct,)
+$(call program,13,fpstate,c,Programs/fpstate.c,direct,)
+$(call program,14,heapedge,c,Programs/heapedge.c,direct,Programs/heapedge.ld)
+$(call program,15,flooder,c,Programs/flooder.c,direct,)
+$(call program,16,version,swift,Programs/swift/version.swift,commands swift-apps,)
+$(call program,17,printer,swift,Programs/swift/printer.swift,swift-apps,)
+$(call program,18,longline,swift,Programs/swift/longline.swift,swift-apps,)
+$(call program,19,statistics,swift,Programs/swift/statistics.swift,swift-apps,)
+$(call program,20,objects,swift,Programs/swift/objects.swift,swift-apps,)
+$(call program,21,copies,swift,Programs/swift/copies.swift,swift-apps,)
+$(call program,22,exhaustion,swift,Programs/swift/exhaustion.swift,swift-apps,)
+$(call program,23,doublefree,swift,Programs/swift/doublefree.swift,swift-apps,)
+$(call program,24,identity,swift,Programs/swift/identity.swift,swift-apps,)
+
+# MARK: - Profiles
+
+# The groups of programs each kind of kernel carries. A profile with no group is declared empty, which a
+# misspelt profile is not: that stops make.
+PROGRAM_PROFILES := direct product efi-test swift-apps empty
+PROGRAM_PROFILE_GROUPS_direct := direct
+PROGRAM_PROFILE_GROUPS_product := commands
+PROGRAM_PROFILE_GROUPS_efi-test := commands efi-probe
+PROGRAM_PROFILE_GROUPS_swift-apps := direct swift-apps
+PROGRAM_PROFILE_GROUPS_empty :=
+
+$(foreach profile,$(PROGRAM_PROFILES),$(if $(filter undefined,$(origin PROGRAM_PROFILE_GROUPS_$(profile))), \
+	$(error mk/programs.mk: profile $(profile) declares no groups, not even none)))
+$(foreach profile,$(PROGRAM_PROFILES),$(if $(filter-out $(PROGRAM_GROUPS),$(PROGRAM_PROFILE_GROUPS_$(profile))), \
+	$(error mk/programs.mk: profile $(profile) names a group that is not one of $(PROGRAM_GROUPS))))
+
+# The profile each kernel variant (VARIANT_DEFINES, its defines joined by +) is pinned to. A kernel with
+# no variant, as every self-test kernel is, takes the profile its target gives in PROGRAM_PROFILE, or
+# direct. A variant not listed here stops make, as does a profile its variant does not allow.
+PROGRAM_VARIANT := $(or $(subst $(empty) ,+,$(strip $(VARIANT_DEFINES))),none)
+PROGRAM_VARIANT_PROFILE_none :=
+PROGRAM_VARIANT_PROFILE_-DDISPLAY_WATCHED := direct
+PROGRAM_VARIANT_PROFILE_-DEFI_KERNEL := product
+PROGRAM_VARIANT_PROFILE_-DEFI_KERNEL+-DEFI_TEST := efi-test
+PROGRAM_VARIANT_PROFILE_-DGRAPHICS_DEMO := empty
+PROGRAM_PROFILE ?= $(or $(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT)),direct)
+
+$(if $(filter undefined,$(origin PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT))), \
+	$(error the kernel variant '$(VARIANT_DEFINES)' has no program profile in mk/programs.mk))
+$(if $(and $(filter 1,$(words $(PROGRAM_PROFILE))),$(filter $(PROGRAM_PROFILE),$(PROGRAM_PROFILES))),, \
+	$(error PROGRAM_PROFILE '$(PROGRAM_PROFILE)' is not one of $(PROGRAM_PROFILES)))
+$(if $(filter-out $(PROGRAM_PROFILE),$(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT))), \
+	$(error the kernel variant '$(VARIANT_DEFINES)' is built with the $(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT)) \
+	programs, not $(PROGRAM_PROFILE)))
+
+# The programs this kernel carries, in the order of their IDs. Every profile carries every program while the
+# bundle finds a program by its row: a program left out would move the rows after it.
+BUNDLED_PROGRAMS := $(strip $(PROGRAM_NAMES))
+
 # MARK: - Programs and their outputs
 
-# The programs boxes run, built apart from the kernel and carried in its image (the bundle), in the
-# order of `BundledProgram`'s cases, which a host test compares (BundleListTests). Each is one ELF
-# executable from one source: Programs/<name>.S; Programs/<name>.c, linked with Programs/runtime/;
-# Programs/swift/<name>.swift, linked with the Swift programs' own runtime (Programs/swift/runtime/);
-# or Programs/standard/<name>.c, linked with the C library and its port (Programs/libc/). The
-# bundle's table is made from this list too, so a name has its row and its image or the build fails.
-BUNDLED_PROGRAMS := first intruder hijacker stackrunner undefined sandbox spinner twin hello grower \
-	writablecode recycler primes fpstate heapedge flooder version printer longline \
-	statistics objects copies exhaustion doublefree identity
+# Each program is one ELF executable from its source, linked with its runtime's start and library, and
+# carried in the kernel's image (the bundle), whose table is made from BUNDLED_PROGRAMS: a name has its
+# row and its image or the build fails.
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
@@ -25,13 +139,22 @@ PROGRAM_HEADERS := $(PROGRAM_INCLUDE_DIR)/Trap.h
 PROGRAM_RUNTIME_SOURCES := $(sort $(wildcard Programs/runtime/*.c))
 PROGRAM_RUNTIME_OBJECTS := $(patsubst Programs/%.c,$(PROGRAM_DIR)/%.o,$(PROGRAM_RUNTIME_SOURCES))
 
-# The source of bundled program $(1), or nothing when it has none.
-program-source = $(firstword $(wildcard Programs/$(1).S Programs/$(1).c Programs/standard/$(1).c Programs/swift/$(1).swift))
+# The inputs of program $(1), its source and extra scripts, that are not there, from the source root.
+program-missing = $(filter-out $(patsubst $(MAKEFILE_DIR)/%,%,$(wildcard $(addprefix $(MAKEFILE_DIR)/, \
+	$(PROGRAM_SOURCE_$(1)) $(PROGRAM_EXTRA_SCRIPTS_$(1))))),$(PROGRAM_SOURCE_$(1)) $(PROGRAM_EXTRA_SCRIPTS_$(1)))
 
-# The images of the bundled programs whose source matches the pattern $(1).
-program-images = $(foreach program,$(BUNDLED_PROGRAMS),$(if $(filter $(1),$(call program-source,$(program))),$(PROGRAM_DIR)/$(program).elf))
+# The programs whose inputs are all there, and the rest, whose images fail.
+COMPLETE_PROGRAMS := $(foreach name,$(PROGRAM_NAMES),$(if $(call program-missing,$(name)),,$(name)))
+INCOMPLETE_PROGRAMS := $(filter-out $(COMPLETE_PROGRAMS),$(PROGRAM_NAMES))
 
-SWIFT_PROGRAM_IMAGES := $(call program-images,Programs/swift/%.swift)
+# The images, or the objects, of the complete programs of runtime $(1).
+program-images = $(foreach name,$(COMPLETE_PROGRAMS),$(if $(filter $(1),$(PROGRAM_RUNTIME_$(name))),$(PROGRAM_DIR)/$(name).elf))
+program-objects = $(patsubst %.elf,%.o,$(call program-images,$(1)))
+
+# The object program $(1) is compiled to: a program on the C library has its own folder.
+program-object = $(PROGRAM_DIR)/$(if $(filter picolibc,$(PROGRAM_RUNTIME_$(1))),standard/)$(1).o
+
+SWIFT_PROGRAM_IMAGES := $(call program-images,swift)
 SWIFT_PROGRAM_OBJECTS := $(SWIFT_PROGRAM_IMAGES:.elf=.o)
 
 # What every Swift program is linked with: its start, its output and its heap, from
@@ -56,11 +179,13 @@ SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift $(sort $(wildcard Ke
 SWIFT_HEAP_OBJECT := $(PROGRAM_DIR)/swift/runtime/heap.o
 SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) \
 	$(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
-ASSEMBLY_PROGRAM_IMAGES := $(call program-images,Programs/%.S)
-STANDARD_PROGRAM_IMAGES := $(call program-images,Programs/standard/%.c)
-C_PROGRAM_IMAGES := $(filter-out $(STANDARD_PROGRAM_IMAGES),$(call program-images,Programs/%.c))
+ASSEMBLY_PROGRAM_IMAGES := $(call program-images,asm)
+ASSEMBLY_PROGRAM_OBJECTS := $(call program-objects,asm)
+C_PROGRAM_IMAGES := $(call program-images,c)
+C_PROGRAM_OBJECTS := $(call program-objects,c)
+STANDARD_PROGRAM_IMAGES := $(call program-images,picolibc)
 STANDARD_PROGRAM_OBJECTS := $(patsubst $(PROGRAM_DIR)/%.elf,$(PROGRAM_DIR)/standard/%.o,$(STANDARD_PROGRAM_IMAGES))
-SOURCELESS_PROGRAM_IMAGES := $(foreach program,$(BUNDLED_PROGRAMS),$(if $(call program-source,$(program)),,$(PROGRAM_DIR)/$(program).elf))
+INCOMPLETE_PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(INCOMPLETE_PROGRAMS))
 
 # The bundle's list, made from BUNDLED_PROGRAMS: `BUNDLED_PROGRAMS(row)` expands to `row(name,
 # "bundled/name.elf")` for each program, in order, which `Box/bundle.S` uses for its labels and its table.
@@ -75,7 +200,7 @@ PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(BUNDLED_PROGRAMS))
 # The programs as the kernel carries them: the same segments without symbols and debug information,
 # which the loader never reads and the kernel's 2 MiB slot has no room for.
 BUNDLED_IMAGES := $(patsubst %,$(PROGRAM_DIR)/bundled/%.elf,$(BUNDLED_PROGRAMS))
-PROGRAM_OBJECTS := $(patsubst %.elf,%.o,$(ASSEMBLY_PROGRAM_IMAGES) $(C_PROGRAM_IMAGES)) $(PROGRAM_RUNTIME_OBJECTS) \
+PROGRAM_OBJECTS := $(ASSEMBLY_PROGRAM_OBJECTS) $(C_PROGRAM_OBJECTS) $(PROGRAM_RUNTIME_OBJECTS) \
 	$(SWIFT_PROGRAM_OBJECTS) $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) $(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
 
 # picolibc, the C library: `Tools/build-picolibc.sh` builds it from its source archive into
@@ -110,21 +235,27 @@ BUNDLE_OBJECT := $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Box/bundle.o
 
 # MARK: - Rules
 
-# The programs the bundle carries (Kernel/Arch/aarch64/Box/bundle.S): each assembled or compiled
-# from `Programs/`, and linked at the start of a box's region by `Programs/box.ld` into an ELF
-# executable, which the kernel's loader reads (Kernel/Support/Box/ELFImage.swift).
-$(PROGRAM_DIR)/%.o: Programs/%.S $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
-	@$(BUILD_STEP) $(CLANG) -target $(TARGET) -g -I $(PROGRAM_INCLUDE_DIR) -c -o $@ $<
+# The programs the bundle carries (Kernel/Arch/aarch64/Box/bundle.S): each assembled or compiled by its
+# runtime's rule from the source its declaration names, which is a prerequisite of its object, and
+# linked at the start of a box's region by `Programs/box.ld` into an ELF executable, which the kernel's
+# loader reads (Kernel/Support/Box/ELFImage.swift).
+$(foreach name,$(COMPLETE_PROGRAMS),$(eval $(call program-object,$(name)): $(PROGRAM_SOURCE_$(name))))
 
-$(PROGRAM_DIR)/%.o: Programs/%.c $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
+$(ASSEMBLY_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) -target $(TARGET) -g -I $(PROGRAM_INCLUDE_DIR) -c -o $@ $(PROGRAM_SOURCE_$*)
+
+$(C_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $(PROGRAM_SOURCE_$*)
+
+$(PROGRAM_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/%.c $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<
 
 $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_LINKER_SCRIPT) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $<
 
 # Compile each Swift application in isolation, with no kernel module search paths.
-$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/swift/%.swift $(SWIFT_PROGRAM_SUPPORT) Makefile mk/programs.mk FORCE | check-tools
-	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -c -o $@ $< $(SWIFT_PROGRAM_SUPPORT)
+$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(SWIFT_PROGRAM_SUPPORT) Makefile mk/programs.mk FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -c -o $@ $(PROGRAM_SOURCE_$*) $(SWIFT_PROGRAM_SUPPORT)
 
 $(SWIFT_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: Programs/%.c $(SWIFT_RUNTIME_HEADERS) $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<
@@ -146,9 +277,8 @@ $(LIBC_PORT_OBJECTS): $(PROGRAM_DIR)/libc/%.o: $(LIBC_PORT_DIR)/%.c $(LIBC_PORT_
 	$(PICOLIBC_LIBRARY) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(STANDARD_C_FLAGS) -c -o $@ $<
 
-$(STANDARD_PROGRAM_OBJECTS): $(PROGRAM_DIR)/standard/%.o: Programs/standard/%.c $(PICOLIBC_LIBRARY) Makefile mk/programs.mk FORCE \
-	| check-tools
-	@$(BUILD_STEP) $(CLANG) $(STANDARD_C_FLAGS) -c -o $@ $<
+$(STANDARD_PROGRAM_OBJECTS): $(PROGRAM_DIR)/standard/%.o: $(PICOLIBC_LIBRARY) Makefile mk/programs.mk FORCE | check-tools
+	@$(BUILD_STEP) $(CLANG) $(STANDARD_C_FLAGS) -c -o $@ $(PROGRAM_SOURCE_$*)
 
 $(STANDARD_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/standard/%.o $(LIBC_PORT_OBJECTS) $(PICOLIBC_LIBRARY) \
 	$(PROGRAM_LINKER_SCRIPT) Makefile mk/programs.mk FORCE | check-tools
@@ -169,13 +299,16 @@ $(PICOLIBC_LIBRARY): $(wildcard $(PICOLIBC_ARCHIVE)) $(PICOLIBC_SCRIPT) FORCE | 
 	@bash Tools/build-step.sh "$@" $(PICOLIBC_STEP_MODE) $(filter-out FORCE,$^) -- \
 		bash $(PICOLIBC_SCRIPT) $(PICOLIBC_ARCHIVE) $(PICOLIBC_SOURCE_DIR) $(TOOLCHAIN_BIN) $(CMAKE) $(PICOLIBC_DIR)
 
-# heapedge is linked with a second script, which adds its `.edge` section to box.ld's layout.
-$(PROGRAM_DIR)/heapedge.elf: Programs/heapedge.ld
-$(PROGRAM_DIR)/heapedge.elf: PROGRAM_LINK_FLAGS += -T Programs/heapedge.ld
+# A program's extra linker scripts, after box.ld, in the order of its declaration: heapedge's adds its
+# `.edge` section to box.ld's layout.
+$(foreach name,$(COMPLETE_PROGRAMS),$(if $(PROGRAM_EXTRA_SCRIPTS_$(name)), \
+	$(eval $(PROGRAM_DIR)/$(name).elf: $(PROGRAM_EXTRA_SCRIPTS_$(name))) \
+	$(eval $(PROGRAM_DIR)/$(name).elf: PROGRAM_LINK_FLAGS += $(addprefix -T ,$(PROGRAM_EXTRA_SCRIPTS_$(name))))))
 
-# A bundled program without a source fails the build, even with an image left from an earlier one.
-$(SOURCELESS_PROGRAM_IMAGES): FORCE
-	@echo "error: the bundled program $(basename $(notdir $@)) has no source in Programs/" >&2
+# A program without its source or a script fails the build, even with an image left from an earlier one.
+$(INCOMPLETE_PROGRAM_IMAGES): FORCE
+	@echo "error: the bundled program $(basename $(notdir $@)) has no source or script it names:" \
+		"$(call program-missing,$(basename $(notdir $@)))" >&2
 	@exit 1
 
 # The bundle's list, rewritten only when the list changed.

@@ -443,6 +443,31 @@ class DaytimeTests(unittest.TestCase):
         self.assertEqual(targets[-1], "ONLY=added legacy")
         self.assertTrue(planner["FULL"] <= set(self.choose(paths)[0]))
 
+    def test_swift_program_declaration_is_a_registration(self):
+        old = b"$(call program,15,flooder,c,Programs/flooder.c,direct,)\nFLAGS := stable\n"
+        new = old + b"$(call program,16,greeter,swift,Programs/swift/greeter.swift,swift-apps,)\n"
+        paths = {"Makefile", "Programs/swift/greeter.swift", "Tests/Programs/app.py"}
+        evidence = {"Makefile": [old, old, new, new]}
+        self.assertFalse(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
+        # Only the added Swift program's declaration is a registration, not another program's.
+        evidence["Makefile"][2:] = [new.replace(b"flooder,c", b"flooder,asm")] * 2
+        self.assertTrue(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
+
+    def test_selftest_profile_list_is_a_registration(self):
+        old = (b"SELFTEST_KERNELS := panic hang\nSELFTEST_KERNELS_EMPTY := hang\n"
+               b"SELFTEST_KERNELS_DIRECT := panic\nFLAGS := stable\n")
+        new = (b"SELFTEST_KERNELS := panic hang net\nSELFTEST_KERNEL_DEFINES_net := -DSELFTEST_NET\n"
+               b"SELFTEST_KERNELS_EMPTY := hang net\nSELFTEST_KERNELS_DIRECT := panic\nFLAGS := stable\n")
+        paths = {"Makefile", "Domains/Network/Net.swift"}
+        evidence = {"Makefile": [old, old, new, new]}
+        # The network test's two boots and the ordinary boot for the domain's change.
+        targets, count = self.choose(paths, evidence=evidence)
+        self.assertEqual((set(targets), count), ({"test-host", "test-boot", "test-net", "lint"}, 3))
+        # A kernel moved between profiles changes what another kernel carries.
+        evidence["Makefile"][2:] = [new.replace(b"EMPTY := hang net", b"EMPTY := net")
+                                    .replace(b"DIRECT := panic", b"DIRECT := panic hang")] * 2
+        self.assertTrue(planner["FULL"] <= set(self.choose(paths, evidence=evidence)[0]))
+
     def test_dispatch_does_not_hide_scheduler_edits(self):
         entry = self.policy["ENTRY"]
         old = b"    Scheduler.start()\n"
