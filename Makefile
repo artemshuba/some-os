@@ -209,7 +209,7 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # bundle's table is made from this list too, so a name has its row and its image or the build fails.
 BUNDLED_PROGRAMS := first intruder hijacker stackrunner undefined sandbox spinner twin hello grower \
 	writablecode recycler primes fpstate heapedge flooder version printer longline \
-	statistics objects copies exhaustion doublefree
+	statistics objects copies exhaustion doublefree identity
 PROGRAM_DIR := $(BUILD_DIR)/programs
 PROGRAM_LINKER_SCRIPT := Programs/box.ld
 PROGRAM_INCLUDE_DIR := Programs/include
@@ -225,7 +225,6 @@ program-images = $(foreach program,$(BUNDLED_PROGRAMS),$(if $(filter $(1),$(call
 
 SWIFT_PROGRAM_IMAGES := $(call program-images,Programs/swift/%.swift)
 SWIFT_PROGRAM_OBJECTS := $(SWIFT_PROGRAM_IMAGES:.elf=.o)
-SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift
 
 # What every Swift program is linked with: its start, its output and its heap, from
 # Programs/swift/runtime/, and the kernel's own `memset`, `memcpy` and `memmove`, which the compiler
@@ -240,6 +239,12 @@ SWIFT_HEAP_SOURCES := Programs/swift/runtime/heap.swift Kernel/Support/Box/BoxHe
 	Kernel/Support/Box/BoxHeapRefusal.swift Kernel/Support/Memory/BlockHeap.swift \
 	Kernel/Support/Memory/HeapMisuse.swift Kernel/Support/Memory/PageGeometry.swift
 SWIFT_HEAP_HEADER := Programs/swift/runtime/heap.h
+
+# The Swift sources compiled into every Swift program with its own: the system's identity, what
+# `ProcessInfo` makes of it, and the other Swift files of the runtime, which are not the heap's. What a
+# program does not use is left out of its image.
+SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift $(sort $(wildcard Kernel/Support/Identity/*.swift)) \
+	$(filter-out $(SWIFT_HEAP_SOURCES),$(sort $(wildcard Programs/swift/runtime/*.swift)))
 SWIFT_HEAP_OBJECT := $(PROGRAM_DIR)/swift/runtime/heap.o
 SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_HEAP_OBJECT) \
 	$(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
@@ -637,7 +642,8 @@ CONSOLE_STOP_LINE := $(SYSTEM_NAME): console: stop reached the second writer
 # The lines of one round of the Swift programs (test-swift-apps), $(1) its number: printing, refused at
 # a line feed, at exit and at a full buffer, stopped while waiting for room, then printing again; with a
 # heap: arrays, strings and objects, memory that runs out, a block given back twice, and a stop with
-# blocks in use. Then the line of both rounds.
+# blocks in use; and what `identity` printed of the system, compared with its source. Then the line of
+# both rounds.
 SWIFT_APPS_LINE := $(SYSTEM_NAME): apps:
 SWIFT_APPS_WELL := exited with 0, every byte as expected
 swift-apps-round-arguments = $(foreach program,version printer longline, \
@@ -653,6 +659,10 @@ swift-apps-round-arguments = $(foreach program,version printer longline, \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): doublefree: every byte as expected, refused memory: 0, stopped by a fault: undefined instruction at' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): copies, stopped while it waited: stopped by its parent, every byte as expected' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): statistics, after the rest: $(SWIFT_APPS_WELL)' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity printed [$(SWIFT_VERSION_BANNER)]' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity printed [$(SWIFT_VERSION_NUMBERS)]' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity printed [checks: as expected]' \
+	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity: exited with 0' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): version, after the rest: $(SWIFT_APPS_WELL)'
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
@@ -2251,6 +2261,10 @@ SWIFT_OUTPUT_TEST_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -f
 
 # The line `version` prints, read from the source it is compiled with.
 SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let version: StaticString = "\(.*\)"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
+
+# The numbers of that version, without its suffix: what `ProcessInfo.operatingSystemVersion` holds. Read
+# apart from the programs' own reading, so that one cannot vouch for the other.
+SWIFT_VERSION_NUMBERS = $(shell sed -n 's/^ *public static let version: StaticString = "\([0-9]*\.[0-9]*\.[0-9]*\).*"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
 
 # test-swift-apps: checks what Swift programs print. First the runtime's output on the host: each request's
 # length, and every kind of failure. Then the programs' linked images, and which of them may allocate.

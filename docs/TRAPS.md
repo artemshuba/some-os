@@ -116,6 +116,11 @@ Review the relevant sections before changing the build or the kernel.
   image. If a toolchain switches names, the link fails with the new name undefined.
 - **`.swift_modhash` needs a rule in `Programs/box.ld` too.** Every Swift object has this allocated
   section. Unplaced, its 16 bytes took a page of their own in `version.elf`.
+- **Swift's data has no sections of its own.** Embedded Swift 6.4.3 splits functions with
+  `-function-sections` but passes nothing for data to LLVM (`getIRTargetOptions` in
+  `lib/IRGen/IRGen.cpp`), and `-Xllvm -data-sections` does not reach it. A program keeps the
+  metadata of every class compiled with it once it uses any class: the 148 bytes of
+  `ProcessInfo`'s metadata and its deinitializers stay in `statistics`, while its code is dropped.
 - **`print` of an integer needs `memmove`.** Embedded Swift 6.4.3 moves the digits to the front of
   their buffer (`_toStringImpl`), which the toolchain does not supply. `print` of a literal links
   without it, so a program can work until it prints its first number.

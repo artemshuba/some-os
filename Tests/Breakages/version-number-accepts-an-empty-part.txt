@@ -1,0 +1,13 @@
+why: A version whose last part, or whole text, is empty reads as if the part were 0.
+file: Kernel/Support/Identity/VersionNumber.swift
+build: build-host-tests
+test: test-host
+sign: Test emptyPartsAreRefused() recorded an issue
+--- old
+        guard digitCount > 0 else {
+            throw .empty(part)
+        }
+
+        return (value, nil)
+--- new
+        return (value, nil)

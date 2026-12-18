@@ -21,11 +21,10 @@ The EFI command interpreter in [ProductBoot](../../Kernel/Core/Boot/ProductBoot.
 selects an executable explicitly. Only `version` launches a program. Typing a name
 from the direct-boot test bundle does not run it.
 
-1. The build compiles [version.swift](../../Programs/swift/version.swift) and
-   [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift) together as Embedded Swift.
-   The linker combines the result with the [Swift application runtime](#swift-application-runtime)
-   into a standalone ELF. The same build supplies the identity to the boot banner and
-   the executable.
+1. The build compiles [version.swift](../../Programs/swift/version.swift) as Embedded Swift
+   with the [Swift application runtime](#swift-application-runtime), whose `ProcessInfo` reads
+   [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift). The linker makes a standalone ELF
+   of it. The same build supplies the identity to the boot banner and the executable.
 2. [ForegroundProgram](../../Kernel/Core/Boot/ForegroundProgram.swift) starts a new
    [hardware domain](#hardware-domains) for every invocation. It grants one console
    writer at handle 1. The program prints through the standard library and exits with 0,
@@ -96,6 +95,32 @@ from the kernel's [CompilerRuntime.S](../../Kernel/Arch/aarch64/Runtime/Compiler
 and the running programs. The programs it runs, from [printer](../../Programs/swift/printer.swift) to
 [statistics](../../Programs/swift/statistics.swift), are in the bundle but are not shell commands.
 A program that never allocates is linked without the heap, which the test checks too.
+
+### System information
+
+`ProcessInfo.processInfo` tells a program which system runs it, with Foundation's names and
+types: `operatingSystemVersionString` (`0.1.0-dev`), `operatingSystemVersion`
+(`OperatingSystemVersion`, 0.1.0), `isOperatingSystemAtLeast(_:)`, and someOS's own
+`operatingSystemName` (`someOS`). Nothing else of Foundation is there, nor its binary
+interface. [ProcessInfo.swift](../../Programs/swift/runtime/ProcessInfo.swift) and
+[OperatingSystemVersion.swift](../../Programs/swift/runtime/OperatingSystemVersion.swift)
+are compiled with every Swift program, and the linker drops their code from those that do not
+use them. A program that uses another class keeps the 148 bytes of `ProcessInfo`'s class
+metadata, as the compiler puts a module's data in one section
+([Traps](../TRAPS.md)). The kernel and the host tests know neither name, so a port of Foundation replaces both
+in that one place.
+
+The one instance is made on first use and lives as long as the program, its strings with it.
+It reads the version once with [VersionNumber](../../Kernel/Support/Identity/VersionNumber.swift):
+three decimal numbers, then optionally a hyphen and a suffix of ASCII letters, digits, dots
+and hyphens. The suffix shows in the text and does not count in a comparison, which takes
+the numbers in order, major first. The host tests check the version in `SystemIdentity.swift`
+against this grammar, and a program built with another traps when it first asks.
+
+The information is compiled in: [RunningSystem](../../Programs/swift/runtime/RunningSystem.swift)
+reads `SystemIdentity`, which is the running system's only because every program is built into
+its image. A program loaded from a disk will need the system that starts it to hand this over
+in what describes the launch, so that a program built for version X and run on Y says Y.
 
 ## Hardware domains
 

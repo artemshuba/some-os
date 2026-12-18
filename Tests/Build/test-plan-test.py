@@ -399,6 +399,15 @@ class DaytimeTests(unittest.TestCase):
         # The blocks are shared, so a change to them is a change to the kernel's memory.
         self.assertTrue(planner["FULL"] <= set(self.choose(["Kernel/Support/Memory/BlockHeap.swift"])[0]))
 
+    def test_application_identity_spares_the_kernels_suites(self):
+        targets, count = self.choose(["Kernel/Support/Identity/VersionNumber.swift"])
+        self.assertTrue({"test-host", "test-swift-apps", "test-boot", "lint"} <= set(targets))
+        self.assertLess(count, 5)
+        self.assertEqual(self.choose(["Kernel/Support/Identity/VersionPart.swift"], "dev")[0],
+                         ["test-host", "test-swift-apps"])
+        # Only Swift sources there: anything else is unknown and keeps full coverage.
+        self.assertTrue(planner["FULL"] <= set(self.choose(["Kernel/Support/Identity/notes.txt"])[0]))
+
     def test_application_heap_registration_is_not_a_shared_build_edit(self):
         old = b"PROGRAM_OBJECTS := $(SWIFT_RUNTIME_OBJECTS) $(LIBC)\nFLAGS := stable\n"
         new = (b"SWIFT_HEAP_SOURCES := Programs/swift/runtime/heap.swift\nSWIFT_HEAP_OBJECT := heap.o\n"

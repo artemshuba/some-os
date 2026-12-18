@@ -1,0 +1,9 @@
+why: The system's version reads its minor number as the patch and the patch as the minor number.
+file: Kernel/Support/Identity/VersionNumber.swift
+build: build-host-tests
+test: test-host
+sign: Test versionsGiveTheirNumbers() recorded an issue
+--- old
+        self.init(major: major.value, minor: minor.value, patch: patch.value)
+--- new
+        self.init(major: major.value, minor: patch.value, patch: minor.value)

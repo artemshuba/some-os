@@ -60,7 +60,7 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// Writes to its console for ever, until it waits for room: `Programs/flooder.c`.
     case flooder
 
-    /// Prints the bundled system identity from Embedded Swift at EL0: `Programs/swift/version.swift`.
+    /// Prints the system's name and version from `ProcessInfo` at EL0: `Programs/swift/version.swift`.
     case version
 
     /// Prints values of several kinds and returns without ending its line: `Programs/swift/printer.swift`.
@@ -84,6 +84,10 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// Gives a block of memory back twice, and faults: `Programs/swift/doublefree.swift`.
     case doublefree
 
+    /// Prints what `ProcessInfo` says about the system and how its versions compare:
+    /// `Programs/swift/identity.swift`.
+    case identity
+
     private static let tableMismatchReason: StaticString = "the bundle's table does not match its programs"
 
     /// The word the program starts with in x0 when its parent gives none.
@@ -95,7 +99,7 @@ public enum BundledProgram: UInt64, CaseIterable {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
             .fpstate, .heapedge, .flooder, .version, .printer, .longline, .statistics, .objects, .copies,
-            .exhaustion, .doublefree:
+            .exhaustion, .doublefree, .identity:
             0
         }
     }

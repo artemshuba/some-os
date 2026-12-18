@@ -30,6 +30,7 @@ public enum BundledProgram: UInt64, CaseIterable {
     case copies
     case exhaustion
     case doublefree
+    case identity
 
     public var argument: UInt64 {
         notHosted()

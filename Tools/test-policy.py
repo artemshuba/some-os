@@ -43,6 +43,8 @@ APP_FILES = {
 }
 # Only Swift programs in boxes run this heap. The blocks under it are the kernel's too.
 APP_HEAP_FILES = {"Kernel/Support/Box/BoxHeap.swift", "Kernel/Support/Box/BoxHeapRefusal.swift"}
+# Only Swift programs in boxes read the system's version with these, through ProcessInfo.
+APP_IDENTITY_FOLDER = "Kernel/Support/Identity/"
 
 
 def entry_scope(data, features):
@@ -94,7 +96,7 @@ def build_scope(data, features, modules):
             if "test-swift-apps" in features:
                 if re.match(r"^(SWIFT_(PROGRAM_(SUPPORT|LIBRARY)|RUNTIME_(HEADERS|SOURCES|OBJECTS)|"
                             r"HEAP_(SOURCES|HEADER|OBJECT)|"
-                            r"OUTPUT_TEST(_SOURCES|_FLAGS)?|APPS_(LINE|WELL|END_LINE)|VERSION_BANNER)"
+                            r"OUTPUT_TEST(_SOURCES|_FLAGS)?|APPS_(LINE|WELL|END_LINE)|VERSION_(BANNER|NUMBERS))"
                             r"|swift-apps-round-arguments) :?= ", line):
                     continue
                 if re.match(r"^(\$\((SWIFT_PROGRAM_OBJECTS|SWIFT_RUNTIME_OBJECTS|SWIFT_HEAP_OBJECT|"
@@ -160,6 +162,8 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
             area = "Program loading"
         elif path in APP_HEAP_FILES:
             area = "Application heap"
+        elif path.startswith(APP_IDENTITY_FOLDER) and path.endswith(".swift"):
+            area = "Application identity"
         else:
             area = fallback
             build |= path == "Makefile"
@@ -182,6 +186,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
         "Program loading": {"test-boot", "test-domain-kernel-trap", "test-domain-stops"}
                            | ({"test-swift-apps"} & guests.keys()),
         "Application heap": {"test-host"} | ({"test-swift-apps"} & guests.keys()),
+        "Application identity": {"test-host"} | ({"test-swift-apps"} & guests.keys()),
     }
     if dev:
         extra.update({

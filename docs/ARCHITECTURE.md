@@ -167,7 +167,10 @@ builds the pure logic and its tests separately.
 [SystemIdentity.swift](../Kernel/someOS/SystemIdentity.swift). The kernel and loader
 compile the same declaration. For a new name, use an ASCII letter followed by letters
 or digits. [system-name.sh](../Tools/system-name.sh) reads it for image filenames,
-the assembly fixture and test expectations.
+the assembly fixture and test expectations. A version is `N.N.N` with an optional
+`-suffix`: Swift programs read it through
+[ProcessInfo](architecture/Domains.md#system-information), and the host tests refuse
+any other.
 
 Diagnostics can emit the name before the heap starts. New documents use the current
 name while stored revisions retain their titles. Swift module and package identifiers,

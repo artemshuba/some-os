@@ -6,7 +6,8 @@
 
     /// Runs the bundled Swift programs in boxes and compares every byte they write: with a console,
     /// without one, and stopped while they wait for room in one; with a heap, until its memory runs out,
-    /// and after a wrong `free`. The whole round runs twice. The second must go as the first did, after
+    /// and after a wrong `free`. What `identity` prints of the system goes to the boot log, which the
+    /// boot test compares with the system's source. The whole round runs twice. The second must go as the first did, after
     /// its failures, and leave the kernel holding what it held before.
     ///
     /// - Context: The boot thread of the Swift applications test, after the demonstrations.
@@ -27,6 +28,9 @@
         private static let keptReason: StaticString = "Swift programs kept pages, heap, stacks, slots or identifiers"
         private static let neverWaitedReason: StaticString = "a Swift program never waited for room in its console"
         private static let sampleSizeReason: StaticString = "the Swift output sample exceeds channel capacity"
+
+        /// What ends a line a program prints.
+        private static let lineFeed = UInt8(ascii: "\n")
 
         /// How many numbers `longline` prints, from 0: `LongLine.numberCount`.
         private static let longLineNumberCount = 600
@@ -137,6 +141,7 @@
 
             stopWhileWaiting("longline", running: .longline, expecting: Self.longLine(), writingTo: &console)
             runWithHeap(writingTo: &console)
+            printAndEcho("identity", running: .identity, writingTo: &console)
             printAndRead(
                 "version, after the rest", running: .version, expecting: Self.versionLine(), writingTo: &console)
         }
@@ -177,6 +182,40 @@
             console.write(": ")
             ending.write(to: &console)
             console.write(output.bytes == expected.bytes ? Self.sameBytes : Self.otherBytes)
+            writeHeapPages(of: box, to: &console)
+        }
+
+        /// Runs `program` while its parent reads, and writes each line it printed between brackets, for
+        /// the boot test to compare. The kernel knows nothing of what the lines should be.
+        private func printAndEcho(
+            _ name: StaticString, running program: BundledProgram, writingTo console: inout Drivers.Console
+        ) {
+            let channel = ConsoleChannel(name: name)
+            let box = HardwareDomain.start(name, running: program, handing: [.console(channel)])
+            var output = CollectedOutput()
+            channel.drain(into: &output, lineStart: nil)
+            let ending = box.join()
+
+            // The reader ends the last line at close, so every line ends with its line feed.
+            var isLineOpen = false
+            for byte in output.bytes {
+                if !isLineOpen {
+                    writeLineStart(for: name, to: &console)
+                    console.write(" printed [")
+                    isLineOpen = true
+                }
+
+                if byte == Self.lineFeed {
+                    console.write("]\n")
+                    isLineOpen = false
+                } else {
+                    console.write(byte)
+                }
+            }
+
+            writeLineStart(for: name, to: &console)
+            console.write(": ")
+            ending.write(to: &console)
             writeHeapPages(of: box, to: &console)
         }
 

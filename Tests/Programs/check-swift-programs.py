@@ -5,7 +5,9 @@ Usage: check-swift-programs.py <program.elf>...
 Each must be a static AArch64 executable that starts at its one `_start`, has one `main` and one
 `putchar`, and nothing left undefined. A program of ALLOCATING has one allocator, and one of
 WITHOUT_HEAP has nothing of it; every image must be of one of the two, and every name of theirs have
-its image. Its segments must start on pages of their own, never be both writable and executable, and
+its image. Only the programs of PROCESS_INFO carry the code of `ProcessInfo`, though every one is
+compiled with it; the others may keep its class metadata, which Swift 6.4.3 puts in the one data
+section of the program's module. Its segments must start on pages of their own, never be both writable and executable, and
 hold the output buffer in writable memory. Prints one line per image with its segments and the pages
 they take, or what is wrong with it.
 """
@@ -28,8 +30,18 @@ SINGLE_SYMBOLS = ("_start", "main", "putchar")
 BUFFER_SYMBOL = "output_buffer"
 
 # The programs that allocate, and those that must not carry a heap they never use.
-ALLOCATING = {"statistics", "objects", "copies", "exhaustion", "doublefree"}
-WITHOUT_HEAP = {"version", "printer", "longline"}
+ALLOCATING = {"statistics", "objects", "copies", "exhaustion", "doublefree", "version", "identity"}
+WITHOUT_HEAP = {"printer", "longline"}
+
+# The programs that use `ProcessInfo` (Programs/swift/runtime/ProcessInfo.swift), and what is in the name
+# of each of its symbols.
+PROCESS_INFO = {"version", "identity"}
+PROCESS_INFO_NAME = "ProcessInfo"
+
+# The ends of the names of the class metadata of `ProcessInfo` and of the deinitializers it points to. The
+# compiler sets no data sections (lib/IRGen/IRGen.cpp passes only FunctionSections to LLVM), so the
+# linker keeps the metadata of every class of the module once any class of it is used.
+CLASS_METADATA_ENDINGS = ("CMf", "CN", "CfD", "Cfd")
 
 # What the program's heap (Programs/swift/runtime/heap.swift) defines, and what else in a program
 # without one would mean that it allocates.
@@ -83,7 +95,8 @@ def read_image(data):
 
 
 def check(name, data):
-    """Refuses a wrong image of the program `name`; returns its segments."""
+    """Refuses a wrong image of the program `name`; returns its segments, and the bytes of the metadata of
+    `ProcessInfo` it keeps without using it."""
     require(name in ALLOCATING | WITHOUT_HEAP, "is not said to allocate or not to")
     entry, segments, symbols = read_image(data)
     found = collections.defaultdict(list)
@@ -101,6 +114,13 @@ def check(name, data):
         for symbol in ALLOCATION_SYMBOLS:
             require(symbol not in found, f"reaches the allocator through {symbol}")
 
+    carried = sorted(symbol for symbol in found if PROCESS_INFO_NAME in symbol)
+    code = [symbol for symbol in carried if not symbol.endswith(CLASS_METADATA_ENDINGS)]
+
+    if name in PROCESS_INFO:
+        require(code, "lacks the code of ProcessInfo")
+    else:
+        require(not code, f"carries the code of ProcessInfo: {', '.join(code)}")
     require(entry == found["_start"][0].address, "does not start at _start")
     end = 0
 
@@ -115,7 +135,8 @@ def check(name, data):
                if segment.address <= buffer.address
                and buffer.address + buffer.size <= segment.address + segment.memory_size]
     require(len(holders) == 1 and holders[0].flags & WRITE, "the output buffer is not in writable memory")
-    return segments
+    return segments, sum(symbol.size for symbol in symbols
+                         if name not in PROCESS_INFO and PROCESS_INFO_NAME in symbol.name)
 
 
 def pages(segment):
@@ -140,10 +161,11 @@ def main(paths):
 
     for path in paths:
         try:
-            segments = check(path.stem, path.read_bytes())
+            segments, unused = check(path.stem, path.read_bytes())
             parts = ", ".join(map(describe, segments))
+            kept = f", {unused} bytes of ProcessInfo's metadata" if unused else ""
             print(f"SWIFT PROGRAMS: ok {path.stem}: {parts} bytes in the file and in memory, "
-                  f"{sum(map(pages, segments))} pages")
+                  f"{sum(map(pages, segments))} pages{kept}")
         except Refused as problem:
             failed = True
             print(f"SWIFT PROGRAMS: FAIL {path.stem}: {problem}")

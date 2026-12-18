@@ -1,8 +1,8 @@
-/// Prints the identity compiled into this system image.
+/// Prints the name and version of the system that runs it, as `ProcessInfo` gives them.
 @main
 struct Version {
     static func main() {
-        print(SystemIdentity.name, terminator: " ")
-        print(SystemIdentity.version)
+        let info = ProcessInfo.processInfo
+        print("\(info.operatingSystemName) \(info.operatingSystemVersionString)")
     }
 }

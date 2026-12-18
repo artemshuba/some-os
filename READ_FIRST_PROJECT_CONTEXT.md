@@ -225,7 +225,8 @@ retains the demonstrations and storage tests.
 
 The firmware shell starts [version](Programs/swift/version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
-for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays and strings. The
+for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays, strings and
+a small `ProcessInfo`. The
 [application runtime](docs/architecture/Domains.md#swift-application-runtime) lists what is supported.
 Run `make test-swift-apps` to check the runtime and `make test-uefi-kernel` to exercise launches.
 

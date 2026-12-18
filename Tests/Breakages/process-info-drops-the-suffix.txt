@@ -1,0 +1,9 @@
+why: ProcessInfo displays the system's version from its numbers, and `version` loses the suffix.
+file: Programs/swift/runtime/ProcessInfo.swift
+build: build
+test: test-swift-apps
+sign: round 1: version: exited with 0, its console got other bytes
+--- old
+        operatingSystemVersionString = version
+--- new
+        operatingSystemVersionString = "\(number.major).\(number.minor).\(number.patch)"

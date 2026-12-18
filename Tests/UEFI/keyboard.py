@@ -81,6 +81,9 @@ def exercise(root, disk, keyboard, tablet, mixed=False):
                 check("keyboard online\n" in boot, boot[-1200:])
                 type_keys(vm, ["shift-a", "backspace", "ctrl-c", *"version", "ret"])
                 until(f"{prompt}A\b \bversion\n{banner}\n{prompt}")
+                # A second launch from the keyboard, right after the first, makes its heap anew.
+                type_keys(vm, [*"version", "ret"])
+                until(f"{prompt}A\b \bversion\n{banner}\n{prompt}version\n{banner}\n{prompt}")
                 type_keys(vm, [*"help", "ret"])
                 until(f"{prompt}help\nhelp      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off\n{prompt}")
                 type_keys(vm, [*"shutdown", "ret"])
