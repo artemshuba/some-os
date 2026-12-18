@@ -25,7 +25,7 @@ import Support
 enum DomainDemonstration {
     /// The start of every line about one box.
     ///
-    /// Part of the boot-test interface: the boot test requires the `BOX_…_LINE`s in the Makefile.
+    /// Part of the boot-test interface: the boot test requires the `BOX_…_LINE`s in mk/boot-lines.mk.
     /// Change them with this text, the programs' lines and the endings' words (`DomainEnd`).
     static let lineStart: StaticString = "box "
 

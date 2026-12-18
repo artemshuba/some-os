@@ -30,14 +30,14 @@ enum BootTicks {
     ///
     /// Part of the boot-test interface: the boot test requires a line that starts with this text, the
     /// ID of the timer's interrupt on the test machine and the words after it, `, counter at`:
-    /// `TIMER_LINE_START` in the Makefile, which holds all three. Change it with this text and with
+    /// `TIMER_LINE_START` in mk/boot-lines.mk, which holds all three. Change it with this text and with
     /// ``writeTimerLine(interrupt:countsPerSecond:to:)``.
     private static let timerLineStart: StaticString = "timer interrupt "
 
     /// The start of a tick line, before the number of the tick.
     ///
     /// Part of the boot-test interface: the boot test requires the line of the last tick,
-    /// `LAST_TICK_LINE` in the Makefile, which is this text and ``ticksBeforeEnd``. Change them
+    /// `LAST_TICK_LINE` in mk/boot-lines.mk, which is this text and ``ticksBeforeEnd``. Change them
     /// together.
     private static let tickLineStart: StaticString = "tick "
 
@@ -45,7 +45,7 @@ enum BootTicks {
     /// interrupt is taken, served and returned from more than once.
     ///
     /// Part of the boot-test interface: the boot tests require at least this many interrupts in QEMU's
-    /// log, `TICK_INTERRUPTS` in the Makefile, and the line of the last of them, `LAST_TICK_LINE`.
+    /// log, `TICK_INTERRUPTS` in mk/boot-lines.mk, and the line of the last of them, `LAST_TICK_LINE`.
     /// Change them together.
     private static let ticksBeforeEnd: UInt64 = 3
 

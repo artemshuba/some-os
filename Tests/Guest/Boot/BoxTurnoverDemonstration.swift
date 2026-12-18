@@ -32,7 +32,7 @@ enum BoxTurnoverDemonstration {
 
     /// The start of the demonstration's line.
     ///
-    /// Part of the boot-test interface: the boot test requires `BOX_TURNOVER_LINE` in the Makefile.
+    /// Part of the boot-test interface: the boot test requires `BOX_TURNOVER_LINE` in mk/boot-lines.mk.
     private static let lineStart: StaticString = "boxes: "
 
     private static let keptReason: StaticString = "boxes kept page frames, heap, stacks or identifiers after they ended"

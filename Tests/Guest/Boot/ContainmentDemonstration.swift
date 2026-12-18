@@ -43,7 +43,7 @@ enum ContainmentDemonstration {
 
     /// The start of the turnover's line.
     ///
-    /// Part of the boot-test interface: the boot test requires `DOMAIN_TURNOVER_LINE` in the Makefile.
+    /// Part of the boot-test interface: the boot test requires `DOMAIN_TURNOVER_LINE` in mk/boot-lines.mk.
     private static let turnoverLineStart: StaticString = "domains: "
 
     private static let keptReason: StaticString =

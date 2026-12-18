@@ -1,0 +1,9 @@
+why: The boot-strings lint reads only the root Makefile, so it no longer finds the lines the boot tests require.
+file: Tests/Lint/boot-strings.sh
+build: check-tools
+test: lint
+sign: cannot find the deliberate panic's reason (SELFTEST_PANIC_REASON)
+--- old
+    cat "$BOOT_LINES" "$MAKEFILE" | sed -n "s/^$1 := //p" | head -n 1
+--- new
+    sed -n "s/^$1 := //p" "$MAKEFILE" | head -n 1

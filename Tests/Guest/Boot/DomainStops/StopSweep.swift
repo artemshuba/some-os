@@ -20,7 +20,7 @@
 
         /// The start of every line of the sweeps.
         ///
-        /// Part of the boot-test interface: the test of stops requires the `STOPS_…_LINE`s in the Makefile.
+        /// Part of the boot-test interface: the test of stops requires the `STOPS_…_LINE`s in mk/boot-lines.mk.
         static let lineStart: StaticString = "domain stops: "
 
         /// What the sweep ends, how and at which moments, for its line.

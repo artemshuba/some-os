@@ -15,7 +15,7 @@ import Support
 enum TwinDemonstration {
     /// The start of the line about both twins.
     ///
-    /// Part of the boot-test interface: the boot test requires `BOX_TWINS_LINE` in the Makefile.
+    /// Part of the boot-test interface: the boot test requires `BOX_TWINS_LINE` in mk/boot-lines.mk.
     private static let lineStart: StaticString = "boxes left and right: "
 
     /// The words the twins start with and keep: "LEFT" and "RIGHT" in ASCII, so a word that moved

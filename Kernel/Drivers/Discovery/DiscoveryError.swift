@@ -47,7 +47,7 @@ public enum DiscoveryError: Error, Equatable {
     /// The violated expectation, in words for a panic message.
     ///
     /// Part of the boot-test interface: the reason of ``noSuchDevice`` is the one the second-owner
-    /// and other-controller tests require, `SECOND_OWNER_PANIC_REASON` in the Makefile. Change both
+    /// and other-controller tests require, `SECOND_OWNER_PANIC_REASON` in mk/boot-lines.mk. Change both
     /// together.
     public var reason: StaticString {
         switch self {

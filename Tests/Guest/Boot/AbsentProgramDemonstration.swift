@@ -35,7 +35,7 @@
         /// The start of the demonstration's lines.
         ///
         /// Part of the boot-test interface: test-console-writers requires `ABSENT_PROGRAM_LINE` and
-        /// `PRESENT_PROGRAM_LINE` in the Makefile.
+        /// `PRESENT_PROGRAM_LINE` in mk/boot-lines.mk.
         private static let lineStart: StaticString = "bundle: "
 
         private static let startedReason: StaticString = "a box of a program the image lacks was not refused"

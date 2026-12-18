@@ -4,7 +4,7 @@
 # Usage: sh Tests/Lint/boot-strings.sh   (from the repository root; `make lint` runs it)
 #
 # The kernel prints its pass marker, its panic prefix and the lines the boot tests look for from
-# Swift constants; the tests hold the same text in the Makefile and in `Tests/Boot/`. Neither side
+# Swift constants; the tests hold the same text in mk/boot-lines.mk and in `Tests/Boot/`. Neither side
 # can import the other, so this check reads both and compares them: a Swift constant must equal the
 # test's text, or start it when the test's text goes on with what the kernel prints after it. Prints
 # one line per disagreement, "<file>: <what differs>", then "BOOT STRINGS: passed" or
@@ -15,6 +15,7 @@
 
 THIS_FILE=Tests/Lint/boot-strings.sh
 MAKEFILE=Makefile
+BOOT_LINES=mk/boot-lines.mk
 BOOT_TEST=Tests/Boot/boot-test.sh
 FAULT_CHECK=Tests/Boot/check-fault.sh
 KERNEL_MAIN=Kernel/Core/Boot/KernelMain.swift
@@ -44,9 +45,10 @@ swift_integer() {
     sed -n "s/^.*let $2: U*Int[0-9]* = \([0-9a-fA-Fx_]*\)\$/\1/p" "$1" | head -n 1
 }
 
-# Read the value as written, preserving references to other variables.
+# Read the value as written, preserving references to other variables, from the boot tests' lines or
+# the root Makefile.
 make_value() {
-    sed -n "s/^$1 := //p" "$MAKEFILE" | head -n 1
+    cat "$BOOT_LINES" "$MAKEFILE" | sed -n "s/^$1 := //p" | head -n 1
 }
 
 # A diagnostic must start with the shared prefix. Compare the rest with the kernel.
@@ -115,17 +117,17 @@ require_equal "$BOOT_TEST" "$(swift_string "$KERNEL_MAIN" bootPassMarker)" \
 require_equal "$BOOT_TEST" "$(swift_string "$PANIC" panicPrefix)" \
     "$(shell_value "$BOOT_TEST" PANIC_PREFIX)" "the panic prefix (panicPrefix, PANIC_PREFIX)"
 
-# MARK: - The Makefile's lines
+# MARK: - The boot tests' lines
 
-require_equal "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" deliberatePanicReason)" \
+require_equal "$BOOT_LINES" "$(swift_string "$KERNEL_MAIN" deliberatePanicReason)" \
     "$(make_value SELFTEST_PANIC_REASON)" "the deliberate panic's reason (SELFTEST_PANIC_REASON)"
-require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" bannerLineStart)" \
+require_start "$BOOT_LINES" "$(swift_string "$KERNEL_MAIN" bannerLineStart)" \
     "$(make_line BANNER_LINE_START)" "the banner line (BANNER_LINE_START)"
-require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" translationLineStart)" \
+require_start "$BOOT_LINES" "$(swift_string "$KERNEL_MAIN" translationLineStart)" \
     "$(make_line TRANSLATION_LINE_START)" "the translation line (TRANSLATION_LINE_START)"
-require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
+require_start "$BOOT_LINES" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
     "$(make_line BOOT_MEMORY_LINE)" "the memory line (BOOT_MEMORY_LINE)"
-require_start "$MAKEFILE" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
+require_start "$BOOT_LINES" "$(swift_string "$KERNEL_MAIN" memoryLineStart)" \
     "$(make_line LARGER_MEMORY_LINE)" "the larger memory line (LARGER_MEMORY_LINE)"
 require_literal "$DISCOVERY_ERROR" "$(make_value SECOND_OWNER_PANIC_REASON)" \
     "the second owner's reason (SECOND_OWNER_PANIC_REASON)"
@@ -136,17 +138,17 @@ require_literal Tests/Guest/Boot/ExceptionMigration.swift "$(make_line EXCEPTION
 # The timer line is the kernel's start, the timer's interrupt ID from QEMU's device tree, then the
 # words the kernel writes after the ID.
 timer_line=$(make_line TIMER_LINE_START)
-require_start "$MAKEFILE" "$(swift_string "$BOOT_TICKS" timerLineStart)" "$timer_line" \
+require_start "$BOOT_LINES" "$(swift_string "$BOOT_TICKS" timerLineStart)" "$timer_line" \
     "the timer line (TIMER_LINE_START)"
 timer_words=$(echo "$timer_line" | sed -n 's/^.*[0-9]\(, [a-z ]*\)$/\1/p')
 require_literal "$BOOT_TICKS" "$timer_words " \
     "the words after the timer's interrupt ID (TIMER_LINE_START)"
 
 # The last tick's line is the kernel's start and the number of ticks it waits for.
-require_start "$MAKEFILE" "$(swift_string "$BOOT_TICKS" tickLineStart)" \
+require_start "$BOOT_LINES" "$(swift_string "$BOOT_TICKS" tickLineStart)" \
     "$(make_line LAST_TICK_LINE)" \
     "the last tick's line (LAST_TICK_LINE)"
-require_equal "$MAKEFILE" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
+require_equal "$BOOT_LINES" "$(swift_integer "$BOOT_TICKS" ticksBeforeEnd)" \
     "$(make_value TICK_INTERRUPTS)" \
     "the number of ticks (ticksBeforeEnd, TICK_INTERRUPTS)"
 
@@ -168,15 +170,15 @@ require_literal "$PANIC" "$(make_line CORES_NOT_STOPPED_LINE)\\n" \
 # The cores' line is the kernel's start, the number of cores, then the kernel's end without its line
 # feed.
 cores_line=$(make_line CORES_LINE)
-require_start "$MAKEFILE" "$(swift_string "$CORE_STARTUP" lineStart)" "$cores_line" \
+require_start "$BOOT_LINES" "$(swift_string "$CORE_STARTUP" lineStart)" "$cores_line" \
     "the cores' line (CORES_LINE)"
 cores_line_end=$(swift_string "$CORE_STARTUP" lineEnd | sed 's/\\n$//')
 if [ -z "$cores_line_end" ] || [ -z "$cores_line" ]; then
-    report "$MAKEFILE" "cannot find the end of the cores' line (lineEnd, CORES_LINE); update $THIS_FILE to match"
+    report "$BOOT_LINES" "cannot find the end of the cores' line (lineEnd, CORES_LINE); update $THIS_FILE to match"
 else
     case "$cores_line" in
     *"$cores_line_end") ;;
-    *) report "$MAKEFILE" "the end of the cores' line differs: the kernel says \"$cores_line_end\", \
+    *) report "$BOOT_LINES" "the end of the cores' line differs: the kernel says \"$cores_line_end\", \
 the test expects \"$cores_line\"" ;;
     esac
 fi

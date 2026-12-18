@@ -312,7 +312,7 @@ Review the relevant sections before changing the build or the kernel.
   unsafe one. A domain's task waits for another by a channel (`Domains/Services/Storage/Turnstile.swift`).
 - **The boot's lines are written twice: in the kernel's Swift and in what the tests expect.** The
   pass marker and the panic prefix (`Tests/Boot/boot-test.sh`), the deliberate panic's reason, the
-  banner, memory, translation, timer and tick lines and the second owner's reason (the Makefile),
+  banner, memory, translation, timer and tick lines and the second owner's reason (`mk/boot-lines.mk`),
   and the fault reasons, the half line and the deliberate faults' addresses
   (`Tests/Boot/check-fault.sh`). Change both sides together: `make lint` runs
   `Tests/Lint/boot-strings.sh`, which names a pair that disagrees. The timer line also holds the

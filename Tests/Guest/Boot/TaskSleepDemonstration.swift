@@ -61,7 +61,7 @@ enum TaskSleepDemonstration {
     /// The start of every line the demonstration writes.
     ///
     /// Part of the boot-test interface: the boot test requires the three lines whole,
-    /// `TASK_SLEEP_LINE`, `TASK_DURATION_LINE` and `TASK_CANCEL_LINE` in the Makefile. Change them
+    /// `TASK_SLEEP_LINE`, `TASK_DURATION_LINE` and `TASK_CANCEL_LINE` in mk/boot-lines.mk. Change them
     /// with this text and with the lines' words below.
     private static let lineStart: StaticString = "tasks: "
 

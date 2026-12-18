@@ -12,7 +12,7 @@ private let panicPrefix: StaticString = "PANIC: "
 /// The line a panic prints before its own when another core did not stop in time: it may then
 /// have printed into the panic's line.
 ///
-/// Part of the boot-test interface: the Makefile's `CORES_NOT_STOPPED_LINE`, which the panic tests
+/// Part of the boot-test interface: mk/boot-lines.mk's `CORES_NOT_STOPPED_LINE`, which the panic tests
 /// require to be absent. Change both together.
 private let coresNotStoppedLine: StaticString = "a core did not stop before the panic\n"
 

@@ -79,7 +79,7 @@ enum ThreadDemonstration {
     ///
     /// Part of the boot-test interface: the boot test requires the six lines whole,
     /// `THREAD_ORDER_LINE`, `THREAD_END_LINE`, `THREAD_SLEEP_LINE`, `THREAD_EVENT_LINE`,
-    /// `THREAD_JOIN_LINE` and `THREAD_REGISTER_LINE` in the Makefile. Change them with this text and with the lines' words
+    /// `THREAD_JOIN_LINE` and `THREAD_REGISTER_LINE` in mk/boot-lines.mk. Change them with this text and with the lines' words
     /// below.
     private static let lineStart: StaticString = "threads: "
 

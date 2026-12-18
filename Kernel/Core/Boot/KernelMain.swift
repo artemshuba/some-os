@@ -13,7 +13,7 @@ private let bootPassMarker: StaticString = "BOOT PASS"
 /// where the kernel runs.
 ///
 /// Part of the boot-test interface: the hang test requires this text after the system prefix,
-/// `BANNER_LINE_START` in the Makefile, so a kernel that hangs before Swift runs does not pass for
+/// `BANNER_LINE_START` in mk/boot-lines.mk, so a kernel that hangs before Swift runs does not pass for
 /// the deliberate halt. Change both together.
 private let bannerLineStart: StaticString = "running on "
 
@@ -21,13 +21,13 @@ private let bannerLineStart: StaticString = "running on "
 /// mapped.
 ///
 /// Part of the boot-test interface: the boot test requires a line that starts with this text and
-/// the image's first address, `TRANSLATION_LINE_START` in the Makefile. Change both together.
+/// the image's first address, `TRANSLATION_LINE_START` in mk/boot-lines.mk. Change both together.
 private let translationLineStart: StaticString = "translation on: "
 
 /// The start of the memory line, before the stretch of RAM the device tree describes.
 ///
 /// Part of the boot-test interface: the boot and memory tests require a line that starts with this
-/// text and the stretch, `BOOT_MEMORY_LINE` and `LARGER_MEMORY_LINE` in the Makefile. Change them
+/// text and the stretch, `BOOT_MEMORY_LINE` and `LARGER_MEMORY_LINE` in mk/boot-lines.mk. Change them
 /// together.
 private let memoryLineStart: StaticString = "memory "
 
@@ -38,13 +38,13 @@ private let memoryNotDescribed: StaticString = "not described"
 /// holds and how many are free.
 ///
 /// Part of the boot-test interface: the boot and memory tests require the whole line, `page-line`
-/// in the Makefile, with the counts computed from the image. Change both together.
+/// in mk/boot-lines.mk, with the counts computed from the image. Change both together.
 private let pageLineStart: StaticString = "page frames: "
 
 /// The reason the kernel built with `-D SELFTEST_PANIC` gives for its deliberate panic.
 ///
 /// Part of the boot-test interface: the panic test accepts a panic with exactly this reason,
-/// `SELFTEST_PANIC_REASON` in the Makefile, and no other. Change both together.
+/// `SELFTEST_PANIC_REASON` in mk/boot-lines.mk, and no other. Change both together.
 private let deliberatePanicReason: StaticString = "deliberate panic for the boot test"
 
 /// The first Swift code to run. The bottom layer calls it once, on the boot stack.

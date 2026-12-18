@@ -14,7 +14,7 @@ import someOS
 enum TypedDomainDemonstration {
     /// The start of every line about one typed domain.
     ///
-    /// Part of the boot-test interface: the boot test requires the `DOMAIN_…_LINE`s in the Makefile.
+    /// Part of the boot-test interface: the boot test requires the `DOMAIN_…_LINE`s in mk/boot-lines.mk.
     static let lineStart: StaticString = "domain "
 
     /// The bytes greeter's numbers take in its arena, without the block's header.

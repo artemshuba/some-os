@@ -62,7 +62,7 @@ enum TaskDemonstration {
     /// The start of every line the demonstration writes.
     ///
     /// Part of the boot-test interface: the boot test requires the three lines whole,
-    /// `TASK_ACTOR_LINE`, `TASK_GROUP_LINE` and `TASK_QUEUE_LINE` in the Makefile. Change them with this text and with the lines' words below.
+    /// `TASK_ACTOR_LINE`, `TASK_GROUP_LINE` and `TASK_QUEUE_LINE` in mk/boot-lines.mk. Change them with this text and with the lines' words below.
     private static let lineStart: StaticString = "tasks: "
 
     private static let countReason: StaticString = "the actor counted wrong"
