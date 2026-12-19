@@ -460,6 +460,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
+.PHONY: desktop-kernel run-desktop test-desktop
 .PHONY: run-graphics test-graphics graphics-kernel run-layers test-layers run-pointer test-pointer run-layer-viewer layer-reference
 .PHONY: build run run-fresh run-display test test-quick test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
@@ -701,6 +702,7 @@ test:
 	@$(MAKE) --no-print-directory test-graphics
 	@$(MAKE) --no-print-directory test-layers
 	@$(MAKE) --no-print-directory test-pointer
+	@$(MAKE) --no-print-directory test-desktop
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
 	@$(MAKE) --no-print-directory test-net
@@ -1298,6 +1300,25 @@ run-pointer: graphics-kernel
 test-pointer: graphics-kernel
 	python3 -I Tests/Boot/check-pointer.py $(GRAPHICS_KERNEL) $(BOOT_TIMEOUT_SECONDS) \
 		$(call preemption-point,$(GRAPHICS_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)
+
+DESKTOP_DIR = $(BUILD_DIR)/desktop
+DESKTOP_KERNEL = $(DESKTOP_DIR)/kernel.elf
+
+# desktop-kernel: the graphical workspace carries the same command programs as the EFI product.
+desktop-kernel:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(DESKTOP_DIR) \
+		VARIANT_DEFINES="-DGRAPHICS_DEMO -DDESKTOP_DEMO" PROGRAM_PROFILE=product
+
+# run-desktop: close both windows to power off.
+run-desktop: desktop-kernel
+	timeout --foreground -k 2 300 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
+		-device virtio-keyboard-device -device virtio-$(POINTER)-device -kernel $(DESKTOP_KERNEL) -append graphics=desktop
+
+# test-desktop: drive the desktop with physical keys and absolute pointer events.
+test-desktop: desktop-kernel
+	python3 -I $(BUNDLE_CHECK) product $(DESKTOP_DIR)
+	python3 -I Tests/Boot/check-desktop.py $(DESKTOP_KERNEL) 60 \
+		$(call preemption-point,$(DESKTOP_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)
 
 # run-layer-viewer: opens the common scene in a single AppKit window. Click to move the front card.
 run-layer-viewer: check-tools

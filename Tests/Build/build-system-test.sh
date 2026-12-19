@@ -425,14 +425,14 @@ build_does_nothing() { scratch_make build && printed_nothing; }
 check "the first build succeeds" build_succeeds
 check "a build with nothing changed runs nothing" build_does_nothing
 
-# A regenerated font must reach both pixel producers even when no domain source changed.
-bitmap_rebuilds_both() {
+# A regenerated font must reach all pixel producers even when no domain source changed.
+bitmap_rebuilds_consumers() {
     printf 'with Path(sys.argv[1]).open("a") as out: out.write("\\n")\n' >> "$scratch/Tools/console-font.py"
     touch -r "$scratch/build/generated/ConsoleBitmap.swift" "$scratch/Tools/console-font.py"
     scratch_make build && printed 'Tools/console-font.py' &&
-        printed '-module-name GraphicsDemo' && printed '-module-name Terminal'
+        printed '-module-name GraphicsDemo' && printed '-module-name Terminal' && printed '-module-name Compositor'
 }
-check "a changed bitmap rebuilds both font consumers" bitmap_rebuilds_both
+check "a changed bitmap rebuilds all font consumers" bitmap_rebuilds_consumers
 
 # MARK: - Checks: deleted and restored sources
 

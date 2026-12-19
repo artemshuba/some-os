@@ -27,6 +27,7 @@ implementation in this revision.
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Drivers/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Services/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) |
 | Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Services/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
+| Desktop windows | [Desktop](architecture/Graphics.md#desktop) | [WindowManager](../Libraries/SomeGraphics/Windows/WindowManager.swift), [WindowServer](../Domains/Services/Compositor/WindowServer.swift), [DesktopBoot](../Tests/Guest/Boot/Graphics/DesktopBoot.swift) |
 | Pointer capture and focus | [Pointer and keyboard](architecture/Graphics.md#pointer-and-keyboard) | [SeatDriver](../Domains/Drivers/Keyboard/SeatDriver.swift), [LayerSeat](../Domains/Services/Compositor/LayerSeat.swift) |
 | Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Tests/Guest/Boot/Graphics/FrameTimer.swift), [FrameLoop](../Domains/Services/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Tests/Guest/Domains/Painter/), [Compositor](../Domains/Services/Compositor/), [Display.swift](../Domains/Drivers/Display/Display.swift) |
@@ -108,7 +109,8 @@ The independent handoff fixture exercises the loader without starting the full k
 See [Firmware handoff v1](architecture/Boot.md#firmware-handoff-v1).
 
 The focused [graphics profile](architecture/Graphics.md) also boots directly,
-with a sample sheet or two independent clients. It uses a null disk and
+with a sample sheet, two postcards or the desktop. The desktop variant bundles
+the product commands so the terminal can launch a foreground program. It uses a null disk and
 accepts a missing GPU. The normal direct profile still requires all three devices.
 
 ### What each kernel carries
@@ -120,10 +122,10 @@ whatever the profile.
 | Profile | Groups | Programs (IDs) | Kernels |
 | --- | --- | --- | --- |
 | `direct` | `direct` | 0–15 | `make build` and `run`, and the self-test kernels that run the direct sequence |
-| `product` | `commands` | 16 | `efi-kernel`, the image, `run-uefi` and `run-keyboard` |
+| `product` | `commands` | 16 | `efi-kernel`, the image, `run-uefi`, `run-keyboard` and `desktop-kernel` |
 | `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel |
 | `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel and the separate session fixture |
-| `empty` | None | None | The graphics, network and domain-stops kernels, and the self-test kernels that stop first |
+| `empty` | None | None | The non-desktop graphics, network and domain-stops kernels, and the self-test kernels that stop first |
 
 The build selects a system profile separately from the executable inventory.
 `Core` compiles `Kernel/Core` and an explicit set of `System/` files. Both EFI

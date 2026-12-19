@@ -8,6 +8,7 @@ final class LayerSession: Sendable {
     /// Only a session relay can assign a client identity.
     enum Signal: BitwiseCopyable, Transferable {
         case client(LayerID.Owner)
+        case window(LayerID.Owner, WindowPaint?)
         case display(Int)
         case pulse
         case closed

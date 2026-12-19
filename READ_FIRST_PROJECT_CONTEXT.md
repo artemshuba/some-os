@@ -64,6 +64,8 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
 | `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
+| `make run-desktop` | Opens Terminal and System in a direct guest. Type `version`, drag a title or a lower right corner, and use the bottom strip to restore windows. |
+| `make test-desktop` | Checks foreground output, window gestures, client retirement and display recovery from the scanout. |
 | `make run-pointer` | Click or drag either postcard. Use `POINTER=mouse` for relative motion. Escape closes the focused client. |
 | `make test-pointer` | Exercises relative, absolute and keyboard-only input with two independent clients. |
 | `make test-graphics` | Checks the captured sheet and four negative boots. The verified image is `build/graphics/screen.png`. |

@@ -72,23 +72,25 @@ RULES = {
     "Documentation": set(),
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
-    "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
-    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers", "test-pointer"},
-    "Pointer": {"test-pointer"},
+    "Shared glyphs": CONSOLE | {"test-desktop", "test-graphics", "test-hosted-seam"},
+    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers", "test-pointer", "test-desktop"},
+    "Desktop": {"test-desktop"},
+    "Pointer": {"test-pointer", "test-desktop"},
     "Layers": {"test-layers"},
-    "Display lives": DISPLAY | {"test-layers", "test-uefi-kernel"},
+    "Display lives": DISPLAY | {"test-desktop", "test-layers", "test-uefi-kernel"},
     "Direct profile": {"test"},
     "Graphics capture": {"test-graphics"},
-    "Shared capture": {"test-display", "test-graphics", "test-layers"},
-    "Shell": DOMAIN | {"test-console-host", "test-uefi-kernel"},
+    "Shared capture": {"test-desktop", "test-display", "test-graphics", "test-layers"},
+    "Shell": DOMAIN | {"test-desktop", "test-console-host", "test-uefi-kernel"},
     "Session lifetime": {"test-session"},
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
     "Network link": DOMAIN | {"test-host", "test-net"},
-    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-pointer", "test-keyboard", "test-session"},
+    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
+    "Product test helpers": {"test-console-host", "test-uefi-kernel", "test-desktop"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
-    "Display and console": DISPLAY | {"test-pointer", "test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
+    "Display and console": DISPLAY | {"test-desktop", "test-pointer", "test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
     "Storage": STORE,
@@ -117,6 +119,9 @@ def classify(path):
         return "Firmware loader and handoff"
     if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
         return "Shared glyphs"
+    if path in ("Tests/Boot/check-desktop.py", "Tests/Guest/Boot/Graphics/DesktopBoot.swift",
+                "Tests/Guest/Boot/Graphics/DesktopHost.swift"):
+        return "Desktop"
     if path in ("Tests/Boot/check-pointer.py", "Tests/Guest/Boot/Graphics/InputLives.swift"):
         return "Pointer"
     if path.startswith(("Libraries/SomeGraphics/", "Tests/Guest/Domains/GraphicsDemo/")) or (
@@ -171,10 +176,11 @@ def classify(path):
         "System/Sessions/KeyboardInput.swift", "Tests/UEFI/keyboard.py"
     ):
         return "Keyboard and terminal"
+    if path == "Tests/UEFI/product.py":
+        return "Product test helpers"
     if path in ("System/Profiles/Interactive.swift",
                 "System/Sessions/BootSession.swift", "System/Startup/GraphicalOutput.swift",
-                "System/Sessions/ForegroundProgram.swift",
-                "Tests/UEFI/product.py"):
+                "System/Sessions/ForegroundProgram.swift"):
         return "Console session"
     # Commands and the Swift runtime run in the product. Only the Swift programs' kernel carries the Swift
     # test programs.

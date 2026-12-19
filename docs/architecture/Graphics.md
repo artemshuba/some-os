@@ -7,6 +7,44 @@ uses a null block device and powers off thirty seconds after the last presentati
 The [scene](../../Tests/Guest/Domains/GraphicsDemo/Specimen.swift) lives entirely in a typed domain.
 The [graphics library](../../Libraries/SomeGraphics/) takes neither capabilities nor time.
 
+## Desktop
+
+Run `make run-desktop` with the default tablet or add `POINTER=mouse`. Type
+`version` in Terminal and press Return. Drag either title bar to move the window
+or its lower right corner to resize it. The three title buttons minimize, toggle
+maximization and close. Click the bottom strip to focus a window or reverse a
+minimize animation. Escape closes the focused client. Closing both powers off.
+The direct guest has a five-minute limit. The EFI session is unchanged.
+
+1. [DesktopBoot](../../Tests/Guest/Boot/Graphics/DesktopBoot.swift) introduces
+   the same input drivers, timer and supervised display as the postcard scene.
+   A [wallpaper client](../../Tests/Guest/Domains/GraphicsDemo/Wallpaper.swift)
+   supplies one opaque root. Two separate typed domains run
+   [WindowClient](../../Tests/Guest/Domains/GraphicsDemo/WindowClient.swift).
+   Each has its own page budget and private pair of configure and reply channels.
+2. [WindowServer](../../Domains/Services/Compositor/WindowServer.swift) serializes
+   seat events, frame pulses, display links and client replies. It picks against
+   the last completed scanout. [WindowManager](../../Libraries/SomeGraphics/Windows/WindowManager.swift)
+   captures a drag until release, input loss or retirement. Focus selects the
+   recipient of new text. A held key cannot repeat into a newly focused window.
+   The same layer order controls both hits and drawing.
+3. [DesktopState](../../Domains/Services/Compositor/DesktopState.swift) queues at
+   most 64 bytes per client. An overrun retires that client. One outstanding
+   [paint request](../../Protocols/Screen/WindowPaint.swift) per window lets a
+   slow painter keep its previous contents while the other client runs. A
+   [commit](../../Libraries/SomeGraphics/Windows/WindowFrame.swift) checks the
+   serial, dimensions and exact page count before replacing geometry and pixels
+   together. Pending resize events coalesce. Two screenfuls per client cover
+   the old and new images. The server redraws the full 640×480 BGRX scanout on
+   the CPU using retained pages, including on a new display link.
+4. Only [WindowTerminal](../../Tests/Guest/Domains/GraphicsDemo/WindowTerminal.swift)
+   has a Shell channel. Shell handles editing and parsing. The
+   [host](../../Tests/Guest/Boot/Graphics/DesktopHost.swift) checks a numeric
+   program grant and returns the bounded console output of the isolated EL0
+   program. This profile grants only `version`. It keeps 2,048 transcript bytes,
+   uses the fixed 8×16 strike and has no general launcher. The host can stop
+   a client that still holds pages without waiting for another paint reply.
+
 ## Pointer and keyboard
 
 Run `make run-pointer` for the two postcards with a VirtIO tablet or

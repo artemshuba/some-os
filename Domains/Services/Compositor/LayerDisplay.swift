@@ -89,4 +89,34 @@ struct LayerDisplay: ~Copyable {
 
         return false
     }
+
+    /// A desktop repaint uses the same link, fence and retry rule as the retained scene.
+    mutating func desktop(_ state: borrowing DesktopState, _ root: borrowing PageBuffer) async -> Bool {
+        while var current = connection.take() {
+            guard var frame = current.frame.take() else { return false }
+            let painted = root.withBytes { wallpaper in
+                state.withImage(.back) { back in
+                    state.withImage(.front) { front in
+                        frame.withMutableBytes { bytes in
+                            (try? output?.desktop(
+                                state.manager, wallpaper: wallpaper, back: back, front: front,
+                                font: state.font, into: &bytes)) != nil
+                        }
+                    }
+                }
+            }
+            guard painted else { return false }
+            do throws(ChannelError) {
+                try await current.link.drawn.send(frame)
+                current.frame = try await current.link.frames.receive()
+            } catch {
+                guard await connect() else { return false }
+                continue
+            }
+            connection = consume current
+            count += 1
+            return true
+        }
+        return false
+    }
 }

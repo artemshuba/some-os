@@ -54,7 +54,7 @@ build() {
     sources=${4:-$(find "$directory" -name '*.swift' | sort)}
     log=$build/$name.log
     extra=""
-    if [ "$name" = Terminal ] || [ "$name" = GraphicsDemo ]; then
+    if [ "$name" = Terminal ] || [ "$name" = GraphicsDemo ] || [ "$name" = Compositor ]; then
         extra="$build/ConsoleBitmap.swift"
         python3 -I Tools/console-font.py "$extra"
     fi

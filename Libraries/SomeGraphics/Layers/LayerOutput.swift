@@ -92,24 +92,52 @@ public struct LayerOutput {
             }
         }
 
-        // The cursor is output-owned, never a hit target or part of a client image.
-        if let tip {
-            for dy in 0..<16 {
-                for dx in 0...(dy / 2) {
-                    let x = Int(tip.x) + dx
-                    let y = Int(tip.y) + dy
-                    guard x < target.width, y < target.height else { continue }
-                    let color: UInt8 = dx == 0 || dx == dy / 2 || dy == 15 ? 8 : 255
-                    let i = y * target.rowBytes + x * 4
-                    bytes[i] = color
-                    bytes[i + 1] = color
-                    bytes[i + 2] = color
-                }
-            }
-        }
+        paintCursor(tip, into: &bytes)
         previousCursor = tip
         previous = scene
         return work
+    }
+
+    /// A desktop uses the same picking history and final cursor plane, with native client sizes.
+    public mutating func desktop(
+        _ manager: WindowManager, wallpaper: Span<UInt8>, back: Span<UInt8>, front: Span<UInt8>,
+        font: [UInt16], into bytes: inout MutableSpan<UInt8>
+    ) throws(GraphicsError) {
+        guard target.width == 640, target.height == 480, viewport == AffineTransform(),
+            target.fits(bytes.count), wallpaper.count == 640 * 480 * 4,
+            let scene = try? manager.scene()
+        else { throw .invalidLayout }
+
+        let canvas = WindowCanvas(width: 640, height: 480, font: font)
+        for i in 0..<wallpaper.count { bytes[i] = wallpaper[i] }
+        for layer in scene.drawing {
+            if layer.owner == .front {
+                try canvas.window(.front, manager, front, &bytes)
+            } else {
+                try canvas.window(.back, manager, back, &bytes)
+            }
+        }
+        canvas.strip(manager, &bytes)
+        paintCursor(manager.cursor, into: &bytes)
+        previousCursor = manager.cursor
+        previous = scene
+    }
+
+    /// The cursor is output-owned, never a hit target or part of a client image.
+    private func paintCursor(_ tip: Point?, into bytes: inout MutableSpan<UInt8>) {
+        guard let tip, screen.contains(tip) else { return }
+        for dy in 0..<16 {
+            for dx in 0...(dy / 2) {
+                let x = Int(tip.x) + dx
+                let y = Int(tip.y) + dy
+                guard x < target.width, y < target.height else { continue }
+                let color: UInt8 = dx == 0 || dx == dy / 2 || dy == 15 ? 8 : 255
+                let i = y * target.rowBytes + x * 4
+                bytes[i] = color
+                bytes[i + 1] = color
+                bytes[i + 2] = color
+            }
+        }
     }
 
     /// Round before union and clipping so a fractional empty region never acquires an extra pixel.
