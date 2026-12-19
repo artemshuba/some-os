@@ -14,13 +14,15 @@ struct LayerDisplay: ~Copyable {
     private(set) var ready: UInt64 = 0
     private(set) var completed: UInt64 = 0
 
+    private let size: DesktopSize
     private let links: Receiver<DisplayLink?>
     private var connection: DisplayConnection?
     private(set) var output: LayerOutput?
     var cursor: Point?
     private var recoveryReported = false
 
-    init(_ links: consuming Receiver<DisplayLink?>) {
+    init(_ links: consuming Receiver<DisplayLink?>, size: DesktopSize = .demo) {
+        self.size = size
         self.links = links
     }
 
@@ -35,7 +37,7 @@ struct LayerDisplay: ~Copyable {
                 life += 1
                 guard let frame = try? await link.frames.receive() else { continue }
                 connection = DisplayConnection(life: life, link: link, frame: consume frame)
-                output = try? LayerOutput(width: Screen.width, height: Screen.height)
+                output = try? LayerOutput(width: size.width, height: size.height, logicalSize: size)
                 return output != nil
             } catch {
                 return false

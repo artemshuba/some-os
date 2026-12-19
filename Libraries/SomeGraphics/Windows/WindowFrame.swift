@@ -17,7 +17,9 @@ public struct WindowFrame: BitwiseCopyable, Equatable, Sendable {
 
     /// Reject untrusted extents before multiplying them.
     public var contentBytes: Int? {
-        guard (228...620).contains(width), (150...390).contains(height) else { return nil }
+        guard (228...(DesktopSize.maximumWidth - 20)).contains(width),
+            (150...(DesktopSize.maximumHeight - 90)).contains(height)
+        else { return nil }
         return contentWidth * contentHeight * 4
     }
 
@@ -59,13 +61,16 @@ public struct WindowRecord {
     private var fraction: Float = 0
     private var spring: Motion?
 
-    init(_ initial: WindowFrame) {
+    private let desktop: DesktopSize
+
+    init(_ initial: WindowFrame, _ desktop: DesktopSize) {
+        self.desktop = desktop
         frame = initial
         desired = initial
     }
 
     public func placement(_ owner: LayerID.Owner) -> WindowFrame {
-        frame.towards(WindowManager.tab(owner), by: fraction)
+        frame.towards(desktop.tab(owner), by: fraction)
     }
 
     /// The serial belongs to a private channel, independent of the other client's serials.
@@ -91,20 +96,22 @@ public struct WindowRecord {
     }
 
     mutating func move(x: Int, y: Int) {
-        frame.x = min(630 - frame.width, max(10, x))
-        frame.y = min(428 - frame.height, max(38, y))
-        desired.x = min(630 - desired.width, frame.x)
-        desired.y = min(428 - desired.height, frame.y)
+        let area = desktop.workArea
+        frame.x = min(area.x + area.width - frame.width, max(area.x, x))
+        frame.y = min(area.y + area.height - frame.height, max(area.y, y))
+        desired.x = min(area.x + area.width - desired.width, frame.x)
+        desired.y = min(area.y + area.height - desired.height, frame.y)
         if var next = pending {
-            next.x = min(630 - next.width, frame.x)
-            next.y = min(428 - next.height, frame.y)
+            next.x = min(area.x + area.width - next.width, frame.x)
+            next.y = min(area.y + area.height - next.height, frame.y)
             pending = next
         }
     }
 
     mutating func resize(width: Int, height: Int) {
-        desired.width = min(630 - desired.x, max(228, width))
-        desired.height = min(428 - desired.y, max(150, height))
+        let area = desktop.workArea
+        desired.width = min(area.x + area.width - desired.x, max(228, width))
+        desired.height = min(area.y + area.height - desired.y, max(150, height))
     }
 
     mutating func maximize() {
@@ -113,7 +120,7 @@ public struct WindowRecord {
             normal = nil
         } else {
             normal = desired
-            desired = WindowFrame(10, 38, 620, 390)
+            desired = desktop.workArea
         }
     }
 

@@ -5,7 +5,7 @@ import someOS
 /// Only the compositor task can replace these buffers or advance the pending configurations.
 struct DesktopState: ~Copyable {
     let font = ConsoleBitmap.rows(height: 16)
-    var manager = WindowManager()
+    var manager: WindowManager
     var cadence: FrameCadence?
     private var back: Surface?
     private var front: Surface?
@@ -14,6 +14,8 @@ struct DesktopState: ~Copyable {
     private var held = [Bool](repeating: false, count: 256)
     private var stall = false
     private var stalled = false
+
+    init(_ mode: ScreenMode) { manager = WindowManager(size: mode.size) }
 
     func withImage(_ owner: LayerID.Owner, _ use: (Span<UInt8>) -> Bool) -> Bool {
         if owner == .front { return Self.read(front, use) }

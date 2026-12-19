@@ -16,8 +16,9 @@ public struct PointerSample: BitwiseCopyable, Sendable {
 /// One bounded report at a time. Never publish either half of a dropped report.
 public struct PointerDecoder {
     private let mode: PointerMode
-    private var x = 320
-    private var y = 240
+    private let size: DesktopSize
+    private var x: Int
+    private var y: Int
     private var dx = 0
     private var dy = 0
     private var wheel = 0
@@ -25,7 +26,12 @@ public struct PointerDecoder {
     private var edges: [UInt8] = []
     private var dropped = false
 
-    public init(_ mode: PointerMode) { self.mode = mode }
+    public init(_ mode: PointerMode, size: DesktopSize = .demo) {
+        self.mode = mode
+        self.size = size
+        x = size.width / 2
+        y = size.height / 2
+    }
 
     /// Return false at the synchronization boundary to cancel the previous stream.
     public mutating func receive(_ type: UInt16, _ code: UInt16, _ value: Int32, into samples: inout [PointerSample])
@@ -33,7 +39,7 @@ public struct PointerDecoder {
     {
         if type == InputCode.sync && code == InputCode.report {
             if dropped {
-                self = PointerDecoder(mode)
+                self = PointerDecoder(mode, size: size)
                 return false
             }
             finish(&samples)
@@ -58,8 +64,8 @@ public struct PointerDecoder {
             if code == InputCode.x { dx = Self.add(dx, value) }
             if code == InputCode.y { dy = Self.add(dy, value) }
         } else if type == InputCode.absolute, case .absolute(let left, let right, let top, let bottom) = mode {
-            if code == InputCode.x { dx = Self.map(value, left, right, 639) - x }
-            if code == InputCode.y { dy = Self.map(value, top, bottom, 479) - y }
+            if code == InputCode.x { dx = Self.map(value, left, right, size.width - 1) - x }
+            if code == InputCode.y { dy = Self.map(value, top, bottom, size.height - 1) - y }
         }
         return true
     }
@@ -80,8 +86,8 @@ public struct PointerDecoder {
     private mutating func finish(_ samples: inout [PointerSample]) {
         let oldX = x
         let oldY = y
-        x = min(639, max(0, x + dx))
-        y = min(479, max(0, y + dy))
+        x = min(size.width - 1, max(0, x + dx))
+        y = min(size.height - 1, max(0, y + dy))
         dx = 0
         dy = 0
         let pixel = Point(Float(x), Float(y))

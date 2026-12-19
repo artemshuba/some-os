@@ -8,6 +8,7 @@ public struct DesktopGrant: ~Copyable, Sendable {
     public typealias Replies = Pair<Receiver<WindowPaint.Reply>, Receiver<WindowPaint.Reply>>
     public typealias Ports = Pair<Sources, Replies>
 
+    let mode: ScreenMode
     let console: Console
     let ports: Receiver<Ports>
     let root: Receiver<Surface>
@@ -19,11 +20,13 @@ public struct DesktopGrant: ~Copyable, Sendable {
     let testing: Bool
 
     public init(
-        console: consuming Console, ports: consuming Receiver<Ports>, root: consuming Receiver<Surface>,
+        console: consuming Console, mode: ScreenMode, ports: consuming Receiver<Ports>,
+        root: consuming Receiver<Surface>,
         requests: consuming Pair<Sender<WindowPaint>, Sender<WindowPaint>>,
         control: consuming Sender<DesktopControl>, deadlines: consuming Sender<UInt64>,
         frequency: UInt64, now: @escaping @Sendable () -> UInt64, testing: Bool
     ) {
+        self.mode = mode
         self.console = console
         self.ports = ports
         self.root = root

@@ -751,7 +751,7 @@ debug: $(KERNEL)
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
 	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel System Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
-		Tools/LayerViewer Package.swift
+		Tools/LayerViewer Tools/DesktopWindow.swift Package.swift
 	sh $(SOURCE_CHECKS) '$(DOMAINS)' '$(CORE_FOLDERS)'
 	sh $(BOOT_STRINGS_CHECK)
 
@@ -1304,19 +1304,24 @@ test-pointer: graphics-kernel
 
 DESKTOP_DIR = $(BUILD_DIR)/desktop
 DESKTOP_KERNEL = $(DESKTOP_DIR)/kernel.elf
+DESKTOP_WINDOW = $(DESKTOP_DIR)/fit-window
+
+$(DESKTOP_WINDOW): Tools/DesktopWindow.swift
+	@mkdir -p $(@D)
+	$(SWIFTC) -parse-as-library -sdk "$(MACOS_SDK)" $< -o $@
 
 # desktop-kernel: the graphical workspace carries the same command programs as the EFI product.
 desktop-kernel:
 	@$(MAKE) --no-print-directory build BUILD_DIR=$(DESKTOP_DIR) \
 		VARIANT_DEFINES="-DGRAPHICS_DEMO -DDESKTOP_DEMO" PROGRAM_PROFILE=product
 
-# run-desktop: close both windows to power off.
-run-desktop: desktop-kernel
-	timeout --foreground -k 2 300 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
-		-device virtio-keyboard-device -device virtio-$(POINTER)-device -kernel $(DESKTOP_KERNEL) -append graphics=desktop
+# run-desktop: close both windows to power off. Override the initial RESOLUTION=1280x720.
+run-desktop: desktop-kernel $(DESKTOP_WINDOW)
+	python3 -I Tools/run-desktop.py $(DESKTOP_KERNEL) $(DESKTOP_WINDOW) "$(POINTER)"
 
 # test-desktop: drive the desktop with physical keys and absolute pointer events.
-test-desktop: desktop-kernel
+test-desktop: desktop-kernel $(DESKTOP_WINDOW)
+	$(DESKTOP_WINDOW) --self-test
 	python3 -I $(BUNDLE_CHECK) product $(DESKTOP_DIR)
 	python3 -I Tests/Boot/check-desktop.py $(DESKTOP_KERNEL) 60 \
 		$(call preemption-point,$(DESKTOP_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)

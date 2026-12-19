@@ -119,7 +119,8 @@ def classify(path):
         return "Firmware loader and handoff"
     if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
         return "Shared glyphs"
-    if path in ("Tests/Boot/check-desktop.py", "Tests/Guest/Boot/Graphics/DesktopBoot.swift",
+    if path in ("Tools/run-desktop.py", "Tools/DesktopWindow.swift", "Tests/Boot/check-desktop.py",
+                "Tests/Guest/Boot/Graphics/DesktopBoot.swift",
                 "Tests/Guest/Boot/Graphics/DesktopHost.swift"):
         return "Desktop"
     if path in ("Tests/Boot/check-pointer.py", "Tests/Guest/Boot/Graphics/InputLives.swift"):

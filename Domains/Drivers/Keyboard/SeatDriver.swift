@@ -9,17 +9,19 @@ public struct SeatGrant: ~Copyable, Sendable {
     let allowance: PageAllowance
     let output: Sender<SeatPacket>
     let mode: PointerMode?
+    let size: DesktopSize
     let now: @Sendable () -> UInt64
     let restartOnPress: Bool
 
     public init(
         device: consuming VirtioDevice, allowance: consuming PageAllowance, output: consuming Sender<SeatPacket>,
-        mode: PointerMode?, now: @escaping @Sendable () -> UInt64, restartOnPress: Bool
+        mode: PointerMode?, size: DesktopSize, now: @escaping @Sendable () -> UInt64, restartOnPress: Bool
     ) {
         self.device = device
         self.allowance = allowance
         self.output = output
         self.mode = mode
+        self.size = size
         self.now = now
         self.restartOnPress = restartOnPress
     }
@@ -46,7 +48,7 @@ public enum SeatDriver: DomainProgram {
         case .absolute: source = .tablet
         }
         var layout = USKeyboard()
-        var decoder = PointerDecoder(grant.mode ?? .relative)
+        var decoder = PointerDecoder(grant.mode ?? .relative, size: grant.size)
         var samples: [PointerSample] = []
         var keys: [SeatPacket] = []
         var dropped = false
@@ -86,7 +88,7 @@ public enum SeatDriver: DomainProgram {
                     let time = grant.now()
                     if dropped {
                         layout = USKeyboard()
-                        decoder = PointerDecoder(grant.mode ?? .relative)
+                        decoder = PointerDecoder(grant.mode ?? .relative, size: grant.size)
                         try await grant.output.send(.reset(source, time))
                         dropped = false
                     } else {

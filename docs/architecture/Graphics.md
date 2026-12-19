@@ -9,18 +9,33 @@ The [graphics library](../../Libraries/SomeGraphics/) takes neither capabilities
 
 ## Desktop
 
-Run `make run-desktop` with the default tablet or add `POINTER=mouse`. Type
+Run `make run-desktop` at 1280×720, or choose a startup mode with
+`make run-desktop RESOLUTION=1920x1080`. Use `POINTER=mouse` for relative
+input. The default tablet maps its endpoints to the first and last pixel. Type
 `version` in Terminal and press Return. Drag either title bar to move the window
 or its lower right corner to resize it. The three title buttons minimize, toggle
 maximization and close. Click the bottom strip to focus a window or reverse a
 minimize animation. Escape closes the focused client. Closing both powers off.
 The direct guest has a five-minute limit.
 
+The [launcher](../../Tools/run-desktop.py) accepts dimensions from 640×480
+through 3840×2160 and supplies 256 MiB of guest RAM. The macOS
+[window helper](../../Tools/DesktopWindow.swift) fits the new QEMU process's
+window once after the first frame if the launching app has Accessibility access.
+This keeps the resize notification out of initial mode discovery. It centers the
+window on its screen and limits the content to one point per guest pixel.
+Without access, drag a corner once to fit. Window resizing scales the host
+image. The guest keeps its initial mode and one logical unit per pixel.
+
 The desktop uses the EFI console's dark terminal background, orange prompt
 and light output. The Swift bird's orange marks the active title and task button.
 
 1. [DesktopBoot](../../Tests/Guest/Boot/Graphics/DesktopBoot.swift) introduces
    the same input drivers, timer and supervised display as the postcard scene.
+   It waits for the driver to confirm scanout zero before granting any surfaces.
+   The validated [extent](../../Libraries/SomeGraphics/Windows/DesktopSize.swift)
+   sets the page budgets, pointer bounds, work area and client layout. A new
+   display life must attach the same mode.
    A [wallpaper client](../../Tests/Guest/Domains/GraphicsDemo/Wallpaper.swift)
    supplies one opaque root. Two separate typed domains run
    [WindowClient](../../Tests/Guest/Domains/GraphicsDemo/WindowClient.swift).
@@ -38,7 +53,7 @@ and light output. The Swift bird's orange marks the active title and task button
    [commit](../../Libraries/SomeGraphics/Windows/WindowFrame.swift) checks the
    serial, dimensions and exact page count before replacing geometry and pixels
    together. Pending resize events coalesce. Two screenfuls per client cover
-   the old and new images. The server redraws the full 640×480 BGRX scanout on
+   the old and new images. The server redraws the full BGRX scanout on
    the CPU using retained pages, including on a new display link.
 4. Only [WindowTerminal](../../Tests/Guest/Domains/GraphicsDemo/WindowTerminal.swift)
    has a Shell channel. Shell handles editing and parsing. The

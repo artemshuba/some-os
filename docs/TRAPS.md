@@ -298,7 +298,8 @@ Review the relevant sections before changing the build or the kernel.
   lower left quarter in it at twice its size (QEMU 11.1.4, observed 2026-12-14 with
   `screencapture`). With `zoom-to-fit=on`, resizing the window once makes it show the whole screen
   scaled to the window; without it, the window has no such scaling. `make run-display` turns it on
-  and holds the screen thirty seconds, time to drag a corner.
+  and holds the screen thirty seconds, time to drag a corner. The desktop launcher
+  also [sizes its own QEMU window](architecture/Graphics.md#desktop) when macOS allows it.
 - **The display test replaces `-monitor none`.** `QEMU_MACHINE_FLAGS` turns the monitor off;
   `with-monitor` swaps that for a Unix socket, so a change to the flags' monitor spelling breaks
   the swap, and the capture then finds no socket.

@@ -105,10 +105,10 @@ public struct WindowCanvas {
     }
 
     func strip(_ manager: WindowManager, _ bytes: inout MutableSpan<UInt8>) {
-        fill(0, 436, 640, 44, DesktopPalette.panel, &bytes)
-        fill(0, 436, 640, 1, DesktopPalette.rule, &bytes)
+        fill(0, manager.size.stripTop, width, 44, DesktopPalette.panel, &bytes)
+        fill(0, manager.size.stripTop, width, 1, DesktopPalette.rule, &bytes)
         for owner in [LayerID.Owner.front, .back] where !manager[owner].closed {
-            let tab = WindowManager.tab(owner)
+            let tab = manager.size.tab(owner)
             let active = manager.focus == owner
             let background = active ? DesktopPalette.accent : DesktopPalette.inactive
             fill(tab.x, tab.y, tab.width, tab.height, background, &bytes)
@@ -117,6 +117,7 @@ public struct WindowCanvas {
                 active ? DesktopPalette.ink : DesktopPalette.secondary, &bytes)
             if manager[owner].minimized { fill(tab.x + 120, tab.y + 18, 8, 2, DesktopPalette.detail, &bytes) }
         }
-        text("640 x 480", 548, 450, DesktopPalette.secondary, &bytes)
+        let label = "\(width) x \(height)"
+        text(label, width - 20 - 8 * label.utf8.count, height - 30, DesktopPalette.secondary, &bytes)
     }
 }

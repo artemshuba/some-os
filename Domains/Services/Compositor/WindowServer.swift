@@ -17,7 +17,7 @@ public enum WindowServer: DomainProgram {
         else { return }
         let seat = SeatRelay(ports.first.second, input)
         let driver = DisplayRelay(ports.first.first.first, links.first, events.first)
-        var display = LayerDisplay(links.second)
+        var display = LayerDisplay(links.second, size: grant.mode.size)
         let incoming = events.second
 
         await withDiscardingTaskGroup { tasks in
@@ -35,10 +35,11 @@ public enum WindowServer: DomainProgram {
         _ grant: borrowing DesktopGrant, _ events: borrowing Receiver<LayerSession.Event>,
         _ display: inout LayerDisplay
     ) async {
-        guard let wallpaper = try? await grant.root.receive(), wallpaper.pages.byteCount == Screen.frameByteCount,
+        guard let wallpaper = try? await grant.root.receive(),
+            wallpaper.pages.byteCount == grant.mode.pages * PageBuffer.pageByteCount,
             await display.connect()
         else { return }
-        var state = DesktopState()
+        var state = DesktopState(grant.mode)
         guard await state.request(.front, grant), await state.request(.back, grant) else { return }
         var announced = false
 

@@ -24,15 +24,17 @@ public struct WindowClientGrant: ~Copyable, Sendable {
     let allowance: PageAllowance
     let port: WindowPaint.Client
     let commands: CommandPort?
+    let mode: ScreenMode
     let memoryMiB: UInt64
 
     public init(
         console: consuming Console, allowance: consuming PageAllowance, port: consuming WindowPaint.Client,
-        memoryMiB: UInt64, commands: consuming CommandPort?
+        mode: ScreenMode, memoryMiB: UInt64, commands: consuming CommandPort?
     ) {
         self.console = console
         self.allowance = allowance
         self.port = port
+        self.mode = mode
         self.memoryMiB = memoryMiB
         self.commands = consume commands
     }
@@ -55,7 +57,9 @@ public enum WindowClient: DomainProgram {
                 await grant.console.write("unexpected resume \(page.byteCount)")
                 return
             }
-            guard (224...616).contains(request.width), (120...360).contains(request.height) else { return }
+            let work = grant.mode.size.workArea
+            guard (224...work.contentWidth).contains(request.width), (120...work.contentHeight).contains(request.height)
+            else { return }
             let bytes = request.width * request.height * 4
             let count = (bytes + PageBuffer.pageByteCount - 1) / PageBuffer.pageByteCount
             guard var page = try? grant.allowance.take(pages: count) else { return }
@@ -67,7 +71,7 @@ public enum WindowClient: DomainProgram {
                 page.withMutableBytes { pixels in terminal.draw(canvas, &pixels) }
             case .none:
                 if let byte = request.byte { await grant.console.write("system input \(byte)") }
-                page.withMutableBytes { pixels in inspector(canvas, grant.memoryMiB, &pixels) }
+                page.withMutableBytes { pixels in inspector(canvas, grant.mode, grant.memoryMiB, &pixels) }
             }
 
             let image = Surface(page, frame: request.serial)
@@ -75,14 +79,19 @@ public enum WindowClient: DomainProgram {
         }
     }
 
-    private static func inspector(_ c: WindowCanvas, _ memory: UInt64, _ bytes: inout MutableSpan<UInt8>) {
+    private static func inspector(
+        _ c: WindowCanvas, _ mode: ScreenMode, _ memory: UInt64, _ bytes: inout MutableSpan<UInt8>
+    ) {
         c.fill(0, 0, c.width, c.height, DesktopPalette.panel, &bytes)
         c.fill(16, 16, 32, 32, DesktopPalette.accent, &bytes)
         c.text("OS", 24, 24, DesktopPalette.ink, &bytes)
         c.text("\(SystemIdentity.name)", 60, 16, DesktopPalette.ink, &bytes)
         c.text("\(SystemIdentity.version)", 60, 33, DesktopPalette.detail, &bytes)
         c.fill(16, 60, c.width - 32, 1, 0xE1D9D0, &bytes)
-        let rows = [("CPU", "AArch64"), ("Memory", "\(memory) MiB"), ("Display", "640 x 480"), ("GPU", "VirtIO")]
+        let rows = [
+            ("CPU", "AArch64"), ("Memory", "\(memory) MiB"),
+            ("Display", "\(mode.width) x \(mode.height)"), ("GPU", "VirtIO"),
+        ]
         var y = 73
         for (label, value) in rows where y + 18 < c.height {
             c.text(label, 16, y, DesktopPalette.secondary, &bytes)

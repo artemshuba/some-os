@@ -4,7 +4,7 @@ import someOS
 /// blue, green, red, then one the device ignores (`VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM`), in rows left
 /// to right, top to bottom.
 ///
-/// These dimensions are fixed for the demo. EFI uses the detected ``ScreenMode``.
+/// These dimensions are fixed for the demo. EFI and the desktop use the detected ``ScreenMode``.
 public enum Screen {
     /// The screen's width in pixels.
     public static let width = 640

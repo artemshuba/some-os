@@ -46,13 +46,14 @@ public struct LayerOutput {
     }
 
     /// Map the logical canvas into the actual backing size at the window's current scale.
-    public init(width: Int, height: Int, scale: Float = 1) throws(GraphicsError) {
+    public init(width: Int, height: Int, scale: Float = 1, logicalSize: DesktopSize = .demo) throws(GraphicsError) {
         guard (1...8192).contains(width), (1...8192).contains(height), scale > 0 else { throw .invalidLayout }
 
         target = RasterTarget(width: width, height: height, rowBytes: width * 4, format: .bgrx8)
         screen = Rect(0, 0, Float(width), Float(height))
         viewport = AffineTransform(
-            a: scale, d: scale, tx: (Float(width) - 640 * scale) / 2, ty: (Float(height) - 480 * scale) / 2)
+            a: scale, d: scale, tx: (Float(width) - Float(logicalSize.width) * scale) / 2,
+            ty: (Float(height) - Float(logicalSize.height) * scale) / 2)
         toScene = try viewport.inverted()
     }
 
@@ -103,13 +104,13 @@ public struct LayerOutput {
         _ manager: WindowManager, wallpaper: Span<UInt8>, back: Span<UInt8>, front: Span<UInt8>,
         font: [UInt16], into bytes: inout MutableSpan<UInt8>
     ) throws(GraphicsError) {
-        guard target.width == 640, target.height == 480, viewport == AffineTransform(),
-            target.fits(bytes.count), wallpaper.count == 640 * 480 * 4,
+        guard target.width == manager.size.width, target.height == manager.size.height,
+            viewport == AffineTransform(), target.fits(bytes.count), wallpaper.count >= manager.size.byteCount,
             let scene = try? manager.scene()
         else { throw .invalidLayout }
 
-        let canvas = WindowCanvas(width: 640, height: 480, font: font)
-        for i in 0..<wallpaper.count { bytes[i] = wallpaper[i] }
+        let canvas = WindowCanvas(width: target.width, height: target.height, font: font)
+        for i in 0..<manager.size.byteCount { bytes[i] = wallpaper[i] }
         for layer in scene.drawing {
             if layer.owner == .front {
                 try canvas.window(.front, manager, front, &bytes)

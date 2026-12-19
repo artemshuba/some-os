@@ -7,14 +7,16 @@ public struct WindowManager {
     public private(set) var cursor: Point?
     public private(set) var captured: Owner?
 
-    private var windows = [
-        WindowRecord(WindowFrame(348, 126, 268, 244)), WindowRecord(WindowFrame(32, 72, 300, 238)),
-    ]
+    public let size: DesktopSize
+    private var windows: [WindowRecord]
     private var anchor = Point(0, 0)
     private var original = WindowFrame(0, 0, 0, 0)
     private var resizing = false
 
-    public init() {}
+    public init(size: DesktopSize = .demo) {
+        self.size = size
+        windows = size.initialWindows
+    }
 
     public subscript(_ owner: Owner) -> WindowRecord {
         get { windows[owner.rawValue] }
@@ -24,17 +26,13 @@ public struct WindowManager {
     public var finished: Bool { windows.allSatisfy { $0.closed } }
     public var animating: Bool { windows.contains { $0.animating } }
 
-    public static func tab(_ owner: Owner) -> WindowFrame {
-        WindowFrame(owner == .front ? 16 : 164, 443, 138, 30)
-    }
-
     public mutating func advance(_ time: Double) {
         for index in windows.indices { windows[index].advance(time) }
     }
 
     public mutating func resetPointer() {
         captured = nil
-        cursor = Point(320, 240)
+        cursor = Point(Float(size.width / 2), Float(size.height / 2))
     }
 
     public mutating func close(_ owner: Owner) {
@@ -62,7 +60,7 @@ public struct WindowManager {
         }
 
         guard sample.changed & sample.buttons & 1 != 0 else { return }
-        for owner in [Owner.front, .back] where Self.tab(owner).contains(x, y) {
+        for owner in [Owner.front, .back] where size.tab(owner).contains(x, y) {
             guard !self[owner].closed else { return }
             if focus == owner && !self[owner].minimized {
                 hide(owner, time)

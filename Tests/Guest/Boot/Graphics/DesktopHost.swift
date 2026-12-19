@@ -7,6 +7,23 @@
     import Terminal
     import someOS
 
+    /// Start discovery before allocating desktop surfaces. Replacement reuses the negotiated mode.
+    final class DesktopDisplay {
+        let lives: DisplayLives
+        var rotating = false
+
+        init(_ lives: DisplayLives) { self.lives = lives }
+
+        func start() -> Supervisor {
+            let display = Supervisor(TypedDomain(name: Display.name))
+            display.whenLetGo = {
+                if !self.rotating { self.lives.end() }
+            }
+            display.start(Display.self, grantingEachLife: lives.grant)
+            return display
+        }
+    }
+
     /// A separate kernel thread handles shell operations and owns both client stop rights.
     /// No client holds a peer's channels or can select an executable outside the supplied grant.
     final class DesktopHost {
@@ -26,16 +43,15 @@
         private let info: BootInfo
         private let clients: [TypedDomain]
         private let budgets: [PageAccount]
-        private let lives: DisplayLives
+        private let output: DesktopDisplay
         private var stopped = [false, false]
-        private var rotating = false
         private(set) var replaced = false
         private(set) var clean = true
 
         init(
             control: consuming Receiver<DesktopControl>, operations: consuming Receiver<ShellOperation>,
             replies: consuming Sender<ShellInput>, rights: ShellRights, info: BootInfo,
-            clients: [TypedDomain], budgets: [PageAccount], lives: DisplayLives
+            clients: [TypedDomain], budgets: [PageAccount], output: DesktopDisplay
         ) {
             self.control = control
             self.operations = operations
@@ -44,11 +60,11 @@
             self.info = info
             self.clients = clients
             self.budgets = budgets
-            self.lives = lives
+            self.output = output
         }
 
-        func serve() {
-            var display = startDisplay()
+        func serve(_ initial: Supervisor) {
+            var display = initial
             while true {
                 if let operation = control.receiveWithoutWaiting() {
                     switch operation {
@@ -56,16 +72,16 @@
                         retire(index, stalled: stalled)
                     case .replaceDisplay:
                         guard !replaced else { continue }
-                        rotating = true
+                        output.rotating = true
                         display.stop()
                         display.join()
-                        rotating = false
-                        guard display.recentEndings.last?.isStop == true, lives.port.isQuiet else {
+                        output.rotating = false
+                        guard display.recentEndings.last?.isStop == true, output.lives.port.isQuiet else {
                             clean = false
-                            lives.end()
+                            output.lives.end()
                             break
                         }
-                        display = startDisplay()
+                        display = output.start()
                         replaced = true
                     }
                 } else if control.isAbandoned {
@@ -83,15 +99,6 @@
             }
             display.join()
             if display.recentEndings.last?.isFinish != true { clean = false }
-        }
-
-        private func startDisplay() -> Supervisor {
-            let display = Supervisor(TypedDomain(name: Display.name))
-            display.whenLetGo = {
-                if !self.rotating { self.lives.end() }
-            }
-            display.start(Display.self, grantingEachLife: lives.grant)
-            return display
         }
 
         private func retire(_ index: Int, stalled: Bool = false) {
