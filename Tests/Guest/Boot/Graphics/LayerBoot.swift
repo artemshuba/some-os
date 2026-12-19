@@ -28,7 +28,8 @@
             let links = DomainServices.makeChannel(
                 of: DisplayLink.self, capacity: DisplayLives.expectedCount,
                 senderHeldBy: .kernel, receiverHeldBy: .kernel)
-            let lives = DisplayLives(over: port, linkingOn: links.first, drainedWith: output, faultAfter: 1)
+            let lives = DisplayLives(
+                over: port, linkingOn: links.first, drainedWith: output, requiredMode: .demo, faultAfter: 1)
             let supervisor = Supervisor(TypedDomain(name: Display.name))
             supervisor.whenLetGo = { lives.end() }
 

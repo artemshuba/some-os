@@ -235,7 +235,9 @@ terminal show the same prompt, echo and command results.
    pointing devices. After reset and feature negotiation, `VirtioTransport.isKeyboard`
    selects the `EV_KEY` bitmap and checks for Enter, A and Space before retaining the
    first matching device. The probe leaves the transport reset (VirtIO 1.3, section 5.8).
-2. `KeyboardInput` starts a supervised `Keyboard` domain. Each lifetime receives a
+2. The [interactive profile](../../System/Profiles/Interactive.swift) passes the optional
+   device to [KeyboardInput](../../System/Sessions/KeyboardInput.swift), which starts a
+   supervised `Keyboard` domain. Each lifetime receives a
    fresh device capability, a 32-page allowance and a typed output channel. The driver
    posts 32 writable buffers to queue zero before reporting readiness. Each exposes
    eight bytes of one page. This costs 128 KiB for the buffers, but lets the existing

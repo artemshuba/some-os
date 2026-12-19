@@ -75,7 +75,8 @@ RULES = {
     "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
     "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers"},
     "Layers": {"test-layers"},
-    "Display lives": DISPLAY | {"test-layers"},
+    "Display lives": DISPLAY | {"test-layers", "test-uefi-kernel"},
+    "Direct profile": {"test"},
     "Graphics capture": {"test-graphics"},
     "Shared capture": {"test-display", "test-graphics", "test-layers"},
     "Terminal": CONSOLE | DOMAIN,
@@ -121,6 +122,8 @@ def classify(path):
         "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
     ):
         return "Layers"
+    if path == "System/Profiles/Direct.swift":
+        return "Direct profile"
     if path == "System/Startup/DisplayLives.swift":
         return "Display lives"
     if path.startswith("Tests/LibraryTests/SomeGraphics/"):
@@ -157,13 +160,14 @@ def classify(path):
         "System/Sessions/KeyboardInput.swift", "Tests/UEFI/keyboard.py"
     ):
         return "Keyboard and terminal"
-    if path in ("System/Sessions/ProductBoot.swift", "System/Sessions/BootSession.swift",
-                "System/Startup/GraphicalOutput.swift", "Kernel/Support/Formatting/ConsoleLine.swift",
-                "Tests/UEFI/product.py"):
+    if path in ("System/Profiles/Interactive.swift", "System/Sessions/ProductBoot.swift",
+                "System/Sessions/BootSession.swift", "System/Startup/GraphicalOutput.swift",
+                "System/Sessions/ForegroundProgram.swift",
+                "Kernel/Support/Formatting/ConsoleLine.swift", "Tests/UEFI/product.py"):
         return "Console session"
     # Commands and the Swift runtime run in the product. Only the Swift programs' kernel carries the Swift
     # test programs.
-    if path.startswith(("Commands/", "Runtime/Swift/")) or path == "System/Sessions/ForegroundProgram.swift":
+    if path.startswith(("Commands/", "Runtime/Swift/")):
         return "Foreground application"
     # The bundle's check runs in the boot of every program profile, and the check of the EFI kernels'
     # Core inputs before their boots.

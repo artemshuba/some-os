@@ -14,6 +14,7 @@ implementation in this revision.
 | Subsystem | Guide | Source entry points |
 | --- | --- | --- |
 | Firmware and direct boot | [Boot](architecture/Boot.md) | [Loader.swift](../Loader/EFI/Loader.swift), [boot.S](../Kernel/Arch/aarch64/Boot/boot.S), [KernelMain.swift](../Kernel/Core/Boot/KernelMain.swift) |
+| Service startup | [System profiles](#boot-profiles) | [Interactive](../System/Profiles/Interactive.swift), [Direct](../System/Profiles/Direct.swift), [Startup](../System/Startup/) |
 | Translation, frames and heap | [Memory](architecture/Memory.md) | [Machine+Memory.swift](../Kernel/Arch/aarch64/Memory/Machine+Memory.swift), [KernelHeap.swift](../Kernel/Core/Memory/KernelHeap.swift) |
 | Interrupts, cores, threads and tasks | [Scheduling](architecture/Scheduling.md) | [InterruptPath.swift](../Kernel/Core/Interrupts/InterruptPath.swift), [Scheduler.swift](../Kernel/Core/Threads/Scheduler.swift), [KernelExecutor.swift](../Kernel/Core/Concurrency/KernelExecutor.swift) |
 | Isolation, channels and supervision | [Domains](architecture/Domains.md) | [TypedDomain.swift](../Kernel/Core/Domains/TypedDomain.swift), [Supervisor.swift](../Kernel/Core/Domains/Supervisor.swift), [Box](../Kernel/Arch/aarch64/Box/) |
@@ -44,11 +45,17 @@ is broken, so a forgotten step fails the build instead of leaving code unbuilt.
 | A domain only tests start | `Tests/Guest/Domains/<Name>/` | `GUEST_DOMAINS` in mk/modules.mk. Only the guest boot scenarios import it | The same. The EFI kernels never build it |
 | A library or a protocol | `Libraries/<Name>/` or `Protocols/<Name>/` | `SWIFT_LIBRARIES` or `PROTOCOLS` in mk/modules.mk | Host tests in `Tests/LibraryTests/` for a library |
 | A demonstration in the direct boot | `Tests/Guest/Boot/`, by area | A call in [DirectBoot](../Tests/Guest/Boot/DirectBoot.swift), and its lines in [mk/boot-lines.mk](../mk/boot-lines.mk) | `test-boot` and the boot-strings lint |
-| A self-test kernel | Its scenario in `Tests/Guest/Boot/`, its arm in `KernelMain` or `DirectBoot` | `SELFTEST_KERNELS`, its define and its profile list in the [Makefile](../Makefile), and a `test-<name>` target | [The self-test kernels](TESTING.md#the-self-test-kernels) |
+| A self-test kernel | Its scenario in `Tests/Guest/Boot/`, its arm in the direct profile or `DirectBoot` (early machine failures stay in `KernelMain`) | `SELFTEST_KERNELS`, its define and its profile list in the [Makefile](../Makefile), and a `test-<name>` target | [The self-test kernels](TESTING.md#the-self-test-kernels) |
 | Build rules | A public target and its `make help` comment in the root Makefile. The rules of one part of the build in `mk/<part>.mk` | The file's `include` line and the list in the Makefile's header | `test-build-system` and `test-selection` |
 
 Code in `Kernel/Core` that only a test needs belongs in `Tests/Guest/Boot`, behind the condition
-of the kernel that runs it. EFI uses only `Kernel/Core` and the interactive sources in `System/`. A call into a guest scenario fails to compile there.
+of the kernel that runs it. An EFI call into a guest scenario fails to compile.
+
+To start a service, register its domain, then give the selected profile a startup
+function that mints only the required grants. List any new system file in the
+[Makefile](../Makefile) and the [independent input check](../Tests/Build/check-core-inputs.py).
+Exercise loss of the peer and check resource return after stop in a guest scenario.
+Adding an executable to the bundle grants no permission to start it.
 
 ### Worked example: `version`
 
@@ -114,9 +121,12 @@ whatever the profile.
 | `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel |
 | `empty` | None | None | The graphics, network and domain-stops kernels, and the self-test kernels that stop first |
 
-The EFI kernels also compile less Swift. `Core` comes from `Kernel/Core` and the interactive sources in `System/`, and only the
-driver and service domains are built. Every other kernel adds the guest boot scenarios and
-the guest domains.
+The build selects a system profile separately from the executable inventory.
+`Core` compiles `Kernel/Core` and an explicit set of `System/` files. Both EFI
+images select [Interactive](../System/Profiles/Interactive.swift) and build driver
+and service domains. All other images select [Direct](../System/Profiles/Direct.swift)
+and add guest scenarios and domains. The [scenario table](architecture/Boot.md#direct-scenarios)
+lists the grants and cleanup for each route.
 
 ## From reset to a command
 
@@ -130,7 +140,8 @@ the guest domains.
 4. The scheduler, Swift executor and domain services start. The boot core waits for
    timer ticks and starts the other cores. Each secondary core confirms that its own
    timer works.
-5. The firmware profile enters `ProductBoot`. It shows a hardware summary and polls
+5. The firmware profile connects optional input and output before handing the session
+   to `ProductBoot`. It shows a hardware summary and polls
    the console in bounded batches, sleeping between them so other threads can run.
 
 Typing `version` exercises one of two input paths. The PL011 serial port supplies

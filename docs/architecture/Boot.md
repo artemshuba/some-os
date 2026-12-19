@@ -69,7 +69,12 @@ uses the architectural timer on each core. The clock demonstration, disk clients
 demonstrations stay in the direct profile. No component receives a grant for the boot disk.
 
 `KernelMain` starts the heap, scheduler, executor and domain services and checks that every
-started CPU ticks. The boot thread hands the serial console to `ProductBoot`. It reports the
+started CPU ticks. The [interactive profile](../../System/Profiles/Interactive.swift)
+takes the serial console, starts the optional keyboard, then connects the display,
+compositor and terminal if a GPU is present. The guarded image emits its three
+heartbeats before display startup. [BootSession](../../System/Sessions/BootSession.swift)
+captures the result for both outputs. Its initializer starts no driver.
+[ProductBoot](../../System/Sessions/ProductBoot.swift) reports the
 version from `SystemIdentity` and the hardware snapshot, reads at most 64 bytes per tick and sleeps through the scheduler
 between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
 submit a line. Backspace and Delete edit it. A long line is discarded through the next line
@@ -154,18 +159,32 @@ board is a second directory; `boot.S` and `kernel.ld` are the same on every AArc
 
 The boot thread starts the scheduler, Swift executor and domain services. After the
 initial timer ticks, [CoreStartup](Scheduling.md#cores) starts the other cores.
-The normal direct boot hands the machine to [DirectBoot](../../Tests/Guest/Boot/DirectBoot.swift),
-which runs the kernel and service demonstrations. Self-test builds can replace this sequence or
-end earlier. These scenarios live in [Tests/Guest/Boot](../../Tests/Guest/Boot/), by area
-(`Storage/`, `Network/`, `Graphics/`, `DomainStops/`). They are compiled into `Core` and keep its
-import and lint rules. Device discovery stays in `Kernel/Core/Boot`. The EFI console lives in `System/Sessions`.
-The EFI kernels compile `Kernel/Core` and the interactive sources in `System/`, without these scenarios or the guest domains they
-start, so `KernelMain` reaches them only in arms the EFI kernels do not take.
-The normal completion path prints the pass marker and calls `Machine.powerOff`.
+The boot thread then hands its noncopyable `DiscoveredMachine` and core count to
+`SystemProfile.run`. Exactly one file in [System/Profiles](../../System/Profiles/)
+defines that entry for each build. Both profiles run as trusted `Core` code.
+The [direct profile](../../System/Profiles/Direct.swift) selects a scenario and owns
+the final pass marker or deliberate panic. Early machine failures stay at their
+original point in `kernelMain`.
+
+### Direct scenarios
+
+The ordinary direct discovery path still requires the clock, entropy device, block
+device and GPU even when a test uses just one of them. The graphics build uses
+the optional GPU discovery path. Only direct builds compile [guest boot
+scenarios](../../Tests/Guest/Boot/) and search guest domain modules.
+
+| Route | Grant owners and cleanup | Check |
+| --- | --- | --- |
+| [DirectBoot](../../Tests/Guest/Boot/DirectBoot.swift) | Runs core, heap, thread, task and domain checks, then clock and buffers. [DriverDemonstration](../../Tests/Guest/Boot/DriverDemonstration.swift) hands the devices to [entropy](../../Tests/Guest/Boot/EntropyDemonstration.swift), [disk](../../Tests/Guest/Boot/Storage/DiskDemonstration.swift) and [display](../../Tests/Guest/Boot/DisplayDemonstration.swift) in order. Each joins its participants. The caller checks slots, pages and IRQs. | `test-boot`, `test-panic` |
+| [StorageTest](../../Tests/Guest/Boot/Storage/StorageTest.swift) | Owns just the block grant. [Disk](../../Tests/Guest/Boot/Storage/DiskDemonstration.swift) or [storage](../../Tests/Guest/Boot/Storage/StorageDemonstration.swift) runs and checks reset before returning. | `test-store`, `test-unfit-disks` |
+| [Network](../../Tests/Guest/Boot/Network/NetworkDemonstration.swift) | Only this scenario takes the optional NIC. [NetworkLife](../../Tests/Guest/Boot/Network/NetworkLife.swift) and [IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wire the driver and clients. The scenario compares holdings after warmup and at exit. | `test-net` |
+| [Graphics](../../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) | Reports a missing GPU or grants the GPU to the display. [LayerBoot](../../Tests/Guest/Boot/Graphics/LayerBoot.swift) adds two producers and a restart. Both paths check the port and page accounts after joining. | `test-graphics`, `test-layers` |
+| [Stop sweep](../../Tests/Guest/Boot/DomainStops/DomainStopsDemonstration.swift) | Supplies the entropy port to [DeviceStops](../../Tests/Guest/Boot/DomainStops/DeviceStops.swift). [StopRound](../../Tests/Guest/Boot/DomainStops/StopRound.swift) checks each forced ending. | `test-domain-stops` |
+| [Swift applications](../../Tests/Guest/Boot/ApplicationsDemonstration.swift) | After the ordinary sequence each child receives the requested console handles. Two rounds check endings, frames, stacks, slots and identifiers. | `test-swift-apps` |
 
 ### Focused storage boots
 
-After the cores start, [KernelMain](../../Kernel/Core/Boot/KernelMain.swift) checks for a
+[DirectBoot](../../Tests/Guest/Boot/DirectBoot.swift) first checks for a
 [StorageTest](../../Tests/Guest/Boot/Storage/StorageTest.swift). The direct kernel reads the
 device tree's unique `/chosen/bootargs` property. Only a complete, NUL-terminated
 command line selects a test. Missing, ambiguous or unknown arguments leave the normal

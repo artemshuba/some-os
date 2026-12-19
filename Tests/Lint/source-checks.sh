@@ -472,6 +472,13 @@ for file in $(core_swift_files); do
     done
 done
 
+# System code may name a bundled program, but machine operations stay in the kernel.
+for file in $(swift_files_in System); do
+    for line in $(sed 's|//.*||' "$file" | grep -nw 'Machine' | cut -d: -f1); do
+        report "$file:$line" "System reaches Machine directly"
+    done
+done
+
 for file in $(swift_files_in Protocols); do
     for word in $PROTOCOL_FORBIDDEN_WORDS; do
         for line in $(grep -nw "$word" "$file" | grep -v '^[0-9]*:[[:space:]]*//' | cut -d: -f1); do

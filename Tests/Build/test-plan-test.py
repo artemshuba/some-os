@@ -396,6 +396,22 @@ class DaytimeTests(unittest.TestCase):
         targets, _ = self.choose({"Tests/Build/bitmap-inputs.sh"})
         self.assertIn("test-build-system", targets)
 
+    def test_system_profiles_cover_their_own_consumers(self):
+        for path in ("System/Profiles/Interactive.swift", "System/Startup/GraphicalOutput.swift",
+                     "System/Sessions/BootSession.swift", "System/Sessions/ProductBoot.swift",
+                     "System/Sessions/ForegroundProgram.swift"):
+            targets, _ = self.choose([path])
+            self.assertTrue({"test-boot", "test-uefi-kernel"} <= set(targets), path)
+            self.assertNotIn("test", targets, path)
+        self.assertIn("test-keyboard", self.choose(["System/Sessions/KeyboardInput.swift"])[0])
+        shared = self.choose(["System/Startup/DisplayLives.swift"])[0]
+        self.assertTrue({"test-display", "test-layers", "test-uefi-kernel"} <= set(shared))
+        direct = ["System/Profiles/Direct.swift"]
+        self.assertEqual(self.choose(direct)[0], ["lint", "test"])
+        self.assertEqual(self.choose(direct, "dev")[0], ["test-boot", "test-net"])
+        self.assertEqual(self.choose(direct, "integration"), (["test-boot"], 1))
+        self.assertTrue(planner["FULL"] <= set(self.choose(["System/Startup/Unknown.swift"])[0]))
+
     def test_device_consumers_and_core_escalation(self):
         paths = {"Kernel/Drivers/Virtio/SplitQueue.swift", "Domains/Services/Network/Net.swift"}
         self.assertEqual(self.choose(paths, "dev")[1], 2)

@@ -175,8 +175,10 @@ The firmware can stop before loader entry for modes below 80×25 firmware cells.
 Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard` and `test-terminal`.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
-record the build step kept beside each `Core` object. Neither may have been compiled from `Tests/Guest`
-or with the guest domains' module folder on its search path, on a clean build or an incremental one.
+record beside each `Core` object. Both the compiler arguments and the hashed dependencies
+must contain exactly the interactive `System/` files. Neither EFI image may use a guest
+scenario or search the guest module directory. The ordinary `test-boot` checks the
+direct source set, including its guest scenarios, against the same record format.
 Its third part, `test-uefi-memory`, checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `about`, `help`, an unknown command,
@@ -229,7 +231,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-harness` | The boot test and the exception-log check tell every outcome apart: each is run against a fake QEMU (`Tests/Boot/fake-qemu.sh`) fed chosen output. So does the tool of `make test-breakages` (below), on a small tree of its own (`Tests/Build/breakages-test.py`). | The self-test names the case it misjudged. |
 | `test-host` | The pure logic in `Support` and in the libraries works, on macOS, with the pinned toolchain (rule 10 of `docs/INVARIANTS.md`). A console channel, a supervisor and a device's line take random steps beside a plain model of the threads and tasks that use them (`RandomSteps` in `Tests/SupportTests`): nobody may be left asleep, nothing lost, no life start after a stop; a failure names its seed and the fewest steps that show it. For the store's format (`Tests/LibraryTests/StoreFormat`) that includes a disk that loses its power after every write and every flush, with choices of which unflushed blocks it kept, whole, torn or not at all, and one that refuses each request in turn: the store must open with the last answered commit or the one in progress (rules 26 and 27). Opening and making a store are tried on their own (`Opening` there). Up to three things of a store go bad, 4,000 times: it must open as it was, or be refused and not written to. The power goes at every write while a store is made or mended, and again while the next opening finishes that: the same store must come of it. The disk answers any one of those writes and does not keep it: opening must write it again or refuse. Its power is lost up to three times over, with all cuts of the two copies of a superblock and samples of seeded ones of the rest, and it is tried on disks of 1 MiB to 2^48 blocks that take memory only where they were written. Large values (`LargeValues` there) are held against arrays of bytes under seeded writes, cuts, renames, snapshots, commits and steps of making room, and one of 1 GiB is written, read whole and edited. Making room (`Reclaim` there) is held against sets of blocks found in the disk's raw bytes by code that shares nothing with the library: nothing reached is free after any call, and exactly what is reached is in use after a quiet cycle. Every kind of call comes between every two steps of a cycle, sessions go on at random beside cycles, the power goes during them and during the cycle of the life after, the disk refuses each request, and a chain of 100,000 objects must be read in at most two reads an object. Objects in pieces are stored where no two free blocks lie side by side: at random beside cycles, with the power lost after every write, without room for the list of the pieces, and with lists that are broken or name other blocks. Last, 24 short traces of random steps (`Trace` there) go the way of `test-storage-trace` below, and a disk that forgets what it was told to flush must be found out by them, in a few steps. | A failed expectation with its file and line. |
 | `test-store-images` | The bytes that the store's engine writes are the format's. The library's tests write six stores to sparse disk images, up to 1 TiB, with trees of several levels, removed revisions, a thousand publications that make room, objects in pieces, made by hand and by the engine, and large values, one of them changed, cut off and renamed; `Tools/read-store.py`, which shares no code with the library, reads all they reach and must find what each test says. A wrong bit in any block in use must be found. | What the reader found wrong, or the image whose contents differ. |
-| `test-hosted-seam` | Everything above `Arch`, the libraries and the protocols included, builds for macOS as Embedded Swift, against the stub `Arch` in `Kernel/Arch/host-stub` (rule 15). Objects only: nothing is linked or run. | A compile error in a module above `Arch`. |
+| `test-hosted-seam` | Both Core profiles and their dependencies build for macOS as Embedded Swift, against the stub `Arch` in `Kernel/Arch/host-stub` (rule 15). Objects only: nothing is linked or run. | A compile error in a module above `Arch`. |
 | `test-fixture` | Each source in `Tests/Build/Rejected/` fails to compile with the error its first line names; those in `Rejected/Domain/` fail when built as a typed domain is; those in `Accepted/Domain/` build as one. Those in `Rejected/Product/` fail against the modules the EFI kernels' `Core` sees, although the direct build beside them holds every guest domain's module; those in `Accepted/Product/` build against them. This is how "a sandbox violation does not compile" is proven. | A fixture that compiled, or failed for another reason. |
 | `test-kernels` | Builds the normal kernel, then the self-test kernels (below), `TEST_JOBS` of them at once, 8 by default; each build runs alone inside. Every boot test after it finds its kernel built, and only boots it: the boots stay one at a time, as their timeouts and the display's one-second hold assume an idle machine. | A kernel that does not build. |
 | `test-boot` | The direct kernel carries the direct programs and no other (`Tests/Programs/check-bundle.py`), and completes initialization, demonstrations and shutdown on a fresh disk. See [direct boot checks](#direct-boot-checks). | Missing output, unexpected exceptions, incorrect VirtIO ordering, incorrect disk contents or an outcome other than `pass`. |
@@ -455,14 +457,18 @@ cases without starting a guest.
   prefix in diagnostics or their expectations. To exercise a display name change, edit only
   `SystemIdentity.name` in a scratch copy and run `make test-quick test-panic test-fault test-uefi-kernel`.
   The language check lists individual exceptions for C and C++ source files in
-  the kernel, EFI loader, domains, protocols, libraries and bundled programs.
+  the kernel, system profiles, EFI loader, domains, protocols, libraries and bundled programs.
+  System files follow the Core rules and cannot invoke `Machine` directly.
   Reviewers check assembly, headers and the reason for each exception.
 - **`make test-build-system`:** checks the build in a scratch copy of the tree: an up-to-date tree
   builds nothing; a deleted, added or restored source and a changed flag rebuild; a deleted
   concurrency module rebuilds the runtime; an edit to a box's program reaches the bundle and the
   link; a change to the Swift programs' runtime relinks those programs alone; the module registry
   refuses a name registered twice, a domain folder with no source and one it does not register;
-  `clean` refuses what it must. Not part of `make test`: it builds the kernel several times.
+  `clean` refuses unsafe paths. Run `make test-build-system CHECKS=composition` to
+  isolate the profile switches. The same build folder goes from direct to guarded EFI,
+  then product EFI and back to direct. Each step checks the recorded sources, flags,
+  search paths and linked programs. The full build checks include these switches.
 
 ## Regression checks with deliberate breakages
 

@@ -13,7 +13,9 @@ the initial mode. Resizing the host window leaves the guest grid unchanged.
    The first enabled output must be scanout zero. The driver validates its size before
    calculating memory requirements, then reports it after attaching the frame and
    setting the scanout. Each axis is bounded independently, from 640×480 to 3840×2160.
-   A restart requires the same mode. Only the direct demo requests a deliberate fault.
+   A restart requires the same mode. The [direct demonstration](../../Tests/Guest/Boot/DisplayDemonstration.swift)
+   and [layer test](../../Tests/Guest/Boot/Graphics/LayerBoot.swift) explicitly request
+   a fixed mode and a first-life fault. The interactive profile requests neither.
 2. [Terminal](../../Domains/Services/Terminal/Terminal.swift) reserves a second, equal-sized
    surface under its own page allowance and reports readiness. Each buffer is one
    contiguous run of pages. Two 4K buffers need about 63.3 MiB in addition to the

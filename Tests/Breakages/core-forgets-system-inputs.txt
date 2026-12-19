@@ -1,0 +1,9 @@
+why: The compiler sees the profile but edits to its contents can leave a stale Core object.
+file: Makefile
+build: check-tools
+test: test-efi-inputs
+sign: CORE INPUTS: FAIL build/efi-kernel: missing dependency System/Profiles/Interactive.swift
+--- old
+$(CORE_OBJECT): $(CORE_SOURCES) $(LIBRARY_MODULES) $(SWIFT_LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \
+--- new
+$(CORE_OBJECT): $(filter-out System/%,$(CORE_SOURCES)) $(LIBRARY_MODULES) $(SWIFT_LIBRARY_MODULES) $(PROTOCOL_MODULES) $(DOMAIN_MODULES) $(CONCURRENCY_LIBRARY) $(CONCURRENCY_MODULE) \

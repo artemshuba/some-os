@@ -138,10 +138,10 @@ Review the relevant sections before changing the build or the kernel.
   builds set it to `build/selftest-*`. `clean` checks it whichever way it came, and the check is
   `override`, so the command line cannot replace it.
 - **The EFI kernels do not compile `Tests/Guest/Boot` or build a guest domain.** Their `Core`
-  comes from `Kernel/Core` and the interactive sources in `System/`, and searches only the drivers' and services' module folders.
-  A call from `Kernel/Core` into a demonstration, or an import of a guest domain, must stay behind
-  a condition the EFI kernels do not set (`#if !EFI_KERNEL` or a self-test's own). Otherwise the
-  direct kernel builds and the EFI kernels fail with "cannot find" or "no such module".
+  comes from `Kernel/Core` and the interactive sources in `System/`. Its domain
+  search paths include only drivers and services. Keep calls to guest scenarios
+  in `System/Profiles/Direct.swift` or `Tests/Guest/Boot/`. An EFI call into one
+  of these files fails to compile even when a direct build has left guest modules behind.
   `make test-efi-inputs` reads what their `Core` was compiled from.
 - **An expected boot line lives in `mk/boot-lines.mk`, its test in the Makefile.** The root holds
   each boot test's target and recipe, and the recipe names the lines the included file defines.

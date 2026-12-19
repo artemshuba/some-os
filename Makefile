@@ -136,7 +136,7 @@ STORE_IMAGES_CHECK := Tests/LibraryTests/check-store-images.sh
 # The check of the programs a linked kernel carries against its profile's, apart from the inventory.
 BUNDLE_CHECK := Tests/Programs/check-bundle.py
 
-# The check of what an EFI kernel's Core was compiled from: no guest boot scenario and no guest domain.
+# The composition, flags and domain search paths recorded when Core was built.
 CORE_INPUTS_CHECK := Tests/Build/check-core-inputs.py
 
 RUN_DISK_IMAGE = $(BUILD_DIR)/disk.img
@@ -201,9 +201,11 @@ EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
 CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot
 COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) System/Startup/DisplayLives.swift
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
-DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
-	$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
-EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Startup/GraphicalOutput.swift \
+DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
+	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
+		$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
+EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Interactive.swift \
+	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
 	System/Sessions/KeyboardInput.swift System/Sessions/ProductBoot.swift
 CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
@@ -516,7 +518,8 @@ test-efi-inputs: efi-kernel
 		PROGRAM_PROFILE=efi-test
 	python3 -I $(BUNDLE_CHECK) product build/efi-kernel
 	python3 -I $(BUNDLE_CHECK) efi-test build/efi-test
-	python3 -I $(CORE_INPUTS_CHECK) build/efi-kernel build/efi-test
+	python3 -I $(CORE_INPUTS_CHECK) product build/efi-kernel
+	python3 -I $(CORE_INPUTS_CHECK) efi-test build/efi-test
 
 # test-uefi: checks the disk, Swift load plan and firmware handoff including refusals.
 test-uefi:
@@ -866,6 +869,7 @@ QEMU_SMP4_FLAGS := $(subst -smp $(QEMU_CORES),-smp 4,$(QEMU_MACHINE_FLAGS))
 # the author's store.
 test-boot: $(KERNEL)
 	python3 -I $(BUNDLE_CHECK) direct $(BUILD_DIR)
+	python3 -I $(CORE_INPUTS_CHECK) direct $(BUILD_DIR)
 	mkdir -p $(dir $(BOOT_PASS_DISK_IMAGE))
 	python3 -I $(DISK_IMAGE_TOOL) make $(BOOT_PASS_DISK_IMAGE) $(TEST_DISK_SIZE)
 	QEMU_MACHINE_FLAGS='$(call with-disk-image,$(QEMU_MACHINE_FLAGS),$(BOOT_PASS_DISK_IMAGE))' \
@@ -1656,13 +1660,13 @@ test-hosted-seam: | check-tools
 		'$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' '$(DIRECT_CORE_SOURCES)' '$(EFI_CORE_SOURCES)' \
 		$(foreach domain,$(KERNEL_DOMAINS),$(DOMAIN_FOLDER_$(domain)))
 
-# Which of the build-system test's checks run: all when empty, or `inventory`.
+# Which of the build-system test's checks run: all when empty, or `inventory` or `composition`.
 CHECKS :=
 
 # test-build-system: checks the build's own rules in a scratch copy of the tree: the program inventory's
 # refusals, rebuilds after a deleted source or a changed flag, nothing to do when nothing changed, and
 # `clean`'s refusals. Not part of `test`: it builds the kernel several times. `CHECKS=inventory` runs only
-# the inventory's checks, which build nothing.
+# the inventory's checks. `CHECKS=composition` switches between direct and EFI builds in one folder.
 test-build-system:
 	sh $(BUILD_SYSTEM_TEST) $(CHECKS)
 
