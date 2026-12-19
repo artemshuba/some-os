@@ -24,7 +24,8 @@ class SelectionTests(unittest.TestCase):
 
     def test_shell_modules(self):
         for path in ("Libraries/ShellSyntax/Command.swift", "Protocols/ShellSession/Messages.swift",
-                     "Domains/Services/Shell/Shell.swift", "System/Sessions/ShellEndpoint.swift"):
+                     "Domains/Services/Shell/Shell.swift", "System/Sessions/ShellEndpoint.swift",
+                     "System/Sessions/ShellRights.swift"):
             self.assertTrue({"test-console-host", "test-fixture", "test-hosted-seam", "test-uefi-kernel"}
                             <= set(plan([path])[1]), path)
         for folder in ("ShellSyntax", "ShellSession"):
@@ -84,12 +85,12 @@ class SelectionTests(unittest.TestCase):
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
-        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 17)
+        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 18)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 22)
+        self.assertEqual(count, 23)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 60)
+        self.assertEqual(count, 61)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -125,7 +126,7 @@ class SelectionTests(unittest.TestCase):
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
-        self.assertEqual(count, 13)
+        self.assertEqual(count, 14)
         for target in ("test-host", "test-hosted-seam", "test-net", "test-graphics", "test-layers"):
             self.assertEqual(targets.count(target), 1)
 
@@ -151,21 +152,21 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(planner["FULL"] <= set(plan(["Tests/Guest/Programs/Isolation/sandbox.S"])[1]))
         self.assertTrue(planner["FULL"] <= set(plan(["Runtime/Picolibc/system.c"])[1]))
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
-        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 17)
+        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 18)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
     def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
         for path in ["Tests/Guest/Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
                      "Tests/Guest/Boot/Graphics/GraphicsBoot.swift"]:
             _, targets, count = plan([path])
-            self.assertEqual(count, 11)
+            self.assertEqual(count, 12)
             self.assertTrue({"test-host", "test-hosted-seam", "test-desktop", "test-graphics", "test-layers"} <= set(targets))
         for path in ["Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"]:
-            self.assertEqual(plan([path])[2], 14)
-        self.assertEqual(plan(["Tests/Boot/check-desktop.py"])[1:], (["lint", "test-desktop"], 1))
+            self.assertEqual(plan([path])[2], 15)
+        self.assertEqual(plan(["Tests/Boot/check-desktop.py"])[1:], (["lint", "test-desktop"], 2))
         self.assertEqual(set(plan(["Tests/Boot/check-pointer.py"])[1]), {"lint", "test-pointer", "test-desktop"})
         self.assertEqual(plan(["Tests/Boot/check-graphics.py"])[2], 5)
-        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 9)
+        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 10)
         self.assertIn("test-desktop", plan(["Tests/UEFI/product.py"])[1])
         for path in ["Tools/LayerViewer/Canvas.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
                      "Tests/Boot/motion-metrics.py", "Tests/Boot/check-layers.py"]:

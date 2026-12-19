@@ -199,7 +199,8 @@ SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
 # bundled programs. The hosted check builds both source sets against the same machine stub.
 EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
 CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
-COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) System/Startup/DisplayLives.swift
+COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) \
+	System/Startup/DisplayLives.swift System/Sessions/ShellRights.swift
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \

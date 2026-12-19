@@ -11,7 +11,7 @@ enum SystemProfile {
         #elseif GRAPHICS_DEMO
             GraphicsBoot.run(
                 over: machine.gpu, keyboard: machine.keyboard, pointer: machine.pointer,
-                memoryMiB: machine.memoryMiB, writingTo: &machine.console)
+                cores: cores, memoryMiB: machine.memoryMiB, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
         #elseif SELFTEST_DOMAIN_STOPS
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)

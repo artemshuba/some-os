@@ -15,20 +15,20 @@ header = runpy.run_path(str(BOOT / "check-display.py"))["ppm_header"]
 banner = runpy.run_path("Tests/UEFI/product.py")["banner"]
 
 
-def line_matches(frame, text, x, y):
+def line_matches(frame, text, x, y, ink="ffbd8c"):
     glyphs = graphics["strike"](16)
     for char in text:
         for dy, bits in enumerate(glyphs[char]):
             for dx in range(8):
                 offset = 3 * ((y + dy) * 640 + x + dx)
-                color = bytes.fromhex("e2edf5" if bits & (128 >> dx) else "132339")
+                color = bytes.fromhex(ink if bits & (128 >> dx) else "151619")
                 if frame[offset:offset + 3] != color:
                     return False
         x += 8
     return True
 
 
-def drive(directory, monitor, timeout, process):
+def drive(directory, monitor, timeout, process, interactive):
     log = directory / "serial-raw.log"
     deadline = time.monotonic() + int(timeout) - 2
     mark = 0
@@ -87,10 +87,13 @@ def drive(directory, monitor, timeout, process):
                 raise SystemExit("DESKTOP: wrong display size")
             return frame[2]
 
-        def version(row):
-            for code in [*"version", "ret"]:
+        def command(name):
+            for code in [*name, "ret"]:
                 key(code)
                 time.sleep(0.03)
+
+        def version(row):
+            command("version")
             wait("foreground output ")
             while time.monotonic() < deadline:
                 image = shot()
@@ -100,14 +103,34 @@ def drive(directory, monitor, timeout, process):
             raise SystemExit("DESKTOP: program output did not reach terminal pixels")
 
         execute("qmp_capabilities")
+        if interactive:
+            command("about")
+            lines = [banner, "Architecture: AArch64", "CPU cores: 2", "Memory: 128 MiB",
+                     "Display: 640x480", "Graphics: VirtIO GPU", "Keyboard: VirtIO"]
+            while time.monotonic() < deadline:
+                image = shot()
+                if all(line_matches(image, line, 46, 146 + i * 18) for i, line in enumerate(lines)):
+                    if line_matches(image, "someOS> ", 46, 272, ink="ff824e"):
+                        break
+                time.sleep(0.06)
+            else:
+                raise SystemExit("DESKTOP: about did not print the complete boot summary and prompt")
+            graphics["save_png"](image, directory / "about.png")
+            command("shutdown")
+            return
+
         first = version(146)
+        for x, y in [(18, 10), (180, 77), (150, 446)]:
+            offset = 3 * (y * 640 + x)
+            if first[offset:offset + 3] != bytes.fromhex("ff713e"):
+                raise SystemExit("DESKTOP: missing system accent")
         graphics["save_png"](first, directory / "desktop.png")
         drag(430, 139, -139, -16)
         wait("focus 0 system 209 110 268 244 mode 0")
         drag(472, 349, 54, 26)
         wait("focus 0 system 209 110 322 270 mode 0")
         overlap = 3 * (116 * 640 + 310)
-        if shot()[overlap:overlap + 3] != bytes.fromhex("136d68"):
+        if shot()[overlap:overlap + 3] != bytes.fromhex("ff713e"):
             raise SystemExit("DESKTOP: raised window did not cover terminal")
         key("x")
         wait("system input 120")
@@ -145,8 +168,9 @@ def drive(directory, monitor, timeout, process):
         key("esc")
 
 
-def main(kernel, timeout, *exceptions):
-    directory = Path(kernel).parent / "session"
+def boot(kernel, timeout, exceptions, interactive):
+    directory = Path(kernel).parent / ("interactive" if interactive else "session")
+    mode = "desktop" if interactive else "desktop-check"
     directory.mkdir(exist_ok=True)
     monitor = os.path.relpath(directory / "q.sock")
     log = directory / "serial-raw.log"
@@ -155,19 +179,26 @@ def main(kernel, timeout, *exceptions):
     flags = os.environ["QEMU_MACHINE_FLAGS"] + f" -qmp unix:{monitor},server=on,wait=off"
     flags += " -device virtio-keyboard-device -device virtio-tablet-device"
     process = subprocess.Popen(["sh", "Tests/Boot/boot-test.sh", "--expect", "pass", "--timeout", timeout,
-                                "--qemu-arg", "-append", "--qemu-arg", "graphics=desktop-check", kernel, directory],
+                                "--qemu-arg", "-append", "--qemu-arg", f"graphics={mode}", kernel, directory],
                                env=dict(os.environ, QEMU_MACHINE_FLAGS=flags))
     try:
-        drive(directory, monitor, timeout, process)
+        drive(directory, monitor, timeout, process, interactive)
     finally:
         status = process.wait(timeout=int(timeout) + 10)
     serial = log.read_text()
-    if status or serial.count("foreground output ") != 2 or "port quiet, quotas, slots and pages returned" not in serial:
+    if interactive and ("Powering off" not in serial or "window closed 0" not in serial):
+        raise SystemExit("DESKTOP: shutdown did not close the workspace")
+    if not interactive and serial.count("foreground output ") != 2:
+        raise SystemExit("DESKTOP: missing foreground output")
+    if status or "port quiet, quotas, slots and pages returned" not in serial:
         raise SystemExit("DESKTOP: incomplete session or leaked resources")
-    subprocess.run(["sh", "Tests/Boot/check-exception-log.sh", "--expect", "power-off", "--foreground",
+    mode_flags = [] if interactive else ["--foreground"]
+    subprocess.run(["sh", "Tests/Boot/check-exception-log.sh", "--expect", "power-off", *mode_flags,
                     *exceptions, directory / "qemu.log"], check=True)
-    print("DESKTOP: two commands, focus, resize, animation reversal, stalled client and display recovery verified")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    boot(sys.argv[1], sys.argv[2], sys.argv[3:], interactive=True)
+    print("DESKTOP: about and shutdown verified with both windows open")
+    boot(sys.argv[1], sys.argv[2], sys.argv[3:], interactive=False)
+    print("DESKTOP: two commands, focus, resize, animation reversal, stalled client and display recovery verified")

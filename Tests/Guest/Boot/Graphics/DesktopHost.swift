@@ -4,9 +4,10 @@
     import Screen
     import ShellSession
     import Support
+    import Terminal
     import someOS
 
-    /// A separate kernel thread drains bounded launch requests and owns both client stop rights.
+    /// A separate kernel thread handles shell operations and owns both client stop rights.
     /// No client holds a peer's channels or can select an executable outside the supplied grant.
     final class DesktopHost {
         private struct Capture: ByteSink {
@@ -19,9 +20,10 @@
         }
 
         private let control: Receiver<DesktopControl>
-        private let launches: Receiver<UInt64>
-        private let replies: Sender<ShellOutput>
-        private let program: BundledProgram
+        private let operations: Receiver<ShellOperation>
+        private let replies: Sender<ShellInput>
+        private let rights: ShellRights
+        private let info: BootInfo
         private let clients: [TypedDomain]
         private let budgets: [PageAccount]
         private let lives: DisplayLives
@@ -31,14 +33,15 @@
         private(set) var clean = true
 
         init(
-            control: consuming Receiver<DesktopControl>, launches: consuming Receiver<UInt64>,
-            replies: consuming Sender<ShellOutput>, program: BundledProgram, clients: [TypedDomain],
-            budgets: [PageAccount], lives: DisplayLives
+            control: consuming Receiver<DesktopControl>, operations: consuming Receiver<ShellOperation>,
+            replies: consuming Sender<ShellInput>, rights: ShellRights, info: BootInfo,
+            clients: [TypedDomain], budgets: [PageAccount], lives: DisplayLives
         ) {
             self.control = control
-            self.launches = launches
+            self.operations = operations
             self.replies = replies
-            self.program = program
+            self.rights = rights
+            self.info = info
             self.clients = clients
             self.budgets = budgets
             self.lives = lives
@@ -67,8 +70,8 @@
                     }
                 } else if control.isAbandoned {
                     break
-                } else if !launches.isAbandoned, let id = launches.receiveWithoutWaiting() {
-                    _ = replies.sendWithoutWaiting(launch(id))
+                } else if !operations.isAbandoned, let operation = operations.receiveWithoutWaiting() {
+                    perform(operation)
                 } else {
                     Scheduler.sleep(ticks: 1)
                 }
@@ -102,14 +105,57 @@
             stopped[index] = true
         }
 
-        private func launch(_ id: UInt64) -> ShellOutput {
-            guard id == program.rawValue else { return .lineBreak }
+        /// One request at a time. Leave a slot for its completion even if the client stops reading.
+        private func perform(_ operation: ShellOperation) {
+            let result: ShellResult
+            switch operation {
+            case .summary where rights.summary:
+                let fields = info.fields
+                guard fields.count + 2 <= ShellLimits.outbox, line(info.title) else {
+                    _ = replies.sendWithoutWaiting(.completion(.failed))
+                    return
+                }
+                for (label, value) in fields {
+                    guard line(label + ": " + value) else {
+                        _ = replies.sendWithoutWaiting(.completion(.failed))
+                        return
+                    }
+                }
+                result = .done
+            case .launch(let id):
+                if let grant = rights.programs.first(where: { $0.program.rawValue == id }) {
+                    result = launch(grant.program)
+                } else {
+                    result = .refused
+                }
+            case .powerOff where rights.powerOff:
+                // The terminal exits after forwarding completion. Retire the other client even
+                // if it is blocked so the manager can drain Display and finish normally.
+                retire(0)
+                result = .done
+            default:
+                result = .refused
+            }
+            _ = replies.sendWithoutWaiting(.completion(result))
+        }
+
+        private func line(_ text: String) -> Bool {
+            var bytes = ShellBytes()
+            for byte in text.utf8 {
+                guard bytes.append(byte) else { return false }
+            }
+            return bytes.append(10) && replies.sendWithoutWaiting(.bytes(bytes))
+        }
+
+        private func launch(_ program: BundledProgram) -> ShellResult {
             let channel = ConsoleChannel(name: "foreground")
             let child = HardwareDomain.start("foreground", running: program, handing: [.console(channel)])
             var capture = Capture()
             channel.drain(into: &capture, lineStart: nil)
-            guard case .exited(status: 0) = child.join(), !capture.overflow else { return .lineBreak }
-            return .text(capture.bytes)
+            guard case .exited(status: 0) = child.join(), !capture.overflow,
+                replies.sendWithoutWaiting(.bytes(capture.bytes))
+            else { return .failed }
+            return .done
         }
     }
 #endif

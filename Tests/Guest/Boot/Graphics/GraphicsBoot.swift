@@ -13,7 +13,8 @@
         /// Reports a clean shutdown only after every participant has released its resources.
         static func run(
             over gpu: consuming VirtioDomainDevice?, keyboard: consuming VirtioDomainDevice?,
-            pointer: consuming PointerPort?, memoryMiB: UInt64, writingTo console: inout Drivers.Console
+            pointer: consuming PointerPort?, cores: Int, memoryMiB: UInt64,
+            writingTo console: inout Drivers.Console
         ) {
             let slots = DomainRegistry.openSlotCount
             let pages = KernelHeap.bufferPagesInUse
@@ -26,8 +27,9 @@
             let arguments = readDeviceTree().bootArguments
             #if DESKTOP_DEMO
                 let released = DesktopBoot.run(
-                    over: gpu, keyboard: consume keyboard, pointer: consume pointer, memoryMiB: memoryMiB,
-                    testing: arguments?.isString("graphics=desktop-check") == true, writingTo: &console)
+                    over: gpu, keyboard: consume keyboard, pointer: consume pointer, cores: cores,
+                    memoryMiB: memoryMiB, testing: arguments?.isString("graphics=desktop-check") == true,
+                    writingTo: &console)
             #else
                 let watchLayers = arguments?.isString("graphics=watch-layers") == true
                 let released: Bool

@@ -14,7 +14,10 @@ Run `make run-desktop` with the default tablet or add `POINTER=mouse`. Type
 or its lower right corner to resize it. The three title buttons minimize, toggle
 maximization and close. Click the bottom strip to focus a window or reverse a
 minimize animation. Escape closes the focused client. Closing both powers off.
-The direct guest has a five-minute limit. The EFI session is unchanged.
+The direct guest has a five-minute limit.
+
+The desktop uses the EFI console's dark terminal background, orange prompt
+and light output. The Swift bird's orange marks the active title and task button.
 
 1. [DesktopBoot](../../Tests/Guest/Boot/Graphics/DesktopBoot.swift) introduces
    the same input drivers, timer and supervised display as the postcard scene.
@@ -39,11 +42,13 @@ The direct guest has a five-minute limit. The EFI session is unchanged.
    the CPU using retained pages, including on a new display link.
 4. Only [WindowTerminal](../../Tests/Guest/Domains/GraphicsDemo/WindowTerminal.swift)
    has a Shell channel. Shell handles editing and parsing. The
-   [host](../../Tests/Guest/Boot/Graphics/DesktopHost.swift) checks a numeric
-   program grant and returns the bounded console output of the isolated EL0
-   program. This profile grants only `version`. It keeps 2,048 transcript bytes,
-   uses the fixed 8×16 strike and has no general launcher. The host can stop
-   a client that still holds pages without waiting for another paint reply.
+   [host](../../Tests/Guest/Boot/Graphics/DesktopHost.swift) uses the same
+   [rights](../../System/Sessions/ShellRights.swift) as the EFI console.
+   `about` prints the [boot snapshot](../../Domains/Services/Terminal/BootInfo.swift).
+   `version` runs the granted program at EL0. `shutdown` retires the other
+   client, finishes the terminal and lets the manager drain Display before
+   power-off. The terminal keeps 2,048 transcript bytes and uses the fixed
+   8×16 strike. Each request receives bounded output and one completion.
 
 ## Pointer and keyboard
 

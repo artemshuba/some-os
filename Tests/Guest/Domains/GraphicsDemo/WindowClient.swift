@@ -5,15 +5,17 @@ import someOS
 
 /// Private channels for the terminal. The inspector receives neither.
 public struct CommandPort: ~Copyable, Sendable {
+    public typealias Effects = Pair<Sender<ShellOperation>, Receiver<ShellInput>>
+
     let shell: Pair<Sender<ShellInput>, Receiver<ShellOutput>>
-    let launch: Pair<Sender<UInt64>, Receiver<ShellOutput>>
+    let effects: Effects
 
     public init(
         shell: consuming Pair<Sender<ShellInput>, Receiver<ShellOutput>>,
-        launch: consuming Pair<Sender<UInt64>, Receiver<ShellOutput>>
+        effects: consuming Effects
     ) {
         self.shell = shell
-        self.launch = launch
+        self.effects = effects
     }
 }
 
@@ -74,24 +76,22 @@ public enum WindowClient: DomainProgram {
     }
 
     private static func inspector(_ c: WindowCanvas, _ memory: UInt64, _ bytes: inout MutableSpan<UInt8>) {
-        let navy: UInt32 = 0x20324A
-        let teal: UInt32 = 0x136D68
-        c.fill(0, 0, c.width, c.height, 0xFAFCFE, &bytes)
-        c.fill(16, 16, 32, 32, teal, &bytes)
-        c.text("OS", 24, 24, 0xFFFFFF, &bytes)
-        c.text("\(SystemIdentity.name)", 60, 16, navy, &bytes)
-        c.text("\(SystemIdentity.version)", 60, 33, teal, &bytes)
-        c.fill(16, 60, c.width - 32, 1, 0xD5DFE6, &bytes)
+        c.fill(0, 0, c.width, c.height, DesktopPalette.panel, &bytes)
+        c.fill(16, 16, 32, 32, DesktopPalette.accent, &bytes)
+        c.text("OS", 24, 24, DesktopPalette.ink, &bytes)
+        c.text("\(SystemIdentity.name)", 60, 16, DesktopPalette.ink, &bytes)
+        c.text("\(SystemIdentity.version)", 60, 33, DesktopPalette.detail, &bytes)
+        c.fill(16, 60, c.width - 32, 1, 0xE1D9D0, &bytes)
         let rows = [("CPU", "AArch64"), ("Memory", "\(memory) MiB"), ("Display", "640 x 480"), ("GPU", "VirtIO")]
         var y = 73
         for (label, value) in rows where y + 18 < c.height {
-            c.text(label, 16, y, 0x53697E, &bytes)
-            c.text(value, 112, y, navy, &bytes)
+            c.text(label, 16, y, DesktopPalette.secondary, &bytes)
+            c.text(value, 112, y, DesktopPalette.ink, &bytes)
             y += 25
         }
         if c.height > 202 {
-            c.fill(16, c.height - 34, c.width - 32, 1, 0xD5DFE6, &bytes)
-            c.text("Embedded Swift", 16, c.height - 26, teal, &bytes)
+            c.fill(16, c.height - 34, c.width - 32, 1, 0xE1D9D0, &bytes)
+            c.text("Embedded Swift", 16, c.height - 26, DesktopPalette.detail, &bytes)
         }
     }
 }

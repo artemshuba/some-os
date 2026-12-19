@@ -39,7 +39,7 @@ is broken, so a forgotten step fails the build instead of leaving code unbuilt.
 
 | What | Where it lives | What registers it | What checks it |
 | --- | --- | --- | --- |
-| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a [command](../Libraries/ShellSyntax/Command.swift) and an explicit [session permission](../System/Sessions/ShellEndpoint.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
+| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a [command](../Libraries/ShellSyntax/Command.swift) and an explicit [session permission](../System/Sessions/ShellRights.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
 | A program only tests run | `Tests/Guest/Programs/<area>/` | A declaration in the `direct`, `efi-probe` or `swift-apps` group, and both enums | `test-boot` or `test-swift-apps` |
 | A runtime for programs | `Runtime/<Runtime>/`, on the ABI in [Runtime/ABI](../Runtime/ABI/) | The runtime's name in `PROGRAM_RUNTIMES` and its compile and link rules in mk/programs.mk | The boots of its programs |
 | A driver domain, one device each | `Domains/Drivers/<Name>/` | `DRIVER_DOMAINS` in [mk/modules.mk](../mk/modules.mk) | `test-fixture`, `test-hosted-seam` and its boot |
@@ -81,8 +81,8 @@ Adding an executable to the bundle grants no permission to start it.
    and the help text and request in [Shell](../Domains/Services/Shell/Shell.swift). For `version`
    the request names program 16. [ShellHost](../System/Sessions/ShellHost.swift) checks the
    endpoint's explicit permission and target before starting [ForegroundProgram](../System/Sessions/ForegroundProgram.swift).
-   To grant another command, add its program and diagnostic name to the owning
-   [profile](../System/Profiles/Interactive.swift) in `ShellRights.programs`.
+   To grant another command to the console and desktop, add its program and diagnostic
+   name to [ShellRights.interactive](../System/Sessions/ShellRights.swift).
    A bundle entry alone supplies no launch right.
 5. **Tests.** `BundleListTests` compares the declaration with both enums.
    [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.

@@ -133,7 +133,7 @@ def classify(path):
     ):
         return "Layers"
     if path.startswith(("Libraries/ShellSyntax/", "Protocols/ShellSession/", "Domains/Services/Shell/")) or path in (
-        "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift",
+        "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift", "System/Sessions/ShellRights.swift",
         "Tests/Build/Rejected/Domain/ShellOpensConsole.swift",
     ):
         return "Shell"

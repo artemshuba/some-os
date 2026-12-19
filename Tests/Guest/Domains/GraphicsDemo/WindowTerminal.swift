@@ -24,24 +24,33 @@ struct WindowTerminal {
                 if bytes.last != 10 { _ = bytes.popLast() }
             case .prompt: bytes.append(contentsOf: "someOS> ".utf8)
             case .request(let operation):
-                var result = ShellResult.refused
-                if case .launch(let id) = operation {
-                    guard (try? await port.launch.first.send(id)) != nil,
-                        let reply = try? await port.launch.second.receive()
-                    else { return false }
-                    if case .text(let run) = reply {
-                        append(run)
-                        result = .done
-                        await console.write("foreground output \(run.count) bytes")
-                    }
+                guard (try? await port.effects.first.send(operation)) != nil else { return false }
+                let result = await receiveResult(port, operation, console)
+                guard let result, (try? await port.shell.first.send(.completion(result))) != nil else { return false }
+                if case .powerOff = operation, case .done = result {
+                    await console.write("Powering off")
+                    return false
                 }
-                guard (try? await port.shell.first.send(.completion(result))) != nil else { return false }
             case .batchComplete:
                 if bytes.count > 2048 { bytes.removeFirst(bytes.count - 2048) }
                 return greeted
             }
         }
         return false
+    }
+
+    private mutating func receiveResult(
+        _ port: borrowing CommandPort, _ operation: ShellOperation, _ console: borrowing Console
+    ) async -> ShellResult? {
+        while let message = try? await port.effects.second.receive() {
+            switch message {
+            case .bytes(let run):
+                append(run)
+                if case .launch = operation { await console.write("foreground output \(run.count) bytes") }
+            case .completion(let result): return result
+            }
+        }
+        return nil
     }
 
     private mutating func append(_ run: ShellBytes) {
@@ -61,18 +70,18 @@ struct WindowTerminal {
             }
         }
         if lines.last?.count == columns { lines.append([]) }
-        c.fill(0, 0, c.width, c.height, 0x132339, &pixels)
+        c.fill(0, 0, c.width, c.height, DesktopPalette.ink, &pixels)
         var y = 10
         for line in lines.suffix(rows) {
             var x = 12
             let prompt = line.starts(with: "someOS> ".utf8)
             for (index, byte) in line.enumerated() {
-                let color: UInt32 = prompt && index < 8 ? 0x76E3C0 : 0xE2EDF5
+                let color = prompt && index < 8 ? DesktopPalette.prompt : DesktopPalette.output
                 c.glyph(byte, x, y, color, &pixels)
                 x += 8
             }
             y += 18
         }
-        c.fill(12 + (lines.last?.count ?? 0) * 8, y - 17, 7, 14, 0x76E3C0, &pixels)
+        c.fill(12 + (lines.last?.count ?? 0) * 8, y - 17, 7, 14, DesktopPalette.prompt, &pixels)
     }
 }

@@ -61,16 +61,14 @@ public struct WindowCanvas {
             box.x >= 0, box.y >= 0, box.x <= width - box.width, box.y <= height - box.height
         else { throw .invalidLayout }
         let active = manager.focus == owner
-        let ink: UInt32 = 0x20324A
-        let accent: UInt32 = owner == .front ? 0x2353A8 : 0x136D68
-        let face: UInt32 = active ? 0xFFFFFF : 0x394F67
+        let face = active ? DesktopPalette.ink : DesktopPalette.secondary
         let x = box.x
         let y = box.y
         let w = box.width
         let h = box.height
-        fill(x + 5, y + 6, w, h, 0x91A4AF, &bytes)
-        fill(x, y, w, h, ink, &bytes)
-        fill(x + 2, y + 2, w - 4, 26, active ? accent : 0xE2E9F0, &bytes)
+        fill(x + 5, y + 6, w, h, 0xB8AEA5, &bytes)
+        fill(x, y, w, h, DesktopPalette.ink, &bytes)
+        fill(x + 2, y + 2, w - 4, 26, active ? DesktopPalette.accent : DesktopPalette.inactive, &bytes)
         if w > 210 {
             text(owner == .front ? ">_  Terminal" : "i   System", x + 12, y + 6, face, &bytes)
             fill(x + w - 72, y + 18, 11, 2, face, &bytes)
@@ -100,25 +98,25 @@ public struct WindowCanvas {
         }
         if !record.maximized && h >= 50 {
             for i in 0..<3 {
-                fill(x + w - 6 - i * 4, y + h - 6, 2, 2, 0x82A2B8, &bytes)
-                fill(x + w - 6, y + h - 6 - i * 4, 2, 2, 0x82A2B8, &bytes)
+                fill(x + w - 6 - i * 4, y + h - 6, 2, 2, DesktopPalette.rule, &bytes)
+                fill(x + w - 6, y + h - 6 - i * 4, 2, 2, DesktopPalette.rule, &bytes)
             }
         }
     }
 
     func strip(_ manager: WindowManager, _ bytes: inout MutableSpan<UInt8>) {
-        fill(0, 436, 640, 44, 0xF5F7FA, &bytes)
-        fill(0, 436, 640, 1, 0x859BAF, &bytes)
+        fill(0, 436, 640, 44, DesktopPalette.panel, &bytes)
+        fill(0, 436, 640, 1, DesktopPalette.rule, &bytes)
         for owner in [LayerID.Owner.front, .back] where !manager[owner].closed {
             let tab = WindowManager.tab(owner)
             let active = manager.focus == owner
-            let accent: UInt32 = owner == .front ? 0x2353A8 : 0x136D68
-            fill(tab.x, tab.y, tab.width, tab.height, active ? accent : 0xDFE7EF, &bytes)
+            let background = active ? DesktopPalette.accent : DesktopPalette.inactive
+            fill(tab.x, tab.y, tab.width, tab.height, background, &bytes)
             text(
                 owner == .front ? ">_  Terminal" : "i   System", tab.x + 14, tab.y + 7,
-                active ? 0xFFFFFF : 0x20324A, &bytes)
-            if manager[owner].minimized { fill(tab.x + 120, tab.y + 18, 8, 2, accent, &bytes) }
+                active ? DesktopPalette.ink : DesktopPalette.secondary, &bytes)
+            if manager[owner].minimized { fill(tab.x + 120, tab.y + 18, 8, 2, DesktopPalette.detail, &bytes) }
         }
-        text("640 x 480", 548, 450, 0x53697E, &bytes)
+        text("640 x 480", 548, 450, DesktopPalette.secondary, &bytes)
     }
 }

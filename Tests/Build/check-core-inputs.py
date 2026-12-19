@@ -22,8 +22,9 @@ INTERACTIVE = {
     "System/Sessions/KeyboardInput.swift",
     "System/Sessions/ShellEndpoint.swift",
     "System/Sessions/ShellHost.swift",
+    "System/Sessions/ShellRights.swift",
 }
-DIRECT = {"System/Profiles/Direct.swift", "System/Startup/DisplayLives.swift"}
+DIRECT = {"System/Profiles/Direct.swift", "System/Startup/DisplayLives.swift", "System/Sessions/ShellRights.swift"}
 
 
 def read(record):

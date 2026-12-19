@@ -7,13 +7,15 @@
     import Shell
     import ShellSession
     import Support
+    import Terminal
     import someOS
 
     /// Direct workspace profile. Boot only introduces channels and manages resource lifetimes.
     enum DesktopBoot {
         static func run(
             over gpu: consuming VirtioDomainDevice, keyboard: consuming VirtioDomainDevice?,
-            pointer: consuming PointerPort?, memoryMiB: UInt64, testing: Bool, writingTo console: inout Drivers.Console
+            pointer: consuming PointerPort?, cores: Int, memoryMiB: UInt64, testing: Bool,
+            writingTo console: inout Drivers.Console
         ) -> Bool {
             let server = TypedDomain(name: WindowServer.name)
             let root = TypedDomain(name: Wallpaper.name)
@@ -29,6 +31,8 @@
                 over: VirtioPort(gpu), linkingOn: links.first, drainedWith: output, requiredMode: .demo)
             let reports = DomainServices.makeChannel(
                 of: SeatPacket.self, capacity: 32, senderHeldBy: .kernel, receiverHeldBy: .kernel)
+            let info = BootInfo(
+                cores: cores, memoryMiB: memoryMiB, mode: .demo, keyboard: keyboard == nil ? .absent : .ready)
             let inputs = InputLives.start(consume keyboard, consume pointer, reports.first, restart: false)
             let pulses = DomainServices.makeChannel(
                 of: Bool.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
@@ -46,19 +50,20 @@
 
             let control = DomainServices.makeChannel(
                 of: DesktopControl.self, capacity: 4, senderHeldBy: server.holder, receiverHeldBy: .kernel)
-            let launches = DomainServices.makeChannel(
-                of: UInt64.self, capacity: 1, senderHeldBy: front.holder, receiverHeldBy: .kernel)
+            let operations = DomainServices.makeChannel(
+                of: ShellOperation.self, capacity: 1, senderHeldBy: front.holder, receiverHeldBy: .kernel)
             let results = DomainServices.makeChannel(
-                of: ShellOutput.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: front.holder)
+                of: ShellInput.self, capacity: ShellLimits.outbox, senderHeldBy: .kernel,
+                receiverHeldBy: front.holder)
             let budgets = [
                 PageAccount(pageLimit: 2 * Screen.framePages), PageAccount(pageLimit: 2 * Screen.framePages),
             ]
             let host = DesktopHost(
-                control: control.second, launches: launches.second, replies: results.first, program: .version,
-                clients: [back, front], budgets: budgets, lives: lives)
+                control: control.second, operations: operations.second, replies: results.first,
+                rights: .interactive, info: info, clients: [back, front], budgets: budgets, lives: lives)
             let worker = Scheduler.spawn("desktop host") { host.serve() }
 
-            let commands = startShell(shell, front, Pair(launches.first, results.second))
+            let commands = startShell(shell, front, Pair(operations.first, results.second))
             let first = client(back, server, lower, budgets[0], memoryMiB, nil)
             let second = client(front, server, upper, budgets[1], memoryMiB, consume commands)
             let ports = DesktopGrant.Ports(
@@ -96,7 +101,7 @@
         }
 
         private static func startShell(
-            _ shell: TypedDomain, _ front: TypedDomain, _ launch: consuming Pair<Sender<UInt64>, Receiver<ShellOutput>>
+            _ shell: TypedDomain, _ front: TypedDomain, _ effects: consuming CommandPort.Effects
         ) -> CommandPort {
             let inbox = DomainServices.makeChannel(
                 of: ShellInput.self, capacity: ShellLimits.inbox, senderHeldBy: front.holder,
@@ -105,7 +110,7 @@
                 of: ShellOutput.self, capacity: ShellLimits.outbox, senderHeldBy: shell.holder,
                 receiverHeldBy: front.holder)
             shell.start(Shell.self, granting: ShellGrant(input: inbox.second, output: outbox.first))
-            return CommandPort(shell: Pair(inbox.first, outbox.second), launch: launch)
+            return CommandPort(shell: Pair(inbox.first, outbox.second), effects: effects)
         }
 
         private static func client(

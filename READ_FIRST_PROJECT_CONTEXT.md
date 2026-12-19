@@ -64,7 +64,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
 | `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
-| `make run-desktop` | Opens Terminal and System in a direct guest. Type `version`, drag a title or a lower right corner, and use the bottom strip to restore windows. |
+| `make run-desktop` | Opens Terminal and System in a direct guest. Try `about` and `version`, drag a title or a lower right corner, and use the bottom strip to restore windows. |
 | `make test-desktop` | Checks foreground output, window gestures, client retirement and display recovery from the scanout. |
 | `make run-pointer` | Click or drag either postcard. Use `POINTER=mouse` for relative motion. Escape closes the focused client. |
 | `make test-pointer` | Exercises relative, absolute and keyboard-only input with two independent clients. |
@@ -245,8 +245,8 @@ domain. It exchanges bounded messages with [ShellHost](System/Sessions/ShellHost
 which owns the console and enforces the rights selected by the interactive profile.
 Run `make test-session` for startup deadlines, fallback, denied effects,
 foreground failures, Shell recovery and shutdown. Its isolated EFI profile
-uses the `swift-apps` inventory. Only the interactive profile sets the product's
-[command permissions](System/Profiles/Interactive.swift).
+uses the `swift-apps` inventory. The firmware console and desktop terminal share
+[interactive command permissions](System/Sessions/ShellRights.swift).
 The session starts [version](Commands/Version/Version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
 for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays, strings and
