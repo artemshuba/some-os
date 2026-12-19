@@ -143,37 +143,82 @@ public struct VirtioTransport: ~Copyable {
         return features
     }
 
-    /// Recognizes an input device with Enter, A and Space before assigning it to the keyboard.
-    /// The caller has reset the transport. Leave it reset for the eventual queue owner.
-    /// - Context: Early boot. Virtio 1.3, 5.8.4–5.8.5 and Linux input-event-codes.h.
-    func isKeyboard() -> Bool {
-        let eventBits: UInt8 = 0x11
-        let keyEvents: UInt8 = 1
-        let base = Self.controlRegistersByteCount
-        let bitmapOffset: UInt64 = 8
-        let requiredBytes: UInt64 = 8  // KEY_SPACE is bit 57.
-        guard type == .input, configurationByteCount >= bitmapOffset + requiredBytes else { return false }
+    /// Virtio 1.3 §5.8.4, virtio_input_config and virtio_input_absinfo.
+    private enum InputConfig {
+        static let subselect: UInt64 = 1
+        static let size: UInt64 = 2
+        static let data: UInt64 = 8
+        static let bitmapBytes: UInt8 = 128
+        static let eventBits: UInt8 = 0x11
+        static let axisInfo: UInt8 = 0x12
+        static let axisBytes: UInt64 = 20
 
+        // Linux include/uapi/linux/input-event-codes.h. REL and ABS use the same XY indices.
+        static let key: UInt8 = 1
+        static let relative: UInt8 = 2
+        static let absolute: UInt8 = 3
+        static let x: UInt8 = 0
+        static let y: UInt8 = 1
+        static let left: UInt64 = 0x110
+        static let enter = 28
+        static let a = 30
+        static let space = 57
+    }
+
+    /// Probe a reset port before queue assignment (virtio 1.3, 5.8.4–5).
+    func inputKind() -> InputKind? {
+        guard type == .input, configurationByteCount >= InputConfig.data else { return nil }
         status.store(.acknowledge)
         status.store([.acknowledge, .driver])
         defer { reset() }
-        guard (try? negotiateFeatures()) != nil else { return false }
+        guard (try? negotiateFeatures()) != nil else { return nil }
 
-        for _ in 0..<Self.configurationAttempts {
-            registers.storeByte(eventBits, at: base)
-            registers.storeByte(keyEvents, at: base + 1)
-            let before = configurationGeneration.load()
-            let size = registers.loadByte(at: base + 2)
-            let bitmap = base + bitmapOffset
-            let enterAndA: UInt8 = (1 << (28 % 8)) | (1 << (30 % 8))
-            let space: UInt8 = 1 << (57 % 8)
-            let matches =
-                UInt64(size) >= requiredBytes && size <= 128
-                && registers.loadByte(at: bitmap + 28 / 8) & enterAndA == enterAndA
-                && registers.loadByte(at: bitmap + 57 / 8) & space != 0
-            if configurationGeneration.load() == before { return matches }
+        let selector = InputConfig.eventBits
+        let byte = InputConfig.left / 8
+        let mask: UInt64 = 1 << (InputConfig.left % 8)
+        let xy: UInt64 = (1 << InputConfig.x) | (1 << InputConfig.y)
+        if let buttons = inputField(selector, InputConfig.key, bytes: byte + 1, at: byte), buttons & mask != 0 {
+            if let axes = inputField(selector, InputConfig.absolute, bytes: 1), axes & xy == xy,
+                let x = axis(InputConfig.x), let y = axis(InputConfig.y)
+            {
+                return .tablet(x, y)
+            }
+            if let axes = inputField(selector, InputConfig.relative, bytes: 1), axes & xy == xy { return .mouse }
         }
-        return false
+
+        let keys: UInt64 = (1 << InputConfig.enter) | (1 << InputConfig.a) | (1 << InputConfig.space)
+        let bytes = UInt64(InputConfig.space / 8 + 1)
+        guard let bits = inputField(selector, InputConfig.key, bytes: bytes), bits & keys == keys else { return nil }
+        return .keyboard
+    }
+
+    private func axis(_ code: UInt8) -> ClosedRange<Int32>? {
+        guard let limits = inputField(InputConfig.axisInfo, code, bytes: InputConfig.axisBytes) else { return nil }
+        let low = Int32(truncatingIfNeeded: limits)
+        let high = Int32(truncatingIfNeeded: limits >> UInt32.bitWidth)
+        return low < high ? low...high : nil
+    }
+
+    /// The selector and subselector must both be written before sampling size or data.
+    private func inputField(_ select: UInt8, _ sub: UInt8, bytes: UInt64, at offset: UInt64 = 0) -> UInt64? {
+        let base = Self.controlRegistersByteCount
+        guard configurationByteCount >= InputConfig.data + bytes else { return nil }
+        for _ in 0..<Self.configurationAttempts {
+            registers.storeByte(select, at: base)
+            registers.storeByte(sub, at: base + InputConfig.subselect)
+            let before = configurationGeneration.load()
+            let size = registers.loadByte(at: base + InputConfig.size)
+            let valid = UInt64(size) >= bytes && size <= InputConfig.bitmapBytes
+            var value: UInt64 = 0
+            if valid {
+                for i in 0..<min(bytes - offset, 8) {
+                    let byte = registers.loadByte(at: base + InputConfig.data + offset + i)
+                    value |= UInt64(byte) << (8 * i)
+                }
+            }
+            if configurationGeneration.load() == before { return valid ? value : nil }
+        }
+        return nil
     }
 
     /// Reads the configuration field of `wordCount` 32-bit words, 1 or 2, at `offset` bytes into

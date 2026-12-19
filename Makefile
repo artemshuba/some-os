@@ -460,7 +460,7 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: run-graphics test-graphics graphics-kernel run-layers test-layers run-layer-viewer layer-reference
+.PHONY: run-graphics test-graphics graphics-kernel run-layers test-layers run-pointer test-pointer run-layer-viewer layer-reference
 .PHONY: build run run-fresh run-display test test-quick test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
@@ -704,6 +704,7 @@ test:
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-graphics
 	@$(MAKE) --no-print-directory test-layers
+	@$(MAKE) --no-print-directory test-pointer
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
 	@$(MAKE) --no-print-directory test-net
@@ -1292,6 +1293,17 @@ run-graphics: graphics-kernel
 run-layers: graphics-kernel
 	timeout --foreground -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
 		-kernel $(GRAPHICS_KERNEL) -append graphics=watch-layers
+
+# run-pointer: drag either card, click to animate, press Escape to close the focused client.
+POINTER ?= tablet
+run-pointer: graphics-kernel
+	timeout --foreground -k 2 120 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
+		-device virtio-keyboard-device -device virtio-$(POINTER)-device -kernel $(GRAPHICS_KERNEL) -append graphics=pointer
+
+# test-pointer: exercise both device orders, supervised input recovery and keyboard-only operation.
+test-pointer: graphics-kernel
+	python3 -I Tests/Boot/check-pointer.py $(GRAPHICS_KERNEL) $(BOOT_TIMEOUT_SECONDS) \
+		$(call preemption-point,$(GRAPHICS_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)
 
 # run-layer-viewer: opens the common scene in a single AppKit window. Click to move the front card.
 run-layer-viewer: check-tools

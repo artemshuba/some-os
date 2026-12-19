@@ -76,7 +76,8 @@ RULES = {
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
     "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
-    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers"},
+    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers", "test-pointer"},
+    "Pointer": {"test-pointer"},
     "Layers": {"test-layers"},
     "Display lives": DISPLAY | {"test-layers", "test-uefi-kernel"},
     "Direct profile": {"test"},
@@ -86,11 +87,11 @@ RULES = {
     "Session lifetime": {"test-session"},
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
     "Network link": DOMAIN | {"test-host", "test-net"},
-    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard", "test-session"},
+    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-pointer", "test-keyboard", "test-session"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
-    "Display and console": DISPLAY | {"test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
+    "Display and console": DISPLAY | {"test-pointer", "test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
     "Image extent fixtures": {"test-image-extent"},
@@ -123,12 +124,14 @@ def classify(path):
         return "Firmware loader and handoff"
     if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
         return "Shared glyphs"
+    if path in ("Tests/Boot/check-pointer.py", "Tests/Guest/Boot/Graphics/InputLives.swift"):
+        return "Pointer"
     if path.startswith(("Libraries/SomeGraphics/", "Tests/Guest/Domains/GraphicsDemo/")) or (
-            path == "Tests/Guest/Boot/Graphics/GraphicsBoot.swift"):
+            path in ("Tests/Guest/Boot/Graphics/GraphicsBoot.swift", "Tests/Guest/Boot/Graphics/LayerBoot.swift")):
         return "Graphics"
     if path.startswith("Tools/LayerViewer/") or path in (
         "Tests/Boot/check-layers.py", "Tests/Boot/motion-metrics.py",
-        "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
+        "Tests/Guest/Boot/Graphics/FrameTimer.swift",
     ):
         return "Layers"
     if path.startswith(("Libraries/ShellSyntax/", "Protocols/ShellSession/", "Domains/Services/Shell/")) or path in (

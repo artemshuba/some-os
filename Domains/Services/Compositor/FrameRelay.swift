@@ -3,9 +3,6 @@ import someOS
 
 /// The timer is independent of the two session relays. No timer runs at rest.
 final class FrameRelay: Sendable {
-    /// Distinct from client indices and negative display generations.
-    static let pulse = 3
-
     private let pulses: Receiver<Bool>
     private let events: Sender<LayerSession.Event>
 
@@ -17,9 +14,9 @@ final class FrameRelay: Sendable {
     /// The kernel only sends on request. Closure aborts a pending barrier.
     func listen() async {
         while let _ = try? await pulses.receive() {
-            guard (try? await events.send(Pair(Self.pulse, nil))) != nil else { return }
+            guard (try? await events.send(Pair(.pulse, nil))) != nil else { return }
         }
 
-        try? await events.send(Pair(Self.pulse - 1, nil))
+        try? await events.send(Pair(.closed, nil))
     }
 }

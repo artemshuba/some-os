@@ -70,6 +70,12 @@ struct FrameLoop {
         return true
     }
 
+    /// Stop at the displayed translation. A client already blocked on a barrier
+    /// cannot process gestures until its requested animation completes.
+    mutating func hold(_ owner: LayerID.Owner) {
+        if barriers[owner.rawValue] == .scheduled { cancel(owner) }
+    }
+
     /// A nonanimated commit or disconnect supersedes the grant's current track.
     mutating func cancel(_ owner: LayerID.Owner) {
         barriers[owner.rawValue] = .idle

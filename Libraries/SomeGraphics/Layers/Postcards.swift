@@ -1,7 +1,9 @@
 /// Two original landscapes. Only the image producers call drawing(), once per grant.
 public enum Postcards {
     /// Position and pivot are separate from the retained image. Movement only changes the matrix.
-    public static func placement(_ owner: LayerID.Owner, moved: Bool = false) -> LayerTransaction {
+    public static func placement(_ owner: LayerID.Owner, moved: Bool = false, offset: Point? = nil)
+        -> LayerTransaction
+    {
         let back = owner == .back
         var root = Layer(at: back ? Point(54, 60) : Point(164, 146), size: Size(320, 240), order: owner.rawValue)
         root.pivot = Point(160, 120)
@@ -9,12 +11,15 @@ public enum Postcards {
             back
             ? AffineTransform(b: -0.07, c: 0.07, tx: moved ? 106 : 0, ty: moved ? 60 : 0)
             : AffineTransform(b: 0.085, c: -0.085, tx: moved ? 92 : 0, ty: moved ? 38 : 0)
+        if let offset {
+            root.transform = AffineTransform(b: root.transform.b, c: root.transform.c, tx: offset.x, ty: offset.y)
+        }
         root.clip = Rect(0, 0, 320, 240)
         root.opacity = back ? 255 : 241
 
         let id = LayerID(owner, 0)
         let change = LayerTransaction.Change(id, root)
-        if moved { return LayerTransaction(change) }
+        if moved || offset != nil { return LayerTransaction(change) }
 
         var image = Layer(at: Point(0, 0), size: root.size, content: owner)
         image.parent = id

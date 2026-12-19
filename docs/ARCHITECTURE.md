@@ -27,6 +27,7 @@ implementation in this revision.
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Drivers/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Services/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) |
 | Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Services/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
+| Pointer capture and focus | [Pointer and keyboard](architecture/Graphics.md#pointer-and-keyboard) | [SeatDriver](../Domains/Drivers/Keyboard/SeatDriver.swift), [LayerSeat](../Domains/Services/Compositor/LayerSeat.swift) |
 | Frame timing and motion | [Frame timing](architecture/Graphics.md#frame-timing-and-motion) | [FrameTimer](../Tests/Guest/Boot/Graphics/FrameTimer.swift), [FrameLoop](../Domains/Services/Compositor/FrameLoop.swift), [Motion](../Libraries/SomeGraphics/Motion/) |
 | Surfaces, composition and scanout | [Display](architecture/Display.md) | [Painter](../Tests/Guest/Domains/Painter/), [Compositor](../Domains/Services/Compositor/), [Display.swift](../Domains/Drivers/Display/Display.swift) |
 

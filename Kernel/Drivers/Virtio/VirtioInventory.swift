@@ -1,5 +1,19 @@
 import Support
 
+/// Independent keyboard and pointer capabilities of a virtio-input port.
+public enum InputKind {
+    case keyboard
+    case mouse
+    case tablet(ClosedRange<Int32>, ClosedRange<Int32>)
+}
+
+/// One claimed pointer, including the calibration read from this port.
+@frozen
+public struct PointerPort: ~Copyable {
+    public let device: VirtioDomainDevice
+    public let kind: InputKind
+}
+
 /// The virtio devices behind the machine's virtio MMIO slots, found in one pass: the first of each
 /// type the kernel drives.
 ///
@@ -36,6 +50,11 @@ public struct VirtioInventory: ~Copyable {
     /// The first input device that advertises keyboard keys.
     private var keyboard: VirtioDomainDevice?
 
+    private var pointer: PointerPort?
+
+    /// Transfers the optional pointer independently of the keyboard.
+    public mutating func takePointer() -> PointerPort? { pointer.take() }
+
     /// The keyboard's address, retained when the device is taken.
     private var keyboardAddress: PhysicalAddress?
 
@@ -62,6 +81,7 @@ public struct VirtioInventory: ~Copyable {
         block = nil
         entropy = nil
         gpu = nil
+        pointer = nil
         keyboard = nil
         keyboardAddress = nil
         blockAddress = nil
@@ -92,8 +112,19 @@ public struct VirtioInventory: ~Copyable {
             #if EFI_KERNEL
                 // Firmware can leave a live queue. Wait for status zero before enabling interrupts.
                 device.transport.reset()
-                if type == .input && !device.transport.isKeyboard() { continue }
             #endif
+            if type == .input {
+                #if !EFI_KERNEL
+                    device.transport.reset()
+                #endif
+                guard let kind = device.transport.inputKind() else { continue }
+                if case .keyboard = kind {
+                    guard keyboardAddress == nil else { continue }
+                } else {
+                    if pointer == nil { pointer = PointerPort(device: device, kind: kind) }
+                    continue
+                }
+            }
             keep(device, as: type)
         }
     }
@@ -150,7 +181,9 @@ public struct VirtioInventory: ~Copyable {
     /// Whether the kernel drives a device of `type` and has none of it yet.
     private func isWanted(_ type: VirtioDeviceType) -> Bool {
         switch type {
-        #if EFI_KERNEL
+        #if GRAPHICS_DEMO
+            case .input: keyboardAddress == nil || pointer == nil
+        #elseif EFI_KERNEL
             case .input: keyboardAddress == nil
         #endif
         case .network, .block, .entropy, .gpu: address(of: type) == nil

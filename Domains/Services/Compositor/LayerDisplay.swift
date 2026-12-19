@@ -16,7 +16,8 @@ struct LayerDisplay: ~Copyable {
 
     private let links: Receiver<DisplayLink?>
     private var connection: DisplayConnection?
-    private var output: LayerOutput?
+    private(set) var output: LayerOutput?
+    var cursor: Point?
     private var recoveryReported = false
 
     init(_ links: consuming Receiver<DisplayLink?>) {
@@ -52,7 +53,7 @@ struct LayerDisplay: ~Copyable {
             let work = back.withBytes { base in
                 front.withBytes { top in
                     frame.withMutableBytes { bytes in
-                        try? output?.draw(scene, back: base, front: top, into: &bytes)
+                        try? output?.draw(scene, back: base, front: top, into: &bytes, cursor: cursor)
                     }
                 }
             }
@@ -69,6 +70,12 @@ struct LayerDisplay: ~Copyable {
 
             completed = grant.now()
             connection = consume current
+            // A cursor or animation frame can be the first completed retry on a new life.
+            if life > 1 && !recoveryReported {
+                recoveryReported = true
+                try? await grant.recovered.send(true)
+            }
+
             if intermediate { return true }
 
             count += 1
@@ -76,12 +83,6 @@ struct LayerDisplay: ~Copyable {
             await grant.console.write(
                 "pass \(count) \(work.cleared) \(work.sampled) \(hash) copy \(copied) transfer \(Screen.frameByteCount) life \(life)"
             )
-
-            // Recovery may have arrived in connect() during a retry, ahead of the wake event.
-            if life > 1 && !recoveryReported {
-                recoveryReported = true
-                try? await grant.recovered.send(true)
-            }
 
             return true
         }

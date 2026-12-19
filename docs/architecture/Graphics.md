@@ -7,6 +7,40 @@ uses a null block device and powers off thirty seconds after the last presentati
 The [scene](../../Tests/Guest/Domains/GraphicsDemo/Specimen.swift) lives entirely in a typed domain.
 The [graphics library](../../Libraries/SomeGraphics/) takes neither capabilities nor time.
 
+## Pointer and keyboard
+
+Run `make run-pointer` for the two postcards with a VirtIO tablet or
+`make run-pointer POINTER=mouse` for relative motion. Click to animate, hold
+the left button and drag to reposition. Escape closes the focused card.
+Close both to power off. The window has a two-minute limit.
+
+1. [InputLives](../../Tests/Guest/Boot/Graphics/InputLives.swift) starts a supervised
+   [SeatDriver](../../Domains/Drivers/Keyboard/SeatDriver.swift) per detected input port.
+   The driver posts 32 writable buffers, then sends a reset before the first report.
+   [PointerDecoder](../../Libraries/SomeGraphics/Layers/PointerDecoder.swift)
+   accumulates signed deltas, maps absolute endpoints to pixels 0…639 and 0…479,
+   and retains up to 32 ordered button edges with the final XY pair at SYN_REPORT.
+   Loss, a short event or overflow invalidates the report and cancels input at sync.
+2. [SeatRelay](../../Domains/Services/Compositor/SeatRelay.swift) combines adjacent motion
+   reports only between transitions. The compositor serializes input, animation and
+   frame completion. [LayerOutput](../../Libraries/SomeGraphics/Layers/LayerOutput.swift)
+   tests the last completed output in reverse drawing order. The pixel center goes
+   through the viewport inverse, layer inverse and every local clip used for painting.
+   Picking uses geometry, including transparent pixels inside the image rectangle.
+   The output draws its own cursor last and restores both footprints on movement.
+3. [LayerSeat](../../Domains/Services/Compositor/LayerSeat.swift) grants capture until
+   the last button lifts. A press sets keyboard focus. Hover and scrolling leave
+   focus alone. The compositor cancels the previous client's keyboard state and
+   suppresses orphan repeats and releases. Clients have separate channels for
+   addressed events. Physical keys and printable US bytes are distinct. A stalled client loses its input stream
+   if its 32 messages fill the queue. The compositor never waits on that stream.
+4. [PostcardInput](../../Tests/Guest/Domains/GraphicsDemo/PostcardInput.swift)
+   anchors each drag to the displayed root translation. The primary press stops
+   the spring without waiting for the first movement. A device restart cancels
+   the gesture. A departing client leaves held buttons suppressed until release.
+   This direct profile uses a single keyboard and one pointer with fixed calibration.
+   Hot plug, window management and text composition are outside this demo.
+
 ## From hardware to the drawing
 
 1. [Display](../../Domains/Drivers/Display/Display.swift) sets a fixed B8G8R8X8 scanout

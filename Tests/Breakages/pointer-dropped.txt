@@ -1,0 +1,9 @@
+why: Continue a partial gesture after synchronization loss.
+file: Libraries/SomeGraphics/Layers/PointerDecoder.swift
+build: build-host-tests
+test: test-host FILTER=PointerTests
+sign: Test droppedReportsCancelPartialState() recorded an issue
+--- old
+        } else if type == InputCode.sync && code == InputCode.dropped {
+--- new
+        } else if type == InputCode.sync && code == 4 {
