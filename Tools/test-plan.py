@@ -70,6 +70,7 @@ FALLBACK = "Shared code or unknown path"
 # independent of arbitrary file names, including when a file no longer exists.
 RULES = {
     "Documentation": set(),
+    "Heap retention": {"test-heap-retention"},
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
     "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
@@ -101,6 +102,8 @@ RULES = {
 
 
 def classify(path):
+    if path in ("Tests/Boot/heap-retention.py", "Tests/Guest/Boot/Memory/HeapRetention.swift"):
+        return "Heap retention"
     if path.startswith("Tests/Build/guests/") and path.endswith(".txt"):
         return "Test harness"
     if path in ("README.md", "AGENTS.md", "CLAUDE.md", "READ_FIRST_PROJECT_CONTEXT.md",

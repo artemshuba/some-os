@@ -54,6 +54,10 @@ class SelectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 planner["register_leaves"](dict.fromkeys(planner["PRODUCT"] | {"test-boot"}, 1), folder)
 
+    def test_heap_retention(self):
+        for path in ("Tests/Boot/heap-retention.py", "Tests/Guest/Boot/Memory/HeapRetention.swift"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-heap-retention"], 2))
+
     def test_no_changes_or_documentation(self):
         self.assertEqual(plan([])[1:], ([], 0))
         self.assertEqual(plan(["README.md", "docs/images/boot.png"])[1:], (["lint"], 0))

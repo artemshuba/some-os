@@ -105,7 +105,9 @@ accepts a missing GPU. The normal direct profile still requires all three device
 
 Each kernel is built with one program profile from mk/programs.mk. The profile names the
 inventory groups whose programs the kernel bundles. Every program keeps its build rules
-whatever the profile.
+whatever the profile. The [heap retention test](TESTING.md#kernel-heap-retention) uses
+`empty` so every workload starts with the same image and no program has run before
+the first sample.
 
 | Profile | Groups | Programs (IDs) | Kernels |
 | --- | --- | --- | --- |

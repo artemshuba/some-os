@@ -265,6 +265,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-swift-apps` | Swift programs print what they should and fail when they cannot. `Tests/Programs/swift-output-test.c` runs the runtime's own `output.c` on macOS, each case in a new process: the length of every request around a line feed and the buffer's end, and four kinds of failed write. `check-swift-programs.py` checks the linked image of each Swift program the `swift-apps` profile carries: one entry, nothing undefined, the buffer in writable memory, and an allocator and the code of `ProcessInfo` only in the programs that use them. A kernel built with `-DSELFTEST_SWIFT_APPS` then compares every byte `version`, `printer` and `longline` write, runs each without a console, and stops one that waits for room. It does the same with the programs that allocate: `statistics`, `objects`, whose 2000 objects take several budgets, and `copies`. `exhaustion` must be refused memory once and end at a breakpoint, `doublefree` at an undefined instruction, and `copies` is stopped with blocks in use. `statistics` then runs again. `identity` prints what `ProcessInfo` says of the system: the boot log carries its lines, and the boot test compares the name and version with `SystemIdentity.swift`, read apart by `sed`, and requires that versions compare as they should and that the instance is shared. All of it runs twice (`Tests/Guest/Boot/ApplicationsDemonstration.swift`). One channel stays open across `version` and two runs of `printer`. This exposes a missing line feed after the banner and an extra one between the tails. A delimiter after the refusal status makes the prefix check distinguish 1 from 10. | The case and what differed; an image's fault; a program with another status or other bytes; something not given back. |
 | `test-domain-stops` | A typed domain may end at any of its kernel entries and waits, and leaves nothing behind (rules 17 to 20, 23 to 25). A kernel built with `-DSELFTEST_DOMAIN_STOPS` runs sweeps in place of the demonstrations (`Tests/Guest/Boot/DomainStops`): a sweep runs the same domains again and again and ends one of them as its first kernel entry ends, then its second, and so on until it finishes by itself; another does the same at each of its waits, when none of its tasks can run. After each round the page frames, heap bytes, thread stacks, slots and device lines are as before, and no task woke late. The filler and the checker, ping and pong, and the entropy domain are stopped; the counter is faulted, and its next life must serve the client to the end; then it is asked to stop just before the fault, and no other life may start. The first life must end as planned, including the fault after a stop request. Last, a domain is stopped while it waits in a full console. The exception log holds exactly the faults the kernel counted. | The sweep, `round <n>: ` and what went wrong, then a panic; a hang; a missing line. |
 | `test-memory` | With 256 MiB the kernel prints the larger memory range the device tree gives, and its page line. | The 128 MiB line, or another page line. |
+| `test-heap-retention` | [Heap bursts](#kernel-heap-retention) and temporary buffer allocations balance against free frames. | Missing payload, invalid record, changed control or unaccounted resources. |
 | `test-second-owner` | Claiming the console's node twice panics with `the device tree has no such device`. | Another outcome. |
 | `test-other-controller` | On a machine with a GICv3 the kernel prints its memory line, then refuses the controller it has no driver for, with the same reason. | Another outcome. |
 | `test-early-allocation`, `test-interrupt-allocation` | The heap's hooks refuse an allocation before the heap exists and one in an interrupt (rule 4). | Another outcome or reason. |
@@ -523,6 +524,43 @@ row covers it. A breakage that comes, goes or finds another test changes its cel
 | 27, formatting | [`OpeningOfDamagedStoresTests`](../Tests/Breakages/store-clears-its-mark-unchecked.txt) | [`StoreProvisionTests`](../Tests/Breakages/format-takes-an-unmarked-disk.txt), [`OpeningOfDamagedStoresTests`](../Tests/Breakages/store-repairs-before-it-refuses.txt), [`OpeningCutShortTests`](../Tests/Breakages/store-is-made-with-one-copy.txt) | — | — | [`OpeningOfDamagedStoresTests`](../Tests/Breakages/store-finishes-a-format-unchecked.txt), [`OpeningCutShortTests`](../Tests/Breakages/store-trusts-a-lost-repair.txt), [`OpeningCutShortTests`](../Tests/Breakages/format-skips-an-unreadable-parent.txt) |
 | 30, reachable blocks | [`ReclaimTests`](../Tests/Breakages/collector-forgets-the-state-before.txt), [`ReclaimRecoveryTests`](../Tests/Breakages/freed-blocks-taken-before-they-are-durable.txt) | [`ReclaimRecoveryTests`](../Tests/Breakages/collector-walks-past-damage.txt) | [`TraceTests`](../Tests/Breakages/collector-stop-takes-a-scrubs-marks.txt) | [`ReclaimTests`](../Tests/Breakages/collector-misses-an-open-revision.txt), [`ReclaimInterleavingTests`](../Tests/Breakages/collector-misses-a-session-that-ended.txt), [`ReclaimInterleavingTests`](../Tests/Breakages/collector-frees-what-was-just-stored.txt) | — |
 | 31, repair | [`ScrubTests`](../Tests/Breakages/scrub-writes-over-the-whole-copy.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-takes-a-gone-disk-for-damage.txt), [`OpeningCutShortTests`](../Tests/Breakages/scrub-trusts-a-lost-repair.txt), [`ScrubRecoveryTests`](../Tests/Breakages/scrub-hides-a-map-it-passed-over.txt), [`ScrubRecoveryTests`](../Tests/Breakages/scrub-hides-a-comparison-it-passed-over.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-stop-keeps-its-marks.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-writes-over-a-clients-block.txt), [`ScrubRecoveryTests`](../Tests/Breakages/cycle-begins-beside-a-scrub.txt) | — |
+
+## Kernel heap retention
+
+`make test-heap-retention` boots the `empty` profile with `SELFTEST_HEAP_RETENTION` on two
+cores. It samples `holes` at 128 MiB and `tail` at 40 MiB. For measurements run
+`make test-heap-retention HEAP_SERIES=full`. This uses a single kernel ELF for three
+rounds of nine fresh boots. Each round runs the following workloads in order at
+128 MiB, then repeats just `empty`, `ipc` and `tail` at 40 MiB.
+
+| Boot argument | Work in each of 18 cycles |
+| --- | --- |
+| `retention=empty` | Keep only the common fixture, a warmed channel and 64 empty array slots. |
+| `retention=ipc` | Fill the channel with 64 integers, then drain it in FIFO order. |
+| `retention=bulk` | Hold 64 independent 16 KiB arrays, then release them in reverse order. |
+| `retention=holes` | Begin as in bulk, free alternating arrays, replace them with 24 KiB arrays, then release all. |
+| `retention=large` | Hold and release one 8 MiB array. |
+| `retention=tail` | Run one extra large burst as cycle 0 before the 18 IPC cycles. |
+
+Read `build/boot-test/heap-retention/<round>-<MiB>-<mode>/serial.log`. Each
+`retention` record gives the mode, cycle, phase, region count, heap capacity in bytes,
+live block bytes, free frames, buffer frames, stacks, open slots and ASIDs in use.
+`ready` and `end` bracket the lifetime of the fixture. Compare `base` with `before`,
+`held`, the optional `gaps` and `refill`, and `idle` after release. These samples
+capture operation boundaries. Shorter peaks between samples are invisible.
+
+At baseline, after cycle 0 if present, and after cycles 1 and 18, the kernel
+requests 2,025 and 8,100 contiguous pages in turn. Each successful request must
+return all its pages before the next one. A refusal is recorded as a measurement.
+Compare it with the matching control and check whether enough pages were free.
+The 40 MiB configuration tests sensitivity to pressure and sets no product minimum.
+
+The host prints the ELF digest, machine flags and a summary per boot. Each tuple
+lists regions, capacity, live bytes and free frames. Growth lists the cycle and
+bytes added. A plateau means all four idle values in cycles 3 through 18 equal
+those of cycle 2. Unused bytes exclude 32 bytes per region and include free block
+headers. Their sum gives no guarantee that a particular request fits or that
+whole regions are free.
 
 ## The self-test kernels
 

@@ -465,7 +465,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
 .PHONY: test-net test-task-switch test-stack-starvation test-console-writers test-swift-apps test-domain-stops
-.PHONY: test-memory
+.PHONY: test-memory test-heap-retention
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
 .PHONY: test-build-system test-breakages build-host-tests concurrency picolibc
@@ -554,7 +554,8 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := net panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers swift-apps domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := net heap-retention panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers swift-apps domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNEL_DEFINES_heap-retention := -DSELFTEST_HEAP_RETENTION
 SELFTEST_KERNEL_DEFINES_net := -DSELFTEST_NET
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
@@ -589,7 +590,7 @@ SELFTEST_KERNEL_DEFINES_storage-replay := -DSELFTEST_STORAGE_REPLAY
 # before any program starts, or take a path of their own; swift-apps: the Swift applications' test, after
 # the ordinary sequence; direct: the rest, which run the ordinary sequence, or the part of it a boot
 # argument picks. Every self-test kernel is in exactly one list, or make stops.
-SELFTEST_KERNELS_EMPTY := net domain-stops hang trap fault fault-null fault-write fault-execute fault-overflow \
+SELFTEST_KERNELS_EMPTY := net domain-stops heap-retention hang trap fault fault-null fault-write fault-execute fault-overflow \
 	second-owner early-allocation interrupt-allocation
 SELFTEST_KERNELS_SWIFT_APPS := swift-apps
 SELFTEST_KERNELS_DIRECT := panic core-fault thread-overflow domain-kernel-trap stack-starvation console-writers \
@@ -702,6 +703,7 @@ test:
 	@$(MAKE) --no-print-directory test-swift-apps
 	@$(MAKE) --no-print-directory test-domain-stops
 	@$(MAKE) --no-print-directory test-memory
+	@$(MAKE) --no-print-directory test-heap-retention
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
 	@$(MAKE) --no-print-directory test-early-allocation
@@ -1563,6 +1565,14 @@ test-task-switch:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-task-switch/kernel.elf) \
 		$(BUILD_DIR)/boot-test/task-switch/qemu.log
+
+# test-heap-retention: sample reuse and page pressure. HEAP_SERIES=full repeats the complete matrix.
+test-heap-retention:
+	@$(MAKE) --no-print-directory selftest-kernel-heap-retention
+	python3 -I $(BUNDLE_CHECK) empty $(BUILD_DIR)/selftest-heap-retention
+	python3 -I Tests/Boot/heap-retention.py $(BUILD_DIR)/selftest-heap-retention/kernel.elf \
+		$(BUILD_DIR)/boot-test/heap-retention $(BOOT_TIMEOUT_SECONDS) $(TICK_INTERRUPTS) \
+		$(BOOT_RAM_START) $(SYSTEM_NAME) $(or $(HEAP_SERIES),sample)
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
 # the memory line of that machine: the kernel reads its memory from the device tree. It takes the

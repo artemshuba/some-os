@@ -1,0 +1,9 @@
+why: A misspelled workload must stop instead of reporting a successful measurement.
+file: Tests/Guest/Boot/Memory/HeapRetention.swift
+build: selftest-kernel-heap-retention
+test: test-heap-retention
+sign: PANIC: unknown retention workload
+--- old
+                } else if arguments.isString("retention=holes") {
+--- new
+                } else if arguments.isString("retention=typo") {
