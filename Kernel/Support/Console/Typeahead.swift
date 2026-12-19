@@ -188,14 +188,16 @@ public struct Typeahead {
     }
 
     /// Lets go of a lost line at the byte that ends it. An owner that has the start gets that byte, whether
-    /// or not it already took ``spoiled``: without it the next line would end the lost one. The end of
-    /// the input is kept when there is room for it.
+    /// or not it already took ``spoiled``: without it the next line would end the lost one.
+    ///
+    /// The end of the input is kept when there is room for it, and ends nothing here: what follows it on
+    /// the same line is no command.
     private mutating func endLostLine(with byte: UInt8) {
         guard byte == Self.lineFeed || byte == Self.endOfInput else {
             return
         }
 
-        isLosingLine = false
+        isLosingLine = byte != Self.lineFeed
 
         // While a line is being lost, only its marker can wait for an owner inside it.
         let owesEnding = isInsideLine && (count == 0 || first == Self.spoiled)

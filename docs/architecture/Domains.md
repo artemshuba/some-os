@@ -107,7 +107,7 @@ sleep.
   input, so it stops a program that its command has not started yet. A program that has
   already ended keeps its own ending.
 - **Ctrl+D** ends the input of the program in front, after the part of a line already typed. The
-  interpreter ignores it.
+  interpreter ignores it at an empty prompt, and refuses a command that holds one.
 - **The two streams.** Each keeps its own order. Between them there is no order: every turn
   shows at most one buffer of output, then one of diagnostics, and adds nothing between them.
 

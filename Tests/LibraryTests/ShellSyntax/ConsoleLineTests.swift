@@ -41,6 +41,12 @@ struct ConsoleLineTests {
         #expect(actions("x\u{8}\u{3}\n") == [.erase, .submit([])])
     }
 
+    @Test func theEndOfInputMeansNothingToAnEmptyLine() {
+        #expect(actions("\u{4}version\n") == [.submit(Array("version".utf8))])
+        #expect(actions("x\u{8}\u{4}\u{4}help\n") == [.erase, .submit(Array("help".utf8))])
+        #expect(actions("ver\u{4}sion\nhelp\n") == [.invalid, .submit(Array("help".utf8))])
+    }
+
     @Test func aLineCanEndWithoutATerminator() {
         var line = ConsoleLine()
         for byte in "Ada".utf8 { _ = line.receive(byte) }

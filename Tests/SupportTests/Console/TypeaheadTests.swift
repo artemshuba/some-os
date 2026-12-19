@@ -175,6 +175,12 @@ struct TypeaheadTests {
         #expect(Self.drain(&typeahead) == [4])
     }
 
+    @Test func theEndOfInputDoesNotFreeTheRestOfALostLine() {
+        var typeahead = Self.typed(String(repeating: "x", count: 4097) + "\u{4}shutdown\rversion\r")
+
+        #expect(Self.drain(&typeahead) == [4] + Array("version\n".utf8))
+    }
+
     @Test func theRingWrapsWithoutMixingLines() {
         var typeahead = Typeahead()
 

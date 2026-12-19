@@ -20,6 +20,9 @@ public struct ConsoleLine {
     /// Ctrl+C, ASCII's end of text.
     private static let interruptByte: UInt8 = 3
 
+    /// Ctrl+D, ASCII's end of transmission.
+    private static let endOfInputByte: UInt8 = 4
+
     private var bytes: [UInt8] = []
 
     /// What the next terminator reports instead of the line, once the line cannot be used.
@@ -46,6 +49,11 @@ public struct ConsoleLine {
         }
 
         if defect != nil { return .ignore }
+
+        // With nothing typed it has nothing to end. Inside a line it is a byte like any other that is not
+        // printable: left out, it would join the two halves into another command.
+        if byte == Self.endOfInputByte && bytes.isEmpty { return .ignore }
+
         let backspace: UInt8 = 8
         let delete: UInt8 = 127
         if byte == backspace || byte == delete {

@@ -212,6 +212,11 @@ def interact(port, monitor, through):
     expect("interrupted command", f"^C\n{prompt}")
     send("\x03\x04version\r")
     expect("control keys at an empty prompt", version)
+
+    # Inside a command Ctrl+D spoils it. Left out, it would make one command of two halves.
+    send("ver\x04sion\rversion\r")
+    expect("end of input inside a command", f"ver\nInvalid character in command.\n{prompt}")
+    expect("command after a spoiled one", version)
     send("shutdown\r")
     expect("interactive stop", "shutdown\nPowering off\n" + stopped, "session stopped\r\n")
 

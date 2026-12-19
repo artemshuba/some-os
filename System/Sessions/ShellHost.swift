@@ -159,12 +159,12 @@ struct ShellHost: ~Copyable {
     }
 
     /// The next bytes for the interpreter, no further than the end of a line: the rest may belong to the
-    /// program the line starts. Ctrl+D means nothing to the interpreter, and never ends the session.
+    /// program the line starts. Ctrl+D is among them: only the line editor knows whether it is inside a
+    /// line, which it spoils.
     private mutating func nextBatch() -> ShellBytes {
         var batch = ShellBytes()
 
         while !batch.isFull, let byte = typeahead.next() {
-            if byte == Typeahead.endOfInput { continue }
             _ = batch.append(byte)
             if byte == Typeahead.lineFeed { break }
         }
