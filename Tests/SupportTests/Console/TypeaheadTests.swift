@@ -113,6 +113,26 @@ struct TypeaheadTests {
         #expect(Self.drain(&typeahead) == [0, 10] + Array("help\n".utf8))
     }
 
+    @Test func aLostLineStillEndsAfterItsOwnerTookTheMarker() {
+        var typeahead = Self.typed("Ada")
+        _ = Self.drain(&typeahead)
+        _ = Self.type(String(repeating: "x", count: 4097), into: &typeahead)
+        let marker = Self.drain(&typeahead)
+        _ = Self.type("\rversion\r", into: &typeahead)
+
+        #expect(marker == [0])
+        #expect(Self.drain(&typeahead) == Array("\nversion\n".utf8))
+    }
+
+    @Test func aLostLineWithoutAnOwnerLeavesNoEnding() {
+        var typeahead = Self.typed("Ada\r" + String(repeating: "x", count: 4097))
+        let line = Self.drain(&typeahead)
+        _ = Self.type("\rversion\r", into: &typeahead)
+
+        #expect(line == Array("Ada\n".utf8))
+        #expect(Self.drain(&typeahead) == Array("version\n".utf8))
+    }
+
     @Test func anAbandonedLineIsGoneToItsEnding() {
         var typeahead = Self.typed("Ada Lovelace\rversion\r")
         _ = typeahead.next()

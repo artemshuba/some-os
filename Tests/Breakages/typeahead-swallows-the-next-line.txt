@@ -1,0 +1,9 @@
+why: A reader that took the marker of a lost line never sees its ending, so the next line is lost too.
+file: Kernel/Support/Console/Typeahead.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aLostLineStillEndsAfterItsOwnerTookTheMarker() recorded an issue
+--- old
+        let owesEnding = isInsideLine && (count == 0 || first == Self.spoiled)
+--- new
+        let owesEnding = first == Self.spoiled
