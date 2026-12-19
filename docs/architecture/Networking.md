@@ -149,14 +149,15 @@ names the connections that need their owner, and each is the owner's until `rele
   number of connections as a search would. Connections take turns to send, one segment each.
 - **Initial numbers.** They follow a clock of 4 µs and SipHash-2-4 over both ends (RFC 6528). The
   16-byte key comes from outside and must be random. The library has no source for one.
-- **Segment size.** A positive peer MSS caps every data segment, even below 28 bytes. The local
-  limit also applies. A missing or zero MSS selects the 536-byte IPv4 default.
+- **Segment size.** The smaller of the peer's MSS and the local limit caps every data segment. A missing
+  or zero MSS selects the 536-byte IPv4 default.
 - **Windows.** The receive window never shrinks and grows by a full segment or half the buffer.
   Short segments wait while data is under way, unless `delaysSmallSegments` is off or the stream ends.
 - **Segments that do not fit.** At most they have the peer told where the connection stands. Only
   a reset at the exact number expected ends an established connection. Answers to segments without
   data are 500 ms apart at least.
-- **Departures from RFC 9293.** A pure acknowledgment right at the window's end is taken, since a
+- **Departures from RFC 9293.** An MSS below 28 bytes counts as 28, so that a peer cannot have every
+  byte sent in a packet of its own. A pure acknowledgment right at the window's end is taken, since a
   peer that has filled the window sends no other. A repeated SYN has the SYN sent again in the answer.
   Urgent data is read as ordinary data. There is no active open.
 - **Limits chosen here.** FIN-WAIT-2 ends with a reset after 60 seconds without a segment, and TIME-WAIT

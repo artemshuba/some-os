@@ -52,9 +52,6 @@ struct SendStream {
         case probe
     }
 
-    /// The data a segment may carry when the peer names no size (RFC 9293, MUST-15).
-    private static let defaultSegmentByteCount = 536
-
     /// What part of the largest window is worth a segment shorter than a full one: a half
     /// (RFC 9293, 3.8.6.2.1, `Fs`).
     private static let worthwhileWindowDivisor = 2
@@ -106,13 +103,9 @@ struct SendStream {
     /// The stream that answers the SYN `header`, its own SYN at `initial` and not sent yet. It keeps
     /// its bytes in `queue`.
     init(initial: SequenceNumber, answering header: SegmentHeader, limits: ConnectionLimits, queue: ByteQueue) {
-        // A peer that names zero names nothing.
-        let offered = header.maximumSegmentSize.map { Int($0) } ?? 0
-        let usable = offered == 0 ? Self.defaultSegmentByteCount : offered
-
         self.queue = queue
         self.limits = limits
-        segmentByteCount = min(usable, limits.segmentByteCount)
+        segmentByteCount = limits.segmentByteCount(toPeerTaking: header.maximumSegmentSize)
         unacknowledged = initial
         next = initial
         end = initial

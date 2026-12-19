@@ -3,6 +3,17 @@ public struct ConnectionLimits: Equatable, Sendable {
     /// The longest an acknowledgment may wait (RFC 9293, MUST-40), in nanoseconds.
     private static let longestAcknowledgmentDelay: UInt64 = 500_000_000
 
+    /// The data a segment may carry when the peer names no size (RFC 9293, MUST-15).
+    private static let defaultSegmentByteCount = 536
+
+    /// The least data a segment is cut to, whatever the peer says: what is left of the 68 bytes every
+    /// link carries (RFC 791, 3.2) after two headers of 20.
+    ///
+    /// RFC 9293 has the peer's size bind without a floor (MUST-16). But every host takes packets of 576
+    /// bytes, so a smaller size protects nobody, and one of a single byte would make each byte written
+    /// a packet of its own (CVE-2019-11479).
+    private static let leastSegmentByteCount = 28
+
     /// The most data in one segment, either way. The connection offers it to the peer. On Ethernet it
     /// is 1460: a packet of 1500 bytes without its two headers of 20.
     public let segmentByteCount: Int
@@ -69,5 +80,15 @@ public struct ConnectionLimits: Equatable, Sendable {
         self.finishWaitNanoseconds = finishWaitNanoseconds
         self.answerTimeoutNanoseconds = answerTimeoutNanoseconds
         self.synchronizeRetryCount = synchronizeRetryCount
+    }
+
+    /// The most data in one segment to a peer whose SYN names `offered` bytes, or no size.
+    func segmentByteCount(toPeerTaking offered: UInt16?) -> Int {
+        // A peer that names zero names nothing.
+        guard let offered, offered > 0 else {
+            return min(Self.defaultSegmentByteCount, segmentByteCount)
+        }
+
+        return min(max(Int(offered), Self.leastSegmentByteCount), segmentByteCount)
     }
 }

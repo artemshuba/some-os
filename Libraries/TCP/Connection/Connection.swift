@@ -137,13 +137,6 @@ public struct Connection {
 
     // MARK: - Receiving
 
-    /// A segment received at the timer boundary can precede the owner's next timer poll.
-    mutating func expireTimeWait(now: TransportInstant) -> Bool {
-        guard state == .timeWait, let waitEnd, waitEnd <= now else { return false }
-        end(.finished)
-        return true
-    }
-
     /// Takes a segment between this connection's two ends, in the order RFC 9293, 3.10.7.4 gives.
     ///
     /// - Precondition: `payload` is the data `header` describes.
@@ -194,6 +187,13 @@ public struct Connection {
         receiveText(payload, under: header, now: now)
 
         return .accepted
+    }
+
+    /// A segment received at the timer boundary can precede the owner's next timer poll.
+    mutating func expireTimeWait(now: TransportInstant) -> Bool {
+        guard state == .timeWait, let waitEnd, waitEnd <= now else { return false }
+        end(.finished)
+        return true
     }
 
     /// Whether `header` is the SYN that opened this connection, once more.

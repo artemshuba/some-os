@@ -103,10 +103,10 @@ struct SendingTests {
 
     @Test(arguments: [
         (SampleSegment.maximumSegmentSize(1000), 1000), (SampleSegment.maximumSegmentSize(9000), 1460), ([], 536),
-        (SampleSegment.maximumSegmentSize(0), 536), (SampleSegment.maximumSegmentSize(1), 1),
-        (SampleSegment.maximumSegmentSize(27), 27),
+        (SampleSegment.maximumSegmentSize(0), 536), (SampleSegment.maximumSegmentSize(1), 28),
+        (SampleSegment.maximumSegmentSize(27), 28), (SampleSegment.maximumSegmentSize(29), 29),
     ])
-    func segmentsAreNoLargerThanThePeerTakes(options: [UInt8], byteCount: Int) throws {
+    func segmentsFitThePeerButAreNeverTiny(options: [UInt8], byteCount: Int) throws {
         let bench = try ConnectionBench.established(options: options)
         _ = bench.write(SampleSegment.data(3000))
 
