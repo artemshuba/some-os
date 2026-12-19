@@ -214,9 +214,9 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
         "Domain services": {"test-host", "test-domain-stops", "test-boot"},
         "Shared VirtIO": {"test-host", "test-boot", "test-display", "test-short-replies",
                           "test-disk-departures", "test-keyboard"} | ({"test-net"} & guests.keys()),
-        # Only the console writers kernel asks for a program its image does not carry.
+        # Refuse both an absent program and a launch with no thread slot.
         "Program loading": {"test-boot", "test-domain-kernel-trap", "test-domain-stops", "test-console-writers"}
-                           | ({"test-swift-apps"} & guests.keys()),
+                           | ({"test-swift-apps", "test-stack-starvation"} & guests.keys()),
         "Application heap": {"test-host"} | ({"test-swift-apps"} & guests.keys()),
         "Application identity": {"test-host"} | ({"test-swift-apps"} & guests.keys()),
     }

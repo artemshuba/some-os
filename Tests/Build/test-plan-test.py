@@ -392,6 +392,11 @@ class DaytimeTests(unittest.TestCase):
         targets, _ = self.choose({"Kernel/Arch/aarch64/Box/BundledProgram.swift"})
         self.assertTrue({"test-boot", "test-swift-apps", "test-console-writers"} <= set(targets))
 
+    def test_box_launch_boots_both_stack_limits(self):
+        targets, _ = self.choose({"Kernel/Core/Domains/HardwareDomain.swift"})
+        self.assertIn("test-stack-starvation", targets)
+        self.assertEqual(self.inv["GUESTS"]["test-stack-starvation"], 2)
+
     def test_the_bitmap_check_runs_with_the_build_checks(self):
         targets, _ = self.choose({"Tests/Build/bitmap-inputs.sh"})
         self.assertIn("test-build-system", targets)

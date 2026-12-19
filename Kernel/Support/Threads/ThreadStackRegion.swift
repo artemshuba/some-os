@@ -41,10 +41,12 @@ public struct ThreadStackRegion: ~Copyable {
     public func lowestFreeSlot() -> Int? {
         // Free slots lie at or below the next one to map, so the search stops at its word.
         let candidates = min(mappedSlotCount + 1, layout.slotCount)
+        // Borrow the bitmap once. Indexing the inline array here copies 4 KiB per word on the guest.
+        let words = inUse.span
         var word = 0
 
         while word * Self.slotsPerWord < candidates {
-            let free = ~inUse[word]
+            let free = ~words[word]
 
             if free != 0 {
                 let slot = word * Self.slotsPerWord + free.trailingZeroBitCount

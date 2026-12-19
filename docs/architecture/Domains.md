@@ -136,7 +136,15 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   so EL0 may reach them, `PXN`, so EL1 never runs them, and `nG`, so their TLB entries carry the
   box's address space identifier, 1 to 255, from `KernelMemory`. The region keeps bit 63 clear,
   which an Embedded Swift program in a box will need.
-- **Its frames.** A box gets one run of 64 page frames when it is made, and its tables, program,
+- **Starting a thread.** `HardwareDomain.start` gives the box its grants before asking
+  `Scheduler.spawnIfStackFree` for a thread. If the stack is unavailable, the caller gets a
+  box that has already ended. The kernel closes that holder's slots before returning, so
+  the foreground reader can drain the console and `join()` immediately returns
+  `DomainEnd.threadUnavailable` with the memory error. With every slot in use the shell
+  reports `version: not started: every thread stack slot is in use` and accepts the next
+  command. This path takes no box frames or address space identifier. Returning a stack
+  makes its slot available to a later launch, with the backing pages still mapped.
+- **Its frames.** A box gets one run of 64 page frames when its thread loads the program, and its tables, program,
   stack and heap all come from that run (`BoxFrameBudget`); the whole run goes back when it ends.
   A box that asks for more than its budget is refused; the kernel does not run short.
 - **Loading a program.** A program is an ELF executable (`ELFImage`, in `Support`, tested on the
@@ -431,7 +439,6 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
 | A typed domain has one thread and an arena of a fixed size, 64 frames unless its program says otherwise; a full arena ends the domain. A job routed by its address assumes the runtime's jobs are their tasks. | Many domains, a domain that must grow, a runtime whose jobs live apart from their tasks. |
 | A domain's console write blocks its thread on the console channel. | A domain that must not stall when the console is slow. |
 | One kernel reader shows all the console channels that share its readiness event, whole lines first; a line longer than a channel's buffer is shown in parts. | A console that many domains write to at once, or a log with its own buffer. |
-| A box with no thread stack free stops the kernel, where a typed domain ends not started. | Boxes started by something other than the boot's demonstrations. |
 | Slots a message carries count against their maker's quota, wherever they are, but against no quota of the domain they arrive at. | A domain that floods another with capabilities: a quota of what a domain holds as well. |
 | Only a domain's own code inside a job is preempted; kernel code, a domain's included, runs until it gives the CPU away. | A kernel whose own work must share the CPU on time. |
 | A domain's own-code stack is a thread stack, 16 KiB, taken for each life; the kernel stack has no check of its own depth beyond its guard. | A domain that needs a deeper stack, or many domains at once in the thread-stack region. |
