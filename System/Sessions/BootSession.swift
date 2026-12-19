@@ -8,7 +8,8 @@ import someOS
 struct BootSession: ~Copyable, ByteSink {
     private let info: BootInfo
     private var serial: Drivers.Console
-    private var output: Sender<TerminalPacket>?
+    private var keyboard: KeyboardInput?
+    private var output: GraphicalOutput?
     private var packet = TerminalPacket(.output)
     private var dirty = false
     private var idleTicks: UInt64 = 0
@@ -21,18 +22,13 @@ struct BootSession: ~Copyable, ByteSink {
     /// Capture the negotiated mode and the boot facts once for both forms of the summary.
     init(
         _ port: consuming Drivers.Console, cores: Int, memoryMiB: UInt64,
-        keyboard: BootInfo.Keyboard, display: consuming GraphicalOutput?
+        input: BootInfo.Keyboard, keyboard: consuming KeyboardInput?, display: consuming GraphicalOutput?
     ) {
-        let mode: ScreenMode?
-        if let display {
-            mode = display.mode
-            output = consume display.stream
-        } else {
-            mode = nil
-            output = nil
-        }
+        let mode = display?.mode
+        output = consume display
+        self.keyboard = consume keyboard
         serial = port
-        info = BootInfo(cores: cores, memoryMiB: memoryMiB, mode: mode, keyboard: keyboard)
+        info = BootInfo(cores: cores, memoryMiB: memoryMiB, mode: mode, keyboard: input)
     }
 
     /// Preserve earlier echo before the panel. Keep serial output plain ASCII.
@@ -54,7 +50,15 @@ struct BootSession: ~Copyable, ByteSink {
     }
 
     /// Serial input remains available even when the display is offline.
-    func receive() -> UInt8? { serial.receive() }
+    mutating func receive(preferKeyboard: Bool) -> UInt8? {
+        if keyboard?.hasEnded == true {
+            keyboard?.join()
+            keyboard = nil
+            serial.writeDiagnostic("keyboard unavailable\n")
+        }
+        return preferKeyboard
+            ? keyboard?.receive() ?? serial.receive() : serial.receive() ?? keyboard?.receive()
+    }
 
     /// Serial writes are immediate. The terminal draws once per input batch.
     mutating func write(_ byte: UInt8) {
@@ -71,7 +75,9 @@ struct BootSession: ~Copyable, ByteSink {
     /// One call at the prompt and after each boot loop tick.
     mutating func flush() {
         guard output != nil else { return }
-        if dirty {
+        if output?.poll() == false {
+            disconnect()
+        } else if dirty {
             send(present: true)
             queued = 0
             idleTicks = 0
@@ -81,10 +87,31 @@ struct BootSession: ~Copyable, ByteSink {
             if idleTicks == BootTicks.ticksPerSecond / 2 {
                 var pulse = TerminalPacket(.blink)
                 pulse.present = true
-                _ = output?.sendWithoutWaiting(pulse)
+                if output?.send(pulse) == false { disconnect() }
                 idleTicks = 0
             }
         }
+    }
+
+    /// Stop admitting input before yielding to the last frame. Serial outlives both branches.
+    consuming func finish() -> Drivers.Console {
+        output?.suppressRestarts()
+        keyboard?.stop()
+        if dirty { flush() }
+        if output?.drain() == false { disconnect() }
+        output?.stop()
+        output = nil
+        keyboard?.join()
+        keyboard = nil
+        return serial
+    }
+
+    private mutating func disconnect() {
+        output?.stop()
+        output = nil
+        queued = 0
+        dirty = false
+        serial.writeDiagnostic("terminal unavailable, serial only\n")
     }
 
     private mutating func append(_ byte: UInt8) {
@@ -96,12 +123,10 @@ struct BootSession: ~Copyable, ByteSink {
     }
 
     private mutating func send(present: Bool) {
+        guard output != nil else { return }
         queued += 1
         packet.present = present
-        if output?.sendWithoutWaiting(packet) == false {
-            output = nil
-            serial.writeDiagnostic("terminal unavailable, serial only\n")
-        }
+        if output?.send(packet) == false { disconnect() }
         packet = TerminalPacket(packet.kind)
     }
 }

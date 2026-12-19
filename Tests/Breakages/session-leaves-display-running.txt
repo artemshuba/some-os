@@ -1,0 +1,10 @@
+why: A terminal that cannot allocate its surface leaves the display and its attached frame running.
+file: System/Startup/GraphicalOutput.swift
+build: session-kernel
+test: test-session
+sign: session rollback missed a device
+--- old
+            branch.stop()
+            serial.writeDiagnostic(failure)
+--- new
+            serial.writeDiagnostic(failure)

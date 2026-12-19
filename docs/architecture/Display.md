@@ -32,8 +32,14 @@ the initial mode. Resizing the host window leaves the guest grid unchanged.
    message requests presentation. After each complete batch the terminal checks for
    queued work using `receiveWithoutWaiting()`. It draws up to 16 batches in one
    frame, applying every packet in order. With no backlog it presents immediately.
-   Idle ticks drive cursor blinking. If the bounded channel fills or closes, serial
-   continues and the session drops the graphical reader.
+   Idle ticks drive cursor blinking. Only after the compositor returns the surface
+   does Terminal acknowledge the batches in that frame. The first prompt does
+   not wait for this round trip. A full or closed stream, permanent driver loss
+   or two seconds without progress on pending work stops the graphics branch.
+   Neither more output nor cursor blinks extend the deadline. Serial stays live.
+   The owner closes input and signals Terminal, Compositor and Display before
+   joining any of them. A refused or timed-out start uses the same cleanup.
+   Only direct scenarios retain a history of per-life consoles and accounts.
 5. [RasterText](../../Libraries/RasterText/) stores ASCII and internal glyphs in a row
    ring. A full line wraps on the next printable byte. The renderer updates changed
    cells on the retained surface. The compositor copies that surface to the display

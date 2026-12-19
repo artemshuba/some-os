@@ -322,7 +322,7 @@ final class VirtioPort {
             features = try transport.bringUp(ringsAt: queues[0].base, pageCount: queues.count, queues: &queues)
             isLive = true
         } catch {
-            if isNetwork { throw .unavailable }
+            if isNetwork || transport.type == .gpu || transport.type == .input { throw .unavailable }
             panic(error.reason)
         }
     }

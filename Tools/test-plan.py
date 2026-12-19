@@ -30,10 +30,10 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5,
+    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5, "test-session": 1,
     "test-uefi": 15, "test-uefi-direct": 1,
 }
-PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory"}
+PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
 
@@ -55,11 +55,11 @@ def register_leaves(guests, folder):
 DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Build/guests")
 # Preserve direct-before-firmware execution order.
 GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
-          **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory",
+          **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session",
                                     "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
-RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-uefi", "test-uefi-direct"}
+RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-uefi", "test-uefi-direct"}
 DOMAIN = {"test-fixture", "test-hosted-seam"}
 CONSOLE = {"test-console-host", "test-terminal"}
 STORE = DOMAIN | {"test-host", "test-store-images", "test-boot", *STORAGE}
@@ -79,9 +79,10 @@ RULES = {
     "Direct profile": {"test"},
     "Graphics capture": {"test-graphics"},
     "Shared capture": {"test-display", "test-graphics", "test-layers"},
-    "Terminal": CONSOLE | DOMAIN,
+    "Session lifetime": {"test-session"},
+    "Terminal": CONSOLE | DOMAIN | {"test-session"},
     "Network link": DOMAIN | {"test-host", "test-net"},
-    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard"},
+    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard", "test-session"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
@@ -122,6 +123,8 @@ def classify(path):
         "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
     ):
         return "Layers"
+    if path in ("Tests/UEFI/Session.swift", "Tests/UEFI/session.py"):
+        return "Session lifetime"
     if path == "System/Profiles/Direct.swift":
         return "Direct profile"
     if path == "System/Startup/DisplayLives.swift":
@@ -400,7 +403,7 @@ def plan(paths, recipes=frozenset(), covered=frozenset()):
         selected -= PRODUCT
     # The loader runs its own keyboard and terminal rules. Likewise the
     # unfiltered host suite never executes the console filter in the root file.
-    selected.update(recipes & {"test-keyboard", "test-terminal", "test-console-host"})
+    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-console-host"})
     ordered = [target for target in GUESTS if target in selected]
     if set(ordered) != selected:
         raise ValueError("a selected target has no entry in the test inventory")

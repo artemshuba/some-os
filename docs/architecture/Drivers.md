@@ -251,7 +251,10 @@ terminal show the same prompt, echo and command results.
 4. `ProductBoot` alternates the preferred input source for each byte. Both sources
    edit one `ConsoleLine` within the same 64-byte tick budget. A missing keyboard
    adds no delay. If the driver fails to report readiness within one second, the
-   serial prompt proceeds. The keyboard may join later.
+   serial prompt proceeds. The keyboard may join later. Each replacement receiver
+   discards bytes until its own readiness event. Once the sender closes, even
+   previously queued bytes from that life are ignored. The initial summary stays
+   unchanged. A setup failure or permanent exit during startup is reported separately.
 
 There is no hotplug, LED feedback or software repeat timer. Device-supplied repeats
 are accepted. QEMU may drop events if all receive buffers are busy.

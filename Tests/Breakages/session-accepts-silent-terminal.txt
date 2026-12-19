@@ -1,0 +1,10 @@
+why: The graphics owner treats expiration of its startup deadline as a successful terminal grant.
+file: System/Startup/GraphicalOutput.swift
+build: session-kernel
+test: test-session
+sign: session accepted unready terminal
+--- old
+        return "terminal timeout, serial only\n"
+--- new
+        phase = .ready
+        return nil

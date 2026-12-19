@@ -52,7 +52,9 @@ def shared_line(vm, port):
 def exercise(root, disk, keyboard, tablet, mixed=False):
     # For keyboard-only input the serial endpoint is a file. No test byte can enter through PL011.
     serial = "file:serial" if keyboard and not mixed else "unix:serial,server=on,wait=on"
-    cmd = fixture["machine"](root, disk, 128, serial=serial, monitor="stdio", keyboard=keyboard and not mixed)
+    # The tablet-only boot also exercises serial with neither optional branch present.
+    cmd = fixture["machine"](root, disk, 128, serial=serial, monitor="stdio", keyboard=keyboard and not mixed,
+                             resolution=(1280, 720) if keyboard else None)
     if tablet:
         cmd.extend(["-device", "virtio-tablet-device"])
     if mixed:
@@ -92,6 +94,8 @@ def exercise(root, disk, keyboard, tablet, mixed=False):
                 with product["connect"](vm, root / "serial") as port:
                     boot = product["interact"](port, False, False)
                     check("keyboard online" not in boot and "keyboard timeout" not in boot, boot[-1200:])
+                    check("Display: Serial only\n" in boot and "Graphics: Unavailable\n" in boot, boot[-1200:])
+                    check("display online" not in boot and ", serial only" not in boot, boot[-1200:])
             check(vm.wait(timeout=6) == 0, "QEMU failed")
         except Exception:
             if vm.poll() is None:

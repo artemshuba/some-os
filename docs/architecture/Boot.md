@@ -79,7 +79,11 @@ version from `SystemIdentity` and the hardware snapshot, reads at most 64 bytes 
 between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
 submit a line. Backspace and Delete edit it. A long line is discarded through the next line
 ending. Three commands are built in. `help` lists commands, `about` repeats the boot
-summary and `shutdown` powers off via PSCI. The [foreground application](Domains.md#foreground-applications)
+summary and `shutdown` returns immediately after writing the power-off reply.
+The session disables restarts, stops input and gives pending frames up to two
+seconds to reach the display. It stops and joins the graphics chain and joins
+the keyboard supervisor before the profile asks PSCI to power off. Serial remains
+available through cleanup. The [foreground application](Domains.md#foreground-applications)
 `version` prints the short banner and exits.
 Unknown input leaves a fresh prompt. The [graphical terminal](Display.md#graphical-terminal)
 shows the same facts with a text logo. Early diagnostic lines stay on serial. The store partition remains future work.

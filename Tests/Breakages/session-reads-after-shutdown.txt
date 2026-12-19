@@ -1,0 +1,12 @@
+why: The interpreter accepts another input byte after committing to power off.
+file: System/Sessions/ProductBoot.swift
+build: session-kernel
+test: test-session
+sign: input consumed after shutdown
+--- old
+                        console.write("Powering off\n")
+                        return
+--- new
+                        console.write("Powering off\n")
+                        _ = console.receive(preferKeyboard: false)
+                        return
