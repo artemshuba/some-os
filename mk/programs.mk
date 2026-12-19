@@ -32,8 +32,8 @@
 # build of the program's image instead, even with an image left from an earlier build, so that `clean`
 # still runs. BundleListTests compares the declarations with both enums and the program folders.
 #
-# Carrying a program lets no one start it: the command interpreter starts only the commands it names
-# (System/Sessions/ProductBoot.swift), and a test only the cases it asks for.
+# Session permissions in System/Sessions/ShellEndpoint.swift determine which program the
+# interpreter may request. The bundle records availability independently of that decision.
 PROGRAM_RUNTIMES := asm c picolibc swift
 PROGRAM_GROUPS := direct commands efi-probe swift-apps
 PROGRAM_IDS :=

@@ -461,6 +461,9 @@ if [ -n "$import_violations" ]; then
 fi
 
 for file in $(core_swift_files); do
+    for line in $(grep -nE '(struct|enum|class|extension)[[:space:]]+[[:alnum:]_]+[[:space:]]*:[[:space:]]*DomainProgram' "$file" | cut -d: -f1); do
+        report "$file:$line" "compile domain programs outside Core under the domain rules"
+    done
     for word in $CORE_FORBIDDEN_WORDS; do
         for line in $(grep -nw "$word" "$file" | cut -d: -f1); do
             report "$file:$line" "Core names the bottom-layer type $word"

@@ -28,7 +28,9 @@ the initial mode. Resizing the host window leaves the guest grid unchanged.
    The snapshot records the target architecture, number of started cores, installed
    RAM from the boot frame count, active display mode and initial keyboard readiness.
    A timeout is visible even if the keyboard subsequently recovers.
-4. Echo, edits and command replies travel in packets of up to 128 bytes. A final
+4. The session renders Shell's text, erase, line break and prompt messages.
+   Only the session supplies the system identity and the boot panel. Echo, edits
+   and command replies travel to Terminal in packets of up to 128 bytes. A final
    message requests presentation. After each complete batch the terminal checks for
    queued work using `receiveWithoutWaiting()`. It draws up to 16 batches in one
    frame, applying every packet in order. With no backlog it presents immediately.

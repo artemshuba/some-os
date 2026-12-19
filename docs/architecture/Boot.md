@@ -74,12 +74,15 @@ takes the serial console, starts the optional keyboard, then connects the displa
 compositor and terminal if a GPU is present. The guarded image emits its three
 heartbeats before display startup. [BootSession](../../System/Sessions/BootSession.swift)
 captures the result for both outputs. Its initializer starts no driver.
-[ProductBoot](../../System/Sessions/ProductBoot.swift) reports the
-version from `SystemIdentity` and the hardware snapshot, reads at most 64 bytes per tick and sleeps through the scheduler
-between batches. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
+[ShellHost](../../System/Sessions/ShellHost.swift) starts the required
+[Shell](../../Domains/Services/Shell/Shell.swift) with a fresh pair of channels.
+The initial readiness budget is one second. On failure it writes a diagnostic
+on serial and unwinds the optional branches before power-off. A ready life
+gets the first prompt after the boot snapshot. The host alternates input sources,
+reads at most 64 bytes per tick and drains responses before sending another batch. `ConsoleLine` accepts up to 80 printable ASCII characters. CR, LF or CRLF
 submit a line. Backspace and Delete edit it. A long line is discarded through the next line
 ending. Three commands are built in. `help` lists commands, `about` repeats the boot
-summary and `shutdown` returns immediately after writing the power-off reply.
+summary and `shutdown` requests power-off. Once authorized, shutdown discards the rest of the batch.
 The session disables restarts, stops input and gives pending frames up to two
 seconds to reach the display. It stops and joins the graphics chain and joins
 the keyboard supervisor before the profile asks PSCI to power off. Serial remains

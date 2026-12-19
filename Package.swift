@@ -99,6 +99,33 @@ let package = Package(
             path: "Tests/LibraryTests/Ethernet"
         ),
         .target(
+            name: "ShellSyntax",
+            path: "Libraries/ShellSyntax",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "ShellSyntaxTests",
+            dependencies: ["ShellSyntax"],
+            path: "Tests/LibraryTests/ShellSyntax"
+        ),
+        .target(
+            name: "ShellSession",
+            path: "Protocols/ShellSession",
+            exclude: ["Transfer.swift"],
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "ShellSessionTests",
+            dependencies: ["ShellSession"],
+            path: "Tests/LibraryTests/ShellSession"
+        ),
+        .target(
             name: "KeyboardLayout",
             path: "Libraries/KeyboardLayout",
             swiftSettings: [

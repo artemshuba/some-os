@@ -248,8 +248,9 @@ terminal show the same prompt, echo and command results.
    tracks both Shift keys and Caps Lock, and maps US printable keys, Backspace and
    Enter to ASCII. Control, Alt and Meta combinations have no bindings. The buffer
    returns to the device before the driver waits for space on the console channel.
-4. `ProductBoot` alternates the preferred input source for each byte. Both sources
-   edit one `ConsoleLine` within the same 64-byte tick budget. A missing keyboard
+4. `ShellHost` alternates the preferred input source for each byte. Both sources
+   feed one [line editor](../../Libraries/ShellSyntax/ConsoleLine.swift) inside
+   Shell within the same 64-byte tick budget. A missing keyboard
    adds no delay. If the driver fails to report readiness within one second, the
    serial prompt proceeds. The keyboard may join later. Each replacement receiver
    discards bytes until its own readiness event. Once the sender closes, even

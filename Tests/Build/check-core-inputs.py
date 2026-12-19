@@ -20,7 +20,8 @@ INTERACTIVE = {
     "System/Sessions/BootSession.swift",
     "System/Sessions/ForegroundProgram.swift",
     "System/Sessions/KeyboardInput.swift",
-    "System/Sessions/ProductBoot.swift",
+    "System/Sessions/ShellEndpoint.swift",
+    "System/Sessions/ShellHost.swift",
 }
 DIRECT = {"System/Profiles/Direct.swift", "System/Startup/DisplayLives.swift"}
 
@@ -66,6 +67,18 @@ def problems(profile, folder):
                            ("-DSESSION_TEST", session)):
         if (flag in arguments) != required:
             found.append(f"wrong {flag} setting for {profile}")
+    for service in ("Terminal", "Compositor", "Shell"):
+        module = folder / f"modules/Domains/Services/{service}.swiftmodule.inputs"
+        if not module.is_file():
+            found.append(f"missing {service} module record")
+            continue
+        command, dependencies = read(module)
+        if "Tools/check-domain.sh" not in command or "-package-name" in command:
+            found.append(f"{service} missing domain restrictions")
+        expected_peer = {f"Tests/Guest/Peers/{service}Peer.swift"} if session else set()
+        for paths in (command, dependencies):
+            if {p for p in paths if p.startswith(GUEST_SOURCES)} != expected_peer:
+                found.append(f"wrong test peers in {service} for {profile}")
     searched = [arguments[i + 1] for i, argument in enumerate(arguments[:-1]) if argument == "-I"]
     required_modules = PRODUCT_MODULES + (GUEST_MODULES,) if direct else PRODUCT_MODULES
     for folder_name in required_modules:

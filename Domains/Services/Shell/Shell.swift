@@ -1,0 +1,108 @@
+import ShellSession
+import ShellSyntax
+import someOS
+
+/// The interpreter can exchange messages only with the session that started it.
+public struct ShellGrant: ~Copyable, Sendable {
+    let input: Receiver<ShellInput>
+    let output: Sender<ShellOutput>
+
+    public init(input: consuming Receiver<ShellInput>, output: consuming Sender<ShellOutput>) {
+        self.input = input
+        self.output = output
+    }
+}
+
+/// Keep edits, command recognition and pending input in the current domain's arena.
+public enum Shell: DomainProgram {
+    public static let name: StaticString = "shell"
+
+    public static func run(_ grant: borrowing ShellGrant) async {
+        var line = ConsoleLine()
+        do throws(ChannelError) {
+            try await grant.output.send(.ready)
+            try await grant.write("Type help for commands.\n")
+            try await grant.output.send(.prompt)
+            try await grant.output.send(.batchComplete)
+            while case .bytes(let batch) = try await grant.input.receive() {
+                var echo = ShellBytes()
+                for index in 0..<batch.count {
+                    let byte = batch[index]
+                    let edit = line.receive(byte)
+                    if case .ignore = edit { continue }
+                    if case .echo = edit {
+                        // Each input byte contributes at most one byte to this run.
+                        guard echo.append(byte) else { return }
+                        continue
+                    }
+                    if echo.count > 0 {
+                        try await grant.output.send(.text(echo))
+                        echo = ShellBytes()
+                    }
+                    switch edit {
+                    case .erase:
+                        try await grant.output.send(.erase)
+                        continue
+                    case .tooLong:
+                        try await grant.output.send(.lineBreak)
+                        try await grant.write("Command too long.\n")
+                    case .submit(let bytes):
+                        try await grant.output.send(.lineBreak)
+                        guard try await grant.execute(Command.parse(bytes)) else { return }
+                    case .ignore, .echo: break
+                    }
+                    try await grant.output.send(.prompt)
+                }
+                if echo.count > 0 { try await grant.output.send(.text(echo)) }
+                try await grant.output.send(.batchComplete)
+            }
+        } catch {
+            // Closing the endpoint discards the rest of the batch and the partial line.
+            return
+        }
+    }
+}
+
+extension ShellGrant {
+    /// Wait for exactly one result before examining the rest of the paste.
+    fileprivate func execute(_ command: Command) async throws(ChannelError) -> Bool {
+        let operation: ShellOperation
+        switch command {
+        case .empty: return true
+        case .unknown:
+            try await write("Unknown command. Type help for commands.\n")
+            return true
+        case .help:
+            try await write(
+                "help      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off\n"
+            )
+            return true
+        case .about: operation = .summary
+        case .version: operation = .launch(16)
+        case .shutdown: operation = .powerOff
+        }
+
+        try await output.send(.request(operation))
+        guard case .completion(let result) = try await input.receive() else { return false }
+        switch result {
+        case .refused: try await write("Permission denied.\n")
+        case .done:
+            if case .powerOff = operation { return false }
+        case .failed: break
+        }
+        return true
+    }
+
+    /// Split long replies into the same bounded values as echo.
+    fileprivate func write(_ text: String) async throws(ChannelError) {
+        var run = ShellBytes()
+        for byte in text.utf8 {
+            if run.isFull {
+                try await output.send(.text(run))
+                run = ShellBytes()
+            }
+            guard run.append(byte) else { return }
+        }
+        if run.count > 0 { try await output.send(.text(run)) }
+    }
+}

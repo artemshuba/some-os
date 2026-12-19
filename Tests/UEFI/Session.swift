@@ -2,39 +2,20 @@ import Arch
 import Compositor
 import Drivers
 import Screen
+import Shell
 import Support
 import Terminal
 import someOS
 
-/// Wait for input that the owner cannot send before readiness.
-private enum SilentTerminal: DomainProgram {
-    static let name: StaticString = "silent terminal"
-
-    static func run(_ grant: borrowing TerminalGrant) async {
-        _ = try? await grant.input.receive()
-    }
-}
-
-/// Keep the only surface while waiting for a second one. The stream stays open.
-private enum StalledCompositor: DomainProgram {
-    static let name: StaticString = "stalled compositor"
-
-    static func run(_ grant: borrowing CompositorGrant) async {
-        guard let surface = try? await grant.surfaces.receive() else { return }
-        guard let _ = try? await grant.surfaces.receive() else { return }
-        try? await grant.shown.send(surface)
-    }
-}
-
 /// One firmware boot, with the same device ports reused across independent sessions.
 enum SystemProfile {
-    private enum Scenario { case normal, refused, silent, pressure, stalled, cancelled }
+    private enum Scenario { case normal, refused, silent, pressure, stalled, unready }
 
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
         // Each typed domain has a kernel stack and a separate stack for its own code.
-        // Add two watch threads and one foreground child. Returned slots stay mapped.
+        // Add three watch threads and one foreground child. Returned slots stay mapped.
         let initial = KernelHoldings.now
-        warmStacks(4 * 2 + 2 + 1)
+        warmStacks(5 * 2 + 3 + 1)
         let cold = KernelHoldings.now
         guard initial.threadStacksInUse == cold.threadStacksInUse else { panic("stack warmup failed") }
         let identifiers = KernelHeap.boxIdentifiersInUse
@@ -89,14 +70,14 @@ enum SystemProfile {
         var serial = machine.console
         let identifiers = KernelHeap.boxIdentifiersInUse
         var warm: KernelHoldings?
-        let scenarios: [Scenario] = [.normal, .refused, .silent, .pressure, .stalled, .cancelled, .normal]
+        let scenarios: [Scenario] = [.normal, .refused, .silent, .pressure, .stalled, .normal, .unready]
         for scenario in scenarios {
             serial = run(
                 scenario, over: keyboard, display: display, cores: cores, memoryMiB: machine.memoryMiB,
                 serial: serial)
-            if scenario != .cancelled {
-                // The byte queued behind shutdown must still be in the UART.
-                guard serial.receive() == 0x21 else { panic("input consumed after shutdown") }
+            // The next session reuses the serial port. Discard any undelivered suffix of the host paste.
+            for _ in 0..<64 {
+                if serial.receive() == nil { break }
             }
             let after = KernelHoldings.now
             guard keyboard.isQuiet, display.isQuiet, DomainRegistry.everyLineIsAtRest,
@@ -148,7 +129,16 @@ enum SystemProfile {
         }
         var session = BootSession(
             serial, cores: cores, memoryMiB: memoryMiB, input: .ready, keyboard: consume keyboard, display: output)
-        if scenario != .cancelled { ProductBoot.run(&session) }
+        let rights = ShellRights(summary: true, version: true, powerOff: true)
+        if scenario == .unready {
+            let began = InterruptPath.tickCount
+            ShellHost.run(SilentShell.self, rights: rights, on: &session)
+            guard InterruptPath.tickCount &- began >= BootTicks.ticksPerSecond else {
+                panic("shell readiness deadline skipped")
+            }
+        } else {
+            ShellHost.run(Shell.self, rights: rights, on: &session)
+        }
         return session.finish()
     }
 }

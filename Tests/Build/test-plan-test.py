@@ -22,6 +22,15 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(plan([path])[1:], (["lint", "test-session"], 1))
         self.assertIn("test-session", plan(["Domains/Services/Terminal/Terminal.swift"])[1])
 
+    def test_shell_modules(self):
+        for path in ("Libraries/ShellSyntax/Command.swift", "Protocols/ShellSession/Messages.swift",
+                     "Domains/Services/Shell/Shell.swift", "System/Sessions/ShellEndpoint.swift"):
+            self.assertTrue({"test-console-host", "test-fixture", "test-hosted-seam", "test-uefi-kernel"}
+                            <= set(plan([path])[1]), path)
+        for folder in ("ShellSyntax", "ShellSession"):
+            self.assertEqual(plan([f"Tests/LibraryTests/{folder}/Test.swift"])[1:], (["lint", "test-console-host"], 0))
+        self.assertIn("test-session", plan(["Tests/Guest/Peers/ShellPeer.swift"])[1])
+
     def test_inventory(self):
         makefile = (ROOT / "Makefile").read_text()
         _, recipes = planner["split_recipes"](makefile.encode())
@@ -403,11 +412,13 @@ class DaytimeTests(unittest.TestCase):
 
     def test_system_profiles_cover_their_own_consumers(self):
         for path in ("System/Profiles/Interactive.swift", "System/Startup/GraphicalOutput.swift",
-                     "System/Sessions/BootSession.swift", "System/Sessions/ProductBoot.swift",
+                     "System/Sessions/BootSession.swift", "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift",
                      "System/Sessions/ForegroundProgram.swift"):
             targets, _ = self.choose([path])
             self.assertTrue({"test-boot", "test-uefi-kernel"} <= set(targets), path)
             self.assertNotIn("test", targets, path)
+        self.assertEqual(set(self.choose(["Domains/Services/Shell/Shell.swift"], "dev")[0]),
+                         {"test-console-host", "test-session"})
         self.assertIn("test-keyboard", self.choose(["System/Sessions/KeyboardInput.swift"])[0])
         shared = self.choose(["System/Startup/DisplayLives.swift"])[0]
         self.assertTrue({"test-display", "test-layers", "test-uefi-kernel"} <= set(shared))

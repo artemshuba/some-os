@@ -1,12 +1,12 @@
-why: The interpreter accepts another input byte after committing to power off.
-file: System/Sessions/ProductBoot.swift
+why: The session invites another command after committing to power off.
+file: System/Sessions/ShellHost.swift
 build: session-kernel
 test: test-session
-sign: input consumed after shutdown
+sign: output after shutdown
 --- old
-                        console.write("Powering off\n")
-                        return
+        case .shutdown: console.write("Powering off\n")
 --- new
-                        console.write("Powering off\n")
-                        _ = console.receive(preferKeyboard: false)
-                        return
+        case .shutdown:
+            console.write("Powering off\n")
+            console.write(SystemIdentity.name)
+            console.write("> ")

@@ -23,7 +23,7 @@ implementation in this revision.
 | Ethernet and VirtIO Net | [Networking](architecture/Networking.md) | [NetworkDevice](../Domains/Drivers/NetworkDevice/), [NetworkLink](../Protocols/NetworkLink/), [Ethernet](../Libraries/Ethernet/) |
 | Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../System/Sessions/BootSession.swift), [Terminal](../Domains/Services/Terminal/), [RasterText](../Libraries/RasterText/) |
 | Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../System/Sessions/ForegroundProgram.swift), [version](../Commands/Version/Version.swift), [runtime](../Runtime/Swift/) |
-| Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Drivers/Keyboard/Keyboard.swift), [ProductBoot.swift](../System/Sessions/ProductBoot.swift) |
+| Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Drivers/Keyboard/Keyboard.swift), [ShellHost.swift](../System/Sessions/ShellHost.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Drivers/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Services/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) |
 | Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Services/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
@@ -37,7 +37,7 @@ is broken, so a forgotten step fails the build instead of leaving code unbuilt.
 
 | What | Where it lives | What registers it | What checks it |
 | --- | --- | --- | --- |
-| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a `ConsoleLine.Action` case and a branch in [ProductBoot](../System/Sessions/ProductBoot.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
+| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a [command](../Libraries/ShellSyntax/Command.swift) and an explicit [session permission](../System/Sessions/ShellEndpoint.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
 | A program only tests run | `Tests/Guest/Programs/<area>/` | A declaration in the `direct`, `efi-probe` or `swift-apps` group, and both enums | `test-boot` or `test-swift-apps` |
 | A runtime for programs | `Runtime/<Runtime>/`, on the ABI in [Runtime/ABI](../Runtime/ABI/) | The runtime's name in `PROGRAM_RUNTIMES` and its compile and link rules in mk/programs.mk | The boots of its programs |
 | A driver domain, one device each | `Domains/Drivers/<Name>/` | `DRIVER_DOMAINS` in [mk/modules.mk](../mk/modules.mk) | `test-fixture`, `test-hosted-seam` and its boot |
@@ -75,10 +75,12 @@ Adding an executable to the bundle grants no permission to start it.
    [Runtime/Swift](../Runtime/Swift/), link it with `Runtime/ABI/box.ld` and strip it. The
    `commands` group puts it in the `product` and `efi-test` profiles, so the EFI kernels carry it.
    The `swift-apps` group adds it to the Swift programs' self-test kernel.
-4. **Dispatch.** The console line editor recognizes the word as `ConsoleLine.Action.version`
-   ([ConsoleLine.swift](../Kernel/Support/Formatting/ConsoleLine.swift)). `ProductBoot.execute` runs
-   it with [ForegroundProgram](../System/Sessions/ForegroundProgram.swift) and lists it in `help`.
-   Carrying a program does not let a user run it: only a branch in `execute` does.
+4. **Dispatch.** Add a complete-line match to [ShellSyntax](../Libraries/ShellSyntax/Command.swift)
+   and the help text and request in [Shell](../Domains/Services/Shell/Shell.swift). For `version`
+   the request names program 16. [ShellHost](../System/Sessions/ShellHost.swift) checks the
+   endpoint's explicit permission and target before starting [ForegroundProgram](../System/Sessions/ForegroundProgram.swift).
+   Extend both the permission check and the permitted target mapping when exposing another program.
+   A bundle entry alone supplies no launch right.
 5. **Tests.** `BundleListTests` compares the declaration with both enums.
    [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.
    `test-uefi-kernel` types `version` in the product. `test-swift-apps` runs it beside the test
@@ -141,15 +143,15 @@ lists the grants and cleanup for each route.
 4. The scheduler, Swift executor and domain services start. The boot core waits for
    timer ticks and starts the other cores. Each secondary core confirms that its own
    timer works.
-5. The firmware profile connects optional input and output before handing the session
-   to `ProductBoot`. It shows a hardware summary and polls
-   the console in bounded batches, sleeping between them so other threads can run.
+5. The firmware profile connects optional input and output and starts a supervised
+   [Shell](../Domains/Services/Shell/Shell.swift). On readiness the session presents
+   its hardware snapshot and drains the hint and prompt from the new interpreter.
 
 Typing `version` exercises one of two input paths. The PL011 serial port supplies
 bytes from the host terminal. The optional VirtIO keyboard supplies key events to a
 driver domain, which tracks modifiers and translates key presses into ASCII bytes.
-Both paths share one [line editor](../Kernel/Support/Formatting/ConsoleLine.swift).
-For `version`, the interpreter launches an EL0 program and drains its console channel.
+Both paths share one [line editor](../Libraries/ShellSyntax/ConsoleLine.swift).
+For `version`, the session launches an EL0 program and drains its console channel.
 The boot session sends output to a terminal domain over a bounded channel. At boot
 and on `about`, a [snapshot](../Domains/Services/Terminal/BootInfo.swift) supplies both the
 plain serial summary and the [text logo panel](../Domains/Services/Terminal/BootPanel.swift).

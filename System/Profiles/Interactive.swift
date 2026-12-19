@@ -1,4 +1,5 @@
 import Drivers
+import Shell
 import Support
 import Terminal
 
@@ -44,7 +45,8 @@ enum SystemProfile {
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
         var session = BootSession(
             port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display)
-        ProductBoot.run(&session)
+        let rights = ShellRights(summary: true, version: true, powerOff: true)
+        ShellHost.run(Shell.self, rights: rights, on: &session)
         _ = session.finish()
         powerOff()
     }

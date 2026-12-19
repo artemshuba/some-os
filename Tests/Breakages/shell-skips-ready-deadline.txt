@@ -1,0 +1,9 @@
+why: An unready required shell gets only half its startup budget.
+file: System/Sessions/ShellHost.swift
+build: session-kernel
+test: test-session
+sign: shell readiness deadline skipped
+--- old
+        if endpoint.phase == .starting && InterruptPath.tickCount &- endpoint.started >= BootTicks.ticksPerSecond {
+--- new
+        if endpoint.phase == .starting && InterruptPath.tickCount &- endpoint.started >= BootTicks.ticksPerSecond / 2 {

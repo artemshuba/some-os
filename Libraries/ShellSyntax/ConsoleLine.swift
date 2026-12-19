@@ -6,13 +6,8 @@ public struct ConsoleLine {
         case ignore
         case echo
         case erase
-        case empty
+        case submit([UInt8])
         case tooLong
-        case unknown
-        case help
-        case about
-        case version
-        case shutdown
     }
 
     /// Keep a bad paste from growing the line indefinitely.
@@ -38,13 +33,7 @@ public struct ConsoleLine {
             }
             if overflow { return .tooLong }
 
-            // These are ASCII bytes. String equality would pull in Unicode normalization.
-            if bytes.isEmpty { return .empty }
-            if bytes.elementsEqual("help".utf8) { return .help }
-            if bytes.elementsEqual("about".utf8) { return .about }
-            if bytes.elementsEqual("version".utf8) { return .version }
-            if bytes.elementsEqual("shutdown".utf8) { return .shutdown }
-            return .unknown
+            return .submit(bytes)
         }
 
         if overflow { return .ignore }

@@ -208,7 +208,7 @@ EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/Sessi
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
-	System/Sessions/KeyboardInput.swift System/Sessions/ProductBoot.swift
+	System/Sessions/KeyboardInput.swift System/Sessions/ShellEndpoint.swift System/Sessions/ShellHost.swift
 CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
@@ -665,7 +665,7 @@ test-selection:
 
 # test-console-host: checks raster text, keyboard layout and command editing on the host.
 test-console-host: check-tools
-	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests'
+	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests|ShellSessionTests'
 
 # test-quick: runs the host tests and store images, one full boot on a new disk and three focused
 # disk boots on an image they share. `make test` has all of them.

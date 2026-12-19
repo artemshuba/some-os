@@ -1,0 +1,10 @@
+why: An erase after the eighty-first printable byte lets an overlong input submit a truncated command.
+file: Libraries/ShellSyntax/ConsoleLine.swift
+build: check-tools
+test: test-console-host
+sign: Test overflowDiscardsThroughNextTerminator() recorded an issue
+--- old
+        if overflow { return .ignore }
+--- new
+        if overflow && byte == 8 { overflow = false }
+        if overflow { return .ignore }

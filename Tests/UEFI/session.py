@@ -38,11 +38,12 @@ def exercise(port):
         check("PANIC:" not in result and "BOOT PASS" not in result, result[-1500:])
         return result
 
-    for index, case in enumerate(("normal", "refused", "silent", "pressure", "stalled", "cancelled", "normal")):
+    for index, case in enumerate(("normal", "refused", "silent", "pressure", "stalled", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
-        if case == "cancelled":
+        if case == "unready":
             log = through("session stopped\r\n", case)
-            check(log == prefix + "display online 640x480\n" + stopped, log)
+            diagnostic = prefix + "shell startup failed: ready timeout\n"
+            check(log == prefix + "display online 640x480\n" + diagnostic + stopped, "shell readiness: " + log)
             continue
         log = through(prompt, case, 45 if index == 0 else 8)
         check("Keyboard: VirtIO\n" in log and "Type help for commands.\n" in log, log[-1200:])
@@ -59,9 +60,25 @@ def exercise(port):
         check(reply == f"version\n{product['banner']}\n{prompt}", repr(reply))
         if case == "stalled":
             check(through("serial only\r\n", "stalled surface") == fallback, "missing stall diagnostic")
-        port.sendall(b"shutdown\r!")
+        if index == 0:
+            # One paste crosses the 64-byte boundary. No printable prefix may execute.
+            line = "shutdown" + "x" * 73
+            port.sendall((line + "\b\r\n").encode())
+            reply = through(prompt, "overflow")
+            check(reply == line[:80] + "\nCommand too long.\n" + prompt, "overflow accepted: " + repr(reply))
+            port.sendall(b"version\rhelp\r")
+            reply = through(prompt, "first pasted command")
+            check(reply == f"version\n{product['banner']}\n{prompt}", repr(reply))
+            reply = through(prompt, "second pasted command")
+            check(reply.startswith("help\nhelp      List commands\n"), repr(reply))
+            # Twelve empty lines produce 24 replies, more than the 16 slots in the outbox.
+            port.sendall(b"\r" * 12)
+            for number in range(12):
+                reply = through(prompt, f"prompt {number + 1} under backpressure")
+                check(reply == "\n" + prompt, repr(reply))
+        port.sendall(b"shutdown\rhelp\r")
         reply = through("session stopped\r\n", case + " stop")
-        check(reply == "shutdown\nPowering off\n" + stopped, repr(reply))
+        check(reply == "shutdown\nPowering off\n" + stopped, "output after shutdown: " + repr(reply))
     end = through("live growth ", "port release") + through("\r\n", "heap accounting")
     check(end.startswith(prefix + "session released, reusable stack pages "), end)
     print(end, end="", flush=True)
