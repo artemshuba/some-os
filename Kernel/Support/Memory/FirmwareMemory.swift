@@ -32,8 +32,8 @@ public struct FirmwareMemory<Source: ByteSource> {
     private let available: Range<UInt64>
 
     /// Checks the entire handoff before the caller can see a free range. On this board RAM starts
-    /// with the tree slot and the equally sized image slot. Both must be fully covered by LoaderData.
-    public init?(_ window: Source, header: Int, ram: Range<PhysicalAddress>) {
+    /// with the tree window followed by the entire image reservation, both covered by LoaderData.
+    public init?(_ window: Source, header: Int, ram: Range<PhysicalAddress>, imageBytes: UInt64) {
         guard window.byteCount >= Self.pageBytes, header >= 0, header <= window.byteCount - Self.pageBytes,
             header.isMultiple(of: Self.pageBytes),
             let parsed = try? DeviceTree(window), parsed.byteCount <= header, parsed.memory == ram,
@@ -42,10 +42,12 @@ public struct FirmwareMemory<Source: ByteSource> {
 
         let base = ram.lowerBound.rawValue
         let end = ram.upperBound.rawValue
-        let reserved = UInt64(window.byteCount) * 2
-        guard end - base >= reserved else { return nil }
+        let treeBytes = UInt64(window.byteCount)
+        guard imageBytes > 0, PageGeometry.isPageAligned(imageBytes), PageGeometry.isPageAligned(treeBytes),
+            treeBytes <= end - base, imageBytes <= end - base - treeBytes
+        else { return nil }
 
-        let slots = base..<(base + reserved)
+        let slots = base..<(base + treeBytes + imageBytes)
         let mapStart = header + Self.pageBytes
         let step = Int(Self.word(window, header + 24))
         let length = Int(Self.word(window, header + 28))

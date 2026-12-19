@@ -24,22 +24,24 @@ INCLUDE memory-map.ld
 PAGE_SIZE = 0x1000;
 
 /*
- * The size of the slot the image must fit in: one 2 MiB block, so `boot.S` maps the whole image
- * through one level 3 table (Arm DDI 0487 M.d, D8.2, Table D8-17).
+ * The loader reserves the image slot independently of the tree. Each level 3 table covers
+ * one 2 MiB span (Arm DDI 0487 M.d, D8.2, Table D8-16). Count only occupied spans.
  */
-IMAGE_SLOT_SIZE = 0x200000;
+IMAGE_SLOT_SIZE = 0x400000;
+LEAF_SPAN = 0x200000;
+STUB_TABLE_COUNT = 3 + ((__kernel_end - KERNEL_BASE + LEAF_SPAN - 1) / LEAF_SPAN);
 
 /* The stretch one level 2 table covers: 1 GiB, one level 1 entry (Table D8-16). */
 LEVEL2_TABLE_SPAN = 0x40000000;
 
 /*
  * The number of table pages `boot.S` and the early mappings may use before there is a frame
- * allocator: 4 for the image's walk, 2 for the early console, 1 for the interrupt controller's
+ * allocator: up to 5 for the image's walk, 2 for the early console, 1 for the interrupt controller's
  * 2 MiB, and room for RAM whose ends are not on block boundaries. EFI's fragmented map
  * needed 13 in total at 256 MiB and 14 with a sentinel splitting another block.
  * Leave two spare in that profile and keep reporting table exhaustion on more fragmented maps.
  */
-BOOT_TABLE_COUNT = DEFINED(arch_efi_contract) ? 16 : 12;
+BOOT_TABLE_COUNT = DEFINED(arch_efi_contract) ? 17 : 13;
 
 /*
  * The unmapped page below each stack. An overflow reaches it before it reaches the memory below,
@@ -103,13 +105,16 @@ ASSERT(__device_tree_end <= __kernel_start, "the device tree's window must end a
 
 /*
  * What `boot.S` relies on to map the device tree's window as one 2 MiB block next to the image's
- * level 3 table, under the same level 2 table.
+ * level 3 tables, under the same level 2 table.
  */
-ASSERT(DEVICE_TREE_BASE % IMAGE_SLOT_SIZE == 0, "the device tree's window must start on a 2 MiB boundary")
-ASSERT(DEVICE_TREE_RESERVE == IMAGE_SLOT_SIZE, "the device tree's window must be exactly 2 MiB")
-ASSERT(KERNEL_BASE % IMAGE_SLOT_SIZE == 0, "the image must start on a 2 MiB boundary")
+ASSERT(DEVICE_TREE_BASE % LEAF_SPAN == 0, "the device tree's window must start on a 2 MiB boundary")
+ASSERT(DEVICE_TREE_RESERVE == LEAF_SPAN, "the device tree's window must be exactly 2 MiB")
+ASSERT(KERNEL_BASE % LEAF_SPAN == 0, "the image must start on a 2 MiB boundary")
 ASSERT(DEVICE_TREE_BASE / LEVEL2_TABLE_SPAN == KERNEL_BASE / LEVEL2_TABLE_SPAN, "the window and the image must share a 1 GiB")
-ASSERT(__kernel_end - KERNEL_BASE <= IMAGE_SLOT_SIZE, "the image must fit one 2 MiB slot")
+ASSERT(IMAGE_SLOT_SIZE > 0 && IMAGE_SLOT_SIZE % PAGE_SIZE == 0, "invalid image reservation")
+ASSERT(IMAGE_SLOT_SIZE <= LEVEL2_TABLE_SPAN - (KERNEL_BASE % LEVEL2_TABLE_SPAN), "image exceeds level 2 table")
+ASSERT(__kernel_end > KERNEL_BASE && __kernel_end - KERNEL_BASE <= IMAGE_SLOT_SIZE, "image exceeds reservation")
+ASSERT(STUB_TABLE_COUNT + 2 <= BOOT_TABLE_COUNT, "insufficient boot tables for image and early console")
 
 /* Every bound `boot.S` maps is on a page, so no page holds two kinds of memory. */
 ASSERT(__text_start % PAGE_SIZE == 0 && __text_end % PAGE_SIZE == 0, "code must start and end on a page")
@@ -240,7 +245,7 @@ SECTIONS
 
     /*
      * The pool of table pages for the boot translation tables. Takes no file space; `boot.S`
-     * zeroes it with `.bss`, so every entry starts invalid, fills its first four pages, and
+     * zeroes it with `.bss`, so every entry starts invalid, fills the image's table pages, and
      * publishes how many it used. `BootTablePool.swift` hands out the rest.
      */
     .boot_tables (NOLOAD) : ALIGN(PAGE_SIZE) {

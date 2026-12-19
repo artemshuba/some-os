@@ -57,6 +57,8 @@ DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Bu
 GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
           **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session",
                                     "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
+# Five boots per entry path and one incompatible note. Neither aggregate runs this mixed suite.
+GUESTS["test-image-extent"] = 11
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
 RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-uefi", "test-uefi-direct"}
@@ -90,6 +92,7 @@ RULES = {
     "Display and console": DISPLAY | {"test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
+    "Image extent fixtures": {"test-image-extent"},
     "Storage": STORE,
     "Block device and storage": STORE | {"test-disk-departures", "test-short-replies"},
     "Disk refusal checks": {"test-harness", "test-unfit-disks"},
@@ -193,6 +196,8 @@ def classify(path):
         return "Display and console"
     if path.startswith("Tests/Guest/Domains/Painter/") or path == "Tests/Guest/Boot/DisplayDemonstration.swift":
         return "Direct display"
+    if path == "Tests/UEFI/image-extent.py":
+        return "Image extent fixtures"
     if path.startswith("Loader/") or path in (
         "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py", "Tools/check-payload.py",
         "Tests/UEFI/boot.py", "Tests/UEFI/kernel.S", "Tests/UEFI/kernel.ld"

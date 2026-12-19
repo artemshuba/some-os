@@ -72,7 +72,7 @@ Review the relevant sections before changing the build or the kernel.
   destroy neighboring data. Never load a direct kernel that expects all RAM to be available.
 - EDK II marks the PL031 node disabled. The direct clock demonstration requires it. The
   persistent boot thread only needs the architectural timer, which the tree enables.
-- The direct boot pool of 12 tables runs out on the 256 MiB firmware map. Compare the
+- Fragmented firmware maps can exhaust a pool sized for direct boot. Compare the
   partial 2 MiB ranges in the captured map and the `EFI_TEST` table count before changing
   the EFI pool. Treat table exhaustion as a boot error.
 - Comparing Swift Strings for commands can pull in Unicode normalization symbols absent in

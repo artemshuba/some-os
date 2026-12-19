@@ -39,7 +39,7 @@ keeps the whole image slot and derives free ranges and bitmap placement from the
                .data    initialized data                               read-write, from here
                .got     the addresses of the C globals Swift reads       to __data_end
                .bss     __bss_start ..< __bss_end; a probe word first and last
-               .boot_tables  12 pages: the boot tables, then spares for early mappings
+               .boot_tables  13 pages for direct boot, 17 for EFI, including early mappings
              __data_end
                guard    one page, never mapped
                .stack   __stack_bottom ..< __stack_top, 64 KiB, grows down    read-write
@@ -87,10 +87,12 @@ keeps the whole image slot and derives free ranges and bitmap placement from the
   Nothing is both writable and executable, and `SCTLR_EL1.WXN` enforces it even if a table bit
   were wrong. `TranslationDescriptor` encodes each as a VMSAv8-64 descriptor and decodes any
   descriptor back exactly; its host tests pin the raw values `boot.S` writes too.
-- **The boot tables.** `boot.S` fills four pages of the pool `kernel.ld` reserves: a table per
-  level along the image's walk, one 2 MiB block for the device tree's window, and a level 3 page
-  per page of the image, each mapped as what its section is. The pages below the stacks stay
-  invalid.
+- **The boot tables.** `kernel.ld` limits the image through the last fault stack to 4 MiB.
+  `boot.S` fills one table at each of levels 0 through 2, then one contiguous level 3 table per
+  occupied 2 MiB span. An image ending exactly at 0x40400000 needs only the first leaf.
+  The page number relative to the image indexes the combined array of leaf entries.
+  The tree window has its own level 2 block. Stack guards stay invalid. The linker publishes
+  the number of tables in use to `BootTablePool` and reserves at least two more for the console.
 - **Direct-boot free RAM** is mapped by `adoptMemory` in the largest blocks that fit: pages up to the next
   2 MiB boundary in the image's own level 3 table, then 2 MiB blocks; with 128 MiB it needs no new
   table.
@@ -102,8 +104,8 @@ keeps the whole image slot and derives free ranges and bitmap placement from the
   require no subsequent TLB invalidation. [Hardware domains](Domains.md#hardware-domains)
   manage their own translation tables and invalidate entries on teardown.
 - **The audit.** `Machine.verifyStartState` reads `SCTLR_EL1` and `TCR_EL1`, then walks the live
-  tables with the host-tested decoder: both ends of each part of the image must translate to
-  themselves as what they are, the window as a level 2 block of constants, and both guards must
+  tables with the host-tested decoder. Every page of code, constants, data and stacks must translate
+  to itself with the linked permissions, the window as a level 2 block of constants, and all guards must
   be unmapped. A bit `boot.S` and `Support` disagree about stops the boot with a named panic.
 
 ## The heap

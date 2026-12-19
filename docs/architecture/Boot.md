@@ -23,8 +23,9 @@ variables. An existing image stays as it was. The direct profile uses a separate
 2. `Loader/EFI/Volume.swift` opens `\SOMEOS\KERNEL.ELF` on the same device through the
    loaded image and simple filesystem protocols. Both the image writer and the loader limit
    the complete kernel file to 16 MiB, including debug data. File pages are temporary. `KernelFile.plan`
-   validates the whole ELF before any copy. The loader reserves both 2 MiB windows at their
-   link addresses, zeros the image slot, copies the exact PT_LOAD bytes and frees file pages.
+   validates the whole ELF before any copy. The loader reserves the 2 MiB tree window and
+   4 MiB kernel slot at their link addresses, zeros the image slot, copies the exact PT_LOAD
+   bytes and frees file pages.
    All addresses come from linker symbols through `Tools/uefi-layout.py`.
 3. `MemoryMap.swift` locates the firmware tree in a readable descriptor. `Pages.swift` uses the
    kernel's own DeviceTree parser and checks reservations. The FDT is copied to the start of
@@ -40,7 +41,9 @@ variables. An existing image stays as it was. The direct profile uses a separate
 
 The EFI profile requires one PT_NOTE with type 1, seven name bytes (`someOS` and NUL), padded
 to eight, and three little-endian 32-bit words. They are the version 1, header offset from
-the FDT base, and image slot length. A direct kernel without this contract is refused.
+the FDT base, and image slot length. The loader and the note use `IMAGE_SLOT_SIZE` from
+`kernel.ld`. A loader built for a different slot refuses the kernel even when its segments
+would fit. A direct kernel without this contract is refused.
 
 The read-only window begins at 0x40000000. Its first 1792 KiB hold the big-endian FDT.
 At offset 0x1C0000 a 4 KiB page begins with ASCII `SOMEBOOT`, then six little-endian UInt32
@@ -50,14 +53,15 @@ descriptor version 1, stride and map byte count. The remainder is zero. The foll
 preserve. The image begins at 0x40200000.
 
 `Machine.adoptMemory` in the EFI profile requires `FirmwareMemory` to validate the header and
-every descriptor, including non-RAM descriptors. Both 2 MiB windows must belong to LoaderData.
+every descriptor, including non-RAM descriptors. LoaderData must cover both reservations
+through 0x40600000 exclusive. A small EFI kernel still keeps the unused part of its slot.
 The bounded reader accepts at most 512 descriptors in arbitrary order, rejects overlaps and
 walks adjacent write-back conventional pages inside the board's RAM. It excludes runtime pages,
 the FDT reservation list and static `/reserved-memory` subtrees, rounding reservations outwards.
 Dynamic reservations and non-identity translations are refused. Firmware pages remain taken.
 
-The table pool has 16 pages for EFI. The 256 MiB QEMU map needed 13, or 14 with a reserved
-sentinel just above the image slot. Only the usable runs are mapped. The first run big enough
+The table pool has 17 pages for EFI, including space for a second image leaf table and
+fragmented RAM. Only the usable runs are mapped. The first run big enough
 holds a bitmap covering the full RAM bank. Every other page of those runs is released once.
 
 ### Persistent boot
@@ -129,7 +133,7 @@ board is a second directory; `boot.S` and `kernel.ld` are the same on every AArc
    6. installs the exception vectors (`VBAR_EL1`), after step 4 because the fault path keeps a
       flag in `.bss`;
    7. halts if the CPU lacks the 4 KiB translation granule;
-   8. builds the boot tables in the first four pool pages, one per level (see [Translation](Memory.md#translation));
+   8. builds the boot tables in the first four or five pool pages (see [Translation](Memory.md#translation));
    9. writes `MAIR_EL1`, `TCR_EL1` and `TTBR0_EL1`;
    10. empties the TLB and the instruction cache;
    11. writes `SCTLR_EL1` whole: translation, both caches and WXN on. The next instruction is
