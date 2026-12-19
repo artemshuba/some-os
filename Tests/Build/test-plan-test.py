@@ -142,6 +142,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(count, 20)
         self.assertIn("test-swift-apps", targets)
         self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 20)
+        self.assertEqual(plan(["Commands/Greet/Greet.swift"])[2], 20)
         # Only the Swift programs' kernel carries the Swift test programs.
         self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
         # The bundle's check runs in every profile's boot, as shared code.

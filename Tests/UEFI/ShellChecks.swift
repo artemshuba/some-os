@@ -53,7 +53,7 @@ enum ShellCheck {
                 fault(idle(&host, on: &console), in: lives)
             }
             guard supervisor.gaveUp, supervisor.endedLifeCount == Supervisor.restartLimit + 1,
-                InterruptPath.tickCount &- start < Supervisor.restartWindowTicks, !host.step(on: &console)
+                InterruptPath.tickCount &- start < Supervisor.restartWindowTicks, !host.advance(on: &console)
             else { panic("shell restart budget not enforced") }
         case .stopRecovery:
             fault(first, in: lives)
@@ -61,7 +61,7 @@ enum ShellCheck {
         case .exit:
             submit(.exit, to: first)
             wait("shell did not exit") { lives.current == nil }
-            guard !host.step(on: &console) else { panic("shell exit ignored") }
+            guard !host.advance(on: &console) else { panic("shell exit ignored") }
         }
 
         if self != .limit && self != .stopRecovery && self != .exit {
@@ -90,13 +90,12 @@ enum ShellCheck {
     private func idle(_ host: inout ShellHost, on console: inout BootSession) -> ShellEndpoint {
         let start = InterruptPath.tickCount
         while InterruptPath.tickCount &- start < BootTicks.ticksPerSecond {
-            guard host.step(on: &console), let endpoint = host.lives.current else {
+            guard host.advance(on: &console), let endpoint = host.lives.current else {
                 if self == .unlisted { panic("unlisted launch was not refused") }
                 if self == .malformed { panic("malformed launch was not refused") }
                 panic("shell probe lost its live peer")
             }
             if endpoint.phase == .idle && endpoint.isLive { return endpoint }
-            Scheduler.sleep(ticks: 1)
         }
         panic("no shell batch boundary")
     }

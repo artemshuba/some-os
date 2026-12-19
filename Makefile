@@ -491,7 +491,7 @@ efi-kernel:
 image: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
-# run-uefi: boots a fresh disk to the interactive serial console. Type shutdown to exit.
+# run-uefi: boots a fresh disk to the interactive serial console. Type shutdown to exit: Ctrl+C is the guest's.
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 

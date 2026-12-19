@@ -245,8 +245,8 @@ uses the `swift-apps` inventory. Only the interactive profile sets the product's
 [command permissions](System/Profiles/Interactive.swift).
 The session starts [version](Commands/Version/Version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
-for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays, strings and
-a small `ProcessInfo`. The
+for the build, grants and lifetime. Programs use `@main`, the standard `print` and `readLine`, `CommandLine.arguments`, classes, arrays,
+strings and a small `ProcessInfo`. While a program runs, Ctrl+C stops it and Ctrl+D ends its input. The
 [application runtime](docs/architecture/Domains.md#swift-application-runtime) lists what is supported.
 Run `make test-swift-apps` to check the runtime and `make test-uefi-kernel` to exercise launches.
 

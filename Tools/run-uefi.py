@@ -49,8 +49,10 @@ def main():
         root = Path(work)
         disk = root / "boot.img"
         subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", args.loader, args.kernel, disk], check=True)
-        cmd = machine(root, disk, 256, serial="stdio", monitor="none", keyboard=args.keyboard, window=args.keyboard,
-                      resolution=(width, height))
+        cmd = machine(root, disk, 256, serial="chardev:console", monitor="none", keyboard=args.keyboard,
+                      window=args.keyboard, resolution=(width, height))
+        # Without signal=off QEMU takes Ctrl+C for itself and quits. It belongs to the guest's program.
+        cmd.extend(["-chardev", "stdio,id=console,signal=off"])
         if args.keyboard:
             print("Type in the QEMU window. Serial output is mirrored here.", flush=True)
         return subprocess.call(cmd, cwd=root)

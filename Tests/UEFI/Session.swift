@@ -10,7 +10,7 @@ import someOS
 /// One firmware boot, with the same device ports reused across independent sessions.
 enum SystemProfile {
     private enum Scenario: Equatable {
-        case normal, refused, silent, pressure, stalled, unready, earlyFault, shell(ShellCheck)
+        case interactive, normal, refused, silent, pressure, stalled, unready, earlyFault, shell(ShellCheck)
     }
 
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
@@ -73,7 +73,7 @@ enum SystemProfile {
         let identifiers = KernelHeap.boxIdentifiersInUse
         var warm: KernelHoldings?
         let scenarios: [Scenario] = [
-            .normal, .refused, .silent, .pressure, .stalled,
+            .interactive, .normal, .refused, .silent, .pressure, .stalled,
             .shell(.unlisted), .shell(.malformed), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
             .shell(.failure), .shell(.partial), .shell(.blocked), .shell(.limit),
             .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
@@ -101,6 +101,17 @@ enum SystemProfile {
             serial.writeDiagnostic("session stopped\n")
         }
         return serial
+    }
+
+    /// Programs that read, compute, write without end or write more than a line, beside the shipped ones.
+    private static var interactiveCatalog: [ShellProgram] {
+        [
+            .version, .greet,
+            ShellProgram(program: .reader, name: "reader", readsInput: true),
+            ShellProgram(program: .spinner, name: "spinner"),
+            ShellProgram(program: .flooder, name: "flooder"),
+            ShellProgram(program: .objects, name: "objects"),
+        ]
     }
 
     private static func run(
@@ -136,7 +147,9 @@ enum SystemProfile {
         }
         var session = BootSession(
             serial, cores: cores, memoryMiB: memoryMiB, input: .ready, keyboard: consume keyboard, display: output)
-        let rights = ShellRights(summary: true, catalog: [.version], launches: [.version], powerOff: true)
+        let catalog = scenario == .interactive ? interactiveCatalog : [.version]
+        let rights = ShellRights(
+            summary: true, catalog: catalog, launches: catalog.map { $0.program }, powerOff: true)
         if case .shell(let check) = scenario {
             check.run(on: &session)
         } else if scenario == .earlyFault {
@@ -149,7 +162,7 @@ enum SystemProfile {
                 }
                 Scheduler.sleep(ticks: 1)
             }
-            guard !host.step(on: &session) else { panic("accepted failed start") }
+            guard !host.advance(on: &session) else { panic("accepted failed start") }
             host.stop(on: &session)
             guard supervisor.endedLifeCount == 1, supervisor.recentEndings.first?.isFaultInCode == true else {
                 panic("restarted before shell readiness")

@@ -20,10 +20,18 @@ struct GraphicalOutput: ~Copyable {
 
     /// A busy terminal can combine several input batches into the same frame.
     private var outstanding = 0
+
+    /// How many batches may be unpresented before the sender waits. Each is at most 16 packets and a few
+    /// more, so this many leave room in the terminal's channel.
+    private static let batchesInFlight = 4
+
     private var lastProgress: UInt64 = 0
     private static let presentationLimit = 2 * BootTicks.ticksPerSecond
 
     var mode: ScreenMode? { lives.mode }
+
+    /// Whether more output should wait for a frame.
+    var isBehind: Bool { outstanding >= Self.batchesInFlight }
 
     private init(_ compositor: TypedDomain, _ lives: DisplayLives) {
         self.compositor = compositor

@@ -44,6 +44,9 @@ public enum ShellResult: BitwiseCopyable, Sendable {
     case refused
     case failed
 
+    /// Ctrl+C stopped the child. The user knows.
+    case cancelled
+
     /// No public command has the name.
     case unknown
 

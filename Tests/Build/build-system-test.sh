@@ -62,8 +62,8 @@ BUNDLE_STEP='Box/bundle.S'
 SWIFT_RUNTIME_HEADER=Runtime/Swift/output.h
 SWIFT_RUNTIME_ADDITION=Runtime/Swift/scratch.c
 SWIFT_HEAP_SOURCE=Kernel/Support/Memory/BlockHeap.swift
-SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree identity arguments reader'
-SWIFT_TEST_PROGRAMS='printer longline statistics objects copies exhaustion doublefree identity arguments reader'
+SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree identity greet arguments reader'
+SWIFT_PROGRAMS_BUT_VERSION='printer longline statistics objects copies exhaustion doublefree identity greet arguments reader'
 
 # The bundle's list, and the IDs of the programs each profile the checks build with carries: the direct
 # programs, every program with the Swift ones, and none. The Swift programs are built with theirs.
@@ -71,7 +71,7 @@ BUNDLE_LIST=build/programs/bundled-programs.h
 BUNDLE_LIST_STEP='bundle-list'
 DIRECT_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
 DIRECT_IDS_WITHOUT_DECLARED='0 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
-SWIFT_APPS_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 26 27 28 29'
+SWIFT_APPS_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29'
 EMPTY_IDS=''
 SWIFT_PROFILE=PROGRAM_PROFILE=swift-apps
 
@@ -300,7 +300,8 @@ checks_the_swift_apps_programs() {
     rules_give '$(SWIFT_APPS_SWIFT_PROGRAMS)' "$SWIFT_PROGRAMS"
 }
 checks_only_the_swift_apps_programs() {
-    with_edit "$PROGRAM_RULES" "$VERSION_GROUPS" rules_give '$(SWIFT_APPS_SWIFT_PROGRAMS)' "$SWIFT_TEST_PROGRAMS"
+    with_edit "$PROGRAM_RULES" "$VERSION_GROUPS" rules_give '$(SWIFT_APPS_SWIFT_PROGRAMS)' \
+        "$SWIFT_PROGRAMS_BUT_VERSION"
 }
 refuses_a_second_source() {
     refuses_declaration "\$(call program,1,intruder,asm,$PROGRAM_SOURCE," \
@@ -323,7 +324,7 @@ refuses_an_unknown_profile() {
 }
 keeps_the_product_programs_with_trailing_spaces() {
     programs=$(rules_value '$(BUNDLED_PROGRAMS)' VARIANT_DEFINES=-DEFI_KERNEL 'PROGRAM_PROFILE=product  ') \
-        && [ "$programs" = version ]
+        && [ "$programs" = 'version greet' ]
 }
 refuses_a_pattern_profile() {
     ! scratch_make -n clean 'PROGRAM_PROFILE=%' && printed "PROGRAM_PROFILE '%' is not one of" \
@@ -379,7 +380,7 @@ check "the inventory refuses an unknown runtime" refuses_an_unknown_runtime
 check "the inventory refuses an unknown group" refuses_an_unknown_group
 check "the inventory refuses a program in no group" refuses_no_group
 check "the rules refuse an unknown program profile" refuses_an_unknown_profile
-check "trailing spaces in the product profile keep the version command" keeps_the_product_programs_with_trailing_spaces
+check "trailing spaces in the product profile keep its commands" keeps_the_product_programs_with_trailing_spaces
 check "the rules refuse a program profile that is a pattern" refuses_a_pattern_profile
 check "the rules refuse a kernel variant with no program profile" refuses_an_unknown_variant
 check "the rules refuse another profile for a variant pinned to one" refuses_another_profile_for_a_pinned_variant

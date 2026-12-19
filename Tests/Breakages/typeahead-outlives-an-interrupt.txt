@@ -1,0 +1,10 @@
+why: Commands typed before Ctrl+C run after it.
+file: Kernel/Support/Console/Typeahead.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test anInterruptTakesWhatCameBeforeItAndNothingAfter() recorded an issue
+--- old
+            clear()
+            return .interrupt
+--- new
+            return .interrupt

@@ -34,8 +34,25 @@ struct ConsoleLineTests {
         #expect(actions(prefix + erased + "\u{7f}\r\nversion\n") == [.tooLong, .submit(Array("version".utf8))])
     }
 
+    @Test func anInterruptThrowsAwayOnlyALineThatHoldsSomething() {
+        #expect(actions("\u{3}version\n") == [.submit(Array("version".utf8))])
+        #expect(actions("shut\u{3}version\n") == [.interrupt, .submit(Array("version".utf8))])
+        #expect(actions("\t\u{3}version\n") == [.interrupt, .submit(Array("version".utf8))])
+        #expect(actions("x\u{8}\u{3}\n") == [.erase, .submit([])])
+    }
+
+    @Test func aLineCanEndWithoutATerminator() {
+        var line = ConsoleLine()
+        for byte in "Ada".utf8 { _ = line.receive(byte) }
+        #expect(line.finish() == .submit(Array("Ada".utf8)))
+        #expect(line.finish() == .submit([]))
+        _ = line.receive(0)
+        #expect(line.finish() == .invalid)
+        #expect(line.finish() == .submit([]))
+    }
+
     @Test func anInvalidByteSpoilsItsWholeLineAndNoOther() {
-        for byte: UInt8 in [0, 3, 9, 27, 31, 128, 255] {
+        for byte: UInt8 in [0, 4, 9, 27, 31, 128, 255] {
             var line = ConsoleLine()
             for prefix in "shut".utf8 { #expect(line.receive(prefix) == .echo) }
             #expect(line.receive(byte) == .ignore)

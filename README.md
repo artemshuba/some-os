@@ -61,7 +61,7 @@ Type `version` at the prompt. The shell starts a fresh copy of
 It is ordinary Swift, with `@main` and the standard library's `print`, and it asks
 `ProcessInfo` for the system's name and version.
 [statistics.swift](Tests/Guest/Programs/Runtime/statistics.swift) shows an array and an interpolated string.
-The program receives one capability for standard output. When it exits, the
+The program receives one capability for its output and one for diagnostics. When it exits, the
 shell displays the next prompt. The other three commands are built into the shell.
 
 Run `make build/programs/version.elf` to build the executable on its own.

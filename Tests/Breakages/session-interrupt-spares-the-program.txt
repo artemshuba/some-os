@@ -1,0 +1,8 @@
+why: Ctrl+C shows its mark and leaves a computing program running.
+file: System/Sessions/ForegroundProgram.swift
+build: session-kernel
+test: test-session
+sign: interrupt of a computation
+--- old
+        child.stop()
+--- new

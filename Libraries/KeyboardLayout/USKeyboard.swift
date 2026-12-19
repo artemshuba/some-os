@@ -5,6 +5,13 @@ public struct USKeyboard {
     /// Two 16-bit fields followed by one 32-bit value, all little-endian.
     public static let eventSize = 8
 
+    /// What Ctrl+C and Ctrl+D send, as on a terminal: ASCII's end of text and end of transmission.
+    private static let interrupt: UInt8 = 3
+    private static let endOfInput: UInt8 = 4
+
+    /// The positions of the Control keys among ``shortcuts``.
+    private static let controls: UInt8 = 0b11
+
     /// Left and right modifiers must be released independently.
     private var shifts: UInt8 = 0
     private var shortcuts: UInt8 = 0
@@ -28,7 +35,6 @@ public struct USKeyboard {
         case 42, 54:
             Self.update(&shifts, bit: code == 42 ? 0 : 1, value: value)
         case 29, 97, 56, 100, 125, 126:
-            // Control, Alt and Meta combinations have no terminal binding yet.
             let bit: UInt8 =
                 switch code {
                 case 29: 0
@@ -43,8 +49,20 @@ public struct USKeyboard {
             if value == 1 { capsLock.toggle() }
         default:
             if value != 0 && shortcuts == 0 { return ascii(for: code) }
+            if value == 1 { return control(for: code) }
         }
         return nil
+    }
+
+    /// The two combinations of Control alone with a letter that the console acts on. The others have no
+    /// meaning there yet. A held key acts once.
+    private func control(for code: UInt8) -> UInt8? {
+        guard shortcuts & ~Self.controls == 0 else { return nil }
+        switch code {
+        case 46: return Self.interrupt
+        case 32: return Self.endOfInput
+        default: return nil
+        }
     }
 
     /// A repeat (2) never changes a modifier.

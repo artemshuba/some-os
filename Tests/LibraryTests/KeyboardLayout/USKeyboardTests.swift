@@ -24,6 +24,18 @@ struct USKeyboardTests {
         #expect(type([(29, 1), (97, 1), (29, 0), (31, 1), (97, 0), (31, 1)]) == "s")
     }
 
+    @Test func controlKeysOfTheConsole() {
+        for control: UInt8 in [29, 97] {
+            let combination = type([(control, 1), (46, 1), (46, 2), (46, 0), (32, 1), (32, 2), (control, 0), (46, 1)])
+            #expect(combination == "\u{3}\u{4}c")
+        }
+        for other: UInt8 in [56, 100, 125, 126] {
+            #expect(type([(29, 1), (other, 1), (46, 1), (32, 1)]) == "")
+            #expect(type([(other, 1), (46, 1), (32, 1)]) == "")
+        }
+        #expect(type([(42, 1), (29, 1), (46, 1)]) == "\u{3}")
+    }
+
     @Test func allPrintableKeys() {
         let row: [(UInt8, UInt8)] = (2...57).filter { ![14, 15, 28, 29, 42, 54, 55, 56].contains($0) }.map { ($0, 1) }
         #expect(type(row) == "1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./ ")

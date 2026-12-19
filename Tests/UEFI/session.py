@@ -16,7 +16,7 @@ stopped = prefix + "session stopped\n"
 fallback = prefix + "terminal unavailable, serial only\n"
 
 
-def exercise(port):
+def exercise(port, monitor):
     pending = bytearray()
 
     def through(marker, step, timeout=8):
@@ -41,7 +41,7 @@ def exercise(port):
 
     probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "partial",
               "blocked", "limit", "stop recovery", "exit")
-    for index, case in enumerate(("normal", "refused", "silent", "pressure", "stalled", *probes, "early fault", "normal", "unready")):
+    for index, case in enumerate(("interactive", "normal", "refused", "silent", "pressure", "stalled", *probes, "early fault", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
         if case in ("unready", "early fault"):
             log = through("session stopped\r\n", case)
@@ -60,6 +60,9 @@ def exercise(port):
             check(log.count(prefix + reason + ", serial only\n") == 1 and "Display: Serial only\n" in log, log)
         else:
             check(prefix + "display online 640x480\n" in log and "Display: 640x480\n" in log, log)
+        if case == "interactive":
+            interact(port, monitor, through)
+            continue
         check(log.count(", serial only\n") == int(case in ("refused", "silent", "pressure")), log)
         if case == "pressure":
             check(fallback in log, "full terminal stream did not fall back")
@@ -68,7 +71,7 @@ def exercise(port):
         check(reply == f"version\n{product['banner']}\n{prompt}", repr(reply))
         if case == "stalled":
             check(through("serial only\r\n", "stalled surface") == fallback, "missing stall diagnostic")
-        if index == 0:
+        if index == 1:
             # One paste crosses the 64-byte boundary. No printable prefix may execute.
             line = "shutdown" + "x" * 73
             port.sendall((line + "\b\r\n").encode())
@@ -90,6 +93,127 @@ def exercise(port):
     end = through("live growth ", "port release") + through("\r\n", "heap accounting")
     check(end.startswith(prefix + "session released, reusable stack pages "), end)
     print(end, end="", flush=True)
+
+
+def interact(port, monitor, through):
+    """Run foreground programs through one prompt: answers, pastes, Ctrl+C, Ctrl+D and lost input."""
+    version = f"version\n{product['banner']}\n{prompt}"
+    question = "greet\nWhat is your name?\n"
+
+    def send(text):
+        port.sendall(text.encode())
+
+    def expect(step, reply, marker=prompt):
+        result = through(marker, step)
+        check(result == reply, f"{step}: {result!r}, not {reply!r}")
+
+    def press(*keys):
+        for key in keys:
+            monitor.sendall(f"sendkey {key} 20\n".encode())
+            time.sleep(0.06)
+
+    def ask():
+        send("greet\r")
+        expect("question", question, "name?\r\n")
+
+    # Operands reach the program without their quotes, and a usage error keeps its status.
+    for operands, name in (("Ada", "Ada"), ('"Ada Lovelace"', "Ada Lovelace"), ('""', "")):
+        send(f"greet {operands}\r")
+        expect("greet " + operands, f"greet {operands}\nHello, {name}!\n{prompt}")
+    send("greet a b\r")
+    expect("two operands", f"greet a b\nusage: greet [name]\ngreet: exited with 2\n{prompt}")
+
+    # One paste holds a command, its answer and the next command.
+    send("greet\r\nAda\r\nversion\r\n")
+    expect("paste with an answer", f"{question}Ada\nHello, Ada!\n{prompt}")
+    expect("command after the answer", version)
+
+    # Each line feed arrives once its line has changed the owner of the input.
+    ask()
+    send("\nAda\r")
+    expect("split line endings", f"Ada\nHello, Ada!\n{prompt}")
+    send("\nversion\r")
+    expect("command after a split ending", version)
+
+    # A prompt without a line feed is seen before the answer.
+    send("reader prompt\r")
+    expect("prompt on an unfinished line", "reader prompt\nName: ", "Name: ")
+    send("Bob\r")
+    expect("answer on the same line", f"Bob\nhello Bob\n{prompt}")
+
+    # The program's line is edited once, and the keyboard can finish what serial began.
+    ask()
+    send("Adx\x7f")
+    expect("erased character", "Adx\b \b", "\b \b")
+    press("a", "ret")
+    expect("answer from both sources", f"a\nHello, Ada!\n{prompt}")
+    ask()
+    send("y" * 90 + "\r")
+    expect("overlong answer", f"{'y' * 80}\nInput line too long.\ngreet: exited with 1\n{prompt}")
+
+    # Ctrl+D ends the input of the program alone, after what was typed.
+    ask()
+    send("\x04")
+    expect("end before a name", prompt)
+    send("reader echo\r")
+    expect("reader", "reader echo\n", "echo\r\n")
+    send("one\rtail\x04")
+    expect("end after part of a line", f"one\n[one]\ntail[tail]\nended\n{prompt}")
+
+    # Ctrl+C stops a program that waits, whichever source it came from.
+    ask()
+    send("par")
+    expect("partial answer", "par", "par")
+    send("\x03")
+    expect("interrupt from serial", f"^C\n{prompt}")
+    ask()
+    press("ctrl-c")
+    expect("interrupt from the keyboard", f"^C\n{prompt}")
+
+    # It stops one that computes. What was typed before it never runs, what comes after does.
+    send("spinner\r")
+    expect("spinner", "spinner\n", "spinner\r\n")
+    send("help\r\x03version\r")
+    expect("interrupt of a computation", f"^C\n{prompt}")
+    expect("command after an interrupt", version)
+
+    # And one that writes without end, from which what it wrote is still shown.
+    send("flooder\r")
+    through("flooding the console\r\n", "flooder")
+    send("\x03")
+    reply = through(prompt, "interrupt of a writer")
+    check(reply.count("^C") == 1 and len(reply.partition("^C")[2]) <= 300, repr(reply[-600:]))
+
+    # Nobody reads more than 4 KiB. The loss is said once, and nothing of it runs.
+    send("spinner\r")
+    expect("second spinner", "spinner\n", "spinner\r\n")
+    send("help\r" * 1000 + "\x03version\r")
+    expect("lost lines", f"Too much typed ahead. Lines were lost.\n^C\n{prompt}")
+    expect("command after lost lines", version)
+
+    # A program that does not read leaves a long paste to the commands after it.
+    send("objects\r" + "version\r" * 40)
+    expect("program before a paste", f"objects\nObjects: 2000 made, 16 kept, 2000 ended, 0 damaged\n{prompt}")
+    for number in range(40):
+        expect(f"pasted command {number + 1}", version)
+
+    # The streams keep their own order. Which of two ready ones comes first is the session's choice.
+    send("reader diagnose\r")
+    reply = through(prompt, "both streams")
+    ending = f"reader: exited with 2\n{prompt}"
+    streams = ("half a lineusage: reader\n", "usage: reader\nhalf a line\n")
+    check(reply in ["reader diagnose\n" + text + ending for text in streams], repr(reply))
+
+    # At the prompt Ctrl+C clears a line, does nothing without one, and Ctrl+D never ends the session.
+    # The echo shows that the interpreter has the characters. Those it has not are thrown away unseen.
+    send("vers")
+    expect("part of a command", "vers", "vers")
+    send("\x03")
+    expect("interrupted command", f"^C\n{prompt}")
+    send("\x03\x04version\r")
+    expect("control keys at an empty prompt", version)
+    send("shutdown\r")
+    expect("interactive stop", "shutdown\nPowering off\n" + stopped, "session stopped\r\n")
 
 
 def check_probe(case, reply):
@@ -123,11 +247,12 @@ def main():
         disk = root / "boot.img"
         subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", loader, kernel, disk], check=True)
         cmd = product["fixture"]["machine"](root, disk, 128, serial="unix:serial,server=on,wait=on",
-                                           monitor="none", keyboard=True, resolution=(640, 480))
+                                           monitor="unix:monitor,server=on,wait=off", keyboard=True, resolution=(640, 480))
         with subprocess.Popen(cmd, cwd=root) as vm:
             try:
-                with product["connect"](vm, root / "serial") as port:
-                    exercise(port)
+                with product["connect"](vm, root / "serial") as port, \
+                        product["connect"](vm, root / "monitor") as monitor:
+                    exercise(port, monitor)
                     check(vm.wait(timeout=8) == 0, "power-off failed")
             finally:
                 if vm.poll() is None:

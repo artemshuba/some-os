@@ -1,0 +1,8 @@
+why: The answer pasted after a command reaches the interpreter, not the program that asks.
+file: System/Sessions/ShellHost.swift
+build: session-kernel
+test: test-session
+sign: paste with an answer
+--- old
+            if byte == Typeahead.lineFeed { break }
+--- new

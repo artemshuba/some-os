@@ -12,12 +12,20 @@ struct BootSession: ~Copyable, ByteSink {
     private var output: GraphicalOutput?
     private var packet = TerminalPacket(.output)
     private var dirty = false
-    private var idleTicks: UInt64 = 0
+
+    /// The tick of the last change on the display, from which the caret's blinking is counted.
+    private var lastChange: UInt64 = 0
 
     private var queued = 0
 
     /// Limit the number of prompt changes during a large paste.
     var needsFlush: Bool { queued >= 16 }
+
+    /// Whether the terminal has so many frames to present that more output could overflow its channel.
+    /// Never true without a display.
+    var isBehind: Bool {
+        mutating get { output?.isBehind == true }
+    }
 
     /// Capture the negotiated mode and the boot facts once for both forms of the summary.
     init(
@@ -50,14 +58,16 @@ struct BootSession: ~Copyable, ByteSink {
     }
 
     /// Serial input remains available even when the display is offline.
-    mutating func receive(preferKeyboard: Bool) -> UInt8? {
+    mutating func receive(preferKeyboard: Bool) -> (byte: UInt8, source: InputSource)? {
         if keyboard?.hasEnded == true {
             keyboard?.join()
             keyboard = nil
             serial.writeDiagnostic("keyboard unavailable\n")
         }
-        return preferKeyboard
-            ? keyboard?.receive() ?? serial.receive() : serial.receive() ?? keyboard?.receive()
+        if preferKeyboard, let byte = keyboard?.receive() { return (byte, .keyboard) }
+        if let byte = serial.receive() { return (byte, .serial) }
+        if !preferKeyboard, let byte = keyboard?.receive() { return (byte, .keyboard) }
+        return nil
     }
 
     /// Service failures stay on the serial diagnostic path.
@@ -77,7 +87,7 @@ struct BootSession: ~Copyable, ByteSink {
         packet = TerminalPacket(kind)
     }
 
-    /// Poll presentation on every tick. Hold a partial command until its prompt or batch boundary.
+    /// Poll presentation on every turn. Hold a partial command until its prompt or batch boundary.
     mutating func flush(atBoundary: Bool = true) {
         guard output != nil else { return }
         if output?.poll() == false {
@@ -87,16 +97,13 @@ struct BootSession: ~Copyable, ByteSink {
         } else if dirty {
             send(present: true)
             queued = 0
-            idleTicks = 0
+            lastChange = InterruptPath.tickCount
             dirty = false
-        } else {
-            idleTicks += 1
-            if idleTicks == BootTicks.ticksPerSecond / 2 {
-                var pulse = TerminalPacket(.blink)
-                pulse.present = true
-                if output?.send(pulse) == false { disconnect() }
-                idleTicks = 0
-            }
+        } else if InterruptPath.tickCount &- lastChange >= BootTicks.ticksPerSecond / 2 {
+            var pulse = TerminalPacket(.blink)
+            pulse.present = true
+            if output?.send(pulse) == false { disconnect() }
+            lastChange = InterruptPath.tickCount
         }
     }
 

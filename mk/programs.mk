@@ -125,6 +125,7 @@ $(call program,21,copies,swift,Tests/Guest/Programs/Runtime/copies.swift,swift-a
 $(call program,22,exhaustion,swift,Tests/Guest/Programs/Runtime/exhaustion.swift,swift-apps,)
 $(call program,23,doublefree,swift,Tests/Guest/Programs/Runtime/doublefree.swift,swift-apps,)
 $(call program,24,identity,swift,Tests/Guest/Programs/Runtime/identity.swift,swift-apps,)
+$(call program,25,greet,swift,Commands/Greet/Greet.swift,commands swift-apps,)
 $(call program,26,arguments,swift,Tests/Guest/Programs/Runtime/arguments.swift,swift-apps,)
 $(call program,27,vector,asm,Tests/Guest/Programs/Runtime/vector.S,swift-apps,)
 $(call program,28,reader,swift,Tests/Guest/Programs/Runtime/reader.swift,swift-apps,)

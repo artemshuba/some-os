@@ -6,4 +6,4 @@ sign: unlisted launch was not refused
 --- old
         guard let command = rights.catalog.first(where: { $0.isNamed(words.name) }) else {
 --- new
-        guard let command = rights.catalog.first else {
+        guard let command = rights.catalog.first(where: { $0.isNamed(words.name) }) ?? rights.catalog.first else {

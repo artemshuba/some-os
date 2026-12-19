@@ -75,13 +75,15 @@ Adding an executable to the bundle grants no permission to start it.
    [Runtime/Swift](../Runtime/Swift/), link it with `Runtime/ABI/box.ld` and strip it. The
    `commands` group puts it in the `product` and `efi-test` profiles, so the EFI kernels carry it.
    The `swift-apps` group adds it to the Swift programs' self-test kernel.
-4. **Dispatch.** Add a complete-line match to [ShellSyntax](../Libraries/ShellSyntax/Command.swift)
-   and the help text and request in [Shell](../Domains/Services/Shell/Shell.swift). For `version`
-   the request names program 16. [ShellHost](../System/Sessions/ShellHost.swift) checks the
-   endpoint's explicit permission and target before starting [ForegroundProgram](../System/Sessions/ForegroundProgram.swift).
-   To grant another command, add its program and diagnostic name to the owning
-   [profile](../System/Profiles/Interactive.swift) in `ShellRights.programs`.
-   A bundle entry alone supplies no launch right.
+4. **Dispatch.** [ShellSyntax](../Libraries/ShellSyntax/Command.swift) splits a command line into
+   words and knows only the shell's own commands. [Shell](../Domains/Services/Shell/Shell.swift)
+   sends any other line to [ShellHost](../System/Sessions/ShellHost.swift) as a request, by name.
+   The [endpoint](../System/Sessions/ShellEndpoint.swift) looks the name up in its catalog of
+   [ShellProgram](../System/Sessions/ShellProgram.swift) values and checks the launch right
+   before starting [ForegroundProgram](../System/Sessions/ForegroundProgram.swift). To add a
+   command, give it a `ShellProgram`, which also says whether it reads input, and list it in the
+   owning [profile](../System/Profiles/Interactive.swift), in `ShellRights.catalog` and in
+   `launches`. Its help text is in Shell. A bundle entry alone supplies no launch right.
 5. **Tests.** `BundleListTests` compares the declaration with both enums.
    [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.
    `test-uefi-kernel` types `version` in the product. `test-swift-apps` runs it beside the test
@@ -119,9 +121,9 @@ whatever the profile.
 | Profile | Groups | Programs (IDs) | Kernels |
 | --- | --- | --- | --- |
 | `direct` | `direct` | 0–15 | `make build` and `run`, and the self-test kernels that run the direct sequence |
-| `product` | `commands` | 16 | `efi-kernel`, the image, `run-uefi` and `run-keyboard` |
-| `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel |
-| `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel and the separate session fixture |
+| `product` | `commands` | 16 and 25 | `efi-kernel`, the image, `run-uefi` and `run-keyboard` |
+| `efi-test` | `commands efi-probe` | 8, 16 and 25 | The instrumented EFI kernel |
+| `swift-apps` | `direct swift-apps` | 0–29 | The Swift programs' self-test kernel and the separate session fixture |
 | `empty` | None | None | The graphics, network and domain-stops kernels, and the self-test kernels that stop first |
 
 The build selects a system profile separately from the executable inventory.

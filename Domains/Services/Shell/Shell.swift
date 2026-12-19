@@ -61,6 +61,8 @@ public enum Shell: DomainProgram {
             case .invalid:
                 try await grant.output.send(.lineBreak)
                 try await grant.write("Invalid character in command.\n")
+            case .interrupt:
+                try await grant.write("^C\n")
             case .submit(let bytes):
                 try await grant.output.send(.lineBreak)
                 guard try await grant.execute(Command.parse(bytes)) else { return false }
@@ -104,7 +106,7 @@ extension ShellGrant {
         case .invalid: try await write("Invalid command.\n")
         case .done:
             if case .powerOff = operation { return false }
-        case .failed: break
+        case .failed, .cancelled: break
         }
         return true
     }

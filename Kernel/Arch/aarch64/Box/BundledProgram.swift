@@ -93,6 +93,9 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// `Tests/Guest/Programs/Runtime/identity.swift`.
     case identity = 24
 
+    /// Greets the person it is given or asks for: `Commands/Greet/Greet.swift`.
+    case greet = 25
+
     /// Prints the words it was started with: `Tests/Guest/Programs/Runtime/arguments.swift`.
     case arguments = 26
 
@@ -114,7 +117,7 @@ public enum BundledProgram: UInt64, CaseIterable {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
             .fpstate, .heapedge, .flooder, .version, .printer, .longline, .statistics, .objects, .copies,
-            .exhaustion, .doublefree, .identity, .arguments, .vector, .reader, .taker:
+            .exhaustion, .doublefree, .identity, .greet, .arguments, .vector, .reader, .taker:
             0
         }
     }

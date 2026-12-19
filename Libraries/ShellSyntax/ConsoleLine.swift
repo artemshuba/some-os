@@ -12,7 +12,13 @@ public struct ConsoleLine {
         /// The line held a byte that is not printable ASCII. Dropping the byte alone could turn the
         /// line into another command.
         case invalid
+
+        /// Ctrl+C threw away a line that held something.
+        case interrupt
     }
+
+    /// Ctrl+C, ASCII's end of text.
+    private static let interruptByte: UInt8 = 3
 
     private var bytes: [UInt8] = []
 
@@ -30,13 +36,13 @@ public struct ConsoleLine {
         if skip { return .ignore }
 
         if afterReturn || byte == UInt8(ascii: "\n") {
-            defer {
-                bytes.removeAll(keepingCapacity: true)
-                defect = nil
-            }
-            if let defect { return defect }
+            return finish()
+        }
 
-            return .submit(bytes)
+        if byte == Self.interruptByte {
+            let isEmpty = bytes.isEmpty && defect == nil
+            _ = finish()
+            return isEmpty ? .ignore : .interrupt
         }
 
         if defect != nil { return .ignore }
@@ -58,5 +64,16 @@ public struct ConsoleLine {
 
         bytes.append(byte)
         return .echo
+    }
+
+    /// Ends the line as it is, without a terminator, and starts the next one. Returns
+    /// ``Action/submit(_:)``, or what is wrong with the line.
+    public mutating func finish() -> Action {
+        defer {
+            bytes.removeAll(keepingCapacity: true)
+            defect = nil
+        }
+
+        return defect ?? .submit(bytes)
     }
 }
