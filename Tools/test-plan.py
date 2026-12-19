@@ -91,6 +91,7 @@ RULES = {
     "Block device and storage": STORE | {"test-disk-departures", "test-short-replies"},
     "Disk refusal checks": {"test-harness", "test-unfit-disks"},
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
+    "Wake latency": {"test-wake-latency"},
     "Host unit tests": {"test-host"},
     "Test harness": {"test-harness"},
     **{f"Recipe for {target}": {target} for target in RECIPES},
@@ -172,6 +173,10 @@ def classify(path):
     if path.startswith("Tests/Programs/") or path == "Tests/Guest/Boot/ApplicationsDemonstration.swift" or (
             path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Swift application tests"
+    if path.startswith("Tests/Guest/Domains/WakeLoad/") or path in (
+        "Tests/Guest/Boot/Timing/WakeLatency.swift", "Tests/Boot/wake-latency.py", "Tests/Boot/wake-latency-test.py"
+    ):
+        return "Wake latency"
     if path.startswith(("Domains/Services/Compositor/", "Domains/Drivers/Display/", "Protocols/Screen/")):
         return "Display and console"
     if path.startswith("Tests/Guest/Domains/Painter/") or path == "Tests/Guest/Boot/DisplayDemonstration.swift":

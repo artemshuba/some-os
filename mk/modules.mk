@@ -41,7 +41,7 @@ DRIVER_DOMAINS_FOLDER := Domains/Drivers
 SERVICE_DOMAINS := Storage Compositor Terminal NetworkService
 SERVICE_DOMAINS_FOLDER := Domains/Services
 GUEST_DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Filler Checker Scribe Author Reader \
-	Hoarder Churner Streamer Inspector Replayer NetworkProbe Painter GraphicsDemo
+	Hoarder Churner Streamer Inspector Replayer NetworkProbe Painter GraphicsDemo WakeLoad
 GUEST_DOMAINS_FOLDER := Tests/Guest/Domains
 DOMAIN_GROUPS := DRIVER_DOMAINS SERVICE_DOMAINS GUEST_DOMAINS
 

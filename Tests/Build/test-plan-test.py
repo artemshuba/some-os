@@ -41,6 +41,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(set(children), planner["PRODUCT"])
         self.assertEqual(sum(planner["GUESTS"][goal] for goal in children), planner["GUESTS"]["test-uefi-kernel"])
 
+    def test_wake_latency(self):
+        for path in ("Tests/Guest/Boot/Timing/WakeLatency.swift", "Tests/Guest/Domains/WakeLoad/WakeLoad.swift",
+                     "Tests/Boot/wake-latency.py", "Tests/Boot/wake-latency-test.py"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-wake-latency"], 4))
+        self.assertIn("test", plan(["Kernel/Core/Concurrency/KernelClock.swift"])[1])
+
     def test_independent_registrations(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)

@@ -1,0 +1,9 @@
+why: A second idle run could masquerade as a measurement under load.
+file: Tests/Guest/Boot/Timing/WakeLatency.swift
+build: selftest-kernel-wake-latency
+test: test-wake-latency
+sign: WAKE: wrong interrupt load through sample 19
+--- old
+                measure(trace, over: machine.entropy)
+--- new
+                measure(trace)
