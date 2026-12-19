@@ -1,0 +1,10 @@
+why: A command this session may not launch is missing from help instead of being refused by name.
+file: System/Sessions/ShellRights.swift
+build: session-kernel
+test: test-session
+sign: no launch: 
+--- old
+        catalog.indices.contains(position) ? catalog[position].entry : nil
+--- new
+        catalog.indices.contains(position) && launches.contains(catalog[position].program)
+            ? catalog[position].entry : nil

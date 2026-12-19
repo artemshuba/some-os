@@ -74,7 +74,7 @@
             ]
             let host = DesktopHost(
                 control: control.second, operations: operations.second, replies: results.first,
-                rights: .interactive, info: info, clients: [back, front], budgets: budgets, output: driver)
+                rights: .desktop, info: info, clients: [back, front], budgets: budgets, output: driver)
             let worker = Scheduler.spawn("desktop host") { host.serve(initial) }
 
             let commands = startShell(shell, front, Pair(operations.first, results.second))

@@ -39,7 +39,7 @@ def exercise(port, monitor):
         check("PANIC:" not in result and "BOOT PASS" not in result, result[-1500:])
         return result
 
-    probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "partial",
+    probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "busy", "partial",
               "blocked", "limit", "stop recovery", "exit")
     for index, case in enumerate(("interactive", "normal", "refused", "silent", "pressure", "stalled", "recovery", *probes, "early fault", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
@@ -118,6 +118,12 @@ def interact(port, monitor, through):
     def ask():
         send("greet\r")
         expect("question", question, "name?\r\n")
+
+    # The catalog of this session, in its order, and no program outside it.
+    send("help\r")
+    commands = [*product["shipped"], ("reader", "Say what was read"), ("spinner", "Compute without end"),
+                ("flooder", "Write without end"), ("objects", "Make and drop objects")]
+    expect("help", f"help\n{product['help_text'](commands)}{prompt}")
 
     # Operands reach the program without their quotes, and a usage error keeps its status.
     for operands, name in (("Ada", "Ada"), ('"Ada Lovelace"', "Ada Lovelace"), ('""', "")):
@@ -242,6 +248,11 @@ def recover(port, through):
         result = through(prompt, step)
         check(result == reply, f"{step}: {result!r}, not {reply!r}")
 
+    # A name that fills its column still stands apart from what it does.
+    send("help\r")
+    expect("help with a long name",
+           f"help\n{product['help_text']([*product['shipped'], ('exhaustion', 'Fill the memory')])}{prompt}")
+
     for rest in ("version\r", stale, stale + "shut"):
         send("exhaustion\r" + rest)
         reply = through(prompt, "failed program")
@@ -269,8 +280,8 @@ def recover(port, through):
 def check_probe(case, reply):
     version = f"version\n{product['banner']}\n{prompt}"
     denied = "\nPermission denied.\n" + prompt
-    help_reply = ("help\nhelp      List commands\nabout     Show system information\n"
-                  "version   Show system version\nshutdown  Power off\n" + prompt)
+    # A command this session may not launch is listed all the same.
+    help_reply = "help\n" + product["help_text"]([("version", "Show system version")]) + prompt
     if case == "failed child":
         status = r"filling\nexhaustion: stopped by a fault: [^\n]+\n"
         check(re.fullmatch(status + re.escape(prompt + version + stopped), reply), repr(reply))
@@ -281,6 +292,7 @@ def check_probe(case, reply):
         "no launch": "version" + denied + help_reply,
         "no summary": "about" + denied + version,
         "no power": "shutdown" + denied + version,
+        "busy": product["banner"] + "\n" + prompt + version,
         "partial": "shut\n" + prompt + "down\nUnknown command. Type help for commands.\n" + prompt + version,
         "blocked": ("flooding the console\n" * 13)[:256] + "\n\n" + prompt + version,
         "limit": ("\n" + prompt) * 3 + prefix + "shell recovery failed: restart limit\n",

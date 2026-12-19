@@ -76,7 +76,7 @@ enum SystemProfile {
         let scenarios: [Scenario] = [
             .interactive, .normal, .refused, .silent, .pressure, .stalled, .recovery,
             .shell(.unlisted), .shell(.malformed), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
-            .shell(.failure), .shell(.partial), .shell(.blocked), .shell(.limit),
+            .shell(.failure), .shell(.busy), .shell(.partial), .shell(.blocked), .shell(.limit),
             .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
         ]
         for scenario in scenarios {
@@ -108,10 +108,9 @@ enum SystemProfile {
     private static var interactiveCatalog: [ShellProgram] {
         [
             .version, .greet,
-            ShellProgram(program: .reader, name: "reader", readsInput: true),
-            ShellProgram(program: .spinner, name: "spinner"),
-            ShellProgram(program: .flooder, name: "flooder"),
-            ShellProgram(program: .objects, name: "objects"),
+            ShellProgram(program: .reader, name: "reader", description: "Say what was read", readsInput: true),
+            ShellProgram(program: .spinner, name: "spinner", description: "Compute without end"), .flooder,
+            ShellProgram(program: .objects, name: "objects", description: "Make and drop objects"),
         ]
     }
 
@@ -119,7 +118,7 @@ enum SystemProfile {
     private static func catalog(for scenario: Scenario) -> [ShellProgram] {
         switch scenario {
         case .interactive: interactiveCatalog
-        case .recovery: [.version, .greet, ShellProgram(program: .exhaustion, name: "exhaustion")]
+        case .recovery: [.version, .greet, .exhaustion]
         default: [.version]
         }
     }

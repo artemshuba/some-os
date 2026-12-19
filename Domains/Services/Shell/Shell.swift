@@ -76,10 +76,20 @@ public enum Shell: DomainProgram {
     }
 }
 
+/// Where `help` puts what a command does.
+private enum HelpLayout {
+    /// The columns a name takes with the spaces after it.
+    static let nameColumn = 10
+
+    /// The spaces after a name too long for its column.
+    static let smallestGap = 2
+}
+
 extension ShellGrant {
     /// Wait for exactly one result before examining the rest of the paste.
     fileprivate func execute(_ command: Command) async throws(ChannelError) -> Bool {
         let operation: ShellOperation
+
         switch command {
         case .empty: return true
         case .rejected(let problem):
@@ -88,11 +98,7 @@ extension ShellGrant {
         case .misused(let builtIn):
             try await write(builtIn.usage)
             return true
-        case .builtIn(.help):
-            try await write(
-                "help      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off\n"
-            )
-            return true
+        case .builtIn(.help): return try await writeHelp()
         case .builtIn(.about): operation = .summary
         case .builtIn(.shutdown): operation = .powerOff
         case .program(let words): operation = .launch(ShellLaunch(words))
@@ -104,17 +110,49 @@ extension ShellGrant {
         case .refused: try await write("Permission denied.\n")
         case .unknown: try await write("Unknown command. Type help for commands.\n")
         case .invalid: try await write("Invalid command.\n")
+        case .unavailable: try await write("This system does not carry the command.\n")
         case .done:
             if case .powerOff = operation { return false }
-        case .failed, .cancelled: break
+        // The session has said how the program ended.
+        case .noThread, .notStarted, .exited, .faulted, .cancelled: break
         }
+
         return true
     }
 
-    /// Split long replies into the same bounded values as echo.
+    /// Lists the interpreter's own commands and, between them, those of the session's catalog, which it
+    /// asks for one at a time. Returns false when the session answers something else.
+    private func writeHelp() async throws(ChannelError) -> Bool {
+        try await writeCommand(Array("help".utf8), Array("List commands".utf8))
+        try await writeCommand(Array("about".utf8), Array("Show system information".utf8))
+
+        for position in 0..<ShellLimits.catalogEntryCount {
+            try await output.send(.request(.catalogEntry(position)))
+
+            guard case .catalogEntry(let entry) = try await input.receive() else { return false }
+            guard let entry else { break }
+
+            try await writeCommand(entry.name, entry.description)
+        }
+
+        try await writeCommand(Array("shutdown".utf8), Array("Power off".utf8))
+        return true
+    }
+
+    /// One line of `help`: the name in its column, then what the command does.
+    private func writeCommand(_ name: [UInt8], _ description: [UInt8]) async throws(ChannelError) {
+        let gap = max(HelpLayout.smallestGap, HelpLayout.nameColumn - name.count)
+        try await write(name + Array(repeating: UInt8(ascii: " "), count: gap) + description + [10])
+    }
+
     fileprivate func write(_ text: String) async throws(ChannelError) {
+        try await write(Array(text.utf8))
+    }
+
+    /// Split long replies into the same bounded values as echo.
+    private func write(_ text: [UInt8]) async throws(ChannelError) {
         var run = ShellBytes()
-        for byte in text.utf8 {
+        for byte in text {
             if run.isFull {
                 try await output.send(.text(run))
                 run = ShellBytes()

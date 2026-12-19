@@ -6,12 +6,12 @@ import someOS
 
 /// The host checks the entire transcript. Drive the timing-sensitive turns on the boot thread.
 enum ShellCheck {
-    case unlisted, malformed, noLaunch, noSummary, noPower, failure, partial, blocked, limit, stopRecovery, exit
+    case unlisted, malformed, noLaunch, noSummary, noPower, failure, busy, partial, blocked, limit, stopRecovery, exit
 
     private var rights: ShellRights {
         var catalog = [ShellProgram.version]
-        if self == .failure { catalog.append(ShellProgram(program: .exhaustion, name: "exhaustion")) }
-        if self == .blocked { catalog.append(ShellProgram(program: .flooder, name: "flooder")) }
+        if self == .failure { catalog.append(.exhaustion) }
+        if self == .blocked { catalog.append(.flooder) }
         return ShellRights(
             summary: self != .noSummary, catalog: catalog,
             launches: self == .noLaunch ? [] : catalog.map { $0.program },
@@ -36,6 +36,7 @@ enum ShellCheck {
         case .noSummary: submit("about\r", to: first)
         case .noPower: submit("shutdown\r", to: first)
         case .failure: submit(.exhaustion, to: first)
+        case .busy: askTwice(first, on: &console)
         case .partial:
             submit("shut", to: first)
             _ = idle(&host, on: &console)
@@ -68,7 +69,8 @@ enum ShellCheck {
             let next = idle(&host, on: &console)
             console.drain()
             if self != .partial && self != .blocked {
-                let expected = holder + (self == .failure ? 2 : 1)
+                // The next holder, past the one box these two started.
+                let expected = holder + (self == .failure || self == .busy ? 2 : 1)
                 guard DomainRegistry.newHolder() == .domain(expected) else { panic("wrong shell launch count") }
                 guard KernelHoldings.now == before else { panic("shell effect changed live holdings") }
             }
@@ -162,6 +164,30 @@ enum ShellCheck {
         endpoint.end()
     }
 
+    /// Serves two requests of one batch by hand. The second one comes while the first one's program still
+    /// waits to be joined, and so does a Ctrl+C, which is too late to change how it ended.
+    private func askTwice(_ endpoint: ShellEndpoint, on console: inout BootSession) {
+        submit(.pair, to: endpoint)
+        guard case .request(.launch(let launch)) = receive(from: endpoint),
+            case .started(var program) = endpoint.start(launch)
+        else { panic("cannot start the first of two programs") }
+        let child = program.child
+        wait("program of the first request did not end") { child.endTick != nil }
+
+        guard case .request(.launch(let second)) = receive(from: endpoint),
+            case .refused(.refused) = endpoint.start(second)
+        else { panic("second launch was not refused") }
+
+        program.cancel(on: &console)
+        let outcome = program.finish(on: &console)
+        guard case .exited(status: 0) = outcome.reply, endpoint.child == nil else {
+            panic("a late interrupt changed an ending")
+        }
+
+        guard endpoint.send(.completion(outcome.reply)) else { panic("no room for the first completion") }
+        wait("peer left the first completion") { endpoint.send(.completion(.refused)) }
+    }
+
     /// Pause the sole reader until the writer blocks, then let the supervisor revoke the grant.
     private func stopWriter(_ endpoint: ShellEndpoint, in lives: ShellLives, on console: inout BootSession) {
         submit(.flood, to: endpoint)
@@ -171,12 +197,25 @@ enum ShellCheck {
         }
         let child = program.child
         wait("writer never blocked") { child.isWriting }
-        guard endpoint.send(.completion(.failed)) else { panic("cannot trigger shell fault") }
+        guard endpoint.send(.completion(.faulted)) else { panic("cannot trigger shell fault") }
         wait("writer owner did not change") { lives.current !== endpoint }
         guard child.wasWritingWhenStopped else { panic("shell left blocked writer running") }
         wait("writer still blocked after stop") { child.endTick != nil }
-        guard case .failed = program.finish(on: &console).reply, endpoint.child == nil else {
+        guard case .cancelled = program.finish(on: &console).reply, endpoint.child == nil else {
             panic("writer escaped old grant")
         }
+    }
+}
+
+/// Commands of the session fixture alone.
+extension ShellProgram {
+    /// Takes memory until it is stopped for it.
+    static var exhaustion: ShellProgram {
+        ShellProgram(program: .exhaustion, name: "exhaustion", description: "Fill the memory")
+    }
+
+    /// Writes without end.
+    static var flooder: ShellProgram {
+        ShellProgram(program: .flooder, name: "flooder", description: "Write without end")
     }
 }

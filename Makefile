@@ -201,7 +201,8 @@ EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
 CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
 COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) \
 	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
-	System/Sessions/ShellProgram.swift System/Sessions/ShellRights.swift
+	System/Sessions/ShellProgram.swift System/Sessions/ShellResult+DomainEnd.swift \
+	System/Sessions/ShellRights.swift
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
@@ -673,7 +674,7 @@ test-selection:
 
 # test-console-host: checks raster text, keyboard layout and command editing on the host.
 test-console-host: check-tools
-	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests|CommandTests|ShellSessionTests|ShellLaunchTests'
+	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests|CommandTests|ShellSessionTests|ShellLaunchTests|ShellCatalogEntryTests|CommandCatalogTests'
 
 # test-quick: runs the host tests and store images, one full boot on a new disk and three focused
 # disk boots on an image they share. `make test` has all of them.

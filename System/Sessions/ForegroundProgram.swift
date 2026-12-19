@@ -122,43 +122,35 @@ struct ForegroundProgram: ~Copyable {
         let ending = child.join()
         endpoint.child = nil
 
+        let reply = ShellResult(ending)
         let leavesInput: Bool
 
-        switch ending {
+        switch reply {
         case .exited: leavesInput = true
         default: leavesInput = wasInterrupted
         }
 
-        // Nobody is left to tell.
-        guard endpoint.isLive else {
-            return Outcome(reply: .failed, leavesInput: leavesInput)
+        // With the life that asked for the program gone, nobody waits to hear of it.
+        if endpoint.isLive, isWorthTelling(reply) {
+            console.write(name)
+            console.write(": ")
+            ending.write(to: &console)
+            console.write("\n")
         }
 
-        return Outcome(reply: result(of: ending, on: &console), leavesInput: leavesInput)
+        return Outcome(reply: reply, leavesInput: leavesInput)
     }
 
     // MARK: - Private
 
-    /// What the interpreter is told of `ending`, which is reported here when the user has not seen it.
-    private func result(of ending: DomainEnd, on console: inout BootSession) -> ShellResult {
-        let result: ShellResult
-
-        switch ending {
-        case .exited(status: 0): result = .done
-        case .stopped where isCancelled: result = .cancelled
-        default: result = .failed
-        }
-
-        // The instrumented image reports even the endings a user needs no word about to the EFI test.
-        #if !EFI_TEST
-            if result != .failed { return result }
+    /// Whether the user is told how the program ended. The instrumented image reports every ending to the
+    /// EFI test.
+    private func isWorthTelling(_ result: ShellResult) -> Bool {
+        #if EFI_TEST
+            true
+        #else
+            !result.isExpected
         #endif
-
-        console.write(name)
-        console.write(": ")
-        ending.write(to: &console)
-        console.write("\n")
-        return result
     }
 
     /// Gives the child what was typed while it waits for a line. Returns whether anything was taken.

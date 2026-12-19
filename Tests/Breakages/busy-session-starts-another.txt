@@ -1,0 +1,9 @@
+why: A second request starts a program while the first one is not joined yet.
+file: System/Sessions/ShellEndpoint.swift
+build: session-kernel
+test: test-session
+sign: second launch was not refused
+--- old
+        guard phase == .processing, isLive, child == nil else { return .refused(.refused) }
+--- new
+        guard phase == .processing, isLive else { return .refused(.refused) }

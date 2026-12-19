@@ -27,6 +27,7 @@
     /// A separate kernel thread handles shell operations and owns both client stop rights.
     /// No client holds a peer's channels or can select an executable outside the supplied grant.
     final class DesktopHost {
+        /// What fits into one message of a text. The rest is dropped, and noted.
         private struct Capture: ByteSink {
             var bytes = ShellBytes()
             var overflow = false
@@ -115,23 +116,21 @@
         /// One request at a time. Leave a slot for its completion even if the client stops reading.
         private func perform(_ operation: ShellOperation) {
             let result: ShellResult
+
             switch operation {
+            case .catalogEntry(let position):
+                _ = replies.sendWithoutWaiting(.catalogEntry(rights.entry(at: position)))
+                return
             case .summary where rights.summary:
                 let fields = info.fields
-                guard fields.count + 2 <= ShellLimits.outbox, line(info.title) else {
-                    _ = replies.sendWithoutWaiting(.completion(.failed))
-                    return
-                }
-                for (label, value) in fields {
-                    guard line(label + ": " + value) else {
-                        _ = replies.sendWithoutWaiting(.completion(.failed))
-                        return
-                    }
-                }
+                let isWhole =
+                    fields.count + 2 <= ShellLimits.outbox && line(info.title)
+                    && fields.allSatisfy { label, value in line(label + ": " + value) }
+                if !isWhole { clean = false }
                 result = .done
             case .launch(let request):
                 switch rights.decision(on: request) {
-                case .granted(let command, let words): result = launch(command.program, with: words)
+                case .granted(let command, let words): result = launch(command, with: words)
                 case .refused(let reason): result = reason
                 }
             case .powerOff where rights.powerOff:
@@ -153,17 +152,39 @@
             return bytes.append(10) && replies.sendWithoutWaiting(.bytes(bytes))
         }
 
-        /// A terminal window takes one bounded reply, and gives a program no input.
-        private func launch(_ program: BundledProgram, with words: BoxArguments) -> ShellResult {
-            let channel = ConsoleChannel(name: "foreground")
+        /// A terminal window takes one bounded reply, and gives a program no input. After it comes a line
+        /// about an ending or a loss the user must know of.
+        private func launch(_ command: ShellProgram, with words: BoxArguments) -> ShellResult {
+            let channel = ConsoleChannel(name: command.name)
             let child = HardwareDomain.start(
-                "foreground", running: program, words: words, handing: [.console(channel)])
+                command.name, running: command.program, words: words, handing: [.console(channel)])
             var capture = Capture()
             channel.drain(into: &capture, lineStart: nil)
-            guard case .exited(status: 0) = child.join(), !capture.overflow,
-                replies.sendWithoutWaiting(.bytes(capture.bytes))
-            else { return .failed }
-            return .done
+            let ending = child.join()
+            let result = ShellResult(ending)
+            _ = replies.sendWithoutWaiting(.bytes(capture.bytes))
+
+            if !result.isExpected || capture.overflow {
+                let written = capture.bytes
+                var report = Capture()
+
+                if written.count > 0, written[written.count - 1] != ConsoleChannel.lineFeed {
+                    report.write("\n")
+                }
+
+                report.write(command.name)
+                report.write(": ")
+
+                if capture.overflow {
+                    report.write("output cut, ")
+                }
+
+                ending.write(to: &report)
+                _ = replies.sendWithoutWaiting(.bytes(report.bytes))
+                _ = line("")
+            }
+
+            return result
         }
     }
 #endif

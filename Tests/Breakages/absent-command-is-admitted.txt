@@ -1,0 +1,11 @@
+why: A granted command whose program the image lacks takes a domain before it is refused.
+file: System/Sessions/ShellRights.swift
+build: selftest-kernel-console-writers
+test: test-console-writers
+sign: a session admitted a command the image does not carry
+--- old
+        guard command.program.bytes != nil else {
+            return .refused(.unavailable)
+        }
+
+--- new

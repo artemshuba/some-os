@@ -326,6 +326,8 @@ struct ShellHost: ~Copyable {
         case .summary where endpoint.rights.summary:
             console.summary()
             complete(.done, for: endpoint)
+        case .catalogEntry(let position):
+            answer(.catalogEntry(endpoint.rights.entry(at: position)), for: endpoint)
         case .launch(let request):
             switch endpoint.start(request) {
             case .started(let program): begin(program, on: &console)
@@ -352,17 +354,21 @@ struct ShellHost: ~Copyable {
         typeahead.startLine()
     }
 
+    private mutating func complete(_ result: ShellResult, for endpoint: ShellEndpoint) {
+        answer(.completion(result), for: endpoint)
+    }
+
     /// Answers the request the interpreter waits on.
-    private mutating func complete(_ reply: ShellResult, for endpoint: ShellEndpoint) {
+    private mutating func answer(_ reply: ShellInput, for endpoint: ShellEndpoint) {
         // Draining or writing may have yielded to a supervisor that revoked this grant.
         guard endpoint.isLive else { return }
 
-        guard endpoint.send(.completion(reply)) else {
+        guard endpoint.send(reply) else {
             result = .failure("shell reply failed: channel full\n")
             return
         }
 
-        // Let Shell finish the command without waiting an extra timer tick for its prompt.
+        // Let Shell finish the command without waiting an extra timer tick for its next message.
         Scheduler.yield()
     }
 }

@@ -25,9 +25,9 @@ struct WindowTerminal {
             case .prompt: bytes.append(contentsOf: "someOS> ".utf8)
             case .request(let operation):
                 guard (try? await port.effects.first.send(operation)) != nil else { return false }
-                let result = await receiveResult(port, operation, console)
-                guard let result, (try? await port.shell.first.send(.completion(result))) != nil else { return false }
-                if case .powerOff = operation, case .done = result {
+                let reply = await receiveReply(port, operation, console)
+                guard let reply, (try? await port.shell.first.send(reply)) != nil else { return false }
+                if case .powerOff = operation, case .completion(.done) = reply {
                     await console.write("Powering off")
                     return false
                 }
@@ -39,15 +39,16 @@ struct WindowTerminal {
         return false
     }
 
-    private mutating func receiveResult(
+    /// Shows the output of `operation`, and returns the message that ends it, for the interpreter.
+    private mutating func receiveReply(
         _ port: borrowing CommandPort, _ operation: ShellOperation, _ console: borrowing Console
-    ) async -> ShellResult? {
+    ) async -> ShellInput? {
         while let message = try? await port.effects.second.receive() {
             switch message {
             case .bytes(let run):
                 append(run)
                 if case .launch = operation { await console.write("foreground output \(run.count) bytes") }
-            case .completion(let result): return result
+            case .completion, .catalogEntry: return message
             }
         }
         return nil

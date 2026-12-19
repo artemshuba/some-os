@@ -21,6 +21,16 @@ page = 4096
 hello_label = b"\0arch_program_hello\0"
 
 
+# What `help` lists between the interpreter's own commands.
+shipped = (("version", "Show system version"), ("greet", "Greet someone by name"))
+
+
+def help_text(commands=shipped):
+    """The reply to `help`, without the next prompt, for a catalog of these commands."""
+    rows = [("help", "List commands"), ("about", "Show system information"), *commands, ("shutdown", "Power off")]
+    return "".join(f"{command}{' ' * max(2, 10 - len(command))}{description}\n" for command, description in rows)
+
+
 def verify_memory(root, symbols, ram, output, guarded):
     """Independently count page numbers in the actual map, after the guest ran."""
     window = (root / "window").read_bytes()
@@ -120,6 +130,7 @@ def interact(port, guarded, broken):
     # Instrumented boots report the result of joining each EL0 child. A built-in
     # printing the same banner must not satisfy this check.
     version_reply = banner + ("\nversion: exited with 0" if guarded else "")
+    greeted = "\ngreet: exited with 0" if guarded else ""
     # Only the instrumented kernel carries hello, and neither runs it: it is not a shell command.
     unknown = "Unknown command. Type help for commands."
 
@@ -133,11 +144,23 @@ def interact(port, guarded, broken):
     expect("version", version_reply)
     expect("version", version_reply)
     expect("about", summary)
-    expect("help", "help      List commands\nabout     Show system information\n"
-                   "version   Show system version\nshutdown  Power off")
+    expect("help", help_text().rstrip("\n"))
     expect("missing", unknown)
     expect("hello", unknown)
+    expect("hello Ada", unknown)
     expect("version", version_reply)
+
+    # Operands, an answer and a usage error of the second shipped program.
+    for operand, someone in (("Ada", "Ada"), ('"Ada Lovelace"', "Ada Lovelace"), ('""', "")):
+        expect(f"greet {operand}", f"Hello, {someone}!{greeted}")
+    expect("greet a b", "usage: greet [name]\ngreet: exited with 2")
+
+    # One paste holds a command, the answer it asks for and the next command.
+    port.sendall(b"greet\r\nAda\r\nversion\r\n")
+    reply = until(prompt)
+    check(reply == f"greet\nWhat is your name?\nAda\nHello, Ada!{greeted}\n{prompt}", repr(reply))
+    reply = until(prompt)
+    check(reply == f"version\n{version_reply}\n{prompt}", repr(reply))
 
     port.sendall(b"shutdown\r")
     until("Powering off\r\n")

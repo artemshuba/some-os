@@ -25,6 +25,7 @@ INTERACTIVE = {
     "System/Sessions/ShellEndpoint.swift",
     "System/Sessions/ShellHost.swift",
     "System/Sessions/ShellProgram.swift",
+    "System/Sessions/ShellResult+DomainEnd.swift",
     "System/Sessions/ShellRights.swift",
 }
 DIRECT = {
@@ -32,6 +33,7 @@ DIRECT = {
     "System/Startup/DisplayLives.swift",
     "System/Sessions/LaunchDecision.swift",
     "System/Sessions/ShellProgram.swift",
+    "System/Sessions/ShellResult+DomainEnd.swift",
     "System/Sessions/ShellRights.swift",
 }
 

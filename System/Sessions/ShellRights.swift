@@ -14,9 +14,20 @@ struct ShellRights {
     let launches: [BundledProgram]
     let powerOff: Bool
 
-    /// The console and the desktop terminal expose the same operations.
+    /// The console may launch every command the system ships.
     static var interactive: Self {
-        Self(summary: true, catalog: [.version], launches: [.version], powerOff: true)
+        Self(summary: true, catalog: ShellProgram.shipped, launches: [.version, .greet], powerOff: true)
+    }
+
+    /// A terminal window knows the same commands, and may launch those that need no input: it has none to
+    /// give a program.
+    static var desktop: Self {
+        Self(summary: true, catalog: ShellProgram.shipped, launches: [.version], powerOff: true)
+    }
+
+    /// The command at `position` of the catalog, or nil past its end.
+    func entry(at position: Int) -> ShellCatalogEntry? {
+        catalog.indices.contains(position) ? catalog[position].entry : nil
     }
 
     /// Resolves only granted names, before allocating even the writer for a child. The request comes from
@@ -32,6 +43,10 @@ struct ShellRights {
 
         guard launches.contains(command.program) else {
             return .refused(.refused)
+        }
+
+        guard command.program.bytes != nil else {
+            return .refused(.unavailable)
         }
 
         return .granted(command, arguments)

@@ -1,0 +1,9 @@
+why: A command that the profile lists and withholds runs all the same.
+file: System/Sessions/ShellRights.swift
+build: session-kernel
+test: test-session
+sign: wrong shell launch count
+--- old
+        guard launches.contains(command.program) else {
+--- new
+        guard launches.contains(command.program) || !launches.contains(command.program) else {
