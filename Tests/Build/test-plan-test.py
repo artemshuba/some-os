@@ -160,7 +160,7 @@ class SelectionTests(unittest.TestCase):
         consumers = {"RasterText": set(), "KeyboardLayout": set(), "Screen": set()}
         # A domain counts by its name, the folder its sources are in.
         domain_trees = ("Domains/Drivers", "Domains/Services", "Tests/Guest/Domains")
-        for tree in ("Kernel", "Tests/Guest/Boot", "Libraries", "Protocols", *domain_trees):
+        for tree in ("Kernel", "System", "Tests/Guest/Boot", "Libraries", "Protocols", *domain_trees):
             for path in (ROOT / tree).rglob("*.swift"):
                 for module in re.findall(r"^\s*import (RasterText|KeyboardLayout|Screen)\b", path.read_text(), re.M):
                     name = path.relative_to(ROOT).as_posix()
@@ -168,9 +168,9 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(consumers["RasterText"], {"Terminal"})
         self.assertEqual(consumers["KeyboardLayout"], {"Keyboard"})
         self.assertEqual(consumers["Screen"], {
-            "Terminal", "Display", "Compositor", "Painter", "Kernel/Core/Boot/BootSession.swift",
-            "Kernel/Core/Boot/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
-            "Kernel/Core/Boot/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",
+            "Terminal", "Display", "Compositor", "Painter", "System/Sessions/BootSession.swift",
+            "System/Startup/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
+            "System/Startup/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",
             "Tests/Guest/Boot/Graphics/LayerBoot.swift",
         })
         _, targets, _ = plan(["Protocols/Screen/Screen.swift"])
@@ -395,6 +395,22 @@ class DaytimeTests(unittest.TestCase):
     def test_the_bitmap_check_runs_with_the_build_checks(self):
         targets, _ = self.choose({"Tests/Build/bitmap-inputs.sh"})
         self.assertIn("test-build-system", targets)
+
+    def test_system_profiles_cover_their_own_consumers(self):
+        for path in ("System/Profiles/Interactive.swift", "System/Startup/GraphicalOutput.swift",
+                     "System/Sessions/BootSession.swift", "System/Sessions/ProductBoot.swift",
+                     "System/Sessions/ForegroundProgram.swift"):
+            targets, _ = self.choose([path])
+            self.assertTrue({"test-boot", "test-uefi-kernel"} <= set(targets), path)
+            self.assertNotIn("test", targets, path)
+        self.assertIn("test-keyboard", self.choose(["System/Sessions/KeyboardInput.swift"])[0])
+        shared = self.choose(["System/Startup/DisplayLives.swift"])[0]
+        self.assertTrue({"test-display", "test-layers", "test-uefi-kernel"} <= set(shared))
+        direct = ["System/Profiles/Direct.swift"]
+        self.assertEqual(self.choose(direct)[0], ["lint", "test"])
+        self.assertEqual(self.choose(direct, "dev")[0], ["test-boot", "test-net"])
+        self.assertEqual(self.choose(direct, "integration"), (["test-boot"], 1))
+        self.assertTrue(planner["FULL"] <= set(self.choose(["System/Startup/Unknown.swift"])[0]))
 
     def test_device_consumers_and_core_escalation(self):
         paths = {"Kernel/Drivers/Virtio/SplitQueue.swift", "Domains/Services/Network/Net.swift"}

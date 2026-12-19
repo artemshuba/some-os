@@ -3,12 +3,6 @@ import Clock
 import Drivers
 import Support
 
-/// The message the kernel prints when it has booted as far as it can.
-///
-/// Part of the boot-test interface: `Tests/Boot/boot-test.sh` matches the system prefix and
-/// this message together as its `PASS_MARKER`.
-private let bootPassMarker: StaticString = "BOOT PASS"
-
 /// The start of the banner line, which every kernel prints once Swift runs, before the line says
 /// where the kernel runs.
 ///
@@ -41,12 +35,6 @@ private let memoryNotDescribed: StaticString = "not described"
 /// in mk/boot-lines.mk, with the counts computed from the image. Change both together.
 private let pageLineStart: StaticString = "page frames: "
 
-/// The reason the kernel built with `-D SELFTEST_PANIC` gives for its deliberate panic.
-///
-/// Part of the boot-test interface: the panic test accepts a panic with exactly this reason,
-/// `SELFTEST_PANIC_REASON` in mk/boot-lines.mk, and no other. Change both together.
-private let deliberatePanicReason: StaticString = "deliberate panic for the boot test"
-
 /// The first Swift code to run. The bottom layer calls it once, on the boot stack.
 ///
 /// It takes the boot's one authority over the machine, opens the early console with the
@@ -55,16 +43,13 @@ private let deliberatePanicReason: StaticString = "deliberate panic for the boot
 /// up to a ticking timer whose interrupts the handler serves (`discoverMachine`), checks the bundle
 /// (`HardwareDomain.verifyBundle`), becomes the boot thread (`Scheduler.start`), starts the executor
 /// and checks the timers on the other cores.
-/// EFI transfers the console to `ProductBoot`, which stays up. The direct profile runs
-/// `DirectBoot`: the demonstrations, then the boot test's pass marker and the power-off.
+/// The selected system profile takes the discovered machine once all started cores tick.
 ///
 /// Self-test variants end otherwise, so the boot tests can show that each ending is told apart from
 /// a pass: `-D SELFTEST_HANG`, `-D SELFTEST_TRAP` and `-D SELFTEST_FAULT` hang, fail a run-time
 /// check or fault the CPU after the banner, and `-D SELFTEST_FAULT_NULL`, `_WRITE`, `_EXECUTE` and
 /// `_OVERFLOW` take the other faults the kernel's mappings make; `-D SELFTEST_SECOND_OWNER` claims
-/// the console a second time; `-D SELFTEST_THREAD_OVERFLOW` overflows a thread's stack after the
-/// demonstrations; `-D SELFTEST_DOMAIN_STOPS` sweeps stops of typed domains in place of the
-/// demonstrations; `-D SELFTEST_PANIC` panics in place of the pass marker.
+/// the console a second time. Later self-tests belong to the direct profile.
 ///
 /// - Context: Early boot. Never returns.
 @c(kernelMain)
@@ -124,23 +109,14 @@ public func kernelMain() -> Never {
         BootTicks.wait(writingTo: &machine.console)
         let coreCount = CoreStartup.run(writingTo: &machine.console)
 
-        #if EFI_KERNEL
-            ProductBoot.run(
-                writingTo: machine.console, cores: coreCount, memoryMiB: machine.memoryMiB,
-                keyboard: KeyboardInput(machine.keyboard), gpu: machine.gpu)
-        #elseif SELFTEST_NET
-            NetworkDemonstration.run(over: machine.network, writingTo: &machine.console)
-            endBoot(writingTo: machine.console)
-        #elseif GRAPHICS_DEMO
-            GraphicsBoot.run(over: machine.gpu, writingTo: &machine.console)
-            endBoot(writingTo: machine.console)
-        #elseif SELFTEST_DOMAIN_STOPS
-            DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)
-            endBoot(writingTo: machine.console)
-        #else
-            DirectBoot.run(on: machine, cores: coreCount)
-        #endif
+        SystemProfile.run(on: machine, cores: coreCount)
     #endif
+}
+
+/// Powers off through the firmware conduit discovered at boot.
+/// - Context: The boot thread after the selected profile has finished.
+func powerOff() -> Never {
+    Machine.powerOff()
 }
 
 // MARK: - Before the device tree
@@ -178,7 +154,7 @@ private func writeBanner(to console: inout Console) {
 /// `earlyConsole`, and the memory and page lines say how much RAM the tree describes. The interrupt
 /// controller and the timer's line are taken from the inventory and the timer with `timerGrant`
 /// (`BootTicks.prepare`). The direct profile claims the clock and the devices for the driver
-/// demonstrations. The EFI profile resets the inherited queues and keeps only the console.
+/// demonstrations. EFI resets inherited queues and retains the optional keyboard and GPU.
 /// Last, the heap takes the memory, then the timer begins to tick (`BootTicks.start`).
 ///
 /// - Context: Early boot; interrupts are unmasked when it returns.
@@ -245,20 +221,6 @@ private func discoverMachine(
     #else
         return DiscoveredMachine(
             console: console, network: network, clock: clock, entropy: entropy, block: block, gpu: gpu)
-    #endif
-}
-
-/// Ends a boot that got as far as it can: prints the pass marker and powers the machine off. The
-/// kernel built with `-D SELFTEST_PANIC` panics here instead.
-///
-/// - Context: Thread. Never returns.
-func endBoot(writingTo console: consuming Console) -> Never {
-    #if SELFTEST_PANIC
-        panic(deliberatePanicReason)
-    #else
-        console.writeDiagnostic(bootPassMarker)
-        console.write("\n")
-        Machine.powerOff()
     #endif
 }
 

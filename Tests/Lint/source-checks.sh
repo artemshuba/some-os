@@ -16,7 +16,7 @@
 set -u
 
 # The typed domains' module names, as the build registers them: the domains are in three folders. Core's
-# folders: the kernel's own code, and the boot scenarios only its tests run, which are compiled into
+# folders: kernel code, system profiles and guest scenarios, which are compiled into
 # Core (CORE_FOLDERS in the Makefile) and keep every rule of Core's.
 if [ $# -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
     echo "usage: source-checks.sh 'domain...' 'core-folder...'" >&2
@@ -274,7 +274,7 @@ report() {
 # scripts, the Makefile and the rule files it includes, and the package manifest. Build output is not source.
 source_files() {
     {
-        find Kernel Libraries Protocols Domains Commands Runtime Tests Tools Loader/EFI Loader/Support \
+        find Kernel System Libraries Protocols Domains Commands Runtime Tests Tools Loader/EFI Loader/Support \
             Loader/Tests -type f \
             \( -name '*.swift' -o -name '*.S' -o -name '*.h' \
             -o -name '*.modulemap' -o -name '*.ld' -o -name '*.sh' \)
@@ -308,6 +308,7 @@ confined_swift_files() {
 # The kernel's Swift files outside the platform's directory.
 platform_user_files() {
     swift_files_in Kernel | grep -v "^$PLATFORM_DIR/"
+    swift_files_in System
 }
 
 # Whether a word is in a space-separated list.
@@ -418,7 +419,7 @@ check_confined() {
 
 # Check guest implementation files even before the build lists them. Keep exceptions
 # specific so a new source beside an existing adapter still gets reviewed.
-implementations=$(find Kernel Loader/EFI Loader/Support Domains Protocols Libraries Commands Runtime Tests/Guest \
+implementations=$(find Kernel System Loader/EFI Loader/Support Domains Protocols Libraries Commands Runtime Tests/Guest \
     \( -type f -o -type l \) \( -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' \)) || exit 2
 while IFS= read -r file; do
     case "$file" in
@@ -468,6 +469,13 @@ for file in $(core_swift_files); do
 
     for line in $(grep -nE "$ASSEMBLY_SYMBOL_PATTERN" "$file" | cut -d: -f1); do
         report "$file:$line" "Core names an assembly symbol (arch_...)"
+    done
+done
+
+# System code may name a bundled program, but machine operations stay in the kernel.
+for file in $(swift_files_in System); do
+    for line in $(sed 's|//.*||' "$file" | grep -nw 'Machine' | cut -d: -f1); do
+        report "$file:$line" "System reaches Machine directly"
     done
 done
 
@@ -529,7 +537,7 @@ check_confined "$PLATFORM_MEMBER" "$PLATFORM_MEMBER_FILES" \
 
 # MARK: - Unsafe code
 
-for file in $(swift_files_in Kernel) $(swift_files_in Loader/EFI) $(swift_files_in Loader/Support) \
+for file in $(swift_files_in Kernel) $(swift_files_in System) $(swift_files_in Loader/EFI) $(swift_files_in Loader/Support) \
     $(swift_files_in Commands) $(swift_files_in Runtime) $(swift_files_in Tests/Guest); do
     if ! is_listed "$file" "$UNSAFE_FILES"; then
         for line in $(sed 's|//.*||' "$file" | grep -nw 'unsafe' | cut -d: -f1); do

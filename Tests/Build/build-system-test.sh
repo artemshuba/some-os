@@ -20,9 +20,10 @@
 #     line, from MAKEFLAGS or from the environment, cannot have its check replaced, and cleans
 #     the Makefile's own tree when started from another directory.
 #
-# Usage: sh Tests/Build/build-system-test.sh [inventory]   (from the repository root; `make
+# Usage: sh Tests/Build/build-system-test.sh [inventory|composition]   (from the repository root; `make
 #        test-build-system` runs it, and `make test-build-system CHECKS=inventory` runs only the
-#        checks of the program inventory and the module registry, which build nothing)
+#        checks of the program inventory and the module registry, which build nothing.
+#        CHECKS=composition switches profiles in one build directory.
 #
 # Prints one line per check, "BUILD SYSTEM TEST: ok <check>" or "BUILD SYSTEM TEST: FAIL <check>"
 # followed by make's output, then a summary line, and exits 0 only when every check is ok. Only the
@@ -34,7 +35,7 @@ set -u
 
 # What the scratch copy holds: everything `make build` reads, each at its own path, the concurrency
 # runtime's source archive included, at the path the Makefile names.
-COPIED_PATHS='Makefile mk Kernel Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools'
+COPIED_PATHS='Makefile mk Kernel System Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools'
 DOWNLOADS_DIR=artifacts/downloads
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.
@@ -194,6 +195,27 @@ printed_nothing() {
 bundles() {
     [ "$(grep -o 'row([0-9]*' "$scratch/$BUNDLE_LIST" | sed 's/row(//' | tr '\n' ' ' | sed 's/ $//')" = "$1" ]
 }
+
+# MARK: - Checks: system composition
+
+# Reuse one folder so stale guest modules and EFI test payloads are present when building the product.
+composition_build() {
+    scratch_make build "PROGRAM_PROFILE=$1" "VARIANT_DEFINES=$2" &&
+        python3 -I Tests/Build/check-core-inputs.py "$1" "$scratch/build" >> "$output" 2>&1 &&
+        python3 -I Tests/Programs/check-bundle.py "$1" "$scratch/build" >> "$output" 2>&1
+}
+
+check_composition() {
+    check "the direct composition includes guest scenarios" composition_build direct ""
+    check "the guarded composition excludes guest scenarios" composition_build efi-test "-DEFI_KERNEL -DEFI_TEST"
+    check "the product excludes guarded settings and payloads" composition_build product "-DEFI_KERNEL"
+    check "the direct composition returns after EFI" composition_build direct ""
+}
+
+if [ "${1:-}" = composition ]; then
+    check_composition
+    report
+fi
 
 # MARK: - Checks: the program inventory
 
@@ -608,6 +630,8 @@ check "a program flag overridden on the command line recompiles the programs and
     overridden_program_flag_rebuilds
 check "the flag restored recompiles them again" restored_program_flag_rebuilds
 check "then a build runs nothing" build_does_nothing
+
+check_composition
 
 # MARK: - Checks: clean
 

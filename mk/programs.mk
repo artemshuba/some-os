@@ -33,7 +33,7 @@
 # still runs. BundleListTests compares the declarations with both enums and the program folders.
 #
 # Carrying a program lets no one start it: the command interpreter starts only the commands it names
-# (Kernel/Core/Boot/ProductBoot.swift), and a test only the cases it asks for.
+# (System/Sessions/ProductBoot.swift), and a test only the cases it asks for.
 PROGRAM_RUNTIMES := asm c picolibc swift
 PROGRAM_GROUPS := direct commands efi-probe swift-apps
 PROGRAM_IDS :=

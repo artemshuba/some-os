@@ -14,7 +14,7 @@ TASK_SWITCH_PANIC_REASON := a task cannot block or switch its thread
 TASK_SWITCH_PANIC_LINE := $(SYSTEM_NAME): PANIC: $(TASK_SWITCH_PANIC_REASON) (Core/Scheduler.swift:
 
 # The reason the deliberately panicking kernel gives: the text of its `panic` call in
-# Kernel/Core/Boot/KernelMain.swift. test-panic accepts this panic and no other.
+# System/Profiles/Direct.swift. test-panic accepts this panic and no other.
 SELFTEST_PANIC_REASON := deliberate panic for the boot test
 
 # The start of the line every kernel prints once Swift runs, before its self-test variant ends it:

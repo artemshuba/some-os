@@ -111,9 +111,10 @@ Shipped commands live in [Commands](Commands/), and the programs tests run in
 Typed domains live in [Domains/Drivers](Domains/Drivers/), [Domains/Services](Domains/Services/)
 and, for those only tests start, [Tests/Guest/Domains](Tests/Guest/Domains/); the
 [module registry](mk/modules.mk) names each one's group.
-The boot scenarios only tests run, the direct boot's demonstrations among them, live in
-[Tests/Guest/Boot](Tests/Guest/Boot/) and are compiled into `Core`. The EFI kernels compile
-`Kernel/Core` alone and build no guest domain. See
+After machine startup the boot thread hands the devices to one selected
+[system profile](System/Profiles/). The selected files compile into `Core`.
+Direct images include [guest scenarios](Tests/Guest/Boot/). The EFI kernels
+use the interactive session and build no guest domain. See
 [where to add each kind of code](docs/ARCHITECTURE.md#where-do-i-add) and the
 [worked example](docs/ARCHITECTURE.md#worked-example-version) of the `version` command.
 The [hardware domain guide](docs/architecture/Domains.md#hardware-domains)

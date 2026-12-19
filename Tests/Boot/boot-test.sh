@@ -67,7 +67,7 @@ export LC_ALL
 # MARK: - Constants
 
 # The exact line a kernel prints when its boot test passed: `bootPassMarker` in
-# Kernel/Core/Boot/KernelMain.swift. Part of the boot-test interface; change both together.
+# System/Profiles/Direct.swift. Part of the boot-test interface; change both together.
 PASS_MARKER="${SYSTEM_NAME}: BOOT PASS"
 
 # The text a kernel prints when it panics, before the reason: `panicPrefix` in

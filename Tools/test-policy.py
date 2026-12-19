@@ -43,7 +43,7 @@ CHANNEL_FILES = {
     "Kernel/someOS/KernelServices.swift", "Kernel/someOS/WaitSide.swift",
 }
 # What runs in the guest: a change to any of it boots the kernel at least once.
-GUEST_FOLDERS = ("Domains/", "Libraries/", "Kernel/", "Protocols/", "Commands/", "Runtime/", "Tests/Guest/")
+GUEST_FOLDERS = ("Domains/", "Libraries/", "Kernel/", "System/", "Protocols/", "Commands/", "Runtime/", "Tests/Guest/")
 APP_FILES = {
     "Kernel/Arch/aarch64/Box/BundledProgram.swift", "Kernel/Arch/host-stub/Box/BundledProgram.swift",
     "Kernel/Core/Domains/HardwareDomain.swift", "Runtime/ABI/box.ld", "Runtime/C/start.c",
@@ -228,7 +228,8 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
             "Keyboard and terminal": {"test-console-host", "test-keyboard"},
             "Console session": {"test-console-host", "test-terminal"},
             "Graphics": {"test-host", "test-graphics"},
-            "Display lives": {"test-display", "test-layers"},
+            "Display lives": {"test-display", "test-layers", "test-terminal"},
+            "Direct profile": {"test-boot", "test-net"},
             "Display and console": {"test-display", "test-console-host"},
             "Direct display": {"test-display"},
             "Firmware loader and handoff": {"test-uefi"},

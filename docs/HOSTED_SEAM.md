@@ -4,6 +4,9 @@
 build unchanged for a hosted application. `make test-hosted-seam` checks this as part
 of `make test`. It compiles Embedded Swift for macOS with the kernel's flags against
 the declarations in `Kernel/Arch/host-stub`. The stub implements no guest behavior.
+The check compiles `Core` twice, once with the direct profile and its guest scenarios
+and once with the interactive profile under `EFI_KERNEL`. The bare-metal build
+checks domain search path isolation separately with `make test-efi-inputs`.
 
 This analysis records the interface as of the first successful build on 2026-12-14.
 It groups operations by whether their semantics carry over to macOS. Ongoing build

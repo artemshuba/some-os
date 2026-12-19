@@ -8,19 +8,21 @@
 a 1280×720 scanout. Set `RESOLUTION=1920x1080` on the make command line to change
 the initial mode. Resizing the host window leaves the guest grid unchanged.
 
-1. [GraphicalOutput](../../Kernel/Core/Boot/GraphicalOutput.swift) starts a supervised
+1. [GraphicalOutput](../../System/Startup/GraphicalOutput.swift) starts a supervised
    [Display](../../Domains/Drivers/Display/Display.swift) if the device tree contains a GPU.
    The first enabled output must be scanout zero. The driver validates its size before
    calculating memory requirements, then reports it after attaching the frame and
    setting the scanout. Each axis is bounded independently, from 640×480 to 3840×2160.
-   A restart requires the same mode. Only the direct demo requests a deliberate fault.
+   A restart requires the same mode. The [direct demonstration](../../Tests/Guest/Boot/DisplayDemonstration.swift)
+   and [layer test](../../Tests/Guest/Boot/Graphics/LayerBoot.swift) explicitly request
+   a fixed mode and a first-life fault. The interactive profile requests neither.
 2. [Terminal](../../Domains/Services/Terminal/Terminal.swift) reserves a second, equal-sized
    surface under its own page allowance and reports readiness. Each buffer is one
    contiguous run of pages. Two 4K buffers need about 63.3 MiB in addition to the
    firmware and kernel. The interactive launcher provides 256 MiB. Driver discovery
    and terminal startup have separate one-second budgets. An absent device, refused
    mode or failed allocation leaves the serial session usable.
-3. [BootSession](../../Kernel/Core/Boot/BootSession.swift) keeps verbose diagnostics
+3. [BootSession](../../System/Sessions/BootSession.swift) keeps verbose diagnostics
    on PL011. At boot and on `about`, it prints a plain serial summary and sends a
    [BootInfo](../../Domains/Services/Terminal/BootInfo.swift) value to the graphical terminal.
    The snapshot records the target architecture, number of started cores, installed
@@ -79,7 +81,7 @@ Painter ─── Surface ──→ Compositor ─── drawn frame ──→ D
 Read [Screen](../../Protocols/Screen/), [Painter](../../Tests/Guest/Domains/Painter/),
 [Compositor](../../Domains/Services/Compositor/) and [Display](../../Domains/Drivers/Display/).
 The kernel connects a restarted display through
-[DisplayLives](../../Kernel/Core/Boot/DisplayLives.swift).
+[DisplayLives](../../System/Startup/DisplayLives.swift).
 
 ## The display
 

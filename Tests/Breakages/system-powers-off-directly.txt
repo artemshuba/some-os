@@ -1,0 +1,9 @@
+why: A profile bypasses the kernel's power operation, coupling service policy to the machine.
+file: System/Profiles/Direct.swift
+build: check-tools
+test: lint
+sign: System reaches Machine directly
+--- old
+        powerOff()
+--- new
+        Machine.powerOff()

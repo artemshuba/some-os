@@ -19,6 +19,7 @@ BOOT_LINES=mk/boot-lines.mk
 BOOT_TEST=Tests/Boot/boot-test.sh
 FAULT_CHECK=Tests/Boot/check-fault.sh
 KERNEL_MAIN=Kernel/Core/Boot/KernelMain.swift
+DIRECT_PROFILE=System/Profiles/Direct.swift
 BOOT_TICKS=Kernel/Core/Boot/BootTicks.swift
 CORE_STARTUP=Kernel/Core/Boot/CoreStartup.swift
 PANIC=Kernel/Core/Panic/Panic.swift
@@ -106,20 +107,20 @@ require_literal() {
 # A literal prefix in either the producers or the expectations would survive a rename.
 system_name=$(sh Tools/system-name.sh) || exit 1
 if grep -rnF -e "$system_name: " -e "Welcome to $system_name" \
-    Kernel/Core Loader/EFI Domains Tests/Guest/Domains Tests/Boot Tests/UEFI "$MAKEFILE" mk Loader/Makefile; then
+    Kernel/Core System Loader/EFI Domains Tests/Guest/Domains Tests/Boot Tests/UEFI "$MAKEFILE" mk Loader/Makefile; then
     report "$THIS_FILE" "use the shared system name for diagnostics, document titles and expectations"
 fi
 
 # MARK: - The markers
 
-require_equal "$BOOT_TEST" "$(swift_string "$KERNEL_MAIN" bootPassMarker)" \
+require_equal "$BOOT_TEST" "$(swift_string "$DIRECT_PROFILE" bootPassMarker)" \
     "$(shell_value "$BOOT_TEST" PASS_MARKER)" "the pass marker (bootPassMarker, PASS_MARKER)"
 require_equal "$BOOT_TEST" "$(swift_string "$PANIC" panicPrefix)" \
     "$(shell_value "$BOOT_TEST" PANIC_PREFIX)" "the panic prefix (panicPrefix, PANIC_PREFIX)"
 
 # MARK: - The boot tests' lines
 
-require_equal "$BOOT_LINES" "$(swift_string "$KERNEL_MAIN" deliberatePanicReason)" \
+require_equal "$BOOT_LINES" "$(swift_string "$DIRECT_PROFILE" deliberatePanicReason)" \
     "$(make_value SELFTEST_PANIC_REASON)" "the deliberate panic's reason (SELFTEST_PANIC_REASON)"
 require_start "$BOOT_LINES" "$(swift_string "$KERNEL_MAIN" bannerLineStart)" \
     "$(make_line BANNER_LINE_START)" "the banner line (BANNER_LINE_START)"

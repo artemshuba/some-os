@@ -3,7 +3,7 @@ import Screen
 import Support
 import someOS
 
-/// What the kernel keeps for the lives of the display domain, each a domain of its own on a fresh
+/// What the system keeps for the lives of the display domain, each a domain of its own on a fresh
 /// grant: the GPU's port, the channel on which it gives the compositor a link to each life, and each
 /// life's console channel and account.
 ///
@@ -17,17 +17,14 @@ final class DisplayLives {
     /// The lives the boot expects: one that faults on purpose, and one that shows the rest.
     static let expectedCount = 2
 
-    /// After how many frames the first life faults on purpose.
-    static let firstLifeFrameCount = 40
-
     /// How many frames each channel of a life's frame holds: its one frame.
     private static let frameCapacity = 1
 
-    /// The direct profile fixes the mode and exercises a restart. EFI negotiates once.
-    private let demonstration: Bool
+    /// One command page and enough room for the largest frame this profile allows.
+    private let pageLimit: Int
 
     /// Number of frames before the direct profile's deliberate restart.
-    private let faultAfter: Int
+    private let faultAfter: Int?
 
     /// After startup, require every new display to accept the current surface size.
     private(set) var mode: ScreenMode?
@@ -61,11 +58,11 @@ final class DisplayLives {
     /// lives write to console channels drained together with `console`.
     init(
         over port: VirtioPort, linkingOn links: consuming Sender<DisplayLink>, drainedWith console: ConsoleChannel,
-        demonstration: Bool = true, faultAfter: Int = DisplayLives.firstLifeFrameCount
+        requiredMode: ScreenMode? = nil, faultAfter: Int? = nil
     ) {
-        self.demonstration = demonstration
+        pageLimit = (requiredMode?.pages ?? ScreenMode.maximumPages) + 1
         self.faultAfter = faultAfter
-        mode = demonstration ? .demo : nil
+        mode = requiredMode
         self.port = port
         consoles = (0..<Self.expectedCount).map { _ in
             ConsoleChannel(name: Display.name, sharingReadinessWith: console)
@@ -86,8 +83,8 @@ final class DisplayLives {
     }
 
     /// The grant of the next life, `domain`: its console, the port, an allowance on an account of its
-    /// own, and its frame's two channels, whose other ends the compositor gets in a link. The first
-    /// life faults on purpose after the configured frame count.
+    /// own, and its frame's two channels, whose other ends the compositor gets in a link. Only the
+    /// first life can receive a requested fault.
     func grant(for domain: TypedDomain) -> DisplayGrant {
         let life = accounts.count + 1
 
@@ -95,7 +92,7 @@ final class DisplayLives {
             laterLivesStartedQuiet = laterLivesStartedQuiet && port.isQuiet
         }
 
-        let account = PageAccount(pageLimit: demonstration ? Display.allowancePages : ScreenMode.maximumPages + 1)
+        let account = PageAccount(pageLimit: pageLimit)
         var notify: Sender<ScreenMode>?
         if mode == nil {
             let channel = DomainServices.makeChannel(
@@ -122,7 +119,7 @@ final class DisplayLives {
             allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
             frames: frames.first,
             drawn: drawn.second,
-            faultsAfterFrames: demonstration && life == 1 ? faultAfter : nil,
+            faultsAfterFrames: life == 1 ? faultAfter : nil,
             requiredMode: mode, ready: consume notify)
     }
 

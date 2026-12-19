@@ -45,6 +45,9 @@ enum DisplayDemonstration {
     /// How many surfaces each channel between the painter and the compositor holds: all of them.
     private static let surfaceCapacity = 2
 
+    /// Stop the first display after it has returned this many frames.
+    private static let firstLifeFrameCount = 40
+
     /// How many links to the display's lives wait at most: one for each expected life.
     private static let linkCapacity = DisplayLives.expectedCount
 
@@ -69,7 +72,9 @@ enum DisplayDemonstration {
         // lets the display go.
         let links = DomainServices.makeChannel(
             of: DisplayLink.self, capacity: linkCapacity, senderHeldBy: .kernel, receiverHeldBy: compositor.holder)
-        let lives = DisplayLives(over: port, linkingOn: links.first, drainedWith: painterConsole)
+        let lives = DisplayLives(
+            over: port, linkingOn: links.first, drainedWith: painterConsole,
+            requiredMode: .demo, faultAfter: firstLifeFrameCount)
         let supervisor = Supervisor(TypedDomain(name: Display.name))
         supervisor.whenLetGo = { lives.end() }
 
