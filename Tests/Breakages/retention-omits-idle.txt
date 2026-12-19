@@ -1,0 +1,8 @@
+why: The record reports a burst without showing what survived it.
+file: Tests/Guest/Boot/Memory/HeapRetention.swift
+build: selftest-kernel-heap-retention
+test: test-heap-retention
+sign: HEAP: expected retention holes 1 idle
+--- old
+                sample.write("idle", to: &console)
+--- new

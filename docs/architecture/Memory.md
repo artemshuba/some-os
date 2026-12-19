@@ -157,7 +157,7 @@ order is the same on every boot. Kernel code never calls them: it writes Swift.
 | All free RAM is mapped at once, so a wild pointer into a free frame does not fault. | When mapping frames only while they are allocated is worth table changes, and TLB maintenance, on every allocation. |
 | The frame allocator scans its bitmap first fit, word by word: no free lists, no buddy system. | Allocations that need to be fast, or memory far larger than QEMU's. |
 | The heap is first fit over one address-ordered free list, linear in the number of free blocks. | A profile says allocation matters: size classes then. |
-| The heap never shrinks; a domain's arena is torn down whole, by its regions' frames. | A heap that must give frames back while it lives. |
+| The kernel heap keeps its regions for reuse. A domain returns its arena's frames on teardown. | [Measure retention](../TESTING.md#kernel-heap-retention) if a buffer that used to fit runs short of frames after a burst. Check whether live bytes returned to baseline and whether repeating the burst requires new regions. |
 | The kernel lock also protects the kernel heap. Its hooks refuse exception context. | Measurements show the heap needs its own lock. |
 | Out of memory is a panic, for Swift's implicit allocations and every other. | A subsystem that wants an allocation that can fail. |
 | The hash seed is constant. | Untrusted keys in a kernel dictionary. |
