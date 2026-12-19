@@ -15,7 +15,7 @@
 // 5. a line arrives across a page boundary;
 // 6. one call gives at most READ_LIMIT bytes;
 // 7. a refused address takes nothing of the input that waits, and changes nothing in the valid part;
-// 8. the rest of the line follows;
+// 8. the rest of the line follows, across the boundary of two mappings;
 // 9. a discarded line is a failure of its own;
 // 10. the end of the input is 0, again and again.
 
@@ -133,11 +133,21 @@ _start:
     ldr     x9, [x19, #(2 * PAGE_SIZE - SPLIT)]
     cbnz    x9, exit
 
-    // 8. All of the rest is still there.
-    mov     x1, x19
+    // 8. All of the rest is still there. A page of heap now follows the buffer, with frames of its own.
+    mov     x0, #1
+    mov     x8, #TRAP_CALL_GROW_HEAP
+    svc     #0
+    mov     x20, #8
+    add     x9, x19, #(3 * PAGE_SIZE)
+    cmp     x0, x9
+    b.ne    exit
+    add     x1, x19, #PAGE_SIZE
+    add     x1, x1, #(PAGE_SIZE - SPLIT)
+    mov     x2, #READ_LIMIT
     call    TRAP_CALL_READ, INPUT
     expect  8, (SECOND_BYTE_COUNT - READ_LIMIT)
-    mov     x10, x19
+    add     x10, x19, #PAGE_SIZE
+    add     x10, x10, #(PAGE_SIZE - SPLIT)
     mov     x11, #(READ_LIMIT % PATTERN_PERIOD)
     mov     x12, #(SECOND_BYTE_COUNT - READ_LIMIT - 1)
     bl      check_pattern
@@ -178,7 +188,7 @@ check_pattern:
     b.ne    1b
     ret
 
-// Two pages, the last of the program: what follows them is not mapped.
+// Two pages, the last of the program: what follows them is not mapped until the heap grows.
     .section .bss
     .balign PAGE_SIZE
 buffer:

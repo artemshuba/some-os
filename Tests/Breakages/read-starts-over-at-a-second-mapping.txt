@@ -1,0 +1,8 @@
+why: A read across two mappings puts its first bytes into the second one again.
+file: Kernel/Arch/aarch64/Box/BoxAddressSpace.swift
+build: build
+test: test-swift-apps
+sign: input: taker: exited with 8
+--- old
+            offset += bytes.byteCount
+--- new
