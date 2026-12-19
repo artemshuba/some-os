@@ -125,6 +125,8 @@ $(call program,21,copies,swift,Tests/Guest/Programs/Runtime/copies.swift,swift-a
 $(call program,22,exhaustion,swift,Tests/Guest/Programs/Runtime/exhaustion.swift,swift-apps,)
 $(call program,23,doublefree,swift,Tests/Guest/Programs/Runtime/doublefree.swift,swift-apps,)
 $(call program,24,identity,swift,Tests/Guest/Programs/Runtime/identity.swift,swift-apps,)
+$(call program,26,arguments,swift,Tests/Guest/Programs/Runtime/arguments.swift,swift-apps,)
+$(call program,27,vector,asm,Tests/Guest/Programs/Runtime/vector.S,swift-apps,)
 
 # MARK: - Profiles
 
@@ -231,6 +233,8 @@ SWIFT_OUTPUT_HEADER := Runtime/Swift/output.h
 # the output's. What a program does not use is left out of its image.
 SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift $(sort $(wildcard Kernel/Support/Identity/*.swift)) \
 	$(filter-out $(SWIFT_HEAP_SOURCES) $(SWIFT_OUTPUT_SOURCES),$(sort $(wildcard Runtime/Swift/*.swift)))
+# The C functions of the runtime that the programs' own module calls.
+SWIFT_PROGRAM_HEADER := Runtime/Swift/arguments.h
 SWIFT_HEAP_OBJECT := $(PROGRAM_DIR)/Runtime/Swift/heap.o
 SWIFT_OUTPUT_OBJECT := $(PROGRAM_DIR)/Runtime/Swift/output.o
 SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_OUTPUT_OBJECT) $(SWIFT_HEAP_OBJECT) \
@@ -313,8 +317,9 @@ $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_L
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $<
 
 # Compile each Swift application in isolation, with no kernel module search paths.
-$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(SWIFT_PROGRAM_SUPPORT) Makefile mk/programs.mk FORCE | check-tools
-	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -c -o $@ $(PROGRAM_SOURCE_$*) $(SWIFT_PROGRAM_SUPPORT)
+$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(SWIFT_PROGRAM_SUPPORT) $(SWIFT_PROGRAM_HEADER) Makefile mk/programs.mk FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -import-objc-header $(SWIFT_PROGRAM_HEADER) \
+		-c -o $@ $(PROGRAM_SOURCE_$*) $(SWIFT_PROGRAM_SUPPORT)
 
 $(SWIFT_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: %.c $(SWIFT_RUNTIME_HEADERS) $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(CLANG) $(PROGRAM_C_FLAGS) -c -o $@ $<

@@ -39,7 +39,7 @@ def exercise(port):
         check("PANIC:" not in result and "BOOT PASS" not in result, result[-1500:])
         return result
 
-    probes = ("unlisted", "no launch", "no summary", "no power", "failed child", "partial",
+    probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "partial",
               "blocked", "limit", "stop recovery", "exit")
     for index, case in enumerate(("normal", "refused", "silent", "pressure", "stalled", *probes, "early fault", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
@@ -103,6 +103,7 @@ def check_probe(case, reply):
         return
     expected = {
         "unlisted": prompt + version,
+        "malformed": prompt + version,
         "no launch": "version" + denied + help_reply,
         "no summary": "about" + denied + version,
         "no power": "shutdown" + denied + version,

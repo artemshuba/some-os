@@ -27,6 +27,12 @@ final class HardwareDomain {
     /// The register that holds the word the box starts with: x0, as the first argument of a call.
     private static let argumentRegister = 0
 
+    /// The register that holds how many words a box with ``BoxArguments`` starts with: x1.
+    private static let wordCountRegister = 1
+
+    /// The register that holds the address of the list of those words: x2.
+    private static let wordListRegister = 2
+
     /// The interrupt path's record for a box whose holder had no holder word. None does: a box's
     /// holder is always a domain's.
     private static let noHolderWord: UInt64 = 0
@@ -65,6 +71,9 @@ final class HardwareDomain {
     /// The word the box starts with in x0.
     private let argument: UInt64
 
+    /// The words the box starts with; nil for a program that is given none.
+    private let words: BoxArguments?
+
     /// The box as a holder of slots.
     let holder = DomainRegistry.newHolder()
 
@@ -90,10 +99,11 @@ final class HardwareDomain {
     /// write runs under the kernel lock, which it gives up only to wait.
     var isWriting: Bool { writingTo != nil }
 
-    private init(name: StaticString, program: BundledProgram, argument: UInt64) {
+    private init(name: StaticString, program: BundledProgram, argument: UInt64, words: BoxArguments?) {
         self.name = name
         self.program = program
         self.argument = argument
+        self.words = words
     }
 
     /// Checks the table of the programs the image carries, once, before any box can start one of
@@ -110,14 +120,18 @@ final class HardwareDomain {
     }
 
     /// A box named `name` that runs `program` with `capabilities` and nothing else, started on a
-    /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`).
+    /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`). With
+    /// `words`, it starts with them on its stack, their count in x1 and their list's address in x2;
+    /// without, both registers are zero.
     static func start(
         _ name: StaticString,
         running program: BundledProgram,
         argument: UInt64? = nil,
+        words: BoxArguments? = nil,
         handing capabilities: [Capability]
     ) -> HardwareDomain {
-        let domain = HardwareDomain(name: name, program: program, argument: argument ?? program.argument)
+        let domain = HardwareDomain(
+            name: name, program: program, argument: argument ?? program.argument, words: words)
 
         domain.handles = capabilities.map { DomainRegistry.mintForGrant($0.slotContent, heldBy: domain.holder) }
         domain.thread = Scheduler.spawn(name) { domain.ending = domain.live() }
@@ -177,9 +191,9 @@ final class HardwareDomain {
     }
 
     /// Reads the program's bytes as an ELF executable, maps each of its segments for its use with its
-    /// file bytes first and zeroes after, and an empty stack at the top of the region; returns the
-    /// image, which says where the program starts. The heap starts empty, on the page above the last
-    /// segment.
+    /// file bytes first and zeroes after, and a stack at the top of the region, empty but for the
+    /// box's words; returns the image, which says where the program starts. The heap starts empty, on
+    /// the page above the last segment.
     ///
     /// - Throws: ``BoxError/invalidProgram(_:)`` when the bytes are not an executable a box can run;
     ///   any error of mapping.
@@ -200,6 +214,12 @@ final class HardwareDomain {
 
         try space.load(
             EmptyBytes(), at: BoxLayout.stack.lowerBound, pageCount: BoxLayout.stackPageCount, for: .boxData)
+
+        // The record lies in the stack just mapped, so the copy is refused only if the layout is wrong.
+        if let words, !space.write(words, at: BoxArguments.record.lowerBound) {
+            throw .outsideRegion
+        }
+
         heapEnd = image.end
         return image
     }
@@ -207,8 +227,15 @@ final class HardwareDomain {
     /// Runs the box from the entry of `image` until it exits, faults or is stopped, serving its calls
     /// and giving way at every interrupt.
     private func serve(_ space: inout BoxAddressSpace, startingAt image: ELFImage) -> DomainEnd {
-        let registers = BoxRegisters(entry: image.entry, stackTop: BoxLayout.stack.upperBound)
+        let stackTop = words == nil ? BoxLayout.stack.upperBound : BoxArguments.record.lowerBound
+        let registers = BoxRegisters(entry: image.entry, stackTop: stackTop)
         registers[general: Self.argumentRegister] = argument
+
+        if let words {
+            registers[general: Self.wordCountRegister] = UInt64(words.count)
+            registers[general: Self.wordListRegister] = BoxArguments.record.lowerBound.rawValue
+        }
+
         startTick = InterruptPath.tickCount
         defer { endTick = InterruptPath.tickCount }
 

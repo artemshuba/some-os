@@ -23,6 +23,6 @@ struct ShellSessionTests {
         requireValue(ShellInput.self)
         requireValue(ShellOutput.self)
         #expect(MemoryLayout<ShellInput>.stride <= 80)
-        #expect(MemoryLayout<ShellOutput>.stride <= 80)
+        #expect(MemoryLayout<ShellOutput>.stride <= 128)
     }
 }

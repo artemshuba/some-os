@@ -74,7 +74,7 @@ enum SystemProfile {
         var warm: KernelHoldings?
         let scenarios: [Scenario] = [
             .normal, .refused, .silent, .pressure, .stalled,
-            .shell(.unlisted), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
+            .shell(.unlisted), .shell(.malformed), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
             .shell(.failure), .shell(.partial), .shell(.blocked), .shell(.limit),
             .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
         ]
@@ -136,7 +136,7 @@ enum SystemProfile {
         }
         var session = BootSession(
             serial, cores: cores, memoryMiB: memoryMiB, input: .ready, keyboard: consume keyboard, display: output)
-        let rights = ShellRights(summary: true, programs: [.version], powerOff: true)
+        let rights = ShellRights(summary: true, catalog: [.version], launches: [.version], powerOff: true)
         if case .shell(let check) = scenario {
             check.run(on: &session)
         } else if scenario == .earlyFault {

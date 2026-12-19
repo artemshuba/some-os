@@ -31,10 +31,10 @@ public struct ShellBytes: BitwiseCopyable, Sendable {
     }
 }
 
-/// A program number identifies a request. Only the server endpoint carries permissions.
+/// A name identifies a request. Only the server endpoint carries permissions.
 public enum ShellOperation: BitwiseCopyable, Sendable {
     case summary
-    case launch(UInt64)
+    case launch(ShellLaunch)
     case powerOff
 }
 
@@ -43,6 +43,12 @@ public enum ShellResult: BitwiseCopyable, Sendable {
     case done
     case refused
     case failed
+
+    /// No public command has the name.
+    case unknown
+
+    /// The session could not read the request, and looked nothing up.
+    case invalid
 }
 
 public enum ShellInput: BitwiseCopyable, Sendable {

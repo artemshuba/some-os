@@ -126,6 +126,7 @@ def classify(path):
         return "Layers"
     if path.startswith(("Libraries/ShellSyntax/", "Protocols/ShellSession/", "Domains/Services/Shell/")) or path in (
         "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift",
+        "System/Sessions/ShellAdmission.swift", "System/Sessions/ShellProgram.swift",
         "Tests/Build/Rejected/Domain/ShellOpensConsole.swift",
     ):
         return "Shell"
@@ -181,8 +182,9 @@ def classify(path):
     # Core inputs before their boots.
     if path in ("Tests/Programs/check-bundle.py", "Tests/Build/check-core-inputs.py"):
         return FALLBACK
-    if path.startswith("Tests/Programs/") or path == "Tests/Guest/Boot/ApplicationsDemonstration.swift" or (
-            path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
+    if path.startswith("Tests/Programs/") or path in (
+        "Tests/Guest/Boot/ApplicationsDemonstration.swift", "Tests/Guest/Boot/ArgumentsDemonstration.swift",
+    ) or (path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Swift application tests"
     if path.startswith(("Domains/Services/Compositor/", "Domains/Drivers/Display/", "Protocols/Screen/")):
         return "Display and console"

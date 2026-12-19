@@ -113,6 +113,7 @@ let package = Package(
         ),
         .target(
             name: "ShellSession",
+            dependencies: ["ShellSyntax"],
             path: "Protocols/ShellSession",
             exclude: ["Transfer.swift"],
             swiftSettings: [
@@ -122,7 +123,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ShellSessionTests",
-            dependencies: ["ShellSession"],
+            dependencies: ["ShellSession", "ShellSyntax"],
             path: "Tests/LibraryTests/ShellSession"
         ),
         .target(

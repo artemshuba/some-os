@@ -215,7 +215,8 @@ Kernel/Drivers/Discovery/DeviceInventory.swift Kernel/Arch/aarch64/Memory/Machin
 
 # The files whose code may say `unsafe`: each is a small type with a safe surface
 # (invariant 5). Comments are not code; the tests are not the kernel.
-# In a program: its allocation hooks, its output hook, and the one that gives a block back twice on purpose.
+# In a program: its allocation hooks, its input and output hooks, the words it was started with, and the one that
+# gives a block back twice on purpose.
 # The firmware boundary calls the UEFI tables, reads the boot volume, lends buffers and decodes the map.
 UNSAFE_FILES="Loader/EFI/Firmware.swift Loader/EFI/Volume.swift Loader/EFI/Pages.swift Loader/EFI/MemoryMap.swift \
 Kernel/Drivers/MMIO/Register.swift Kernel/Drivers/Virtio/SplitQueue.swift Kernel/Support/Formatting/ByteSink.swift \
@@ -223,7 +224,8 @@ Kernel/Arch/aarch64/Machine/CompilerRuntimeCheck.swift Kernel/Arch/aarch64/Machi
 Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTableMemory.swift \
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
 Kernel/Support/Memory/Heap.swift Kernel/Support/Memory/BlockHeap.swift Kernel/Support/Box/BoxHeap.swift \
-Runtime/Swift/heap.swift Runtime/Swift/output.swift Runtime/Swift/OutputBuffer.swift Tests/Guest/Programs/Runtime/doublefree.swift \
+Runtime/Swift/heap.swift Runtime/Swift/output.swift Runtime/Swift/OutputBuffer.swift Runtime/Swift/CommandLine.swift \
+Tests/Guest/Programs/Runtime/doublefree.swift \
 Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
 Kernel/Core/Concurrency/RuntimeSupport.swift Kernel/Arch/aarch64/Memory/MappedBytes.swift \

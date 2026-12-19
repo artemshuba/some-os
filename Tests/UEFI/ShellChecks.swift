@@ -6,13 +6,16 @@ import someOS
 
 /// The host checks the entire transcript. Drive the timing-sensitive turns on the boot thread.
 enum ShellCheck {
-    case unlisted, noLaunch, noSummary, noPower, failure, partial, blocked, limit, stopRecovery, exit
+    case unlisted, malformed, noLaunch, noSummary, noPower, failure, partial, blocked, limit, stopRecovery, exit
 
     private var rights: ShellRights {
-        var programs: [ShellProgram] = self == .noLaunch ? [] : [.version]
-        if self == .failure { programs.append(ShellProgram(program: .exhaustion, name: "exhaustion")) }
-        if self == .blocked { programs.append(ShellProgram(program: .flooder, name: "flooder")) }
-        return ShellRights(summary: self != .noSummary, programs: programs, powerOff: self != .noPower)
+        var catalog = [ShellProgram.version]
+        if self == .failure { catalog.append(ShellProgram(program: .exhaustion, name: "exhaustion")) }
+        if self == .blocked { catalog.append(ShellProgram(program: .flooder, name: "flooder")) }
+        return ShellRights(
+            summary: self != .noSummary, catalog: catalog,
+            launches: self == .noLaunch ? [] : catalog.map { $0.program },
+            powerOff: self != .noPower)
     }
 
     func run(on console: inout BootSession) {
@@ -28,6 +31,7 @@ enum ShellCheck {
         guard case .domain(let holder) = DomainRegistry.newHolder() else { panic("invalid holder") }
         switch self {
         case .unlisted: submit(.unlisted, to: first)
+        case .malformed: submit(.malformed, to: first)
         case .noLaunch: submit("version\r", to: first)
         case .noSummary: submit("about\r", to: first)
         case .noPower: submit("shutdown\r", to: first)
@@ -88,6 +92,7 @@ enum ShellCheck {
         while InterruptPath.tickCount &- start < BootTicks.ticksPerSecond {
             guard host.step(on: &console), let endpoint = host.lives.current else {
                 if self == .unlisted { panic("unlisted launch was not refused") }
+                if self == .malformed { panic("malformed launch was not refused") }
                 panic("shell probe lost its live peer")
             }
             if endpoint.phase == .idle && endpoint.isLive { return endpoint }
@@ -162,7 +167,7 @@ enum ShellCheck {
     private func stopWriter(_ endpoint: ShellEndpoint, in lives: ShellLives, on console: inout BootSession) {
         submit(.flood, to: endpoint)
         let request = receive(from: endpoint)
-        guard case .request(.launch(let id)) = request, let program = endpoint.start(id) else {
+        guard case .request(.launch(let launch)) = request, case .started(let program) = endpoint.start(launch) else {
             panic("cannot start foreground writer")
         }
         let child = program.child

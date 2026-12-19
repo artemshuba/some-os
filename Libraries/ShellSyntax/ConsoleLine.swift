@@ -8,13 +8,16 @@ public struct ConsoleLine {
         case erase
         case submit([UInt8])
         case tooLong
+
+        /// The line held a byte that is not printable ASCII. Dropping the byte alone could turn the
+        /// line into another command.
+        case invalid
     }
 
-    /// Keep a bad paste from growing the line indefinitely.
-    private static let limit = 80
-
     private var bytes: [UInt8] = []
-    private var overflow = false
+
+    /// What the next terminator reports instead of the line, once the line cannot be used.
+    private var defect: Action?
     private var afterReturn = false
 
     /// A fresh line at the first prompt.
@@ -29,23 +32,27 @@ public struct ConsoleLine {
         if afterReturn || byte == UInt8(ascii: "\n") {
             defer {
                 bytes.removeAll(keepingCapacity: true)
-                overflow = false
+                defect = nil
             }
-            if overflow { return .tooLong }
+            if let defect { return defect }
 
             return .submit(bytes)
         }
 
-        if overflow { return .ignore }
+        if defect != nil { return .ignore }
         let backspace: UInt8 = 8
         let delete: UInt8 = 127
         if byte == backspace || byte == delete {
             return bytes.popLast() == nil ? .ignore : .erase
         }
 
-        guard (UInt8(ascii: " ")...UInt8(ascii: "~")).contains(byte) else { return .ignore }
-        guard bytes.count < Self.limit else {
-            overflow = true
+        guard CommandLimits.isPrintable(byte) else {
+            defect = .invalid
+            return .ignore
+        }
+
+        guard bytes.count < CommandLimits.lineByteCount else {
+            defect = .tooLong
             return .ignore
         }
 

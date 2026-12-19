@@ -136,11 +136,10 @@ struct ShellHost: ~Copyable {
         case .summary where endpoint.rights.summary:
             console.summary()
             reply = .done
-        case .launch(let id):
-            if let program = endpoint.start(id) {
-                reply = program.finish(on: &console)
-            } else {
-                reply = .refused
+        case .launch(let request):
+            switch endpoint.start(request) {
+            case .started(let program): reply = program.finish(on: &console)
+            case .refused(let reason): reply = reason
             }
         case .powerOff where endpoint.rights.powerOff:
             _ = endpoint.send(.completion(.done))

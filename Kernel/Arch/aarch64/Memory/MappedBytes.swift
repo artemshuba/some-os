@@ -53,6 +53,17 @@ public struct MappedBytes: ByteSource {
         }
     }
 
+    /// Writes the bytes of `source` from `offset` on, as many as there are bytes here.
+    ///
+    /// - Important: Traps when `source` has fewer left.
+    func copy<Source: ByteSource>(from source: Source, at offset: Int) {
+        precondition(offset >= 0 && byteCount <= source.byteCount - offset, "a source that fills the mapped bytes")
+
+        for index in 0..<byteCount {
+            unsafe start.storeBytes(of: source.byte(at: offset + index), toByteOffset: index, as: UInt8.self)
+        }
+    }
+
     /// The first byte, as a pointer. Valid because the bytes are RAM or constants the kernel maps at
     /// their own addresses, and they never start at address zero.
     private var start: UnsafeMutableRawPointer {

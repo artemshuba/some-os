@@ -8,11 +8,13 @@ struct ForegroundProgram: ~Copyable {
     private let endpoint: ShellEndpoint
     let child: HardwareDomain
 
-    /// The boot thread owns the terminal. The child receives only a writer at handle 1.
-    init(_ grant: ShellProgram, for endpoint: ShellEndpoint) {
+    /// The boot thread owns the terminal. The child receives only a writer at handle 1, and the words of
+    /// its command line.
+    init(_ grant: ShellProgram, with words: BoxArguments, for endpoint: ShellEndpoint) {
         self.endpoint = endpoint
         output = ConsoleChannel(name: grant.name)
-        child = HardwareDomain.start(grant.name, running: grant.program, handing: [.console(output)])
+        child = HardwareDomain.start(
+            grant.name, running: grant.program, words: words, handing: [.console(output)])
         endpoint.child = child
     }
 

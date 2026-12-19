@@ -18,6 +18,7 @@ public enum ShellProbe: UInt8 {
     case flood
     case fault
     case exit
+    case malformed
 }
 
 /// Keep the real editor and command loop for all ordinary batches.
@@ -37,13 +38,19 @@ public enum ExercisedShell: DomainProgram {
                 }
                 switch probe {
                 case .unlisted:
-                    try await grant.output.send(.request(.launch(8)))
-                    guard case .completion(.refused) = try await grant.input.receive() else { return }
+                    try await grant.output.send(.request(.launch(request("hello"))))
+                    guard case .completion(.unknown) = try await grant.input.receive() else { return }
+                case .malformed:
+                    // Each value claims something its bytes do not say. None may start a program.
+                    for forged in malformedRequests() {
+                        try await grant.output.send(.request(.launch(forged)))
+                        guard case .completion(.invalid) = try await grant.input.receive() else { return }
+                    }
                 case .exhaustion:
-                    try await grant.output.send(.request(.launch(22)))
+                    try await grant.output.send(.request(.launch(request("exhaustion"))))
                     guard case .completion(.failed) = try await grant.input.receive() else { return }
                 case .flood:
-                    try await grant.output.send(.request(.launch(15)))
+                    try await grant.output.send(.request(.launch(request("flooder"))))
                     // The fixture signals only after observing the blocked writer.
                     _ = try await grant.input.receive()
                     _ = overflow(batch.count)
@@ -69,6 +76,26 @@ public enum FaultBeforeReady: DomainProgram {
     public static func run(_ grant: borrowing ShellGrant) async {
         _ = overflow(1)
     }
+}
+
+/// A well-formed request for `name` without operands.
+private func request(_ name: String) -> ShellLaunch {
+    ShellLaunch(unchecked: [Array(name.utf8)])
+}
+
+/// Requests whose counts, names or bytes the session must refuse, all around a name it grants.
+private func malformedRequests() -> [ShellLaunch] {
+    let version = Array("version".utf8)
+    return [
+        ShellLaunch(unchecked: [version], wordCount: 2),
+        ShellLaunch(unchecked: [version], byteCount: version.count),
+        ShellLaunch(unchecked: [version], byteCount: -1),
+        ShellLaunch(unchecked: [version], byteCount: 97),
+        ShellLaunch(unchecked: [version + [7]]),
+        ShellLaunch(unchecked: [[], version]),
+        ShellLaunch(unchecked: [version] + Array(repeating: [], count: 9)),
+        ShellLaunch(unchecked: []),
+    ]
 }
 
 @inline(never)

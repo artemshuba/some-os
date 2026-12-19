@@ -141,6 +141,7 @@
 
             stopWhileWaiting("longline", running: .longline, expecting: Self.longLine(), writingTo: &console)
             runWithHeap(writingTo: &console)
+            ArgumentsDemonstration.run(writingTo: &console)
             printAndEcho("identity", running: .identity, writingTo: &console)
             printAndRead(
                 "version, after the rest", running: .version, expecting: Self.versionLine(), writingTo: &console)

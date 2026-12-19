@@ -4,6 +4,6 @@ build: session-kernel
 test: test-session
 sign: unlisted launch was not refused
 --- old
-            let grant = rights.programs.first(where: { $0.program.rawValue == id })
+        guard let command = rights.catalog.first(where: { $0.isNamed(words.name) }) else {
 --- new
-            let grant = rights.programs.first
+        guard let command = rights.catalog.first else {

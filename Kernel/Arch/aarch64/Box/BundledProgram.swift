@@ -93,6 +93,12 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// `Tests/Guest/Programs/Runtime/identity.swift`.
     case identity = 24
 
+    /// Prints the words it was started with: `Tests/Guest/Programs/Runtime/arguments.swift`.
+    case arguments = 26
+
+    /// Checks the registers and the record its words come in: `Tests/Guest/Programs/Runtime/vector.S`.
+    case vector = 27
+
     /// The word the program starts with in x0 when its parent gives none.
     ///
     /// The programs that test the kernel's protection get the address of the kernel's first page,
@@ -102,7 +108,7 @@ public enum BundledProgram: UInt64, CaseIterable {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
             .fpstate, .heapedge, .flooder, .version, .printer, .longline, .statistics, .objects, .copies,
-            .exhaustion, .doublefree, .identity:
+            .exhaustion, .doublefree, .identity, .arguments, .vector:
             0
         }
     }

@@ -208,7 +208,8 @@ EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/Sessi
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
-	System/Sessions/KeyboardInput.swift System/Sessions/ShellEndpoint.swift System/Sessions/ShellHost.swift
+	System/Sessions/KeyboardInput.swift System/Sessions/ShellAdmission.swift System/Sessions/ShellEndpoint.swift \
+	System/Sessions/ShellHost.swift System/Sessions/ShellProgram.swift
 CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
@@ -665,7 +666,7 @@ test-selection:
 
 # test-console-host: checks raster text, keyboard layout and command editing on the host.
 test-console-host: check-tools
-	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests|ShellSessionTests'
+	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests|CommandTests|ShellSessionTests|ShellLaunchTests'
 
 # test-quick: runs the host tests and store images, one full boot on a new disk and three focused
 # disk boots on an image they share. `make test` has all of them.
@@ -1553,7 +1554,7 @@ test-swift-apps:
 	python3 -I Tests/Programs/check-swift-programs.py \
 		$(patsubst %,$(BUILD_DIR)/selftest-swift-apps/programs/%.elf,$(SWIFT_APPS_SWIFT_PROGRAMS))
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
-		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) \
+		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) $(swift-words-arguments) \
 		--expect-line-start '$(SWIFT_APPS_END_LINE)' \
 		$(BUILD_DIR)/selftest-swift-apps/kernel.elf $(BUILD_DIR)/boot-test/swift-apps
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \

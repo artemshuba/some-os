@@ -20,4 +20,8 @@ public struct BoxAddressSpace: ~Copyable {
     ) -> Int? {
         notHosted()
     }
+
+    public func write<Content: ByteSource>(_ content: Content, at address: VirtualAddress) -> Bool {
+        notHosted()
+    }
 }

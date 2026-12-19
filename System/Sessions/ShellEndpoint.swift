@@ -1,21 +1,19 @@
 import Arch
 import Shell
 import ShellSession
+import ShellSyntax
 import Support
 import someOS
 
-/// A command the session can launch, with its trusted diagnostic name.
-struct ShellProgram {
-    let program: BundledProgram
-    let name: StaticString
-
-    static var version: ShellProgram { ShellProgram(program: .version, name: "version") }
-}
-
-/// The profile grants operations to one server endpoint. A number in a message grants nothing.
+/// The profile grants operations to one server endpoint. A name in a message grants nothing.
 struct ShellRights {
     let summary: Bool
-    let programs: [ShellProgram]
+
+    /// The public commands, granted or not. A name outside them is unknown.
+    let catalog: [ShellProgram]
+
+    /// The programs of the catalog this session may launch.
+    let launches: [BundledProgram]
     let powerOff: Bool
 }
 
@@ -64,12 +62,17 @@ final class ShellEndpoint {
         return true
     }
 
-    /// Resolve only granted IDs, before allocating even the writer for the child.
-    func start(_ id: UInt64) -> ForegroundProgram? {
-        guard phase == .processing, isLive, child == nil,
-            let grant = rights.programs.first(where: { $0.program.rawValue == id })
-        else { return nil }
-        return ForegroundProgram(grant, for: self)
+    /// Resolve only granted names, before allocating even the writer for the child. The request comes
+    /// from the interpreter, so its framing and limits are checked here again.
+    func start(_ request: ShellLaunch) -> ShellAdmission {
+        guard let words = request.words, let arguments = BoxArguments(words.all) else { return .refused(.invalid) }
+        guard phase == .processing, isLive, child == nil else { return .refused(.refused) }
+        guard let command = rights.catalog.first(where: { $0.isNamed(words.name) }) else {
+            return .refused(.unknown)
+        }
+        guard rights.launches.contains(command.program) else { return .refused(.refused) }
+
+        return .started(ForegroundProgram(command, with: arguments, for: self))
     }
 
     /// The boot thread may be draining the child while the supervisor revokes this life.

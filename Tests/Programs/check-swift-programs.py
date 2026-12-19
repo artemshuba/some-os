@@ -36,7 +36,7 @@ BUFFER_SYMBOL = re.compile(r"\$[se]\d+ApplicationOutput6output33_[0-9A-F]{32}LLA
 LAZY_OUTPUT = re.compile(r"\$[se]\d+ApplicationOutput.*_W[zZ]")
 
 # The programs that allocate, and those that must not carry a heap they never use.
-ALLOCATING = {"statistics", "objects", "copies", "exhaustion", "doublefree", "version", "identity"}
+ALLOCATING = {"statistics", "objects", "copies", "exhaustion", "doublefree", "version", "identity", "arguments"}
 WITHOUT_HEAP = {"printer", "longline"}
 
 # The programs that use `ProcessInfo` (Runtime/Swift/ProcessInfo.swift), and what is in the name

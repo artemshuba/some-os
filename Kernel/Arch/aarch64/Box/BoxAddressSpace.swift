@@ -154,6 +154,29 @@ public struct BoxAddressSpace: ~Copyable {
         return byteCount
     }
 
+    /// Writes the bytes of `content` to the box's memory from `address` on, when the box has all of that
+    /// range mapped for writing. Returns whether it has; nothing is written otherwise.
+    ///
+    /// The frames come from the kernel's own record and are written through its own map, so the range
+    /// may cross pages whose frames are not consecutive, and the box's tables are never trusted.
+    public func write<Content: ByteSource>(_ content: Content, at address: VirtualAddress) -> Bool {
+        let (end, overflowed) = address.rawValue.addingReportingOverflow(UInt64(content.byteCount))
+
+        guard !overflowed, let backing = mappings.backing(of: address..<VirtualAddress(end), for: .write) else {
+            return false
+        }
+
+        var offset = 0
+
+        for frames in backing {
+            let bytes = MappedBytes(addresses: frames)
+            bytes.copy(from: content, at: offset)
+            offset += bytes.byteCount
+        }
+
+        return true
+    }
+
     /// Ends the box: switches the CPU back to the kernel's tree and removes the box's TLB entries,
     /// so that nothing can walk its tables any more; returns every frame it had, tables included.
     /// Its identifier is free to reuse once this returns.

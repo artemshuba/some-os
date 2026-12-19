@@ -1,0 +1,8 @@
+why: An empty operand disappears from a command line, so the next one takes its place.
+file: Libraries/ShellSyntax/WordSplitter.swift
+build: check-tools
+test: test-console-host
+sign: Test anEmptyQuotedWordIsAnOperand() recorded an issue
+--- old
+            word = word ?? []
+--- new

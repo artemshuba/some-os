@@ -147,6 +147,26 @@ swift-apps-round-arguments = $(foreach program,version printer longline, \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity printed [checks: as expected]' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity: exited with 0' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): version, after the rest: $(SWIFT_APPS_WELL)'
+
+# What the programs started with words say of them (ArgumentsDemonstration), in each round: `vector` ends
+# with 0 when the record is right, and with 100 when it got no words; `arguments` prints each of its own.
+SWIFT_WORDS_LINE := $(SYSTEM_NAME): arguments:
+swift-words-arguments = \
+	--expect-line-start '$(SWIFT_WORDS_LINE) vector: exited with 0.' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) vector without words: exited with 100.' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) words: 9' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [arguments]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [Ada]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [Ada Lovelace]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) []' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) ["]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [\]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [8]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) words: 1' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) words: 0' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) again: the same' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) exited with 0.' \
+	--reject-line-start '$(SWIFT_WORDS_LINE) again: others'
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
 # The lines of the sweeps that end a typed domain at each of its kernel entries or waits (test-domain-stops),
