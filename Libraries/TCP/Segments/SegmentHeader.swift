@@ -54,6 +54,11 @@ public struct SegmentHeader: Equatable, Sendable {
         payload.count + (flags.contains(.synchronize) ? 1 : 0) + (flags.contains(.finish) ? 1 : 0)
     }
 
+    /// Whether the segment asks for a new connection.
+    public var opensConnection: Bool {
+        flags.contains(.synchronize) && !flags.contains(.reset) && acknowledgment == nil
+    }
+
     /// The header of a segment that carries `payloadByteCount` bytes.
     init(
         from sourcePort: UInt16, to destinationPort: UInt16, sequence: SequenceNumber,

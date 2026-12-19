@@ -1,0 +1,9 @@
+why: A window that closes just as a lost segment is to go again would leave the stream without a deadline, for good.
+file: Libraries/TCP/Connection/SendStream.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test aWindowThatClosesOnALossIsProbed() recorded an issue
+--- old
+            timer.start(isProbing: flight == 0, now: now)
+--- new
+            if flight == 0 { timer.start(isProbing: true, now: now) }

@@ -48,9 +48,8 @@ struct EstablishmentTests {
         ] as [SampleSegment.Bits])
     func nothingButASynchronizeOpensAConnection(bits: SampleSegment.Bits) throws {
         let header = try SegmentHeader(in: SampleSegment(bits: bits).bytes.span)
-        let limits = try #require(ConnectionLimits())
 
-        #expect(Connection(answering: header, initialSequence: SequenceNumber(rawValue: 1), limits: limits) == nil)
+        #expect(!header.opensConnection)
     }
 
     @Test func aRepeatedSynchronizeIsAnsweredAgain() throws {

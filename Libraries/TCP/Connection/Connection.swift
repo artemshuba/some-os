@@ -5,10 +5,8 @@
 /// ``nextSegment(into:now:)`` until that returns nil. Segments that came together are all received
 /// before that, so that one acknowledgment answers them (RFC 9293, MUST-58).
 ///
-/// Whatever a segment says, its worst is to end this connection. The memory is taken when the
-/// connection is made, and no segment makes it grow.
-///
-/// - Important: A segment is sent once. What the link loses is not sent again.
+/// Whatever a segment says, its worst is to end this connection. The memory is the ``ConnectionBuffers``
+/// the connection is made with, and no segment makes it grow.
 public struct Connection {
     /// The port of this side.
     public let localPort: UInt16
@@ -28,8 +26,8 @@ public struct Connection {
     public private(set) var ending: ConnectionEnding?
 
     private let limits: ConnectionLimits
-    private var outgoing: SendStream
-    private var incoming: ReceiveStream
+    private(set) var outgoing: SendStream
+    private(set) var incoming: ReceiveStream
 
     /// Whether the answer to the peer's SYN is to be sent.
     private var owesSynchronize = true
@@ -37,12 +35,16 @@ public struct Connection {
     /// Whether the peer is to be told that this side gave up.
     private var owesReset = false
 
-    /// When the connection need not answer any more, while it is in ``ConnectionState/timeWait``.
-    private var timeWaitEnd: TransportInstant?
+    /// When the connection ends by itself, while it is in ``ConnectionState/finishWait2`` or
+    /// ``ConnectionState/timeWait``.
+    private(set) var waitEnd: TransportInstant?
 
     /// Whether nothing is left to send and nothing will come: the owner may forget the connection once
     /// it has read what it wants.
     public var isOver: Bool { state == .closed && !owesReset }
+
+    /// Whether something has come that was not read.
+    public var hasUnreadData: Bool { !incoming.isEmpty }
 
     /// How many more bytes may be written now.
     public var writableByteCount: Int { maySend ? outgoing.freeCount : 0 }
@@ -50,31 +52,35 @@ public struct Connection {
     /// When ``nextSegment(into:now:)`` has something to do even if nothing else happens, or nil when it
     /// has not. Holds once that call has returned nil.
     public var nextDeadline: TransportInstant? {
-        guard state != .closed, let acknowledgmentDeadline = incoming.deadline else {
-            return timeWaitEnd
+        guard state != .closed else {
+            return nil
         }
 
-        return timeWaitEnd.map { min($0, acknowledgmentDeadline) } ?? acknowledgmentDeadline
+        return .earlier(waitEnd, .earlier(incoming.deadline, outgoing.deadline))
     }
 
     /// Whether this side may still write.
     private var maySend: Bool { state == .established || state == .closeWait }
 
-    /// The connection that the SYN `header` opens, or nil when the segment is not one.
+    /// The connection that the SYN `header` opens, with its bytes in `buffers`.
     ///
     /// `initialSequence` is the number of this side's SYN. One that a stranger can guess lets that
     /// stranger send in the peer's name (RFC 9293, 3.4.1). Data that came with the SYN is not taken:
     /// it is not acknowledged, so the peer sends it again.
-    public init?(answering header: SegmentHeader, initialSequence: SequenceNumber, limits: ConnectionLimits) {
-        guard header.flags.contains(.synchronize), !header.flags.contains(.reset), header.acknowledgment == nil else {
-            return nil
-        }
+    ///
+    /// - Precondition: ``SegmentHeader/opensConnection`` is true, and `buffers` were made for `limits`.
+    public init(
+        answering header: SegmentHeader, initialSequence: SequenceNumber, limits: ConnectionLimits,
+        buffers: ConnectionBuffers
+    ) {
+        precondition(header.opensConnection, "only a SYN opens a connection")
 
         localPort = header.destinationPort
         remotePort = header.sourcePort
         self.limits = limits
-        outgoing = SendStream(initial: initialSequence, answering: header, limits: limits)
-        incoming = ReceiveStream(initial: header.sequence, limits: limits)
+        outgoing = SendStream(initial: initialSequence, answering: header, limits: limits, queue: buffers.written)
+        incoming = ReceiveStream(
+            initial: header.sequence, limits: limits, queue: buffers.received, ranges: buffers.ranges)
     }
 
     // MARK: - Using the connection
@@ -104,22 +110,13 @@ public struct Connection {
     /// Ends this side's stream after what has been written. The peer may still send, and what it sends
     /// may still be read.
     public mutating func close() {
-        switch state {
-        case .synchronizeReceived:
-            // The FIN follows once the peer has answered.
-            outgoing.requestFinish()
-
-        case .established:
-            outgoing.requestFinish()
-            state = .finishWait1
-
-        case .closeWait:
-            outgoing.requestFinish()
-            state = .lastAcknowledgment
-
-        case .finishWait1, .finishWait2, .closing, .lastAcknowledgment, .timeWait, .closed:
-            break
+        guard state == .synchronizeReceived || maySend else {
+            return
         }
+
+        // Before the peer has answered the SYN, the FIN waits until it has.
+        outgoing.requestFinish()
+        state = state.afterClose
     }
 
     /// Gives the connection up. What has not been sent or read is lost, and the peer is told unless it
@@ -181,10 +178,10 @@ public struct Connection {
             return .dropped
         }
 
-        outgoing.acknowledge(acknowledgment, under: header)
+        outgoing.acknowledge(acknowledgment, under: header, now: now)
 
         if outgoing.isFinishAcknowledged {
-            advanceAfterFinish(now: now)
+            enter(state.afterFinishAcknowledged, now: now)
         }
 
         receiveText(payload, under: header, now: now)
@@ -206,7 +203,7 @@ public struct Connection {
 
         // The peer did not get the acknowledgment of its FIN, and has to be answered as long again.
         if state == .timeWait, header.flags.contains(.finish) {
-            timeWaitEnd = now.advanced(byNanoseconds: limits.timeWaitNanoseconds)
+            waitEnd = now.advanced(byNanoseconds: limits.timeWaitNanoseconds)
         }
 
         incoming.challenge(header, now: now)
@@ -242,57 +239,48 @@ public struct Connection {
         return .accepted
     }
 
-    /// Moves on once the peer has all this side sent.
-    private mutating func advanceAfterFinish(now: TransportInstant) {
-        switch state {
-        case .finishWait1:
-            state = .finishWait2
-
-        case .closing:
-            beginTimeWait(now: now)
-
-        case .lastAcknowledgment:
-            end(.finished)
-
-        case .synchronizeReceived, .established, .finishWait2, .closeWait, .timeWait, .closed:
-            break
-        }
-    }
-
     /// Takes the data and the FIN while the peer's stream is open. After its FIN there can be neither.
     private mutating func receiveText(_ payload: Span<UInt8>, under header: SegmentHeader, now: TransportInstant) {
-        switch state {
-        case .established:
-            if incoming.receive(payload, under: header, now: now) {
-                state = .closeWait
-            }
+        guard state.takesData else {
+            return
+        }
 
-        case .finishWait1:
-            if incoming.receive(payload, under: header, now: now) {
-                state = .closing
-            }
-
-        case .finishWait2:
-            if incoming.receive(payload, under: header, now: now) {
-                beginTimeWait(now: now)
-            }
-
-        case .synchronizeReceived, .closeWait, .closing, .lastAcknowledgment, .timeWait, .closed:
-            break
+        if incoming.receive(payload, under: header, now: now) {
+            enter(state.afterPeersFinish, now: now)
+        } else if state == .finishWait2 {
+            // The peer still has something to say.
+            waitEnd = now.advanced(byNanoseconds: limits.finishWaitNanoseconds)
         }
     }
 
-    /// Stays to answer a FIN that the peer repeats, until none can be under way.
-    private mutating func beginTimeWait(now: TransportInstant) {
-        state = .timeWait
-        timeWaitEnd = now.advanced(byNanoseconds: limits.timeWaitNanoseconds)
+    /// Moves to `newState`, unless the connection is there already.
+    private mutating func enter(_ newState: ConnectionState, now: TransportInstant) {
+        guard newState != state else {
+            return
+        }
+
+        state = newState
+
+        switch newState {
+        case .finishWait2:
+            waitEnd = now.advanced(byNanoseconds: limits.finishWaitNanoseconds)
+
+        case .timeWait:
+            waitEnd = now.advanced(byNanoseconds: limits.timeWaitNanoseconds)
+
+        case .closed:
+            end(.finished)
+
+        case .synchronizeReceived, .established, .finishWait1, .closeWait, .closing, .lastAcknowledgment:
+            break
+        }
     }
 
     /// Ends the connection. Only one that finished leaves something to read.
     private mutating func end(_ ending: ConnectionEnding) {
         state = .closed
         self.ending = ending
-        timeWaitEnd = nil
+        waitEnd = nil
 
         if ending != .finished {
             incoming.discard()
@@ -315,9 +303,7 @@ public struct Connection {
     public mutating func nextSegment(into output: inout MutableSpan<UInt8>, now: TransportInstant) -> Int? {
         precondition(output.count >= limits.outputByteCount, "a segment needs a whole output buffer")
 
-        if let timeWaitEnd, timeWaitEnd <= now {
-            end(.finished)
-        }
+        noteTime(now)
 
         if owesReset {
             owesReset = false
@@ -325,14 +311,14 @@ public struct Connection {
         }
 
         if state == .synchronizeReceived, owesSynchronize {
-            return storeSynchronize(into: &output)
+            return storeSynchronize(into: &output, now: now)
         }
 
         // Only data and the FIN wait for the peer's answer. An acknowledgment does not.
         if state != .synchronizeReceived, state != .closed,
-            let portion = outgoing.nextPortion(delaysSmallSegments: delaysSmallSegments)
+            let portion = outgoing.nextPortion(delaysSmallSegments: delaysSmallSegments, now: now)
         {
-            return store(portion, into: &output)
+            return store(portion, into: &output, now: now)
         }
 
         guard state != .closed, incoming.owesAcknowledgment(now: now) else {
@@ -342,40 +328,64 @@ public struct Connection {
         return store(segment(window: incoming.acknowledge()), into: &output)
     }
 
+    /// Does what has been waiting for this moment.
+    private mutating func noteTime(_ now: TransportInstant) {
+        if let waitEnd, waitEnd <= now {
+            // A peer that never closes holds a place for nothing, and hears that it is gone.
+            owesReset = state == .finishWait2
+            end(state == .timeWait ? .finished : .unanswered)
+        }
+
+        guard state != .closed else {
+            return
+        }
+
+        switch outgoing.expire(now: now) {
+        case .none: break
+        case .retry: owesSynchronize = state == .synchronizeReceived
+        case .giveUp: end(.unanswered)
+        }
+    }
+
     /// Stores the answer to the peer's SYN.
-    private mutating func storeSynchronize(into output: inout MutableSpan<UInt8>) -> Int {
+    private mutating func storeSynchronize(into output: inout MutableSpan<UInt8>, now: TransportInstant) -> Int {
         let header = SegmentHeader(
             from: localPort, to: remotePort, sequence: outgoing.unacknowledged, acknowledgment: incoming.next,
             flags: .synchronize, window: incoming.acknowledge(),
             maximumSegmentSize: UInt16(limits.segmentByteCount))
 
         owesSynchronize = false
-        outgoing.didSendSynchronize()
+        outgoing.didSendSynchronize(now: now)
 
         return store(header, into: &output)
     }
 
     /// Stores a segment with data, the FIN or both. It acknowledges what has come as well.
-    private mutating func store(_ portion: SendStream.Portion, into output: inout MutableSpan<UInt8>) -> Int {
+    private mutating func store(
+        _ portion: SendStream.Portion, into output: inout MutableSpan<UInt8>, now: TransportInstant
+    ) -> Int {
         var flags: SegmentFlags = portion.finishes ? .finish : []
 
         if portion.isLast, portion.byteCount > 0 {
             flags.insert(.push)
         }
 
-        let header = segment(flags, window: incoming.acknowledge(), payloadByteCount: portion.byteCount)
-        outgoing.send(portion, into: &output, at: header.payload.lowerBound)
+        let header = segment(
+            flags, at: outgoing.number(of: portion), window: incoming.acknowledge(),
+            payloadByteCount: portion.byteCount)
+        outgoing.send(portion, into: &output, at: header.payload.lowerBound, now: now)
 
         return store(header, into: &output)
     }
 
-    /// The header of a segment at the next number, which acknowledges all that has come.
+    /// The header of a segment at `sequence`, or at the first number never sent, which acknowledges all
+    /// that has come.
     private func segment(
-        _ flags: SegmentFlags = [], window: UInt16, payloadByteCount: Int = 0
+        _ flags: SegmentFlags = [], at sequence: SequenceNumber? = nil, window: UInt16, payloadByteCount: Int = 0
     ) -> SegmentHeader {
         SegmentHeader(
-            from: localPort, to: remotePort, sequence: outgoing.next, acknowledgment: incoming.next, flags: flags,
-            window: window, payloadByteCount: payloadByteCount)
+            from: localPort, to: remotePort, sequence: sequence ?? outgoing.end, acknowledgment: incoming.next,
+            flags: flags, window: window, payloadByteCount: payloadByteCount)
     }
 
     /// Stores `header`. Returns the length of its segment.

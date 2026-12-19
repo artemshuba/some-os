@@ -20,14 +20,31 @@ struct ByteQueue {
     /// Adds the first bytes of `bytes`, as many as there is room for. Returns how many.
     mutating func append(_ bytes: Span<UInt8>) -> Int {
         let added = min(bytes.count, freeCount)
-
-        for index in 0..<added {
-            storage[position(of: count + index)] = bytes[index]
-        }
-
-        count += added
+        place(bytes.extracting(0..<added), at: 0)
+        extend(by: added)
 
         return added
+    }
+
+    /// Puts `bytes` into the free room, `offset` bytes after the queue's last. They are not the queue's
+    /// until ``extend(by:)`` reaches them.
+    ///
+    /// - Precondition: they fit there.
+    mutating func place(_ bytes: Span<UInt8>, at offset: Int) {
+        precondition(offset >= 0 && offset + bytes.count <= freeCount, "bytes are placed only where there is room")
+
+        for index in bytes.indices {
+            storage[position(of: count + offset + index)] = bytes[index]
+        }
+    }
+
+    /// Makes the next `byteCount` bytes of the free room the queue's last.
+    ///
+    /// - Precondition: they have been placed.
+    mutating func extend(by byteCount: Int) {
+        precondition(byteCount >= 0 && byteCount <= freeCount, "a queue does not outgrow its room")
+
+        count += byteCount
     }
 
     /// Copies `byteCount` bytes, from the one at `offset` on, to `outputOffset` in `output`.

@@ -9,4 +9,7 @@ public enum ConnectionEnding: Equatable, Sendable {
 
     /// This side gave the connection up.
     case aborted
+
+    /// The peer stopped answering, or left the connection half closed for too long.
+    case unanswered
 }

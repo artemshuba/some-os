@@ -54,7 +54,7 @@ struct ReceivingTests {
                 .init(
                     bits: [.acknowledge, .push], acknowledgment: 3, window: ConnectionBench.window - 3, payload: [9])
             ])
-        #expect(bench.nanosecondsToDeadline == nil)
+        #expect(bench.nanosecondsToDeadline == ConnectionBench.second, "only the answer is waited for")
     }
 
     @Test func repeatedDataIsAcknowledgedAndNotReadTwice() throws {
@@ -64,18 +64,6 @@ struct ReceivingTests {
 
         #expect(bench.drain() == [.init(acknowledgment: 3, window: ConnectionBench.window - 3)])
         #expect(bench.receive([1, 2, 3, 4, 5]) == .accepted, "the end of it is new")
-        #expect(bench.read() == [1, 2, 3, 4, 5])
-    }
-
-    @Test func dataPastAGapIsAskedForAgain() throws {
-        let bench = try ConnectionBench.established()
-        bench.receive(at: 3, [4, 5])
-
-        #expect(bench.readOutcome() == .empty)
-        #expect(bench.drain() == [.init()], "the first byte is still expected")
-
-        bench.receive([1, 2, 3])
-        bench.receive(at: 3, [4, 5])
         #expect(bench.read() == [1, 2, 3, 4, 5])
     }
 

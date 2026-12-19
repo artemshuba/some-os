@@ -26,6 +26,9 @@ final class ConnectionBench {
     static let acknowledgmentDelay: UInt64 = 200_000_000
     static let timeWait: UInt64 = 60_000_000_000
 
+    /// How long the first answer is waited for.
+    static let second: UInt64 = 1_000_000_000
+
     /// The numbers of the two SYNs, close enough to the last number that any exchange passes it.
     static let hostInitial: UInt32 = .max - 3
     static let peerInitial: UInt32 = .max - 5
@@ -54,10 +57,10 @@ final class ConnectionBench {
             payload: synchronizePayload)
         let checkedLimits = try #require(limits)
         self.limits = checkedLimits
-        connection = try #require(
-            Connection(
-                answering: try SegmentHeader(in: segment.bytes.span),
-                initialSequence: SequenceNumber(rawValue: Self.hostInitial), limits: checkedLimits))
+        connection = Connection(
+            answering: try SegmentHeader(in: segment.bytes.span),
+            initialSequence: SequenceNumber(rawValue: Self.hostInitial), limits: checkedLimits,
+            buffers: ConnectionBuffers(limits: checkedLimits))
     }
 
     /// A connection that both sides know of.
@@ -74,6 +77,20 @@ final class ConnectionBench {
     /// Moves the clock on.
     func wait(nanoseconds: UInt64) {
         now = TransportInstant(nanoseconds: now.nanoseconds + nanoseconds)
+    }
+
+    /// Moves the clock to the moment the connection waits for. Returns how long that took and what the
+    /// connection has to send then, or nil when it waits for nothing.
+    func drainAtDeadline() -> (nanoseconds: UInt64, segments: [Sent])? {
+        guard let nanoseconds = nanosecondsToDeadline else {
+            return nil
+        }
+
+        wait(nanoseconds: nanoseconds - 1)
+        #expect(drain().isEmpty, "nothing goes early")
+        wait(nanoseconds: 1)
+
+        return (nanoseconds, drain())
     }
 
     /// Gives the connection a segment from its peer.

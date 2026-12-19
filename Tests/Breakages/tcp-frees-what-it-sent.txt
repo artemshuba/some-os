@@ -4,6 +4,6 @@ build: build-host-tests
 test: test-host FILTER=TCPTests
 sign: Test bytesAreKeptUntilThePeerHasThem() recorded an issue
 --- old
-            queue.removeFirst(min(acknowledgment.offset(from: unacknowledged), queue.count))
+        queue.removeFirst(min(acknowledgment.offset(from: unacknowledged), queue.count))
 --- new
-            queue.removeFirst(queue.count)
+        queue.removeFirst(queue.count)

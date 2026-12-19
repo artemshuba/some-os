@@ -101,7 +101,15 @@ struct StreamTests {
             default: break
             }
 
+            // Several segments may come before the connection can send.
+            guard random.next(below: 3) == 0 else {
+                continue
+            }
+
             let sent = bench.drain()
+            let holdsData = bench.connection.writableByteCount < ConnectionBench.capacity
+            let maySend = [.established, .closeWait].contains(bench.connection.state)
+            #expect(!maySend || !holdsData || bench.nanosecondsToDeadline != nil, "a stream never stops for good")
             #expect(sent.count <= 6144 / 28 + 2, "no more than was written, and an acknowledgment")
             #expect(sent.allSatisfy { $0.window <= ConnectionBench.window })
             bench.wait(nanoseconds: UInt64(random.next(below: 300_000_000)))

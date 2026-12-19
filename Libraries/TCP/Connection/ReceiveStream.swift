@@ -28,10 +28,20 @@ struct ReceiveStream {
     /// (RFC 5961, 7).
     private static let challengeIntervalNanoseconds: UInt64 = 500_000_000
 
+    /// How many acknowledgments of the same number tell the peer that a segment is lost (RFC 5681, 3.2):
+    /// the first, and three duplicates of it.
+    private static let repetitionsOfLoss = 4
+
     private let limits: ConnectionLimits
 
-    /// The bytes that have come and have not been read.
-    private var queue: ByteQueue
+    /// The bytes that have come and have not been read. Those past a gap lie in its free room.
+    private(set) var queue: ByteQueue
+
+    /// Which bytes past a gap have come, counted from ``next``.
+    private(set) var ranges: ReceivedRanges
+
+    /// The number of the peer's FIN, or nil while it has not come.
+    private var finish: SequenceNumber?
 
     /// The next number expected, `RCV.NXT`.
     private(set) var next: SequenceNumber
@@ -44,6 +54,10 @@ struct ReceiveStream {
 
     /// How many segments with data have come since the last acknowledgment.
     private var unacknowledgedSegmentCount = 0
+
+    /// How many segments past a gap have come since the last acknowledgment. The peer counts what it is
+    /// told of each, so one acknowledgment for all would hide a loss.
+    private var unansweredGapCount = 0
 
     /// When the next acknowledgment of a segment that does not fit may go.
     private var nextChallenge = TransportInstant(nanoseconds: 0)
@@ -71,9 +85,10 @@ struct ReceiveStream {
     }
 
     /// The stream that the SYN at `initial` starts.
-    init(initial: SequenceNumber, limits: ConnectionLimits) {
+    init(initial: SequenceNumber, limits: ConnectionLimits, queue: ByteQueue, ranges: ReceivedRanges) {
         self.limits = limits
-        queue = ByteQueue(capacity: limits.receiveCapacity)
+        self.queue = queue
+        self.ranges = ranges
         next = initial.advanced(by: 1)
         windowEnd = next.advanced(by: limits.windowByteCount)
     }
@@ -94,8 +109,8 @@ struct ReceiveStream {
         return start == 0 || start < window && last >= 0 || start == window && onlyAcknowledges
     }
 
-    /// Takes the data and the FIN of a segment, as far as they are the next expected and in the window.
-    /// Returns whether the FIN was among that.
+    /// Takes the data and the FIN of a segment, as far as they are new and in the window. Data past a gap
+    /// is kept until the gap is filled (RFC 9293, SHLD-31). Returns whether the stream is now whole.
     ///
     /// - Precondition: ``isAcceptable(_:)`` says yes.
     mutating func receive(_ payload: Span<UInt8>, under header: SegmentHeader, now: TransportInstant) -> Bool {
@@ -105,27 +120,41 @@ struct ReceiveStream {
             return false
         }
 
-        let knownCount = next.offset(from: header.sequence)
+        let offset = header.sequence.offset(from: next)
+        // The window is never larger than the room behind it, and nothing follows a FIN.
+        let room = finish.map { min($0.offset(from: next), window) } ?? window
+        let start = min(max(-offset, 0), payload.count)
+        let end = max(min(payload.count, room - offset), start)
+        let place = max(offset, 0)
 
-        // Something before this segment is missing, and the peer has to hear at once what
-        // (RFC 5681, 4.2).
-        guard knownCount >= 0 else {
+        if finishes, end == payload.count {
+            noteFinish(at: header.sequence.advanced(by: payload.count))
+        }
+
+        if place > 0 {
+            // Something before this segment is missing, and the peer has to hear at once what
+            // (RFC 5681, 3.2).
+            if start < end, ranges.insert(place..<place + end - start) {
+                queue.place(payload.extracting(start..<end), at: place)
+            }
+
+            unansweredGapCount = min(unansweredGapCount + 1, Self.repetitionsOfLoss)
             duty = .now
+
             return false
         }
 
-        let start = min(knownCount, payload.count)
-        let end = min(payload.count, start + window)
-
         if start < end {
-            // The window is never larger than the room behind it.
-            next = next.advanced(by: queue.append(payload.extracting(start..<end)))
-            noteData(now: now)
+            let fillsGap = !ranges.isEmpty
+            queue.place(payload.extracting(start..<end), at: 0)
+            let reach = ranges.advance(by: end - start)
+            queue.extend(by: reach)
+            next = next.advanced(by: reach)
+            unansweredGapCount = 0
+            noteData(isUrgent: fillsGap, now: now)
         }
 
-        let isComplete = next == header.sequence.advanced(by: payload.count)
-
-        guard finishes, isComplete, window > 0 else {
+        guard next == finish else {
             // The peer sent what it was not offered.
             if end < payload.count || finishes {
                 duty = .now
@@ -139,6 +168,15 @@ struct ReceiveStream {
         duty = .now
 
         return true
+    }
+
+    /// Remembers where the stream ends, unless that is past the window or before what has come.
+    private mutating func noteFinish(at number: SequenceNumber) {
+        let offset = number.offset(from: next)
+
+        if finish == nil, offset < window, offset >= ranges.end {
+            finish = number
+        }
     }
 
     /// Has the peer told where the stream stands, because it sent a segment that does not fit.
@@ -159,11 +197,11 @@ struct ReceiveStream {
         duty = .now
     }
 
-    /// Has the acknowledgment of new data wait for more, or go when enough has come.
-    private mutating func noteData(now: TransportInstant) {
+    /// Has the acknowledgment of new data wait for more, or go when enough has come or it `isUrgent`.
+    private mutating func noteData(isUrgent: Bool, now: TransportInstant) {
         unacknowledgedSegmentCount += 1
 
-        if unacknowledgedSegmentCount >= Self.segmentsPerAcknowledgment {
+        if isUrgent || unacknowledgedSegmentCount >= Self.segmentsPerAcknowledgment {
             duty = .now
         } else if duty == .none {
             duty = .later(now.advanced(byNanoseconds: limits.acknowledgmentDelayNanoseconds))
@@ -194,6 +232,7 @@ struct ReceiveStream {
     /// Drops what has not been read.
     mutating func discard() {
         queue.removeAll()
+        ranges.removeAll()
     }
 
     // MARK: - Acknowledging
@@ -210,8 +249,9 @@ struct ReceiveStream {
     /// The window to offer in the segment being sent, which also acknowledges all that has come.
     mutating func acknowledge() -> UInt16 {
         windowEnd = offeredEnd
-        duty = .none
         unacknowledgedSegmentCount = 0
+        unansweredGapCount = max(unansweredGapCount - 1, 0)
+        duty = unansweredGapCount > 0 ? .now : .none
 
         return UInt16(window)
     }

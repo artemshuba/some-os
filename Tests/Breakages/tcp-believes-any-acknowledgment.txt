@@ -1,0 +1,11 @@
+why: An acknowledgment of what was never sent would free data that the peer does not have.
+file: Libraries/TCP/Connection/SendStream.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test anAcknowledgmentOfWhatWasNotSentIsAnswered(acknowledgment:) recorded an issue
+--- old
+        acknowledgment.offset(from: end) <= 0
+            && acknowledgment.offset(from: unacknowledged) >= -window.largestByteCount
+--- new
+        acknowledgment.offset(from: end) <= 1_000
+            && acknowledgment.offset(from: unacknowledged) >= -window.largestByteCount

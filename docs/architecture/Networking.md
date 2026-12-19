@@ -113,21 +113,39 @@ the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swif
 
 ## TCP library
 
-[Connection](../../Libraries/TCP/Connection/Connection.swift) is one TCP connection that a peer
-opened: the states of RFC 9293 from the answer to a SYN to TIME-WAIT, without a clock, a link or
-an address. [SendStream](../../Libraries/TCP/Connection/SendStream.swift) keeps written bytes until
-the peer acknowledges them. [ReceiveStream](../../Libraries/TCP/Connection/ReceiveStream.swift)
-keeps bytes until they are read and decides what the peer has to be told. No service uses the
-library yet.
+[ConnectionTable](../../Libraries/TCP/Table/ConnectionTable.swift) holds the TCP connections of one
+address, without a clock or a link. It finds the connection of a segment, opens one for a SYN to a
+listening port and answers what belongs to none with a reset. No service uses the library yet.
+
+Each [Connection](../../Libraries/TCP/Connection/Connection.swift) goes through the states of RFC 9293
+from the answer to a SYN to TIME-WAIT. Its
+[SendStream](../../Libraries/TCP/Connection/SendStream.swift) keeps written bytes until the peer
+acknowledges them, and sends them again when it does not. Its
+[ReceiveStream](../../Libraries/TCP/Connection/ReceiveStream.swift) puts what comes in order, keeps it
+until it is read and decides what the peer has to be told.
 
 The layer below verifies the checksum, which covers the IP addresses, before it parses a
 [SegmentHeader](../../Libraries/TCP/Segments/SegmentHeader.swift), and fills it in after a segment
-leaves. The caller finds the connection of a segment and answers one without a connection with
-`refusal()`. It also chooses the initial sequence number, which strangers must not be able to guess.
+leaves. Give the table every segment that has come, then take `nextSegment` until it returns nil and
+schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent. `nextChange`
+names the connections that need their owner, and each is the owner's until `release`.
 
-Give a connection every segment that has come, then take `nextSegment` until it returns nil and
-schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent.
-
+- **Losses.** The wait for an answer follows RFC 6298: one second at least, doubled each time up to 60.
+  Three duplicate acknowledgments repair a loss sooner (RFC 5681 and 6582). A peer silent for 100
+  seconds loses the connection. Up to four ranges past a gap are kept, and each segment past it is
+  answered, so that the peer sees the loss.
+- **Congestion.** A connection begins with three full segments under way and grows by slow start and
+  congestion avoidance. There is no selective acknowledgment and no window scaling.
+- **Closed windows.** A probe goes after the same growing waits. A peer that answers may keep its window
+  closed for as long as it likes.
+- **Places.** A connection takes its buffers with its place, since a window once offered is not taken
+  back. A SYN without a place is dropped. At most half of the places wait for an answer to the SYN by
+  default, and one that gets none after five retries is free again. A released connection in TIME-WAIT
+  gives its buffers back and leaves a record. The oldest record makes room for a new one.
+- **Cost.** A keyed hash finds a connection and a heap the next deadline, so neither grows with the
+  number of connections as a search would. Connections take turns to send, one segment each.
+- **Initial numbers.** They follow a clock of 4 µs and SipHash-2-4 over both ends (RFC 6528). The
+  16-byte key comes from outside and must be random. The library has no source for one.
 - **Windows.** The receive window never shrinks and grows by a full segment or half the buffer.
   Short segments wait while data is under way, unless `delaysSmallSegments` is off or the stream ends.
 - **Segments that do not fit.** At most they have the peer told where the connection stands. Only
@@ -136,10 +154,13 @@ schedule the next wake-up from `nextDeadline`. A segment that was taken counts a
 - **Departures from RFC 9293.** A pure acknowledgment right at the window's end is taken, since a
   peer that has filled the window sends no other. A repeated SYN has the SYN sent again in the answer.
   Urgent data is read as ordinary data. There is no active open.
-- **Not handled yet.** Lost segments are not sent again, data past a gap is dropped, a closed window
-  is not probed, and congestion is not controlled. FIN-WAIT-2 has no time limit.
+- **Limits chosen here.** FIN-WAIT-2 ends with a reset after 60 seconds without a segment, and TIME-WAIT
+  lasts 60 seconds instead of four minutes. A SYN is given up on after about a minute, not the three
+  that RFC 9293 asks for.
 
-Run `make test-host FILTER=TCPTests` for the state, window and closing tests. Their
+Run `make test-host FILTER=TCPTests` for the tests. In the
+[network model](../../Tests/LibraryTests/TCP/NetworkModel.swift), two connections exchange streams while
+segments are lost, repeated and reordered, the same way for the same seed. In the others, a
 [peer](../../Tests/LibraryTests/TCP/SampleSegment.swift) builds segments without the library, and
 the sequence numbers pass 2³² in every exchange. Several cases follow the conformance tests of
 [gVisor](https://github.com/google/gvisor/tree/master/test/packetimpact/tests) (Apache License 2.0).

@@ -28,4 +28,36 @@ public enum ConnectionState: Equatable, Sendable {
 
     /// The connection is over.
     case closed
+
+    /// Whether the peer may still send data.
+    var takesData: Bool { self == .established || self == .finishWait1 || self == .finishWait2 }
+
+    /// The state once this side has closed. A connection whose peer has not answered stays as it is.
+    var afterClose: ConnectionState {
+        switch self {
+        case .established: .finishWait1
+        case .closeWait: .lastAcknowledgment
+        default: self
+        }
+    }
+
+    /// The state once the peer has acknowledged all this side sent, its FIN included.
+    var afterFinishAcknowledged: ConnectionState {
+        switch self {
+        case .finishWait1: .finishWait2
+        case .closing: .timeWait
+        case .lastAcknowledgment: .closed
+        default: self
+        }
+    }
+
+    /// The state once all the peer sent has come, its FIN included.
+    var afterPeersFinish: ConnectionState {
+        switch self {
+        case .established: .closeWait
+        case .finishWait1: .closing
+        case .finishWait2: .timeWait
+        default: self
+        }
+    }
 }

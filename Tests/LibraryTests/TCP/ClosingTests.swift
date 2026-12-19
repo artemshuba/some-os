@@ -113,9 +113,10 @@ struct ClosingTests {
         bench.receive(Self.finish, at: 2, [3])
 
         #expect(bench.connection.state == .established)
+        #expect(bench.readOutcome() == .empty)
         bench.receive([1, 2])
-        bench.receive(Self.finish, at: 2, [3])
-        #expect(bench.connection.state == .closeWait)
+        #expect(bench.connection.state == .closeWait, "the end came before")
+        #expect(bench.drain() == [.init(acknowledgment: 4, window: ConnectionBench.window - 4)])
         #expect(bench.read() == [1, 2, 3])
     }
 

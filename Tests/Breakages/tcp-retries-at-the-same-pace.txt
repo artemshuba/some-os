@@ -1,0 +1,9 @@
+why: A network that is too slow would get every segment again and again at the same pace, and slow down more.
+file: Libraries/TCP/Connection/RoundTripEstimate.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test eachWaitForAnAnswerIsTwiceAsLong() recorded an issue
+--- old
+        min(interval * backOffFactor, greatestTimeout)
+--- new
+        min(interval, greatestTimeout)
