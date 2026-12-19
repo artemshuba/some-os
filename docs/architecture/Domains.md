@@ -462,9 +462,10 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
   kernel test sets. `sleep(until:)` suspends a task. `Receiver.receive(until:on:)` waits for a
   message and returns nil when the deadline came first, so one task can wait for events and for the
   nearest of its own deadlines, which may move closer each time. A grant is only lent, so a second
-  task could not take the clock from it. A queued message comes before a deadline that has passed,
-  and a deadline is a lower bound: the scheduler looks at the clocks at each switch, usually once a
-  tick. A wait with a deadline leaves its waker in the channel alone. The clock keeps the wait's id
+  task could not take the clock from it. With a deadline, the receiver checks for a queued message
+  first, then cancellation, then the deadline, both on entry and when it resumes. A deadline is a
+  lower bound. The scheduler looks at the clocks at each switch, usually once a tick. A wait with a
+  deadline leaves its waker in the channel alone. The clock keeps the wait's id
   and the channel's slot, and ends the wait there as a cancellation does, so the task wakes once. A
   task that a message woke takes its deadline back from the clock.
 - **Its console.** `Console.write` reaches `DomainServices` with the slot name; the line goes

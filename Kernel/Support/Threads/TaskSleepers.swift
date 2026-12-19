@@ -62,8 +62,14 @@ public struct TaskSleepers<Element> {
     /// earliest first.
     @discardableResult
     public mutating func removeAll(where isLeaving: (Element) -> Bool) -> [Element] {
-        let leaving = entries.filter { isLeaving($0.element) }.map { $0.element }
-        entries.removeAll { isLeaving($0.element) }
+        var leaving: [Element] = []
+
+        entries.removeAll { entry in
+            guard isLeaving(entry.element) else { return false }
+            leaving.append(entry.element)
+            return true
+        }
+
         return leaving
     }
 

@@ -62,7 +62,7 @@ public struct Receiver<Message: Transferable & ~Copyable>: ~Copyable, Transferab
     ///
     /// - Throws: ``ChannelError/closed`` when no sender is left and nothing is queued,
     ///   ``ChannelError/cancelled`` when the task was cancelled before or while it waited; a message
-    ///   already queued when it asks still comes first.
+    ///   queued when the task first checks or resumes still comes first.
     public func receive(
         until deadline: ClockInstant?, on clock: borrowing MonotonicClock
     ) async throws(ChannelError) -> Message? {
@@ -94,7 +94,16 @@ public struct Receiver<Message: Transferable & ~Copyable>: ~Copyable, Transferab
                 return nil
             }
 
-            try await ChannelWait.suspend(.receive, on: slot, until: bound)
+            do throws(ChannelError) {
+                try await ChannelWait.suspend(.receive, on: slot, until: bound)
+            } catch {
+                // A sender can queue a message before the cancelled task resumes.
+                guard error == .cancelled, let message = receiveWithoutWaiting() else {
+                    throw error
+                }
+
+                return message
+            }
         }
     }
 

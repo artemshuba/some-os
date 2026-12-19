@@ -126,7 +126,11 @@ enum SetClockChecks {
             return failure
         }
 
-        return await failureOfSleeps(on: bench)
+        if let failure = await failureOfSleeps(on: bench) {
+            return failure
+        }
+
+        return await failureOfCancellation(on: bench)
     }
 
     /// A message that comes before the deadline, and one that comes with it.
@@ -175,6 +179,30 @@ enum SetClockChecks {
         }
 
         return nil
+    }
+
+    /// On the kernel executor the receiver cannot resume between the send and cancellation.
+    private static func failureOfCancellation(on bench: Bench) async -> StaticString? {
+        let cancelled = Task { await bench.waitForMessage(until: 31) }
+        await Task.yield()
+        guard bench.clock.waitCount == 1 else { return "the cancelled receiver never waited" }
+        cancelled.cancel()
+        bench.time.nanoseconds = 31
+
+        guard await cancelled.value == .failure(.cancelled), bench.clock.waitCount == 0 else {
+            return "a deadline won over cancellation or left a wait"
+        }
+
+        let sent = Task { await bench.waitForMessage(until: 32) }
+        await Task.yield()
+        guard bench.clock.waitCount == 1 else { return "the second receiver never waited" }
+        guard bench.sender.sendWithoutWaiting(3) else { return "the message could not be queued" }
+        sent.cancel()
+        bench.time.nanoseconds = 32
+
+        guard await sent.value == .message(3) else { return "cancellation won over an already queued message" }
+
+        return bench.clock.waitCount == 0 ? nil : "a cancelled receiver left its deadline"
     }
 
     /// Sleeps: one cancelled, one whose clock another holder leaves, and one by a right not held.
