@@ -18,7 +18,7 @@ FULL_BOOTS = sum(planner["GUESTS"][name] for name in planner["FULL"])
 
 class SelectionTests(unittest.TestCase):
     def test_session_profile(self):
-        for path in ("Tests/UEFI/Session.swift", "Tests/UEFI/session.py"):
+        for path in ("Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift", "Tests/UEFI/session.py"):
             self.assertEqual(plan([path])[1:], (["lint", "test-session"], 1))
         self.assertIn("test-session", plan(["Domains/Services/Terminal/Terminal.swift"])[1])
 
@@ -94,9 +94,9 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("test-console-host", targets)
 
     def test_aggregate_must_invoke_the_changed_rule(self):
-        edits = {"test-store", "test-console-host", "test-terminal", "test-keyboard"}
+        extra = {"test-console-host", "test-terminal", "test-keyboard", "test-session"}
+        edits = {"test-store"} | extra
         _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
-        extra = {"test-console-host", "test-terminal", "test-keyboard"}
         self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
         self.assertEqual(count, FULL_BOOTS + sum(planner["GUESTS"][name] for name in extra))
 

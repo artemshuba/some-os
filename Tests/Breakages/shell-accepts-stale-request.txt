@@ -1,0 +1,9 @@
+why: A dead sender can still have a shutdown request in the queue.
+file: System/Sessions/ShellEndpoint.swift
+build: session-kernel
+test: test-session
+sign: dispatched stale shell request
+--- old
+        guard isLive else { return nil }
+--- new
+        guard phase != .ended else { return nil }

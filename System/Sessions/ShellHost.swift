@@ -6,7 +6,7 @@ import Terminal
 import someOS
 
 /// Owns console effects. The interpreter supplies text and requests, never authority.
-enum ShellHost {
+struct ShellHost: ~Copyable {
     private enum Step {
         case proceed
         case shutdown
@@ -18,32 +18,45 @@ enum ShellHost {
     static func run<Interpreter: DomainProgram>(
         _ interpreter: Interpreter.Type, rights: ShellRights, on console: inout BootSession
     ) where Interpreter.Grant == ShellGrant {
-        let lives = ShellLives(rights: rights)
-        let supervisor = Supervisor(TypedDomain(name: interpreter.name))
+        var host = ShellHost(interpreter, rights: rights)
+        while host.step(on: &console) { Scheduler.sleep(ticks: 1) }
+        host.stop(on: &console)
+    }
+
+    let lives: ShellLives
+    let supervisor: Supervisor
+    private var preferKeyboard = true
+    private var welcomed = false
+    private var result = Step.proceed
+
+    init<Interpreter: DomainProgram>(_ interpreter: Interpreter.Type, rights: ShellRights)
+    where Interpreter.Grant == ShellGrant {
+        lives = ShellLives(rights: rights)
+        supervisor = Supervisor(TypedDomain(name: interpreter.name))
+        supervisor.mayRestart = lives.mayRestart
         supervisor.whenLetGo = lives.end
         supervisor.start(interpreter, grantingEachLife: lives.grant)
-        var preferKeyboard = true
-        var welcomed = false
-        let result: Step
-        while true {
-            guard !lives.failedStart, let endpoint = lives.current else {
-                if supervisor.gaveUp {
-                    result = .failure("shell recovery failed: restart limit\n")
-                } else if lives.failedStart || !welcomed {
-                    result = .failure("shell startup failed: ended before ready\n")
-                } else {
-                    result = .failure("shell session failed: interpreter exited\n")
-                }
-                break
-            }
-            let step = service(endpoint, on: &console, welcomed: &welcomed, preferKeyboard: &preferKeyboard)
-            guard case .proceed = step else {
-                result = step
-                break
-            }
-            Scheduler.sleep(ticks: 1)
-        }
+    }
 
+    /// One turn of the boot thread. A terminal result closes admission permanently.
+    mutating func step(on console: inout BootSession) -> Bool {
+        guard case .proceed = result else { return false }
+        guard !lives.failedStart, let endpoint = lives.current else {
+            if supervisor.gaveUp {
+                result = .failure("shell recovery failed: restart limit\n")
+            } else if lives.failedStart || !welcomed {
+                result = .failure("shell startup failed: ended before ready\n")
+            } else {
+                result = .failure("shell session failed: interpreter exited\n")
+            }
+            return false
+        }
+        result = Self.service(endpoint, on: &console, welcomed: &welcomed, preferKeyboard: &preferKeyboard)
+        if case .proceed = result { return true }
+        return false
+    }
+
+    consuming func stop(on console: inout BootSession) {
         console.stopInput()
         supervisor.stop()
         lives.end()
@@ -107,9 +120,8 @@ enum ShellHost {
             preferKeyboard.toggle()
             _ = batch.append(byte)
         }
-        if batch.count > 0 {
-            endpoint.phase = .processing
-            guard endpoint.send(.bytes(batch)) else { return .failure("shell input failed: channel closed\n") }
+        if batch.count > 0 && !endpoint.submit(batch) {
+            return .failure("shell input failed: channel closed\n")
         }
         return .proceed
     }
@@ -120,19 +132,21 @@ enum ShellHost {
     ) -> Step {
         guard endpoint.isLive else { return .proceed }
         let reply: ShellResult
-        if !endpoint.rights.allows(operation) {
-            reply = .refused
-        } else {
-            switch operation {
-            case .summary:
-                console.summary()
-                reply = .done
-            case .launch:
-                reply = ForegroundProgram.run(.version, named: "version", for: endpoint, on: &console)
-            case .powerOff:
-                _ = endpoint.send(.completion(.done))
-                return .shutdown
+        switch operation {
+        case .summary where endpoint.rights.summary:
+            console.summary()
+            reply = .done
+        case .launch(let id):
+            if let program = endpoint.start(id) {
+                reply = program.finish(on: &console)
+            } else {
+                reply = .refused
             }
+        case .powerOff where endpoint.rights.powerOff:
+            _ = endpoint.send(.completion(.done))
+            return .shutdown
+        default:
+            reply = .refused
         }
         // Draining or writing may have yielded to a supervisor that revoked this grant.
         guard endpoint.isLive else { return .proceed }

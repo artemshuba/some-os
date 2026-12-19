@@ -1,0 +1,9 @@
+why: Revoking the shell leaves a foreground writer waiting for room forever.
+file: System/Sessions/ShellEndpoint.swift
+build: session-kernel
+test: test-session
+sign: shell left blocked writer running
+--- old
+        child?.stop()
+--- new
+        child = nil

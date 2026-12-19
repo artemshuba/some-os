@@ -208,7 +208,7 @@ composition_build() {
 check_composition() {
     check "the direct composition includes guest scenarios" composition_build direct ""
     check "the guarded composition excludes guest scenarios" composition_build efi-test "-DEFI_KERNEL -DEFI_TEST"
-    check "the session composition uses isolated test peers" composition_build efi-test "-DEFI_KERNEL -DSESSION_TEST" session
+    check "the session composition uses isolated test peers" composition_build swift-apps "-DEFI_KERNEL -DSESSION_TEST" session
     check "the product excludes guarded settings and payloads" composition_build product "-DEFI_KERNEL"
     check "the direct composition returns after EFI" composition_build direct ""
 }

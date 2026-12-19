@@ -52,8 +52,9 @@ def problems(profile, folder):
             found.append(f"missing {label} {source}")
         for source in sorted(actual - expected):
             found.append(f"unexpected {label} {source}")
-        if ("Tests/UEFI/Session.swift" in paths) != session:
-            found.append(f"wrong session fixture {label} for {profile}")
+        for source in ("Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift"):
+            if (source in paths) != session:
+                found.append(f"wrong {source} {label} for {profile}")
         if not any(item.startswith("Kernel/Core/") for item in paths):
             found.append(f"no kernel {label}")
         if direct:

@@ -25,41 +25,49 @@ public enum Shell: DomainProgram {
             try await grant.output.send(.prompt)
             try await grant.output.send(.batchComplete)
             while case .bytes(let batch) = try await grant.input.receive() {
-                var echo = ShellBytes()
-                for index in 0..<batch.count {
-                    let byte = batch[index]
-                    let edit = line.receive(byte)
-                    if case .ignore = edit { continue }
-                    if case .echo = edit {
-                        // Each input byte contributes at most one byte to this run.
-                        guard echo.append(byte) else { return }
-                        continue
-                    }
-                    if echo.count > 0 {
-                        try await grant.output.send(.text(echo))
-                        echo = ShellBytes()
-                    }
-                    switch edit {
-                    case .erase:
-                        try await grant.output.send(.erase)
-                        continue
-                    case .tooLong:
-                        try await grant.output.send(.lineBreak)
-                        try await grant.write("Command too long.\n")
-                    case .submit(let bytes):
-                        try await grant.output.send(.lineBreak)
-                        guard try await grant.execute(Command.parse(bytes)) else { return }
-                    case .ignore, .echo: break
-                    }
-                    try await grant.output.send(.prompt)
-                }
-                if echo.count > 0 { try await grant.output.send(.text(echo)) }
-                try await grant.output.send(.batchComplete)
+                guard try await process(batch, line: &line, grant: grant) else { return }
             }
         } catch {
             // Closing the endpoint discards the rest of the batch and the partial line.
             return
         }
+    }
+
+    /// A shutdown or a closed peer discards the suffix without sending a boundary.
+    static func process(_ batch: ShellBytes, line: inout ConsoleLine, grant: borrowing ShellGrant)
+        async throws(ChannelError) -> Bool
+    {
+        var echo = ShellBytes()
+        for index in 0..<batch.count {
+            let byte = batch[index]
+            let edit = line.receive(byte)
+            if case .ignore = edit { continue }
+            if case .echo = edit {
+                // Each input byte contributes at most one byte to this run.
+                guard echo.append(byte) else { return false }
+                continue
+            }
+            if echo.count > 0 {
+                try await grant.output.send(.text(echo))
+                echo = ShellBytes()
+            }
+            switch edit {
+            case .erase:
+                try await grant.output.send(.erase)
+                continue
+            case .tooLong:
+                try await grant.output.send(.lineBreak)
+                try await grant.write("Command too long.\n")
+            case .submit(let bytes):
+                try await grant.output.send(.lineBreak)
+                guard try await grant.execute(Command.parse(bytes)) else { return false }
+            case .ignore, .echo: break
+            }
+            try await grant.output.send(.prompt)
+        }
+        if echo.count > 0 { try await grant.output.send(.text(echo)) }
+        try await grant.output.send(.batchComplete)
+        return true
     }
 }
 

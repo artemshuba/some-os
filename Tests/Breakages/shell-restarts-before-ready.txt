@@ -1,0 +1,9 @@
+why: A fault before readiness mints another grant and hides the startup failure.
+file: System/Sessions/ShellHost.swift
+build: session-kernel
+test: test-session
+sign: restarted before shell readiness
+--- old
+        supervisor.mayRestart = lives.mayRestart
+--- new
+        supervisor.mayRestart = nil

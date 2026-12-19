@@ -52,6 +52,10 @@ final class Supervisor {
     /// Set before the start.
     var whenLetGo: (() -> Void)?
 
+    /// An owner can decline recovery after a fault, for example before readiness.
+    /// Set before start. Runs on the watch thread under the kernel lock and must never wait.
+    var mayRestart: (() -> Bool)?
+
     /// Whether it was asked to stop the domain, the restarts it may still make, and so what follows a life.
     private var state = SupervisionState(
         budget: RestartBudget(limit: Supervisor.restartLimit, windowTicks: Supervisor.restartWindowTicks))
@@ -148,7 +152,8 @@ final class Supervisor {
         let ending = domain.join()
         record(ending)
 
-        switch state.nextStep(afterFault: ending.isFaultInCode, atTick: InterruptPath.tickCount) {
+        let recoverable = ending.isFaultInCode && mayRestart?() != false
+        switch state.nextStep(afterFault: recoverable, atTick: InterruptPath.tickCount) {
         case .startNextLife:
             return true
 

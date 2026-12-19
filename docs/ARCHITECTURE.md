@@ -79,7 +79,8 @@ Adding an executable to the bundle grants no permission to start it.
    and the help text and request in [Shell](../Domains/Services/Shell/Shell.swift). For `version`
    the request names program 16. [ShellHost](../System/Sessions/ShellHost.swift) checks the
    endpoint's explicit permission and target before starting [ForegroundProgram](../System/Sessions/ForegroundProgram.swift).
-   Extend both the permission check and the permitted target mapping when exposing another program.
+   To grant another command, add its program and diagnostic name to the owning
+   [profile](../System/Profiles/Interactive.swift) in `ShellRights.programs`.
    A bundle entry alone supplies no launch right.
 5. **Tests.** `BundleListTests` compares the declaration with both enums.
    [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.
@@ -119,8 +120,8 @@ whatever the profile.
 | --- | --- | --- | --- |
 | `direct` | `direct` | 0–15 | `make build` and `run`, and the self-test kernels that run the direct sequence |
 | `product` | `commands` | 16 | `efi-kernel`, the image, `run-uefi` and `run-keyboard` |
-| `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel and the separate session fixture |
-| `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel |
+| `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel |
+| `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel and the separate session fixture |
 | `empty` | None | None | The graphics, network and domain-stops kernels, and the self-test kernels that stop first |
 
 The build selects a system profile separately from the executable inventory.

@@ -4,19 +4,19 @@ import ShellSession
 import Support
 import someOS
 
+/// A command the session can launch, with its trusted diagnostic name.
+struct ShellProgram {
+    let program: BundledProgram
+    let name: StaticString
+
+    static var version: ShellProgram { ShellProgram(program: .version, name: "version") }
+}
+
 /// The profile grants operations to one server endpoint. A number in a message grants nothing.
 struct ShellRights {
     let summary: Bool
-    let version: Bool
+    let programs: [ShellProgram]
     let powerOff: Bool
-
-    func allows(_ operation: ShellOperation) -> Bool {
-        switch operation {
-        case .summary: summary
-        case .launch(let id): version && id == BundledProgram.version.rawValue
-        case .powerOff: powerOff
-        }
-    }
 }
 
 /// One life, shared by the boot thread and the supervisor under the kernel lock.
@@ -27,8 +27,8 @@ final class ShellEndpoint {
     let started = InterruptPath.tickCount
     var phase = Phase.starting
     var child: HardwareDomain?
-    private var input: Sender<ShellInput>?
-    private var output: Receiver<ShellOutput>?
+    private(set) var input: Sender<ShellInput>?
+    private(set) var output: Receiver<ShellOutput>?
 
     init(rights: ShellRights) {
         self.rights = rights
@@ -57,6 +57,21 @@ final class ShellEndpoint {
         isLive && input?.sendWithoutWaiting(message) == true
     }
 
+    /// Admit a single batch. Only the matching boundary permits the next one.
+    func submit(_ batch: ShellBytes) -> Bool {
+        guard phase == .idle, send(.bytes(batch)) else { return false }
+        phase = .processing
+        return true
+    }
+
+    /// Resolve only granted IDs, before allocating even the writer for the child.
+    func start(_ id: UInt64) -> ForegroundProgram? {
+        guard phase == .processing, isLive, child == nil,
+            let grant = rights.programs.first(where: { $0.program.rawValue == id })
+        else { return nil }
+        return ForegroundProgram(grant, for: self)
+    }
+
     /// The boot thread may be draining the child while the supervisor revokes this life.
     /// Only that reader joins the child, before it can admit another life.
     func end() {
@@ -75,6 +90,12 @@ final class ShellLives {
 
     init(rights: ShellRights) {
         self.rights = rights
+    }
+
+    /// A startup fault is terminal. Do not spend the restart budget or mint a new grant.
+    func mayRestart() -> Bool {
+        guard let current else { return false }
+        return current.phase != .starting && current.phase != .ended
     }
 
     func grant(for domain: TypedDomain) -> ShellGrant {

@@ -239,7 +239,10 @@ retains the demonstrations and storage tests.
 The [firmware Shell](Domains/Services/Shell/Shell.swift) is a supervised typed
 domain. It exchanges bounded messages with [ShellHost](System/Sessions/ShellHost.swift),
 which owns the console and enforces the rights selected by the interactive profile.
-Run `make test-session` for the startup deadline, fallback and shutdown checks.
+Run `make test-session` for startup deadlines, fallback, denied effects,
+foreground failures, Shell recovery and shutdown. Its isolated EFI profile
+uses the `swift-apps` inventory. Only the interactive profile sets the product's
+[command permissions](System/Profiles/Interactive.swift).
 The session starts [version](Commands/Version/Version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
 for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays, strings and
