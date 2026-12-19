@@ -253,7 +253,7 @@ imports the module and the kernel links the archive.
 | Design choice | When to revisit it |
 | --- | --- |
 | Threads are cooperative: round robin with no priorities; a thread that never yields keeps the CPU. | A kernel thread that must run on time. |
-| A sleeper is woken only when the scheduler looks: at a switch, or by the idle thread after an interrupt, so up to a tick late; the sleep list is a sorted array. | Timekeeping finer than a tick, or many sleepers. |
+| The scheduler checks sleepers at a switch or when an interrupt wakes an idle thread. The sorted sleep list orders deadlines. The tick interval gives no upper bound on [time to resume](../TESTING.md#task-wake-latency). | Timekeeping finer than a tick, or many sleepers. |
 | An event remembers at most one signal. A broadcast wakes only current waiters. | A semaphore's count. |
 | One kernel executor thread serves global jobs. A long job can delay other kernel tasks. Domain jobs run on their own domain threads. | A task that must run on time, or tasks on several CPUs. |
 | A task's deadline is looked at only at switches; no one-shot timer for the nearest one. | A task that must wake on time to less than a tick. |

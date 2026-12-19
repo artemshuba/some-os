@@ -615,6 +615,9 @@ SELFTEST_KERNELS_SWIFT_APPS := swift-apps
 SELFTEST_KERNELS_DIRECT := panic core-fault thread-overflow domain-kernel-trap stack-starvation console-writers \
 	task-switch exception-migration disk-departures short-replies storage-faults storage-limits storage-space \
 	large-values storage-recovery storage-replay
+SELFTEST_KERNELS += wake-latency
+SELFTEST_KERNELS_EMPTY += wake-latency
+SELFTEST_KERNEL_DEFINES_wake-latency := -DSELFTEST_WAKE_LATENCY
 SELFTEST_PROFILED_KERNELS := $(SELFTEST_KERNELS_EMPTY) $(SELFTEST_KERNELS_SWIFT_APPS) $(SELFTEST_KERNELS_DIRECT)
 
 $(if $(filter-out $(SELFTEST_KERNELS),$(SELFTEST_PROFILED_KERNELS)),$(error self-test kernels with a program \
@@ -717,6 +720,7 @@ test:
 	@$(MAKE) --no-print-directory test-thread-overflow
 	@$(MAKE) --no-print-directory test-domain-kernel-trap
 	@$(MAKE) --no-print-directory test-task-switch
+	@$(MAKE) --no-print-directory test-wake-latency
 	@$(MAKE) --no-print-directory test-stack-starvation
 	@$(MAKE) --no-print-directory test-console-writers
 	@$(MAKE) --no-print-directory test-swift-apps
@@ -1572,6 +1576,17 @@ test-domain-stops:
 		--domain-faults "$$(sed -n 's/^$(STOPS_FAULTS_LINE) //p' $(BUILD_DIR)/boot-test/domain-stops/serial.log)" \
 		$(call preemption-point,$(BUILD_DIR)/selftest-domain-stops/kernel.elf) \
 		$(BUILD_DIR)/boot-test/domain-stops/qemu.log
+
+.PHONY: test-wake-latency
+# test-wake-latency: measure task wake delay on one and two cores. WAKE_SERIES=full repeats each boot three times.
+test-wake-latency:
+	python3 -I Tests/Boot/wake-latency-test.py
+	@$(MAKE) --no-print-directory selftest-kernel-wake-latency
+	python3 -I $(BUNDLE_CHECK) empty $(BUILD_DIR)/selftest-wake-latency
+	python3 -I Tests/Boot/wake-latency.py $(BUILD_DIR)/selftest-wake-latency/kernel.elf \
+		$(BUILD_DIR)/boot-test/wake-latency $(BOOT_TIMEOUT_SECONDS) $(TICK_INTERRUPTS) \
+		$(SYSTEM_NAME) $(or $(WAKE_SERIES),sample) \
+		$(call preemption-point,$(BUILD_DIR)/selftest-wake-latency/kernel.elf)
 
 # test-task-switch: boots a kernel built to call `Scheduler.yield()` from a task after the
 # demonstrations, and expects the scheduler's panic for a task that switches its thread, raised in

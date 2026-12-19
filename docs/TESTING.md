@@ -282,6 +282,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-panic` | A kernel built to panic is recognized: three ticks, then the reason `deliberate panic for the boot test`, then the power-off. | Another outcome or reason. |
 | `test-hang` | A kernel built to halt is recognized as a hang after its banner, with no marker, no panic and no exception. | Any of those seen. |
 | `test-trap` | A failed run-time check prints its panic line with the trap's syndrome, at the Swift line that failed. | Another line, syndrome or source line. |
+| `test-wake-latency` | [Task wake latency](#task-wake-latency) on one and two cores, idle and with VirtIO interrupts. | Early wake, missing samples, wrong workload, retained resources or failed boot checks. |
 | `test-fault`, `test-fault-null`, `test-fault-write`, `test-fault-execute`, `test-fault-overflow` | Each fault the kernel's mappings make (a read of the closed upper half, a read near address zero, a write to code, a branch to data, a push below the boot stack) prints its panic line with the reason, address and syndrome `Tests/Boot/check-fault.sh` names, and the core QEMU's log says took the fault (a thread runs on any core), takes that one exception and powers off. | `check-fault.sh` names the field that differs. |
 | `test-core-fault` | A read near address zero on the second core, as soon as it enables interrupts, is reported from that core's own fault stack: the panic line names core 1, the boot core stops before it prints (no `CORES_NOT_STOPPED_LINE`), and that core takes the exception and powers off. | As the fault tests. |
 | `test-thread-overflow` | Recursion on a thread's stack faults in the guard of the first free slot after one idle thread per core and the executor. The expected slot is `QEMU_CORES + 1` (3 with two cores). | As the fault tests. |
@@ -362,6 +363,34 @@ extra return through `arch_preempted` when a preempted job resumes.
   and preemption returns (`--preemption-point`). The expected fault count is
   `STORE_DOMAIN_CPU_FAULTS` on a fresh disk or `DOMAIN_CPU_FAULTS` on the null disk,
   where the storage commit is skipped.
+
+### Task wake latency
+
+`make test-wake-latency` boots the same empty self-test kernel four times. Each
+core count (one or two) runs once idle and once with a single typed driver.
+[WakeLoad](../Tests/Guest/Domains/WakeLoad/WakeLoad.swift) repeatedly submits
+one 4096-byte page to the VirtIO entropy device and checks the completion length.
+QEMU permits 4096 bytes per 10 ms. In each block of ten consecutive pairs,
+the guest must serve at least one device interrupt under load and none at idle.
+Stopping the driver must reset the device and return the page.
+
+[WakeLatency](../Tests/Guest/Boot/Timing/WakeLatency.swift) alternates 5 and 15 ms
+requests to `Task.sleep(for:)`, discards four warm-up pairs and keeps 100 pairs.
+It reads the guest counter immediately around the call, including submission and
+executor delay. Only after the last wake does it print the requested duration,
+start and resume counts, boot-core ticks and device interrupts per sample.
+See `build/boot-test/wake-latency/<trial>-<cores>-<load>/serial.log`.
+
+[The checker](../Tests/Boot/wake-latency.py) rounds each requested interval up to
+whole counter units and subtracts the resulting deadline from the resume count.
+It rejects early wakes. For each duration per boot it reports nearest-rank p50,
+p95, p99 and maximum lateness in milliseconds, the number strictly late and the
+number more than one extra tick late (10 ms at 100 Hz). Long delays are observations.
+Each boot must still pass the exception checks and power off within 30 seconds.
+`make test-wake-latency WAKE_SERIES=full` runs three rounds, reports every boot
+and gives each metric's range across rounds. Host elapsed time does not enter
+the calculation. Single-threaded TCG, its virtual clock and the host's scheduling
+can all influence the measurements.
 
 ## Graphics
 

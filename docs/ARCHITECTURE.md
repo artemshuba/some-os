@@ -196,7 +196,8 @@ at the same time. The scheduler can preempt that execution at a timer tick.
 Interrupt handlers acknowledge devices and publish bounded state. Work that requires
 allocation, scheduling or Swift continuations runs in thread context. The kernel's
 executor connects Swift tasks to those threads. The [scheduling guide](architecture/Scheduling.md)
-follows an interrupt through to a resumed thread or task.
+follows an interrupt through to a resumed thread or task. The [wake latency
+test](TESTING.md#task-wake-latency) measures the delay through task execution.
 
 ## Modules and the build
 

@@ -1,4 +1,7 @@
-#if !(EFI_KERNEL || GRAPHICS_DEMO)
+#if SELFTEST_WAKE_LATENCY
+    /// The timing kernel runs without any other demonstration.
+    typealias DirectBoot = WakeLatency
+#elseif !(EFI_KERNEL || GRAPHICS_DEMO)
     import Drivers
 
     /// The direct boot, which the direct test image and its self-test variants run once the cores have
