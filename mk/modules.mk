@@ -77,7 +77,10 @@ DOMAIN_CHECK := Tools/check-domain.sh
 
 # domain-sources: the sources of the domain $(1). The terminal and the graphics demonstration also
 # draw the console's glyphs, which the build generates.
-domain-sources = $(sort $(wildcard $(DOMAIN_FOLDER_$(1))/*.swift)) \
+# Test peers compile under their own service's domain restrictions, outside Core.
+SESSION_PEERS := Terminal Compositor
+session-peer = $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),$(if $(filter $(1),$(SESSION_PEERS)),Tests/Guest/Peers/$(1)Peer.swift))
+domain-sources = $(call session-peer,$(1)) $(sort $(wildcard $(DOMAIN_FOLDER_$(1))/*.swift)) \
 	$(if $(filter Terminal GraphicsDemo,$(1)),$(CONSOLE_BITMAP))
 
 # MARK: - Checks

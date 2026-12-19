@@ -6,26 +6,6 @@ import Support
 import Terminal
 import someOS
 
-/// Wait for input that the owner cannot send before readiness.
-private enum SilentTerminal: DomainProgram {
-    static let name: StaticString = "silent terminal"
-
-    static func run(_ grant: borrowing TerminalGrant) async {
-        _ = try? await grant.input.receive()
-    }
-}
-
-/// Keep the only surface while waiting for a second one. The stream stays open.
-private enum StalledCompositor: DomainProgram {
-    static let name: StaticString = "stalled compositor"
-
-    static func run(_ grant: borrowing CompositorGrant) async {
-        guard let surface = try? await grant.surfaces.receive() else { return }
-        guard let _ = try? await grant.surfaces.receive() else { return }
-        try? await grant.shown.send(surface)
-    }
-}
-
 /// One firmware boot, with the same device ports reused across independent sessions.
 enum SystemProfile {
     private enum Scenario { case normal, refused, silent, pressure, stalled, cancelled }

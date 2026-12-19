@@ -35,7 +35,7 @@ set -u
 
 # What the scratch copy holds: everything `make build` reads, each at its own path, the concurrency
 # runtime's source archive included, at the path the Makefile names.
-COPIED_PATHS='Makefile mk Kernel System Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools'
+COPIED_PATHS='Makefile mk Kernel System Libraries Protocols Domains Commands Runtime Tests/Guest Tests/UEFI Fonts Tools'
 DOWNLOADS_DIR=artifacts/downloads
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.
@@ -201,13 +201,14 @@ bundles() {
 # Reuse one folder so stale guest modules and EFI test payloads are present when building the product.
 composition_build() {
     scratch_make build "PROGRAM_PROFILE=$1" "VARIANT_DEFINES=$2" &&
-        python3 -I Tests/Build/check-core-inputs.py "$1" "$scratch/build" >> "$output" 2>&1 &&
+        python3 -I Tests/Build/check-core-inputs.py "${3:-$1}" "$scratch/build" >> "$output" 2>&1 &&
         python3 -I Tests/Programs/check-bundle.py "$1" "$scratch/build" >> "$output" 2>&1
 }
 
 check_composition() {
     check "the direct composition includes guest scenarios" composition_build direct ""
     check "the guarded composition excludes guest scenarios" composition_build efi-test "-DEFI_KERNEL -DEFI_TEST"
+    check "the session composition uses isolated test peers" composition_build efi-test "-DEFI_KERNEL -DSESSION_TEST" session
     check "the product excludes guarded settings and payloads" composition_build product "-DEFI_KERNEL"
     check "the direct composition returns after EFI" composition_build direct ""
 }

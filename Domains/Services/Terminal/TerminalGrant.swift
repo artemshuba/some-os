@@ -16,7 +16,7 @@ public struct TerminalGrant: ~Copyable, Sendable {
     let presented: Sender<Int>
 
     /// Output from the boot session.
-    public let input: Receiver<TerminalPacket>
+    let input: Receiver<TerminalPacket>
 
     /// Transfers the surface to the compositor and back.
     let surfaces: Sender<Surface>
