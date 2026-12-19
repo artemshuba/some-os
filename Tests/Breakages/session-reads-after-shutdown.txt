@@ -2,7 +2,7 @@ why: The session invites another command after committing to power off.
 file: System/Sessions/ShellHost.swift
 build: session-kernel
 test: test-session
-sign: output after shutdown
+sign: interactive stop
 --- old
         case .shutdown: console.write("Powering off\n")
 --- new
