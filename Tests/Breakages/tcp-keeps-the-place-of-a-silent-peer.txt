@@ -1,0 +1,9 @@
+why: SYNs that nobody follows up would take every place for good, and no one could connect.
+file: Libraries/TCP/Table/ConnectionTable.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test aPlaceComesBackWhenNobodyAnswers() recorded an issue
+--- old
+            places[slot].isReleased = connection.state == .closed
+--- new
+            places[slot].isReleased = false

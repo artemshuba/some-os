@@ -72,7 +72,7 @@ Review the relevant sections before changing the build or the kernel.
   destroy neighboring data. Never load a direct kernel that expects all RAM to be available.
 - EDK II marks the PL031 node disabled. The direct clock demonstration requires it. The
   persistent boot thread only needs the architectural timer, which the tree enables.
-- The direct boot pool of 12 tables runs out on the 256 MiB firmware map. Compare the
+- Fragmented firmware maps can exhaust a pool sized for direct boot. Compare the
   partial 2 MiB ranges in the captured map and the `EFI_TEST` table count before changing
   the EFI pool. Treat table exhaustion as a boot error.
 - Comparing Swift Strings for commands can pull in Unicode normalization symbols absent in
@@ -303,7 +303,8 @@ Review the relevant sections before changing the build or the kernel.
   lower left quarter in it at twice its size (QEMU 11.1.4, observed 2026-12-14 with
   `screencapture`). With `zoom-to-fit=on`, resizing the window once makes it show the whole screen
   scaled to the window; without it, the window has no such scaling. `make run-display` turns it on
-  and holds the screen thirty seconds, time to drag a corner.
+  and holds the screen thirty seconds, time to drag a corner. The desktop launcher
+  also [sizes its own QEMU window](architecture/Graphics.md#desktop) when macOS allows it.
 - **The display test replaces `-monitor none`.** `QEMU_MACHINE_FLAGS` turns the monitor off;
   `with-monitor` swaps that for a Unix socket, so a change to the flags' monitor spelling breaks
   the swap, and the capture then finds no socket.

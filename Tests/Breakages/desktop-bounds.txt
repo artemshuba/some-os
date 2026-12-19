@@ -1,0 +1,9 @@
+why: An over-height mode can enter page accounting.
+file: Libraries/SomeGraphics/Windows/DesktopSize.swift
+build: build-host-tests
+test: test-host FILTER=DesktopTests
+sign: Test desktopLimitsAndWorkArea() recorded an issue
+--- old
+    public static let maximumHeight = 2160
+--- new
+    public static let maximumHeight = 2161

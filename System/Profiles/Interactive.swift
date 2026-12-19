@@ -46,8 +46,7 @@ enum SystemProfile {
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
         var session = BootSession(
             port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display)
-        let rights = ShellRights(summary: true, catalog: [.version], launches: [.version], powerOff: true)
-        ShellHost.run(Shell.self, rights: rights, on: &session)
+        ShellHost.run(Shell.self, rights: .interactive, on: &session)
         _ = session.finish()
         powerOff()
     }

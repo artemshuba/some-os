@@ -14,12 +14,15 @@ struct LayerDisplay: ~Copyable {
     private(set) var ready: UInt64 = 0
     private(set) var completed: UInt64 = 0
 
+    private let size: DesktopSize
     private let links: Receiver<DisplayLink?>
     private var connection: DisplayConnection?
-    private var output: LayerOutput?
+    private(set) var output: LayerOutput?
+    var cursor: Point?
     private var recoveryReported = false
 
-    init(_ links: consuming Receiver<DisplayLink?>) {
+    init(_ links: consuming Receiver<DisplayLink?>, size: DesktopSize = .demo) {
+        self.size = size
         self.links = links
     }
 
@@ -34,7 +37,7 @@ struct LayerDisplay: ~Copyable {
                 life += 1
                 guard let frame = try? await link.frames.receive() else { continue }
                 connection = DisplayConnection(life: life, link: link, frame: consume frame)
-                output = try? LayerOutput(width: Screen.width, height: Screen.height)
+                output = try? LayerOutput(width: size.width, height: size.height, logicalSize: size)
                 return output != nil
             } catch {
                 return false
@@ -52,7 +55,7 @@ struct LayerDisplay: ~Copyable {
             let work = back.withBytes { base in
                 front.withBytes { top in
                     frame.withMutableBytes { bytes in
-                        try? output?.draw(scene, back: base, front: top, into: &bytes)
+                        try? output?.draw(scene, back: base, front: top, into: &bytes, cursor: cursor)
                     }
                 }
             }
@@ -69,6 +72,12 @@ struct LayerDisplay: ~Copyable {
 
             completed = grant.now()
             connection = consume current
+            // A cursor or animation frame can be the first completed retry on a new life.
+            if life > 1 && !recoveryReported {
+                recoveryReported = true
+                try? await grant.recovered.send(true)
+            }
+
             if intermediate { return true }
 
             count += 1
@@ -77,15 +86,39 @@ struct LayerDisplay: ~Copyable {
                 "pass \(count) \(work.cleared) \(work.sampled) \(hash) copy \(copied) transfer \(Screen.frameByteCount) life \(life)"
             )
 
-            // Recovery may have arrived in connect() during a retry, ahead of the wake event.
-            if life > 1 && !recoveryReported {
-                recoveryReported = true
-                try? await grant.recovered.send(true)
-            }
-
             return true
         }
 
+        return false
+    }
+
+    /// A desktop repaint uses the same link, fence and retry rule as the retained scene.
+    mutating func desktop(_ state: borrowing DesktopState, _ root: borrowing PageBuffer) async -> Bool {
+        while var current = connection.take() {
+            guard var frame = current.frame.take() else { return false }
+            let painted = root.withBytes { wallpaper in
+                state.withImage(.back) { back in
+                    state.withImage(.front) { front in
+                        frame.withMutableBytes { bytes in
+                            (try? output?.desktop(
+                                state.manager, wallpaper: wallpaper, back: back, front: front,
+                                font: state.font, into: &bytes)) != nil
+                        }
+                    }
+                }
+            }
+            guard painted else { return false }
+            do throws(ChannelError) {
+                try await current.link.drawn.send(frame)
+                current.frame = try await current.link.frames.receive()
+            } catch {
+                guard await connect() else { return false }
+                continue
+            }
+            connection = consume current
+            count += 1
+            return true
+        }
         return false
     }
 }

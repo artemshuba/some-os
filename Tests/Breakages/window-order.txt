@@ -1,0 +1,9 @@
+why: Keep the focused window behind the other client.
+file: Libraries/SomeGraphics/Windows/WindowManager.swift
+build: build-host-tests
+test: test-host FILTER=WindowTests
+sign: Test compositionAndPickingAgreeOnStacking() recorded an issue
+--- old
+                order: owner == top ? 1 : 0, content: owner)
+--- new
+                order: owner == top ? 0 : 1, content: owner)

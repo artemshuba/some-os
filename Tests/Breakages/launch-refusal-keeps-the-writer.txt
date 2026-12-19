@@ -1,0 +1,9 @@
+why: A box refused a thread keeps its console writer open. Its foreground reader waits forever before joining.
+file: Kernel/Core/Domains/HardwareDomain.swift
+build: selftest-kernel-stack-starvation
+test: test-launch-slots
+sign: BOOT TEST: hang (expected pass)
+--- old
+            DomainRegistry.end(domain.holder)
+--- new
+            DomainRegistry.end(domain.holder, sparing: domain.handles)

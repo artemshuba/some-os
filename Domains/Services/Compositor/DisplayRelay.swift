@@ -17,7 +17,7 @@ final class DisplayRelay: Sendable {
         self.events = events
     }
 
-    /// Announce lives by negative sequence number. A final nil ends a pending connection.
+    /// Announce lives by sequence number. A final nil ends a pending connection.
     func listen() async {
         var life = 0
 
@@ -26,13 +26,13 @@ final class DisplayRelay: Sendable {
 
             do throws(ChannelError) {
                 try await links.send(consume link)
-                try await events.send(Pair(-life, nil))
+                try await events.send(Pair(.display(life), nil))
             } catch {
                 return
             }
         }
 
         try? await links.send(nil)
-        try? await events.send(Pair(-life - 1, nil))
+        try? await events.send(Pair(.display(life + 1), nil))
     }
 }

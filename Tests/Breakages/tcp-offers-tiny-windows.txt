@@ -1,0 +1,9 @@
+why: A window that gains a few bytes at a time has the peer send as few in each segment.
+file: Libraries/TCP/Connection/ReceiveStream.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test theWindowNeverShrinksAndOpensByWholeSegments() recorded an issue
+--- old
+        let worthwhile = min(limits.segmentByteCount, limits.receiveCapacity / Self.worthwhileRoomDivisor)
+--- new
+        let worthwhile = 1

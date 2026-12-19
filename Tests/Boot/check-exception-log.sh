@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks QEMU's exception log of a boot test: which exceptions the kernel took.
 #
-# Usage: check-exception-log.sh --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]
+# Usage: check-exception-log.sh --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes|--foreground]
 #                                [--domain-faults <n>] [--preemption-point <address>] [--cores <n>]
 #                                <qemu.log>
 #
@@ -27,7 +27,8 @@
 # returns to EL0 are set aside, and every rule above is checked on the rest, the kernel's own.
 # On several cores the twins must overlap: a second entry to EL0 before the first exit, with
 # every entry matched by an exit by the end of the demonstration.
-# Without it, any exception from EL0 fails the check.
+# --foreground requires a single active EL0 application, including on SMP.
+# Without either flag, any exception from EL0 fails the check.
 #
 # A typed domain's code runs at EL1, and the kernel contains its failed run-time checks and its stack
 # overflows (Kernel/Core/Domains/OwnCode.swift): each is a breakpoint or a data abort taken from EL1
@@ -138,7 +139,7 @@ DATA_ABORT='[Data Abort]'
 # MARK: - Check
 
 usage() {
-    echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes]" >&2
+    echo "usage: $0 --expect power-off|none|fault:<name> [--interrupts <n>] [--boxes|--foreground]" >&2
     echo "       [--domain-faults <n>] [--preemption-point <address>] [--cores <n>] <qemu.log>" >&2
     exit 2
 }
@@ -149,8 +150,9 @@ expected=''
 # The fewest IRQs that must precede the power-off; empty when the log may hold no IRQ.
 minimum_interrupts=''
 
-# Whether boxes ran: 1 with --boxes, else 0.
+# Foreground sessions serialize programs. The direct twins must still overlap.
 boxes=0
+foreground=0
 domain_faults=''
 
 # The preemption point's address as QEMU writes it, without leading zeros; empty without
@@ -165,6 +167,7 @@ while [ $# -gt 1 ]; do
         --expect) [ $# -gt 2 ] && [ -z "$expected" ] || usage; expected="$2"; shift 2 ;;
         --interrupts) [ $# -gt 2 ] && [ -z "$minimum_interrupts" ] || usage; minimum_interrupts="$2"; shift 2 ;;
         --boxes) [ "$boxes" -eq 0 ] || usage; boxes=1; shift ;;
+        --foreground) [ "$boxes" -eq 0 ] || usage; boxes=1; foreground=1; shift ;;
         --domain-faults) [ $# -gt 2 ] && [ -z "$domain_faults" ] || usage; domain_faults="$2"; shift 2 ;;
         --preemption-point) [ $# -gt 2 ] && [ -z "$preemption_point" ] || usage; preemption_point="$2"; shift 2 ;;
         --cores) [ $# -gt 2 ] && [ -z "$cores" ] || usage; cores="$2"; shift 2 ;;
@@ -291,7 +294,11 @@ if [ "$boxes" -eq 1 ]; then
                 print peak + 0
             }
         ' "$log") || fail "unbalanced entries and exits at EL0"
-        [ "$peak" -ge 2 ] || fail "no overlapping runs at EL0"
+        if [ "$foreground" -eq 1 ]; then
+            [ "$peak" -eq 1 ] || fail "expected one foreground program at a time"
+        else
+            [ "$peak" -ge 2 ] || fail "no overlapping runs at EL0"
+        fi
     fi
 else
     [ $((box_call_count + box_other_count)) -eq 0 ] ||

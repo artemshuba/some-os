@@ -1,0 +1,9 @@
+why: A refused launch prints the right reason but leaves the caller unable to distinguish thread exhaustion from a loader error.
+file: Kernel/Core/Domains/HardwareDomain.swift
+build: selftest-kernel-stack-starvation
+test: test-launch-slots
+sign: PANIC: box did not report thread slot exhaustion
+--- old
+            domain.ending = .threadUnavailable(error)
+--- new
+            domain.ending = .notStarted(reason: error.reason)

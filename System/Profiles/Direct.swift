@@ -9,7 +9,9 @@ enum SystemProfile {
             NetworkDemonstration.run(over: machine.network, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
         #elseif GRAPHICS_DEMO
-            GraphicsBoot.run(over: machine.gpu, writingTo: &machine.console)
+            GraphicsBoot.run(
+                over: machine.gpu, keyboard: machine.keyboard, pointer: machine.pointer,
+                cores: cores, memoryMiB: machine.memoryMiB, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
         #elseif SELFTEST_DOMAIN_STOPS
             DomainStopsDemonstration.run(over: machine.entropy, writingTo: &machine.console)

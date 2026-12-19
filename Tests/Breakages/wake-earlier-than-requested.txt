@@ -1,0 +1,9 @@
+why: The task appears to return before its requested deadline, even though the kernel still passes boot.
+file: Tests/Guest/Boot/Timing/WakeLatency.swift
+build: selftest-kernel-wake-latency
+test: test-wake-latency
+sign: WAKE: early return at sample 0
+--- old
+                field(reading.resumed, to: &console)
+--- new
+                field(reading.start, to: &console)

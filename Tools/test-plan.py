@@ -26,7 +26,7 @@ GUESTS = {
     "test-boot-smp4": 1, "test-boot-max": 1, "test-panic": 1, "test-hang": 1, "test-trap": 1,
     "test-fault": 1, "test-fault-null": 1, "test-fault-write": 1, "test-fault-execute": 1,
     "test-fault-overflow": 1, "test-core-fault": 1, "test-thread-overflow": 1, "test-domain-kernel-trap": 1,
-    "test-stack-starvation": 1, "test-console-writers": 1, "test-domain-stops": 1, "test-task-switch": 1,
+    "test-stack-starvation": 2, "test-console-writers": 1, "test-domain-stops": 1, "test-task-switch": 1,
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
@@ -57,6 +57,8 @@ DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Bu
 GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
           **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session",
                                     "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
+# Five boots per entry path and one incompatible note. Neither aggregate runs this mixed suite.
+GUESTS["test-image-extent"] = 11
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
 RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-uefi", "test-uefi-direct"}
@@ -70,30 +72,36 @@ FALLBACK = "Shared code or unknown path"
 # independent of arbitrary file names, including when a file no longer exists.
 RULES = {
     "Documentation": set(),
+    "Heap retention": {"test-heap-retention"},
     "Console unit tests": {"test-console-host"},
     "Text rendering": CONSOLE,
-    "Shared glyphs": CONSOLE | {"test-graphics", "test-hosted-seam"},
-    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers"},
+    "Shared glyphs": CONSOLE | {"test-desktop", "test-graphics", "test-hosted-seam"},
+    "Graphics": DOMAIN | {"test-host", "test-graphics", "test-layers", "test-pointer", "test-desktop"},
+    "Desktop": {"test-desktop"},
+    "Pointer": {"test-pointer", "test-desktop"},
     "Layers": {"test-layers"},
-    "Display lives": DISPLAY | {"test-layers", "test-uefi-kernel"},
+    "Display lives": DISPLAY | {"test-desktop", "test-layers", "test-uefi-kernel"},
     "Direct profile": {"test"},
     "Graphics capture": {"test-graphics"},
-    "Shared capture": {"test-display", "test-graphics", "test-layers"},
-    "Shell": DOMAIN | {"test-console-host", "test-uefi-kernel"},
+    "Shared capture": {"test-desktop", "test-display", "test-graphics", "test-layers"},
+    "Shell": DOMAIN | {"test-desktop", "test-console-host", "test-uefi-kernel"},
     "Session lifetime": {"test-session"},
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
     "Network link": DOMAIN | {"test-host", "test-net"},
-    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-keyboard", "test-session"},
+    "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
+    "Product test helpers": {"test-console-host", "test-uefi-kernel", "test-desktop"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
-    "Display and console": DISPLAY | {"test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
+    "Display and console": DISPLAY | {"test-desktop", "test-pointer", "test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
     "Direct display": DISPLAY,
     "Firmware loader and handoff": FIRMWARE,
+    "Image extent fixtures": {"test-image-extent"},
     "Storage": STORE,
     "Block device and storage": STORE | {"test-disk-departures", "test-short-replies"},
     "Disk refusal checks": {"test-harness", "test-unfit-disks"},
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
+    "Wake latency": {"test-wake-latency"},
     "Host unit tests": {"test-host"},
     "Test harness": {"test-harness"},
     **{f"Recipe for {target}": {target} for target in RECIPES},
@@ -104,6 +112,8 @@ RULES = {
 
 
 def classify(path):
+    if path in ("Tests/Boot/heap-retention.py", "Tests/Guest/Boot/Memory/HeapRetention.swift"):
+        return "Heap retention"
     if path.startswith("Tests/Build/guests/") and path.endswith(".txt"):
         return "Test harness"
     if path in ("README.md", "AGENTS.md", "CLAUDE.md", "READ_FIRST_PROJECT_CONTEXT.md",
@@ -116,17 +126,23 @@ def classify(path):
         return "Firmware loader and handoff"
     if path in ("Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"):
         return "Shared glyphs"
+    if path in ("Tools/run-desktop.py", "Tools/DesktopWindow.swift", "Tests/Boot/check-desktop.py",
+                "Tests/Guest/Boot/Graphics/DesktopBoot.swift",
+                "Tests/Guest/Boot/Graphics/DesktopHost.swift"):
+        return "Desktop"
+    if path in ("Tests/Boot/check-pointer.py", "Tests/Guest/Boot/Graphics/InputLives.swift"):
+        return "Pointer"
     if path.startswith(("Libraries/SomeGraphics/", "Tests/Guest/Domains/GraphicsDemo/")) or (
-            path == "Tests/Guest/Boot/Graphics/GraphicsBoot.swift"):
+            path in ("Tests/Guest/Boot/Graphics/GraphicsBoot.swift", "Tests/Guest/Boot/Graphics/LayerBoot.swift")):
         return "Graphics"
     if path.startswith("Tools/LayerViewer/") or path in (
         "Tests/Boot/check-layers.py", "Tests/Boot/motion-metrics.py",
-        "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
+        "Tests/Guest/Boot/Graphics/FrameTimer.swift",
     ):
         return "Layers"
     if path.startswith(("Libraries/ShellSyntax/", "Protocols/ShellSession/", "Domains/Services/Shell/")) or path in (
-        "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift",
-        "System/Sessions/ShellAdmission.swift", "System/Sessions/ShellProgram.swift",
+        "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift", "System/Sessions/ShellRights.swift",
+        "System/Sessions/ShellAdmission.swift", "System/Sessions/ShellProgram.swift", "System/Sessions/LaunchDecision.swift",
         "Tests/Build/Rejected/Domain/ShellOpensConsole.swift",
     ):
         return "Shell"
@@ -153,6 +169,7 @@ def classify(path):
     if path.startswith(("Domains/Drivers/NetworkDevice/", "Tests/Guest/Domains/NetworkProbe/",
                         "Domains/Services/NetworkService/",
                         "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
+                        "Libraries/TCP/", "Tests/LibraryTests/TCP/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
         "Tests/Guest/Boot/Network/NetworkDemonstration.swift", "Tests/Guest/Boot/Network/NetworkLife.swift",
         "Tests/Guest/Boot/Network/NetworkObservations.swift",
@@ -169,10 +186,11 @@ def classify(path):
         "System/Sessions/KeyboardInput.swift", "Tests/UEFI/keyboard.py"
     ):
         return "Keyboard and terminal"
+    if path == "Tests/UEFI/product.py":
+        return "Product test helpers"
     if path in ("System/Profiles/Interactive.swift",
                 "System/Sessions/BootSession.swift", "System/Startup/GraphicalOutput.swift",
-                "System/Sessions/ForegroundProgram.swift",
-                "Tests/UEFI/product.py"):
+                "System/Sessions/ForegroundProgram.swift"):
         return "Console session"
     # Commands and the Swift runtime run in the product. Only the Swift programs' kernel carries the Swift
     # test programs.
@@ -187,10 +205,16 @@ def classify(path):
         "Tests/Guest/Boot/InputDemonstration.swift",
     ) or (path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Swift application tests"
+    if path.startswith("Tests/Guest/Domains/WakeLoad/") or path in (
+        "Tests/Guest/Boot/Timing/WakeLatency.swift", "Tests/Boot/wake-latency.py", "Tests/Boot/wake-latency-test.py"
+    ):
+        return "Wake latency"
     if path.startswith(("Domains/Services/Compositor/", "Domains/Drivers/Display/", "Protocols/Screen/")):
         return "Display and console"
     if path.startswith("Tests/Guest/Domains/Painter/") or path == "Tests/Guest/Boot/DisplayDemonstration.swift":
         return "Direct display"
+    if path == "Tests/UEFI/image-extent.py":
+        return "Image extent fixtures"
     if path.startswith("Loader/") or path in (
         "Tools/uefi-image.py", "Tools/uefi-layout.py", "Tools/run-uefi.py", "Tools/check-payload.py",
         "Tests/UEFI/boot.py", "Tests/UEFI/kernel.S", "Tests/UEFI/kernel.ld"

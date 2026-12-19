@@ -10,6 +10,7 @@ struct FirmwareMemoryTests {
     private static let header = page
     private static let map = header + page
     private static let slotPages = 4
+    private static let imageBytes = UInt64(slotPages * page)
     private static let bankPages = 32
     private static let first = 0x4000_0000
     private static let ram = address(0)..<address(bankPages)
@@ -69,9 +70,24 @@ struct FirmwareMemoryTests {
         }
     }
 
+    @Test func requiresCoverageOfTheEntireImageReservation() throws {
+        var blob = Self.window()
+        let wider = Self.imageBytes + UInt64(Self.page)
+
+        for size in [0, Self.imageBytes - 1, wider, UInt64.max - UInt64(Self.page - 1)] {
+            #expect(Plan(blob, header: Self.header, ram: Self.ram, imageBytes: size) == nil)
+        }
+
+        // The conventional page at index 8 becomes the last loader page.
+        Self.put(2, at: Self.map + 5 * 48, in: &blob, size: 4)
+        let plan = try #require(Plan(blob, header: Self.header, ram: Self.ram, imageBytes: wider))
+        #expect(plan.nextRun(from: Self.ram.lowerBound) == Self.address(11)..<Self.address(13))
+    }
+
     @Test(arguments: [40, 48])
     func coalescesBeforeChoosingBitmap(stride: Int) throws {
-        let plan = try #require(Plan(Self.window(stride: stride), header: Self.header, ram: Self.ram))
+        let blob = Self.window(stride: stride)
+        let plan = try #require(Plan(blob, header: Self.header, ram: Self.ram, imageBytes: Self.imageBytes))
         let expected = [8..<9, 11..<13, 14..<18, 19..<32]
         var cursor = Self.ram.lowerBound
         for pages in expected {
@@ -97,9 +113,10 @@ struct FirmwareMemoryTests {
         for (offset, value, width) in changes {
             var blob = Self.window()
             Self.put(value, at: offset, in: &blob, size: width)
-            #expect(Plan(blob, header: header, ram: Self.ram) == nil, "offset \(offset), value \(value)")
+            let plan = Plan(blob, header: header, ram: Self.ram, imageBytes: Self.imageBytes)
+            #expect(plan == nil, "offset \(offset), value \(value)")
         }
-        #expect(Plan(Self.window(dynamic: true), header: header, ram: Self.ram) == nil)
+        #expect(Plan(Self.window(dynamic: true), header: header, ram: Self.ram, imageBytes: Self.imageBytes) == nil)
     }
 
     @Test func respectsReservationBlockAndAttributes() throws {
@@ -116,12 +133,12 @@ struct FirmwareMemoryTests {
         Self.put(UInt64(1).bigEndian, at: offset + 8, in: &blob)
         Self.put(1 << 63 | 8, at: Self.map + 4 * 48 + 32, in: &blob)
         Self.put(0, at: Self.map + 2 * 48 + 32, in: &blob)
-        let plan = try #require(Plan(blob, header: Self.header, ram: Self.ram))
+        let plan = try #require(Plan(blob, header: Self.header, ram: Self.ram, imageBytes: Self.imageBytes))
         #expect(plan.nextRun(from: Self.ram.lowerBound) == nil)
 
         Self.put(Self.address(7).rawValue.bigEndian, at: offset, in: &blob)
-        #expect(Plan(blob, header: Self.header, ram: Self.ram) == nil)
+        #expect(Plan(blob, header: Self.header, ram: Self.ram, imageBytes: Self.imageBytes) == nil)
         blob.setHeader(.memoryReservationOffset, to: 41)
-        #expect(Plan(blob, header: Self.header, ram: Self.ram) == nil)
+        #expect(Plan(blob, header: Self.header, ram: Self.ram, imageBytes: Self.imageBytes) == nil)
     }
 }

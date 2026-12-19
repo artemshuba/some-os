@@ -1,0 +1,9 @@
+why: Tablet calibration loses the rightmost pixel.
+file: Libraries/SomeGraphics/Layers/PointerDecoder.swift
+build: build-host-tests
+test: test-host FILTER=PointerTests
+sign: Test tabletEndpointsAreInclusive() recorded an issue
+--- old
+            if code == InputCode.x { dx = Self.map(value, left, right, size.width - 1) - x }
+--- new
+            if code == InputCode.x { dx = Self.map(value, left, right, size.width - 2) - x }

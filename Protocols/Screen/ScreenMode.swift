@@ -1,16 +1,16 @@
+import SomeGraphics
 import someOS
 
 /// The first scanout, in pixels. Bound each axis before forming a byte or page count.
 public struct ScreenMode: BitwiseCopyable, Equatable, Transferable {
     /// Largest supported allocation, rounded up to whole pages.
-    public static var maximumPages: Int { pages(width: maximumWidth, height: maximumHeight) }
+    public static var maximumPages: Int {
+        pages(width: DesktopSize.maximumWidth, height: DesktopSize.maximumHeight)
+    }
 
-    private static let maximumWidth = 3840
-    private static let maximumHeight = 2160
-
-    /// Size of each tightly packed row and number of rows.
-    public let width: Int
-    public let height: Int
+    public let size: DesktopSize
+    public var width: Int { size.width }
+    public var height: Int { size.height }
 
     /// Pages of one surface or attached frame, including the final partial page.
     public var pages: Int { Self.pages(width: width, height: height) }
@@ -25,11 +25,8 @@ public struct ScreenMode: BitwiseCopyable, Equatable, Transferable {
 
     /// Accepts non-standard aspect ratios and dimensions within the supported envelope.
     public init?(width: Int, height: Int) {
-        guard (640...Self.maximumWidth).contains(width), (480...Self.maximumHeight).contains(height) else {
-            return nil
-        }
-        self.width = width
-        self.height = height
+        guard let size = DesktopSize(width: width, height: height) else { return nil }
+        self.size = size
     }
 
     private static func pages(width: Int, height: Int) -> Int {

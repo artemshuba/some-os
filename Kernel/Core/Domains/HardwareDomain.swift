@@ -86,7 +86,7 @@ final class HardwareDomain {
     /// The console's input a read of the box waits on, while it does.
     private var readingFrom: ConsoleInput?
 
-    /// The box's thread, from ``start(_:running:argument:words:handing:)`` on.
+    /// The box's thread, absent when the scheduler refused its stack.
     private var thread: KernelThread?
 
     /// How the box ended, once it has.
@@ -132,6 +132,7 @@ final class HardwareDomain {
     /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`). With
     /// `words`, it starts with them on its stack, their count in x1 and their list's address in x2;
     /// without, both registers are zero. A nil among `capabilities` leaves its handle naming nothing.
+    /// If there is no stack, its writers close before return and joining reports the refusal.
     static func start(
         _ name: StaticString,
         running program: BundledProgram,
@@ -143,7 +144,15 @@ final class HardwareDomain {
             name: name, program: program, argument: argument ?? program.argument, words: words,
             capabilities: capabilities)
 
-        domain.thread = Scheduler.spawn(name) { domain.ending = domain.live() }
+        do {
+            domain.thread = try Scheduler.spawnIfStackFree(name) { domain.ending = domain.live() }
+        } catch {
+            // No thread will enter live() to close the grants. A parent draining a console before
+            // joining must see its writer close even when the child never ran.
+            DomainRegistry.end(domain.holder)
+            domain.ending = .threadUnavailable(error)
+        }
+
         return domain
     }
 

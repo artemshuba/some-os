@@ -1,0 +1,12 @@
+why: The first page in the second leaf of a large data section loses its write permission.
+file: Kernel/Arch/aarch64/Boot/boot.S
+build: build
+test: image-extent-fixtures PROFILE=direct
+sign: the kernel image is not protected as it was linked
+--- old
+    str     x4, [x13, x3, lsl #3]
+--- new
+    cmp     x3, #512
+    b.ne    9f
+    orr     x4, x4, #(1 << 7)
+9:  str     x4, [x13, x3, lsl #3]

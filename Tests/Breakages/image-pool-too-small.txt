@@ -1,0 +1,9 @@
+why: Accepting one fewer table lets a two-leaf image run out before the early console is mapped.
+file: Kernel/Arch/aarch64/Boot/kernel.ld
+build: build
+test: image-extent-fixtures PROFILE=direct
+sign: linker accepted short-pool
+--- old
+ASSERT(STUB_TABLE_COUNT + 2 <= BOOT_TABLE_COUNT, "insufficient boot tables for image and early console")
+--- new
+ASSERT(STUB_TABLE_COUNT + 1 <= BOOT_TABLE_COUNT, "insufficient boot tables for image and early console")

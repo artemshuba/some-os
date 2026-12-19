@@ -12,7 +12,7 @@
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := Ethernet IPv4 StoreFormat StoreTrace KeyboardLayout RasterText SomeGraphics ShellSyntax
+SWIFT_LIBRARIES := Ethernet IPv4 TCP StoreFormat StoreTrace KeyboardLayout RasterText SomeGraphics ShellSyntax
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -41,7 +41,7 @@ DRIVER_DOMAINS_FOLDER := Domains/Drivers
 SERVICE_DOMAINS := Storage Compositor Terminal NetworkService Shell
 SERVICE_DOMAINS_FOLDER := Domains/Services
 GUEST_DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Filler Checker Scribe Author Reader \
-	Hoarder Churner Streamer Inspector Replayer NetworkProbe Painter GraphicsDemo
+	Hoarder Churner Streamer Inspector Replayer NetworkProbe Painter GraphicsDemo WakeLoad
 GUEST_DOMAINS_FOLDER := Tests/Guest/Domains
 DOMAIN_GROUPS := DRIVER_DOMAINS SERVICE_DOMAINS GUEST_DOMAINS
 
@@ -75,13 +75,13 @@ KERNEL_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(KERNEL_DOMAIN_GROUPS)
 PRODUCT_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(PRODUCT_DOMAIN_GROUPS))
 DOMAIN_CHECK := Tools/check-domain.sh
 
-# domain-sources: the sources of the domain $(1). The terminal and the graphics demonstration also
+# domain-sources: the sources of the domain $(1). The terminal, compositor and graphics demonstration also
 # draw the console's glyphs, which the build generates.
 # Test peers compile under their own service's domain restrictions, outside Core.
 SESSION_PEERS := Terminal Compositor Shell
 session-peer = $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),$(if $(filter $(1),$(SESSION_PEERS)),Tests/Guest/Peers/$(1)Peer.swift))
 domain-sources = $(call session-peer,$(1)) $(sort $(wildcard $(DOMAIN_FOLDER_$(1))/*.swift)) \
-	$(if $(filter Terminal GraphicsDemo,$(1)),$(CONSOLE_BITMAP))
+	$(if $(filter Terminal GraphicsDemo Compositor,$(1)),$(CONSOLE_BITMAP))
 
 # MARK: - Checks
 

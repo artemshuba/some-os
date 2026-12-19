@@ -24,7 +24,8 @@ class SelectionTests(unittest.TestCase):
 
     def test_shell_modules(self):
         for path in ("Libraries/ShellSyntax/Command.swift", "Protocols/ShellSession/Messages.swift",
-                     "Domains/Services/Shell/Shell.swift", "System/Sessions/ShellEndpoint.swift"):
+                     "Domains/Services/Shell/Shell.swift", "System/Sessions/ShellEndpoint.swift",
+                     "System/Sessions/ShellRights.swift"):
             self.assertTrue({"test-console-host", "test-fixture", "test-hosted-seam", "test-uefi-kernel"}
                             <= set(plan([path])[1]), path)
         for folder in ("ShellSyntax", "ShellSession"):
@@ -55,6 +56,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(set(children), planner["PRODUCT"])
         self.assertEqual(sum(planner["GUESTS"][goal] for goal in children), planner["GUESTS"]["test-uefi-kernel"])
 
+    def test_wake_latency(self):
+        for path in ("Tests/Guest/Boot/Timing/WakeLatency.swift", "Tests/Guest/Domains/WakeLoad/WakeLoad.swift",
+                     "Tests/Boot/wake-latency.py", "Tests/Boot/wake-latency-test.py"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-wake-latency"], 4))
+        self.assertIn("test", plan(["Kernel/Core/Concurrency/KernelClock.swift"])[1])
+
     def test_independent_registrations(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
@@ -68,9 +75,18 @@ class SelectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 planner["register_leaves"](dict.fromkeys(planner["PRODUCT"] | {"test-boot"}, 1), folder)
 
+    def test_heap_retention(self):
+        for path in ("Tests/Boot/heap-retention.py", "Tests/Guest/Boot/Memory/HeapRetention.swift"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-heap-retention"], 2))
+
     def test_no_changes_or_documentation(self):
         self.assertEqual(plan([])[1:], ([], 0))
         self.assertEqual(plan(["README.md", "docs/images/boot.png"])[1:], (["lint"], 0))
+
+    def test_extent_fixtures_run_across_both_boot_paths(self):
+        fixture = "Tests/UEFI/image-extent.py"
+        self.assertEqual(plan([fixture])[1:], (["lint", "test-image-extent"], 11))
+        self.assertEqual(plan([fixture, "Kernel/Arch/aarch64/Boot/kernel.ld"])[2], FULL_BOOTS + 11)
 
     def test_font_and_its_packaged_license(self):
         self.assertEqual(plan(["Fonts/SwiftBird.txt"])[1:], (["lint", "test-console-host", "test-terminal"], 8))
@@ -84,12 +100,12 @@ class SelectionTests(unittest.TestCase):
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
-        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 13)
+        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 23)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 18)
+        self.assertEqual(count, 28)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 56)
+        self.assertEqual(count, 66)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -110,6 +126,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_network_uses_both_device_orders_and_shared_transport_keeps_every_consumer(self):
         for path in ("Libraries/IPv4/IPv4Interface.swift", "Tests/LibraryTests/IPv4/EchoTests.swift",
+                     "Libraries/TCP/Connection/Connection.swift", "Tests/LibraryTests/TCP/ClosingTests.swift",
                      "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
                      "Tests/Guest/Boot/Network/NetworkLife.swift", "Tests/Guest/Boot/Network/NetworkObservations.swift",
                      "Tests/Guest/Boot/Network/IPv4Demonstration.swift", "Tests/Guest/Boot/Network/IPv4Life.swift",
@@ -125,7 +142,7 @@ class SelectionTests(unittest.TestCase):
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
-        self.assertEqual(count, 9)
+        self.assertEqual(count, 19)
         for target in ("test-host", "test-hosted-seam", "test-net", "test-graphics", "test-layers"):
             self.assertEqual(targets.count(target), 1)
 
@@ -154,19 +171,23 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Programs/swift-input-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Guest/Boot/InputDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
-        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 13)
+        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 23)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
     def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
         for path in ["Tests/Guest/Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
                      "Tests/Guest/Boot/Graphics/GraphicsBoot.swift"]:
             _, targets, count = plan([path])
-            self.assertEqual(count, 7)
-            self.assertTrue({"test-host", "test-hosted-seam", "test-graphics", "test-layers"} <= set(targets))
+            self.assertEqual(count, 17)
+            self.assertTrue({"test-host", "test-hosted-seam", "test-desktop", "test-graphics", "test-layers"} <= set(targets))
         for path in ["Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"]:
-            self.assertEqual(plan([path])[2], 13)
+            self.assertEqual(plan([path])[2], 20)
+        for path in ["Tests/Boot/check-desktop.py", "Tools/run-desktop.py", "Tools/DesktopWindow.swift"]:
+            self.assertEqual(plan([path])[1:], (["lint", "test-desktop"], 7))
+        self.assertEqual(set(plan(["Tests/Boot/check-pointer.py"])[1]), {"lint", "test-pointer", "test-desktop"})
         self.assertEqual(plan(["Tests/Boot/check-graphics.py"])[2], 5)
-        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 8)
+        self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 15)
+        self.assertIn("test-desktop", plan(["Tests/UEFI/product.py"])[1])
         for path in ["Tools/LayerViewer/Canvas.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
                      "Tests/Boot/motion-metrics.py", "Tests/Boot/check-layers.py"]:
             self.assertEqual(plan([path])[2], 2)
@@ -185,6 +206,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(consumers["RasterText"], {"Terminal"})
         self.assertEqual(consumers["KeyboardLayout"], {"Keyboard"})
         self.assertEqual(consumers["Screen"], {
+            "Keyboard", "Tests/Guest/Boot/Graphics/InputLives.swift",
+            "Tests/Guest/Boot/Graphics/DesktopBoot.swift", "Tests/Guest/Boot/Graphics/DesktopHost.swift",
             "Terminal", "Display", "Compositor", "Painter", "System/Sessions/BootSession.swift",
             "System/Startup/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
             "System/Startup/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",
@@ -408,6 +431,11 @@ class DaytimeTests(unittest.TestCase):
     def test_program_loading_boots_the_refusal_of_an_absent_program(self):
         targets, _ = self.choose({"Kernel/Arch/aarch64/Box/BundledProgram.swift"})
         self.assertTrue({"test-boot", "test-swift-apps", "test-console-writers"} <= set(targets))
+
+    def test_box_launch_boots_both_stack_limits(self):
+        targets, _ = self.choose({"Kernel/Core/Domains/HardwareDomain.swift"})
+        self.assertIn("test-stack-starvation", targets)
+        self.assertEqual(self.inv["GUESTS"]["test-stack-starvation"], 2)
 
     def test_the_bitmap_check_runs_with_the_build_checks(self):
         targets, _ = self.choose({"Tests/Build/bitmap-inputs.sh"})

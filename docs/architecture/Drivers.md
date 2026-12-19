@@ -232,9 +232,12 @@ terminal show the same prompt, echo and command results.
 `make run-uefi` keeps the headless serial configuration. Both use the same kernel.
 
 1. `VirtioInventory` scans the firmware device tree. Device ID 18 covers keyboards and
-   pointing devices. After reset and feature negotiation, `VirtioTransport.isKeyboard`
+   pointing devices. After reset and feature negotiation, `VirtioTransport.inputKind`
    selects the `EV_KEY` bitmap and checks for Enter, A and Space before retaining the
-   first matching device. The probe leaves the transport reset (VirtIO 1.3, section 5.8).
+   first matching keyboard. The [graphics profile](Graphics.md#pointer-and-keyboard)
+   also retains the first pointer with a left button and a complete relative or absolute
+   axis pair. Absolute axes require increasing signed limits from `ABS_INFO`.
+   The probe leaves the transport reset (VirtIO 1.3, section 5.8).
 2. The [interactive profile](../../System/Profiles/Interactive.swift) passes the optional
    device to [KeyboardInput](../../System/Sessions/KeyboardInput.swift), which starts a
    supervised `Keyboard` domain. Each lifetime receives a
@@ -267,7 +270,7 @@ are accepted. QEMU may drop events if all receive buffers are busy.
 | --- | --- |
 | A device line has one holder; every waiter wakes at an interrupt, and the first to take it wins. | Lines shared between devices or drivers. |
 | A page buffer is one contiguous run of frames, zeroed whole when taken; an allowance is a fixed number of pages, set by the grant. | A buffer larger than any free run, or an allowance that grows. |
-| Virtio: the modern MMIO transport only, [two queues for Ethernet](Networking.md) and queue 0 elsewhere, split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type, 32- and 64-bit configuration reads through the domain API. The kernel probes input devices using byte fields. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with more than one queue pair, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
+| Virtio: the modern MMIO transport only, [two queues for Ethernet](Networking.md) and queue 0 elsewhere, split rings, a request a chain of at most 4 buffers and 8 segments with no indirect descriptors, the features each device type lists and no others, one device of each type except for separate keyboard and pointer ports, 32- and 64-bit configuration reads through the domain API. The kernel probes input devices using byte fields. Coherent DMA at physical addresses, no IOMMU; the ring barriers are `DMB ISH`, which suits QEMU's devices, running on the host's cores. | A device with more than one queue pair, indirect descriptors, a device behind an IOMMU or one outside the inner shareable domain. |
 | A virtio request whose domain drops it, or is cancelled while it waits, stays with the device until the device's slot closes and the device is reset, at the latest when its life ends, since a driver's next life starts on a fresh grant. | Taking back one abandoned request without resetting the device (`VIRTIO_F_RING_RESET`). |
 | The PL011 driver polls and leaves the baud rate alone. The console owns the port. | A real UART or a separate input service. |
 | Word registers are 32 bits wide. Packed input configuration fields use checked byte access. | The first 64-bit register. |

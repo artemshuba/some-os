@@ -62,14 +62,14 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | --- | --- | ---: |
 | Project documentation | Lint | 0 |
 | Console unit tests | Lint and the console host suites | 0 |
-| Graphics client or drawing library | Host tests, module checks, normal boot and graphics boots | 8 |
-| Font generator or 16/32-pixel strike | Shared glyphs, EFI terminal and graphics | 13 |
+| Graphics client or drawing library | Host tests, module checks, normal boot, graphics, pointer and desktop boots | 18 |
+| Font generator or 16/32-pixel strike | Shared glyphs, EFI terminal, graphics and desktop | 20 |
 | Other console strike or text logo | Text rendering and EFI terminal | 8 |
 | Terminal domain | Normal boot, text rendering, EFI terminal and session lifetime | 10 |
-| Keyboard layout or keyboard domain | Normal boot, input, EFI terminal and session lifetime | 14 |
+| Keyboard layout or keyboard domain | Normal boot, input, pointer, desktop, EFI terminal and session lifetime | 24 |
 | Kernel console session | Normal boot and all EFI product tests | 19 |
-| Display driver or screen protocol | Direct display, graphics, short replies and product input | 15 |
-| Network link, Ethernet and IPv4 service | Host logic, normal boot and two network boots | 3 |
+| Display driver or screen protocol | Direct display, graphics, pointer, desktop, short replies and product input | 25 |
+| Network link, Ethernet, TCP and IPv4 service | Host logic, normal boot and two network boots | 3 |
 | Shared VirtIO transport | Normal boot, disk departure, display, short replies, network and keyboard | 10 |
 | Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and product input | 6 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
@@ -228,6 +228,17 @@ An invalid header must stop the kernel during adoption. `make test-breakages ONL
 checks that ignoring holes in RAM fails `test-uefi-memory`. Host tests exercise synthetic map strides,
 fragments, exclusions, bad fields, partial pages and the line editor.
 
+Run `make test-image-extent` when changing the early image mapping or the EFI slot.
+It relinks the same objects into disposable kernels for direct and EFI entry. Each profile
+boots below and exactly at 2 MiB, with executable code crossing the boundary, with a guard
+starting there and with writable data crossing it in a full 4 MiB image. Each boot checks
+the kernel's live permission audit, page ownership and shutdown. A mismatched EFI note must
+stop the loader. The linker must reject an overlapping tree, an extra page and a short table
+pool. The corresponding breakages are `image-leaf-read-only`, `image-pool-too-small` and
+`image-slot-cut-short`. These fixtures add padding to the ordinary kernels. Once either
+linked span reaches 2 MiB, use a reduced test profile for its smaller cases. The fixture
+fails explicitly at that point so the below-boundary coverage cannot silently disappear.
+
 Run `make test-uefi` separately for the independent handoff fixture. It builds in `build/uefi` with the same Swift toolchain.
 Host Swift tests cover short reads, early EOF, invalid ELF fields, truncation, a shared RW
 page and late errors before any destination write. The direct kernel's zero-initialized TLS,
@@ -276,6 +287,8 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-large-values` | A value may be larger than any object, and than the memory of all who touch it. A kernel built with `-DSELFTEST_LARGE_VALUES` gives the streamer a store over a whole disk of 40 MiB, in four rounds of one commit each. For an odd one it writes 16 pieces 42 times over in one transaction, more than the disk holds, and drops that, then commits a film of 17,011,474 bytes, 261 pieces, through one session. For an even one it is refused a wrong kind of key, a write and a cut past the end, more bytes than its pages hold, and names that are not there; changes the film, goes back and finds it as it was; gives up a write, which must be done whole or not at all; and changes, cuts off, lengthens and renames the film in one commit, beside a snapshot that keeps it. The storage domain's first life faults at step 20 of making room, in the second round with the superblock on its way, and in the fourth before it. After each round the streamer reads every byte, and after the last `Tests/Boot/check-store.py` does, of every revision that is left. Logs and image in `build/boot-test/large-values`. | A byte that differs, both names or neither, a commit lost or done twice, or a missing line. |
 | `test-storage-recovery` | What the disk spoiled is found, and written again where there is another copy. The library's tests write an image of a store with values in pieces and a large one; `Tests/Boot/damage-store.py damage` changes one bit in one copy of every superblock, map, tree node, root and list of pieces in use, the first of one and the second of the next, and in one piece of the large value, which has no other copy. A kernel built with `-DSELFTEST_STORAGE_RECOVERY` starts the inspector alone with the storage domain, and then beside the author and the reader, while the storage domain's first life faults in a commit. The first time the inspector must count exactly the copies that were damaged, the superblocks' left out, which opening the store writes again, and the lost piece with its block; later no bad copy, and the same loss. In each it also gives a scrub up and asks again. Then `damage-store.py check` requires every damaged object to be in both copies as it was, the lost piece to be as the damage left it, and, with that piece put back in memory, the host's reader to find the whole store with all it held. Logs and image in `build/boot-test/storage-recovery`. | Another count or block, a copy that is still bad, a value written over, a client that does not go on, or a missing line. |
 | `test-storage-replay` | The store does in the kernel what its library does on the host. The library's tests write an image of a store that holds four traces, each 300 random steps in four sessions on four collections, after doing each on the simulated disk. A kernel built with `-DSELFTEST_STORAGE_REPLAY` gives the replayer (`Tests/Guest/Domains/Replayer`) one in each of four rounds, with the right to read the traces and to write four collections of its own, on a disk so small that room has to be made. The storage domain's first life faults in the middle of each: in commit 20 with its superblock on its way, at step 100 of making room, in commit 25 before its first flush, and after commit 15 before its answer. The replayer holds every answer against the same model as the tests on the host, and reads every revision that is left at the end. Then `Tests/Boot/check-store.py replayer` requires each collection at the revision the replayer said, and every copy of everything whole. Logs and image in `build/boot-test/storage-replay`. | The replayer's line with the number of the step that went wrong and what did, a collection at another revision, or a missing line. |
+| `test-desktop` | [Graphics](#graphics) checks a two-window workspace and the product command bundle in seven direct boots. | Wrong foreground pixels, lost focus, a stuck window, changed scanout after recovery or leaked resources. |
+| `test-pointer` | [Graphics](#graphics) checks relative, absolute and keyboard-only input in three boots. | Wrong capture, focus, recovery or resource return. |
 | `test-layers` | [Graphics](#graphics) checks static and animated layers through a driver restart in two boots. | Wrong damage, pixels, ownership, frame count or resource return. |
 | `test-graphics` | [Graphics](#graphics) checks five focused boots including the final scanout. | A wrong pixel, missing acknowledgement, false success, guest exception or retained resource. |
 | `test-display` | The normal kernel boots with QEMU's monitor on a socket (`build/boot-test/display/monitor.sock`). `Tests/Boot/check-display.py` waits for the compositor's line that it showed frames 1 to 40 and 41 to 120, each run through one life of the display, and has the monitor take a screenshot (`screendump`, a PPM) while the kernel holds the last frame on the screen for a second. The boot must pass with the kernel's word that the frame the compositor let go of waited for the device's reset, and the screenshot must be the painter's frame 120, which the script draws again: the Swift bird from its curves in `Tests/Guest/Domains/Painter/SwiftBird.swift`, every pixel wholly inside or outside it exactly and every border pixel within two samples of its coverage, and the bar, full, every pixel exactly. So the frames reached the screen through the display's second life, after its first faulted; a frame before the last leaves track pixels at the bar's right end. | No line or no screenshot within the boot's timeout, an outcome other than `pass`, a screen of another size, a bar pixel or a pixel inside or outside the bird not as drawn, or a border pixel beyond two samples. |
@@ -287,16 +300,18 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-panic` | A kernel built to panic is recognized: three ticks, then the reason `deliberate panic for the boot test`, then the power-off. | Another outcome or reason. |
 | `test-hang` | A kernel built to halt is recognized as a hang after its banner, with no marker, no panic and no exception. | Any of those seen. |
 | `test-trap` | A failed run-time check prints its panic line with the trap's syndrome, at the Swift line that failed. | Another line, syndrome or source line. |
+| `test-wake-latency` | [Task wake latency](#task-wake-latency) on one and two cores, idle and with VirtIO interrupts. | Early wake, missing samples, wrong workload, retained resources or failed boot checks. |
 | `test-fault`, `test-fault-null`, `test-fault-write`, `test-fault-execute`, `test-fault-overflow` | Each fault the kernel's mappings make (a read of the closed upper half, a read near address zero, a write to code, a branch to data, a push below the boot stack) prints its panic line with the reason, address and syndrome `Tests/Boot/check-fault.sh` names, and the core QEMU's log says took the fault (a thread runs on any core), takes that one exception and powers off. | `check-fault.sh` names the field that differs. |
 | `test-core-fault` | A read near address zero on the second core, as soon as it enables interrupts, is reported from that core's own fault stack: the panic line names core 1, the boot core stops before it prints (no `CORES_NOT_STOPPED_LINE`), and that core takes the exception and powers off. | As the fault tests. |
 | `test-thread-overflow` | Recursion on a thread's stack faults in the guard of the first free slot after one idle thread per core and the executor. The expected slot is `QEMU_CORES + 1` (3 with two cores). | As the fault tests. |
 | `test-domain-kernel-trap` | A failed check in kernel code running on a typed domain's thread stops the kernel and does not end the domain (rule 19). | The domain ends instead, or another panic. |
 | `test-task-switch` | `Scheduler.yield()` from a task panics with `a task cannot block or switch its thread`, in `Scheduler.swift`, before anything changed. | Another outcome or place. |
-| `test-stack-starvation` | Typed domains started when no thread stack is left (for the thread, for the domain's own code, for its supervisor) end `not started` and give back everything they were given. | A domain that started, or something not given back. |
+| `test-stack-starvation` | At 128 MiB, typed domains without a stack for the thread, its own code or its supervisor end `not started` and return their grants. At 640 MiB, `test-launch-slots` fills all 32,768 slots, checks a refused foreground launch and runs the same program after returning one slot. | A retained writer, stack, frame or address space identifier, an incorrect ending, or a peer that stops running. |
 | `test-console-writers` | Two threads wait on a full console channel. A single drain must let both finish without a line feed. In a separate round a stop must reach the second writer before the reader runs. Then a box with a console asks for `version`, which this direct kernel does not carry: it must end `not started: not in this image`, its writer closed, with the kernel's page frames, heap, thread stacks, slots and box identifiers as before, and `first` must then run to `exited with 0` (`Tests/Guest/Boot/AbsentProgramDemonstration.swift`). | The observer had to release a stranded writer, the stop missed its writer, a refusal that kept something or did not happen, a timeout or an unexpected exception. |
 | `test-swift-apps` | Swift programs print what they should and fail when they cannot. `Tests/Programs/swift-output-test.c` runs the runtime's own `output.swift` on macOS, each case in a new process: the length of every request around a line feed and the buffer's end, and four kinds of failed write. `swift-input-test.c` does the same for `input.swift`: how reads become lines, the end of the input and each refusal. `check-swift-programs.py` checks the linked image of each Swift program the `swift-apps` profile carries: one entry, nothing undefined, the buffer in writable memory, and an allocator and the code of `ProcessInfo` only in the programs that use them. A kernel built with `-DSELFTEST_SWIFT_APPS` then compares every byte `version`, `printer` and `longline` write, runs each without a console, and stops one that waits for room. It does the same with the programs that allocate: `statistics`, `objects`, whose 2000 objects take several budgets, and `copies`. `exhaustion` must be refused memory once and end at a breakpoint, `doublefree` at an undefined instruction, and `copies` is stopped with blocks in use. `statistics` then runs again. `identity` prints what `ProcessInfo` says of the system: the boot log carries its lines, and the boot test compares the name and version with `SystemIdentity.swift`, read apart by `sed`, and requires that versions compare as they should and that the instance is shared. All of it runs twice (`Tests/Guest/Boot/ApplicationsDemonstration.swift`). One channel stays open across `version` and two runs of `printer`. This exposes a missing line feed after the banner and an extra one between the tails. `vector` checks the registers and the record its words come in, and `arguments` prints them. `taker` checks what the `read` call takes and refuses, at a page boundary too, and `reader` the runtime's input, diagnostics and exit, with an input, without one and stopped while it waits (`ArgumentsDemonstration.swift` and `InputDemonstration.swift`). A delimiter after the refusal status makes the prefix check distinguish 1 from 10. | The case and what differed; an image's fault; a program with another status or other bytes; something not given back. |
 | `test-domain-stops` | A typed domain may end at any of its kernel entries and waits, and leaves nothing behind (rules 17 to 20, 23 to 25). A kernel built with `-DSELFTEST_DOMAIN_STOPS` runs sweeps in place of the demonstrations (`Tests/Guest/Boot/DomainStops`): a sweep runs the same domains again and again and ends one of them as its first kernel entry ends, then its second, and so on until it finishes by itself; another does the same at each of its waits, when none of its tasks can run. After each round the page frames, heap bytes, thread stacks, slots and device lines are as before, and no task woke late. The filler and the checker, ping and pong, and the entropy domain are stopped; the counter is faulted, and its next life must serve the client to the end; then it is asked to stop just before the fault, and no other life may start. The first life must end as planned, including the fault after a stop request. Last, a domain is stopped while it waits in a full console. The exception log holds exactly the faults the kernel counted. | The sweep, `round <n>: ` and what went wrong, then a panic; a hang; a missing line. |
 | `test-memory` | With 256 MiB the kernel prints the larger memory range the device tree gives, and its page line. | The 128 MiB line, or another page line. |
+| `test-heap-retention` | [Heap bursts](#kernel-heap-retention) and temporary buffer allocations balance against free frames. | Missing payload, invalid record, changed control or unaccounted resources. |
 | `test-second-owner` | Claiming the console's node twice panics with `the device tree has no such device`. | Another outcome. |
 | `test-other-controller` | On a machine with a GICv3 the kernel prints its memory line, then refuses the controller it has no driver for, with the same reason. | Another outcome. |
 | `test-early-allocation`, `test-interrupt-allocation` | The heap's hooks refuse an allocation before the heap exists and one in an interrupt (rule 4). | Another outcome or reason. |
@@ -368,6 +383,34 @@ extra return through `arch_preempted` when a preempted job resumes.
   `STORE_DOMAIN_CPU_FAULTS` on a fresh disk or `DOMAIN_CPU_FAULTS` on the null disk,
   where the storage commit is skipped.
 
+### Task wake latency
+
+`make test-wake-latency` boots the same empty self-test kernel four times. Each
+core count (one or two) runs once idle and once with a single typed driver.
+[WakeLoad](../Tests/Guest/Domains/WakeLoad/WakeLoad.swift) repeatedly submits
+one 4096-byte page to the VirtIO entropy device and checks the completion length.
+QEMU permits 4096 bytes per 10 ms. In each block of ten consecutive pairs,
+the guest must serve at least one device interrupt under load and none at idle.
+Stopping the driver must reset the device and return the page.
+
+[WakeLatency](../Tests/Guest/Boot/Timing/WakeLatency.swift) alternates 5 and 15 ms
+requests to `Task.sleep(for:)`, discards four warm-up pairs and keeps 100 pairs.
+It reads the guest counter immediately around the call, including submission and
+executor delay. Only after the last wake does it print the requested duration,
+start and resume counts, boot-core ticks and device interrupts per sample.
+See `build/boot-test/wake-latency/<trial>-<cores>-<load>/serial.log`.
+
+[The checker](../Tests/Boot/wake-latency.py) rounds each requested interval up to
+whole counter units and subtracts the resulting deadline from the resume count.
+It rejects early wakes. For each duration per boot it reports nearest-rank p50,
+p95, p99 and maximum lateness in milliseconds, the number strictly late and the
+number more than one extra tick late (10 ms at 100 Hz). Long delays are observations.
+Each boot must still pass the exception checks and power off within 30 seconds.
+`make test-wake-latency WAKE_SERIES=full` runs three rounds, reports every boot
+and gives each metric's range across rounds. Host elapsed time does not enter
+the calculation. Single-threaded TCG, its virtual clock and the host's scheduling
+can all influence the measurements.
+
 ## Graphics
 
 `make test-host FILTER=SomeGraphicsTests` checks the same Swift sources on
@@ -375,6 +418,31 @@ macOS using ordinary byte arrays. It covers transforms, stack and path limits,
 row padding, source-over, masks, gradients and replay. The repeated draw test
 measures retained array capacity after warm-up, excluding the destination.
 `make test-hosted-seam` checks compilation against the machine stub.
+
+`make test-host FILTER=WindowTests` checks resize replies, capture, departure,
+spring reversal and overlap. `make test-desktop` drives the
+[direct desktop](architecture/Graphics.md#desktop) over [QMP](../Tests/Boot/check-desktop.py).
+One boot bypasses the launcher and verifies safe refusal of 4096×768 by the driver.
+Five boots check 1280×720, 1024×768, 1920×1080, 3840×2160 and 1001×701, including a
+partial final page. Each verifies the summary pixels, tablet endpoint,
+maximization, restoration and shutdown. The default mode also replaces Display
+with a maximized terminal. The captures are in `build/desktop/<mode>/about.png`.
+`make test-host FILTER=DesktopTests` checks mode bounds, input reset and padding.
+The 640×480 boot reads the version banner from the terminal pixels, saves
+`build/desktop/session/desktop.png`, moves System over Terminal, resizes and
+maximizes it, interrupts a minimize and restores a fully minimized window.
+F8 in this test profile blocks the inspector with a page outstanding.
+After closing it the terminal must run the same program again. F6 replaces
+Display. Every scanout byte must match after recovery. The exception log
+requires serialized foreground execution and the serial log confirms cleanup.
+
+`make test-pointer` uses [QMP](../Tests/Boot/check-pointer.py) to inject hardware events.
+The mouse and tablet appear on opposite sides of the keyboard in discovery order.
+The mouse boot checks cursor pixels, pauses on a moving card before dragging
+and holds a physical key across a focus change. The tablet driver faults during capture and must resume on a fresh grant. Escape
+removes its client during a second drag. The remaining client receives the next
+click. The keyboard-only boot exercises the same private channels without a pointer.
+Each boot checks exception counts and the return of pages, slots and ports.
 
 `make test-layers` first runs [LayerViewer](../Tools/LayerViewer/) without a window.
 It compares each incremental frame with a fresh full render. Then the
@@ -559,6 +627,43 @@ row covers it. A breakage that comes, goes or finds another test changes its cel
 | 27, formatting | [`OpeningOfDamagedStoresTests`](../Tests/Breakages/store-clears-its-mark-unchecked.txt) | [`StoreProvisionTests`](../Tests/Breakages/format-takes-an-unmarked-disk.txt), [`OpeningOfDamagedStoresTests`](../Tests/Breakages/store-repairs-before-it-refuses.txt), [`OpeningCutShortTests`](../Tests/Breakages/store-is-made-with-one-copy.txt) | — | — | [`OpeningOfDamagedStoresTests`](../Tests/Breakages/store-finishes-a-format-unchecked.txt), [`OpeningCutShortTests`](../Tests/Breakages/store-trusts-a-lost-repair.txt), [`OpeningCutShortTests`](../Tests/Breakages/format-skips-an-unreadable-parent.txt) |
 | 30, reachable blocks | [`ReclaimTests`](../Tests/Breakages/collector-forgets-the-state-before.txt), [`ReclaimRecoveryTests`](../Tests/Breakages/freed-blocks-taken-before-they-are-durable.txt) | [`ReclaimRecoveryTests`](../Tests/Breakages/collector-walks-past-damage.txt) | [`TraceTests`](../Tests/Breakages/collector-stop-takes-a-scrubs-marks.txt) | [`ReclaimTests`](../Tests/Breakages/collector-misses-an-open-revision.txt), [`ReclaimInterleavingTests`](../Tests/Breakages/collector-misses-a-session-that-ended.txt), [`ReclaimInterleavingTests`](../Tests/Breakages/collector-frees-what-was-just-stored.txt) | — |
 | 31, repair | [`ScrubTests`](../Tests/Breakages/scrub-writes-over-the-whole-copy.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-takes-a-gone-disk-for-damage.txt), [`OpeningCutShortTests`](../Tests/Breakages/scrub-trusts-a-lost-repair.txt), [`ScrubRecoveryTests`](../Tests/Breakages/scrub-hides-a-map-it-passed-over.txt), [`ScrubRecoveryTests`](../Tests/Breakages/scrub-hides-a-comparison-it-passed-over.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-stop-keeps-its-marks.txt) | [`ScrubRecoveryTests`](../Tests/Breakages/scrub-writes-over-a-clients-block.txt), [`ScrubRecoveryTests`](../Tests/Breakages/cycle-begins-beside-a-scrub.txt) | — |
+
+## Kernel heap retention
+
+`make test-heap-retention` boots the `empty` profile with `SELFTEST_HEAP_RETENTION` on two
+cores. It samples `holes` at 128 MiB and `tail` at 40 MiB. For measurements run
+`make test-heap-retention HEAP_SERIES=full`. This uses a single kernel ELF for three
+rounds of nine fresh boots. Each round runs the following workloads in order at
+128 MiB, then repeats just `empty`, `ipc` and `tail` at 40 MiB.
+
+| Boot argument | Work in each of 18 cycles |
+| --- | --- |
+| `retention=empty` | Keep only the common fixture, a warmed channel and 64 empty array slots. |
+| `retention=ipc` | Fill the channel with 64 integers, then drain it in FIFO order. |
+| `retention=bulk` | Hold 64 independent 16 KiB arrays, then release them in reverse order. |
+| `retention=holes` | Begin as in bulk, free alternating arrays, replace them with 24 KiB arrays, then release all. |
+| `retention=large` | Hold and release one 8 MiB array. |
+| `retention=tail` | Run one extra large burst as cycle 0 before the 18 IPC cycles. |
+
+Read `build/boot-test/heap-retention/<round>-<MiB>-<mode>/serial.log`. Each
+`retention` record gives the mode, cycle, phase, region count, heap capacity in bytes,
+live block bytes, free frames, buffer frames, stacks, open slots and ASIDs in use.
+`ready` and `end` bracket the lifetime of the fixture. Compare `base` with `before`,
+`held`, the optional `gaps` and `refill`, and `idle` after release. These samples
+capture operation boundaries. Shorter peaks between samples are invisible.
+
+At baseline, after cycle 0 if present, and after cycles 1 and 18, the kernel
+requests 2,025 and 8,100 contiguous pages in turn. Each successful request must
+return all its pages before the next one. A refusal is recorded as a measurement.
+Compare it with the matching control and check whether enough pages were free.
+The 40 MiB configuration tests sensitivity to pressure and sets no product minimum.
+
+The host prints the ELF digest, machine flags and a summary per boot. Each tuple
+lists regions, capacity, live bytes and free frames. Growth lists the cycle and
+bytes added. A plateau means all four idle values in cycles 3 through 18 equal
+those of cycle 2. Unused bytes exclude 32 bytes per region and include free block
+headers. Their sum gives no guarantee that a particular request fits or that
+whole regions are free.
 
 ## The self-test kernels
 

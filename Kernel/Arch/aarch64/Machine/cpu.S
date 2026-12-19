@@ -632,6 +632,12 @@ arch_efi_header_offset:
     .quad   HEADER_OFFSET
     .size   arch_efi_header_offset, . - arch_efi_header_offset
 
+    .global arch_image_slot_size
+    .type   arch_image_slot_size, %object
+arch_image_slot_size:
+    .quad   IMAGE_SLOT_SIZE
+    .size   arch_image_slot_size, . - arch_image_slot_size
+
     .global arch_device_tree_end
     .type   arch_device_tree_end, %object
 arch_device_tree_end:

@@ -1,0 +1,8 @@
+why: A child can receive a press outside its ancestor clip.
+file: Libraries/SomeGraphics/Layers/LayerOutput.swift
+build: build-host-tests
+test: test-host FILTER=PointerTests
+sign: Test onlyFencedGeometryAcceptsHits() recorded an issue
+--- old
+            if let clip = ancestor.clip, !clip.contains(ancestor.inverse.apply(point)) { return nil }
+--- new

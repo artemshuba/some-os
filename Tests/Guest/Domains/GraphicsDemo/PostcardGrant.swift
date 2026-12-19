@@ -20,6 +20,9 @@ public struct PostcardGrant: ~Copyable, Sendable {
     public let shown: Sender<Bool>?
     public let hold: Receiver<Bool>?
 
+    /// Directed input for the interactive scenario only.
+    public let events: Receiver<SceneEvent>?
+
     /// The motion profile timestamps input at the producer. The static profile omits the clock.
     public let now: (@Sendable () -> UInt64)?
 
@@ -27,7 +30,7 @@ public struct PostcardGrant: ~Copyable, Sendable {
         console: consuming Console, allowance: consuming PageAllowance, owner: LayerID.Owner,
         requests: consuming Sender<LayerRequest>, replies: consuming Receiver<LayerRequest.Reply>,
         ready: consuming Receiver<Bool>, shown: consuming Sender<Bool>? = nil, hold: consuming Receiver<Bool>? = nil,
-        now: (@Sendable () -> UInt64)? = nil
+        events: consuming Receiver<SceneEvent>? = nil, now: (@Sendable () -> UInt64)? = nil
     ) {
         self.console = console
         self.allowance = allowance
@@ -37,6 +40,7 @@ public struct PostcardGrant: ~Copyable, Sendable {
         self.ready = ready
         self.shown = consume shown
         self.hold = consume hold
+        self.events = consume events
         self.now = now
     }
 }

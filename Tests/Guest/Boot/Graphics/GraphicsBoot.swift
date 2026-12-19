@@ -11,7 +11,11 @@
     /// A focused direct boot with an optional display restart and no persistent disk client.
     enum GraphicsBoot {
         /// Reports a clean shutdown only after every participant has released its resources.
-        static func run(over gpu: consuming VirtioDomainDevice?, writingTo console: inout Drivers.Console) {
+        static func run(
+            over gpu: consuming VirtioDomainDevice?, keyboard: consuming VirtioDomainDevice?,
+            pointer: consuming PointerPort?, cores: Int, memoryMiB: UInt64,
+            writingTo console: inout Drivers.Console
+        ) {
             let slots = DomainRegistry.openSlotCount
             let pages = KernelHeap.bufferPagesInUse
 
@@ -21,16 +25,28 @@
             }
 
             let arguments = readDeviceTree().bootArguments
-            let watchLayers = arguments?.isString("graphics=watch-layers") == true
-            let released: Bool
+            #if DESKTOP_DEMO
+                let released = DesktopBoot.run(
+                    over: gpu, keyboard: consume keyboard, pointer: consume pointer, cores: cores,
+                    memoryMiB: memoryMiB, testing: arguments?.isString("graphics=desktop-check") == true,
+                    writingTo: &console)
+            #else
+                let watchLayers = arguments?.isString("graphics=watch-layers") == true
+                let released: Bool
 
-            let motion = watchLayers || arguments?.isString("graphics=motion") == true
+                let motion = watchLayers || arguments?.isString("graphics=motion") == true
 
-            if motion || arguments?.isString("graphics=layers") == true {
-                released = LayerBoot.run(over: gpu, watch: watchLayers, motion: motion, writingTo: &console)
-            } else {
-                released = present(over: gpu, writingTo: &console)
-            }
+                let restart = arguments?.isString("graphics=pointer-restart") == true
+                if restart || arguments?.isString("graphics=pointer") == true {
+                    released = LayerBoot.run(
+                        over: gpu, watch: false, motion: true, keyboard: consume keyboard, pointer: consume pointer,
+                        restart: restart, writingTo: &console)
+                } else if motion || arguments?.isString("graphics=layers") == true {
+                    released = LayerBoot.run(over: gpu, watch: watchLayers, motion: motion, writingTo: &console)
+                } else {
+                    released = present(over: gpu, writingTo: &console)
+                }
+            #endif
 
             if released && DomainRegistry.everyLineIsAtRest && KernelHeap.bufferPagesInUse == pages
                 && DomainRegistry.openSlotCount == slots

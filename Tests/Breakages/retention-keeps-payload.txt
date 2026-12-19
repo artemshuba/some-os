@@ -1,0 +1,9 @@
+why: The test holds a live payload when it claims the burst has ended.
+file: Tests/Guest/Boot/Memory/HeapRetention.swift
+build: selftest-kernel-heap-retention
+test: test-heap-retention
+sign: PANIC: retention fixture was not empty
+--- old
+                slots[index] = nil
+--- new
+                if index != 0 { slots[index] = nil }

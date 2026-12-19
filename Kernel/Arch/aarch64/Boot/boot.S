@@ -42,10 +42,6 @@
     .equ    LEVEL2_SHIFT, 21
     .equ    LEVEL3_SHIFT, 12
 
-// The number of pool pages this stub fills: one table for each of levels 0 to 3. Published below
-// as `arch_boot_tables_used_by_stub`, where `BootTablePool.swift` starts handing out the rest.
-    .equ    STUB_TABLE_COUNT, 4
-
 // Descriptor bits (D8.3, Table D8-48; D8.3.1.2, Table D8-52). Must equal the constants of
 // `TranslationDescriptor.swift`; its host tests pin the same values.
     .equ    DESCRIPTOR_VALID, 1 << 0          // bit 0: valid
@@ -123,15 +119,17 @@
     .equ    SCTLR_VALUE, SCTLR_KEPT_ONES | SCTLR_M | SCTLR_C | SCTLR_SA | SCTLR_I | SCTLR_WXN
 
 // map_run: writes level 3 page descriptors for every page of [x0, x1), each at its own address,
-// into the level 3 table at x13.
+// into consecutive level 3 tables at x13. The image-relative page number indexes them as one
+// array, so it does not wrap at a level 2 boundary.
 //
-// Reads: x0 and x1, page-aligned; x13, the level 3 table covering the image's 2 MiB.
+// Reads: x0 and x1, page-aligned, x9, the image base, and x13, the first leaf table.
 // Clobbers: x0-x4.
     .macro  map_run descriptor
     ldr     x2, =\descriptor
 1:  cmp     x0, x1
     b.hs    2f
-    ubfx    x3, x0, #LEVEL3_SHIFT, #INDEX_BITS
+    sub     x3, x0, x9
+    lsr     x3, x3, #LEVEL3_SHIFT
     orr     x4, x0, x2
     str     x4, [x13, x3, lsl #3]
     add     x0, x0, #PAGE_SIZE
@@ -141,7 +139,7 @@
 
 // map_pages: map_run over [start, end), two linker symbols.
 //
-// Reads: x13, as map_run. Clobbers: x0-x4.
+// Reads: x9 and x13, as map_run. Clobbers: x0-x4.
     .macro  map_pages start, end, descriptor
     adrp    x0, \start
     add     x0, x0, :lo12:\start
@@ -190,7 +188,10 @@
     mrs     x0, id_aa64mmfr0_el1
     ubfx    x0, x0, #TGRAN4_SHIFT, #TGRAN4_WIDTH
     cmp     x0, #TGRAN4_LAST_SUPPORTED
-    b.hi    arch_halt
+    // arch_halt can lie beyond the 1 MiB reach of a conditional branch.
+    b.ls    1f
+    b       arch_halt
+1:
     .endm
 
 // turn_translation_on: steps 9 to 11 of `_start`, with the kernel's level 0 table in \table.
@@ -242,7 +243,7 @@
 //   `Machine.verifyStartState`.
 // Reads: ID_AA64MMFR0_EL1; the linker symbols of the image's bounds, the stacks, the zeroed data,
 //   the boot tables and the device tree's window, and the vector table's address, arch_vectors.
-// Clobbers: x0-x8, x10-x13, x29, x30, SP, DAIF, CPACR_EL1, SPSel, VBAR_EL1, MAIR_EL1, TCR_EL1,
+// Clobbers: x0-x13, x29, x30, SP, DAIF, CPACR_EL1, SPSel, VBAR_EL1, MAIR_EL1, TCR_EL1,
 //   TTBR0_EL1, SCTLR_EL1, the TLB and the instruction cache.
 // Stack: none on entry; installs the boot stack in step 3.
 // Never returns.
@@ -285,8 +286,7 @@ _start:
     // Step 7: check the granule (see the macro).
     check_granule
 
-    // Step 8: build the image's tables in the first four pool pages, one per level, linked along
-    // the walk of the image's first address (D8.3.1.1).
+    // Step 8: three shared levels followed by one leaf per occupied span (D8.3.1.1).
     adrp    x10, __boot_tables_start
     add     x10, x10, :lo12:__boot_tables_start
     add     x11, x10, #PAGE_SIZE
@@ -301,9 +301,19 @@ _start:
     ubfx    x3, x2, #LEVEL1_SHIFT, #INDEX_BITS
     orr     x4, x12, #TABLE_LINK
     str     x4, [x11, x3, lsl #3]
+    // kernel.ld bounds this loop to the level 2 table and reserves STUB_TABLE_COUNT pages.
+    mov     x9, x2
+    mov     x5, x13
+    adrp    x6, __kernel_end
+    add     x6, x6, :lo12:__kernel_end
+.Limage_leaf:
     ubfx    x3, x2, #LEVEL2_SHIFT, #INDEX_BITS
-    orr     x4, x13, #TABLE_LINK
+    orr     x4, x5, #TABLE_LINK
     str     x4, [x12, x3, lsl #3]
+    add     x5, x5, #PAGE_SIZE
+    add     x2, x2, #(1 << LEVEL2_SHIFT)
+    cmp     x2, x6
+    b.lo    .Limage_leaf
 
     // The device tree's window is one 2 MiB block of constants beside the image, under the same
     // level 2 table: `kernel.ld` asserts both lie in one 1 GiB and are 2 MiB aligned.

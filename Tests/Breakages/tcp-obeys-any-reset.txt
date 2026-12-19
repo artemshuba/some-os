@@ -1,0 +1,9 @@
+why: A stranger who hits the window by chance would end other hosts' connections.
+file: Libraries/TCP/Connection/Connection.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test onlyAResetAtTheExpectedNumberIsObeyed() recorded an issue
+--- old
+            guard header.sequence == incoming.next else {
+--- new
+            guard header.sequence == incoming.next || limits.segmentByteCount > 0 else {

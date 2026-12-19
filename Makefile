@@ -199,7 +199,9 @@ SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
 # bundled programs. The hosted check builds both source sets against the same machine stub.
 EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
 CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
-COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) System/Startup/DisplayLives.swift
+COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) \
+	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
+	System/Sessions/ShellProgram.swift System/Sessions/ShellRights.swift
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
@@ -209,7 +211,7 @@ EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
 	System/Sessions/KeyboardInput.swift System/Sessions/ShellAdmission.swift System/Sessions/ShellEndpoint.swift \
-	System/Sessions/ShellHost.swift System/Sessions/ShellProgram.swift
+	System/Sessions/ShellHost.swift
 CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
@@ -461,7 +463,8 @@ export QEMU QEMU_MACHINE_FLAGS
 # MARK: - Main targets
 
 .DEFAULT_GOAL := build
-.PHONY: run-graphics test-graphics graphics-kernel run-layers test-layers run-layer-viewer layer-reference
+.PHONY: desktop-kernel run-desktop test-desktop
+.PHONY: run-graphics test-graphics graphics-kernel run-layers test-layers run-pointer test-pointer run-layer-viewer layer-reference
 .PHONY: build run run-fresh run-display test test-quick test-kernels $(SELFTEST_KERNEL_TARGETS) debug lint help tools clean check-tools FORCE
 .PHONY: test-harness test-host test-fixture test-boot test-boot-smp4 test-display test-boot-max test-panic test-hang test-trap test-fault
 .PHONY: test-display-refused test-disk-departures test-short-replies test-store test-large-disk \
@@ -471,7 +474,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
 .PHONY: test-net test-task-switch test-stack-starvation test-console-writers test-swift-apps test-domain-stops
-.PHONY: test-memory
+.PHONY: test-memory test-heap-retention
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
 .PHONY: test-build-system test-breakages build-host-tests concurrency picolibc
@@ -575,7 +578,8 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := net panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers swift-apps domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := net heap-retention panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers swift-apps domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNEL_DEFINES_heap-retention := -DSELFTEST_HEAP_RETENTION
 SELFTEST_KERNEL_DEFINES_net := -DSELFTEST_NET
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
@@ -610,12 +614,15 @@ SELFTEST_KERNEL_DEFINES_storage-replay := -DSELFTEST_STORAGE_REPLAY
 # before any program starts, or take a path of their own; swift-apps: the Swift applications' test, after
 # the ordinary sequence; direct: the rest, which run the ordinary sequence, or the part of it a boot
 # argument picks. Every self-test kernel is in exactly one list, or make stops.
-SELFTEST_KERNELS_EMPTY := net domain-stops hang trap fault fault-null fault-write fault-execute fault-overflow \
+SELFTEST_KERNELS_EMPTY := net domain-stops heap-retention hang trap fault fault-null fault-write fault-execute fault-overflow \
 	second-owner early-allocation interrupt-allocation
 SELFTEST_KERNELS_SWIFT_APPS := swift-apps
 SELFTEST_KERNELS_DIRECT := panic core-fault thread-overflow domain-kernel-trap stack-starvation console-writers \
 	task-switch exception-migration disk-departures short-replies storage-faults storage-limits storage-space \
 	large-values storage-recovery storage-replay
+SELFTEST_KERNELS += wake-latency
+SELFTEST_KERNELS_EMPTY += wake-latency
+SELFTEST_KERNEL_DEFINES_wake-latency := -DSELFTEST_WAKE_LATENCY
 SELFTEST_PROFILED_KERNELS := $(SELFTEST_KERNELS_EMPTY) $(SELFTEST_KERNELS_SWIFT_APPS) $(SELFTEST_KERNELS_DIRECT)
 
 $(if $(filter-out $(SELFTEST_KERNELS),$(SELFTEST_PROFILED_KERNELS)),$(error self-test kernels with a program \
@@ -701,6 +708,8 @@ test:
 	@$(MAKE) --no-print-directory test-display
 	@$(MAKE) --no-print-directory test-graphics
 	@$(MAKE) --no-print-directory test-layers
+	@$(MAKE) --no-print-directory test-pointer
+	@$(MAKE) --no-print-directory test-desktop
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
 	@$(MAKE) --no-print-directory test-net
@@ -718,11 +727,13 @@ test:
 	@$(MAKE) --no-print-directory test-thread-overflow
 	@$(MAKE) --no-print-directory test-domain-kernel-trap
 	@$(MAKE) --no-print-directory test-task-switch
+	@$(MAKE) --no-print-directory test-wake-latency
 	@$(MAKE) --no-print-directory test-stack-starvation
 	@$(MAKE) --no-print-directory test-console-writers
 	@$(MAKE) --no-print-directory test-swift-apps
 	@$(MAKE) --no-print-directory test-domain-stops
 	@$(MAKE) --no-print-directory test-memory
+	@$(MAKE) --no-print-directory test-heap-retention
 	@$(MAKE) --no-print-directory test-second-owner
 	@$(MAKE) --no-print-directory test-other-controller
 	@$(MAKE) --no-print-directory test-early-allocation
@@ -748,7 +759,7 @@ debug: $(KERNEL)
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
 	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel System Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
-		Tools/LayerViewer Package.swift
+		Tools/LayerViewer Tools/DesktopWindow.swift Package.swift
 	sh $(SOURCE_CHECKS) '$(DOMAINS)' '$(CORE_FOLDERS)'
 	sh $(BOOT_STRINGS_CHECK)
 
@@ -1288,6 +1299,41 @@ run-layers: graphics-kernel
 	timeout --foreground -k 2 60 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
 		-kernel $(GRAPHICS_KERNEL) -append graphics=watch-layers
 
+# run-pointer: drag either card, click to animate, press Escape to close the focused client.
+POINTER ?= tablet
+run-pointer: graphics-kernel
+	timeout --foreground -k 2 120 $(QEMU) $(call with-window,$(QEMU_MACHINE_FLAGS)) -serial stdio \
+		-device virtio-keyboard-device -device virtio-$(POINTER)-device -kernel $(GRAPHICS_KERNEL) -append graphics=pointer
+
+# test-pointer: exercise both device orders, supervised input recovery and keyboard-only operation.
+test-pointer: graphics-kernel
+	python3 -I Tests/Boot/check-pointer.py $(GRAPHICS_KERNEL) $(BOOT_TIMEOUT_SECONDS) \
+		$(call preemption-point,$(GRAPHICS_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)
+
+DESKTOP_DIR = $(BUILD_DIR)/desktop
+DESKTOP_KERNEL = $(DESKTOP_DIR)/kernel.elf
+DESKTOP_WINDOW = $(DESKTOP_DIR)/fit-window
+
+$(DESKTOP_WINDOW): Tools/DesktopWindow.swift
+	@mkdir -p $(@D)
+	$(SWIFTC) -parse-as-library -sdk "$(MACOS_SDK)" $< -o $@
+
+# desktop-kernel: the graphical workspace carries the same command programs as the EFI product.
+desktop-kernel:
+	@$(MAKE) --no-print-directory build BUILD_DIR=$(DESKTOP_DIR) \
+		VARIANT_DEFINES="-DGRAPHICS_DEMO -DDESKTOP_DEMO" PROGRAM_PROFILE=product
+
+# run-desktop: close both windows to power off. Override the initial RESOLUTION=1280x720.
+run-desktop: desktop-kernel $(DESKTOP_WINDOW)
+	python3 -I Tools/run-desktop.py $(DESKTOP_KERNEL) $(DESKTOP_WINDOW) "$(POINTER)"
+
+# test-desktop: drive the desktop with physical keys and absolute pointer events.
+test-desktop: desktop-kernel $(DESKTOP_WINDOW)
+	$(DESKTOP_WINDOW) --self-test
+	python3 -I $(BUNDLE_CHECK) product $(DESKTOP_DIR)
+	python3 -I Tests/Boot/check-desktop.py $(DESKTOP_KERNEL) 60 \
+		$(call preemption-point,$(DESKTOP_KERNEL)) --cores $(QEMU_CORES) --interrupts $(TICK_INTERRUPTS)
+
 # run-layer-viewer: opens the common scene in a single AppKit window. Click to move the front card.
 run-layer-viewer: check-tools
 	$(SWIFT) run $(HOST_TESTS_FLAGS) LayerViewer
@@ -1506,6 +1552,21 @@ test-stack-starvation:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-stack-starvation/kernel.elf) \
 		$(BUILD_DIR)/boot-test/stack-starvation/qemu.log
+	@$(MAKE) --no-print-directory test-launch-slots
+
+.PHONY: test-launch-slots
+# test-launch-slots: give all 32,768 stacks their 512 MiB of backing plus room for the guest.
+test-launch-slots:
+	@$(MAKE) --no-print-directory selftest-kernel-stack-starvation
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--qemu-arg -m --qemu-arg 640M --qemu-arg -append --qemu-arg test=launch-slots \
+		--expect-line-start '$(SYSTEM_NAME): launch: not started: every thread stack slot is in use' \
+		--expect-line-start '$(SYSTEM_NAME): launch: exited with 0' \
+		--expect-line-start '$(SYSTEM_NAME): boxes: full stack region refused a launch, one returned slot sufficed, peer ran' \
+		$(BUILD_DIR)/selftest-stack-starvation/kernel.elf $(BUILD_DIR)/boot-test/launch-slots
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-stack-starvation/kernel.elf) \
+		$(BUILD_DIR)/boot-test/launch-slots/qemu.log
 
 # test-console-writers: checks that one drain of a full console channel wakes both waiting writers. Then
 # that a box whose program the image does not carry is refused and keeps nothing, and that one it carries
@@ -1588,6 +1649,17 @@ test-domain-stops:
 		$(call preemption-point,$(BUILD_DIR)/selftest-domain-stops/kernel.elf) \
 		$(BUILD_DIR)/boot-test/domain-stops/qemu.log
 
+.PHONY: test-wake-latency
+# test-wake-latency: measure task wake delay on one and two cores. WAKE_SERIES=full repeats each boot three times.
+test-wake-latency:
+	python3 -I Tests/Boot/wake-latency-test.py
+	@$(MAKE) --no-print-directory selftest-kernel-wake-latency
+	python3 -I $(BUNDLE_CHECK) empty $(BUILD_DIR)/selftest-wake-latency
+	python3 -I Tests/Boot/wake-latency.py $(BUILD_DIR)/selftest-wake-latency/kernel.elf \
+		$(BUILD_DIR)/boot-test/wake-latency $(BOOT_TIMEOUT_SECONDS) $(TICK_INTERRUPTS) \
+		$(SYSTEM_NAME) $(or $(WAKE_SERIES),sample) \
+		$(call preemption-point,$(BUILD_DIR)/selftest-wake-latency/kernel.elf)
+
 # test-task-switch: boots a kernel built to call `Scheduler.yield()` from a task after the
 # demonstrations, and expects the scheduler's panic for a task that switches its thread, raised in
 # Scheduler.swift before anything changed, then the power-off.
@@ -1599,6 +1671,14 @@ test-task-switch:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-task-switch/kernel.elf) \
 		$(BUILD_DIR)/boot-test/task-switch/qemu.log
+
+# test-heap-retention: sample reuse and page pressure. HEAP_SERIES=full repeats the complete matrix.
+test-heap-retention:
+	@$(MAKE) --no-print-directory selftest-kernel-heap-retention
+	python3 -I $(BUNDLE_CHECK) empty $(BUILD_DIR)/selftest-heap-retention
+	python3 -I Tests/Boot/heap-retention.py $(BUILD_DIR)/selftest-heap-retention/kernel.elf \
+		$(BUILD_DIR)/boot-test/heap-retention $(BOOT_TIMEOUT_SECONDS) $(TICK_INTERRUPTS) \
+		$(BOOT_RAM_START) $(SYSTEM_NAME) $(or $(HEAP_SERIES),sample)
 
 # test-memory: boots the normal kernel on a machine with more RAM, and expects the pass marker and
 # the memory line of that machine: the kernel reads its memory from the device tree. It takes the
@@ -1626,6 +1706,27 @@ test-other-controller: $(KERNEL)
 		--expect-line-start '$(BOOT_MEMORY_LINE)' --qemu-arg -machine --qemu-arg $(OTHER_CONTROLLER) \
 		$(KERNEL) $(BUILD_DIR)/boot-test/other-controller
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/other-controller/qemu.log
+
+# test-image-extent: relink the direct and EFI kernels across a level 3 table boundary.
+.PHONY: test-image-extent image-extent-fixtures image-extent-direct
+test-image-extent:
+	@$(MAKE) --no-print-directory image-extent-fixtures PROFILE=direct
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" uefi-files
+	@$(MAKE) --no-print-directory image-extent-fixtures PROFILE=efi \
+		BUILD_DIR=build/efi-kernel VARIANT_DEFINES=-DEFI_KERNEL PROGRAM_PROFILE=product
+
+image-extent-fixtures: $(KERNEL)
+	python3 -I Tests/UEFI/image-extent.py $(PROFILE) "$(MAKE)" $(KERNEL) $(LLVM_NM) $(LINKER_SCRIPT) \
+		$(LINKER) $(filter-out -T $(LINKER_SCRIPT) -Map=%,$(LINKER_FLAGS)) \
+		$(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(CONCURRENCY_LIBRARY)
+
+# Use the storage profile and null disk for a short boot with full translation and frame audits.
+image-extent-direct:
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,null) \
+		--expect-line-start '$(call translation-line,$(EXTENT_ELF))' \
+		--expect-line-start '$(call page-line,$(EXTENT_ELF),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
+		$(EXTENT_ELF) $(EXTENT_LOG)
+	$(call storage-profile-log,$(EXTENT_ELF),$(EXTENT_LOG))
 
 # test-boot-stub-exclusives: disassembles the normal kernel and fails on any exclusive access or
 # atomic memory instruction ($(EXCLUSIVE_MNEMONICS)) inside $(BOOT_STUB_SYMBOLS), the only code that

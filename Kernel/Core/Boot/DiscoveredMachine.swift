@@ -14,6 +14,7 @@ struct DiscoveredMachine: ~Copyable {
 
         /// The first keyboard, when present. Serial-only machines need no input device.
         let keyboard: VirtioDomainDevice?
+        let pointer: PointerPort?
 
         /// Optional monitor for the persistent console.
         let gpu: VirtioDomainDevice?

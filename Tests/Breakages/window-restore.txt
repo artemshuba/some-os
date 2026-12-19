@@ -1,0 +1,9 @@
+why: A click on the task strip cannot interrupt a minimize animation.
+file: Libraries/SomeGraphics/Windows/WindowManager.swift
+build: build-host-tests
+test: test-host FILTER=WindowTests
+sign: Test restoreReversesAVisibleSpring() recorded an issue
+--- old
+        self[owner].minimize(false, at: time)
+--- new
+        self[owner].minimize(true, at: time)

@@ -63,11 +63,11 @@ final class DisplayLives {
     /// lives write to console channels drained together with `console`.
     init(
         over port: VirtioPort, linkingOn links: consuming Sender<DisplayLink>, drainedWith console: ConsoleChannel,
-        requiredMode: ScreenMode? = nil, faultAfter: Int? = nil
+        requiredMode: ScreenMode? = nil, faultAfter: Int? = nil, trackAccounts: Bool = false
     ) {
         pageLimit = (requiredMode?.pages ?? ScreenMode.maximumPages) + 1
         self.faultAfter = faultAfter
-        recordLives = requiredMode != nil
+        recordLives = trackAccounts || requiredMode != nil
         mode = requiredMode
         self.port = port
         consoles = (0..<Self.expectedCount).map { _ in

@@ -217,7 +217,9 @@ private func discoverMachine(
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
     #if EFI_KERNEL || GRAPHICS_DEMO
-        return DiscoveredMachine(console: console, memoryMiB: memoryMiB, keyboard: keyboard, gpu: gpu)
+        return DiscoveredMachine(
+            console: console, memoryMiB: memoryMiB, keyboard: keyboard,
+            pointer: virtio.takePointer(), gpu: gpu)
     #else
         return DiscoveredMachine(
             console: console, network: network, clock: clock, entropy: entropy, block: block, gpu: gpu)

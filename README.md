@@ -4,7 +4,10 @@ someOS is an experimental operating system for AArch64, written in Embedded Swif
 It runs on QEMU's `virt` machine. The kernel schedules Swift tasks across multiple
 cores and runs device drivers as supervised services.
 
-![someOS boot screen in QEMU with the Swift logo, system information and command prompt](docs/images/boot.png)
+![someOS desktop in QEMU with Terminal showing the output of about alongside the System window](docs/images/desktop.png)
+
+Run the [desktop prototype](docs/architecture/Graphics.md#desktop) with
+`make run-desktop`. Type `about` in Terminal to see the system information shown above.
 
 The project explores how much isolation Swift can provide within a shared address
 space. Native services communicate over typed channels and transfer capabilities
@@ -36,12 +39,23 @@ the Swift 6.4.3 release toolchain, Xcode's SDK, QEMU 11.1.4, CMake and Python 3.
 Follow the [toolchain guide](docs/TOOLCHAIN.md) to prepare the Swift and picolibc
 source archives in `artifacts/downloads/`. The build checks their hashes locally.
 
-From the repository root, boot the graphical terminal.
+From the repository root, start the desktop in QEMU.
 
 ```sh
 make tools
-make run-keyboard
+make run-desktop
 ```
+
+Drag a title bar to move a window or its lower right corner to resize it.
+Type `version` in Terminal to run the [first Swift application](#first-swift-application).
+Close both windows or type `shutdown` to power off. The prototype shuts down
+automatically after five minutes.
+
+### Graphical terminal
+
+Use `make run-keyboard` to boot directly into the graphical terminal through UEFI.
+
+![someOS boot screen in QEMU with the Swift logo, system information and command prompt](docs/images/boot.png)
 
 Focus the QEMU window. The boot screen shows a text logo alongside the system
 version, CPU count, memory and device information. At the `someOS>` prompt,

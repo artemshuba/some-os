@@ -70,6 +70,9 @@ the terminal for `make run-uefi`. The optional `make run-keyboard` profile also 
 QEMU's Cocoa display backend and `-device virtio-keyboard-device` for input. Serial
 output stays in the launching terminal. The window shows the guest terminal using
 `virtio-gpu-device,xres=1280,yres=720` by default. Both launchers provide 256 MiB.
+The direct desktop also starts at 1280×720 with 256 MiB. Its Swift AppKit
+helper uses the installed macOS SDK and does not request Accessibility
+access. See [Desktop](architecture/Graphics.md#desktop) for window fitting.
 The build reads [Terminus data](../Fonts/Terminus/) locally using Python's standard
 library. The EFI partition includes its copyright and license in `SOMEOS/OFL.TXT`.
 Type `shutdown` to end the guest. Ctrl+C goes to the guest, where it stops the running program, and

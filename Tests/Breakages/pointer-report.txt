@@ -1,0 +1,9 @@
+why: Multiple button edges collapse within one synchronization group.
+file: Libraries/SomeGraphics/Layers/PointerDecoder.swift
+build: build-host-tests
+test: test-host FILTER=PointerTests
+sign: Test reportBoundariesPreserveEdges() recorded an issue
+--- old
+                edges.append(next)
+--- new
+                edges = [next]

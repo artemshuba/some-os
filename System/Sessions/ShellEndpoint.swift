@@ -5,18 +5,6 @@ import ShellSyntax
 import Support
 import someOS
 
-/// The profile grants operations to one server endpoint. A name in a message grants nothing.
-struct ShellRights {
-    let summary: Bool
-
-    /// The public commands, granted or not. A name outside them is unknown.
-    let catalog: [ShellProgram]
-
-    /// The programs of the catalog this session may launch.
-    let launches: [BundledProgram]
-    let powerOff: Bool
-}
-
 /// One life, shared by the boot thread and the supervisor under the kernel lock.
 final class ShellEndpoint {
     enum Phase { case starting, greeting, idle, processing, ended }
@@ -62,17 +50,14 @@ final class ShellEndpoint {
         return true
     }
 
-    /// Resolve only granted names, before allocating even the writer for the child. The request comes
-    /// from the interpreter, so its framing and limits are checked here again.
+    /// Starts the program `request` names when this life has the right to it and no other program runs.
     func start(_ request: ShellLaunch) -> ShellAdmission {
-        guard let words = request.words, let arguments = BoxArguments(words.all) else { return .refused(.invalid) }
         guard phase == .processing, isLive, child == nil else { return .refused(.refused) }
-        guard let command = rights.catalog.first(where: { $0.isNamed(words.name) }) else {
-            return .refused(.unknown)
-        }
-        guard rights.launches.contains(command.program) else { return .refused(.refused) }
 
-        return .started(ForegroundProgram(command, with: arguments, for: self))
+        switch rights.decision(on: request) {
+        case .refused(let reason): return .refused(reason)
+        case .granted(let command, let words): return .started(ForegroundProgram(command, with: words, for: self))
+        }
     }
 
     /// The boot thread may be draining the child while the supervisor revokes this life.

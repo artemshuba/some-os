@@ -1,0 +1,9 @@
+why: A client can submit a stale reply for a newer size.
+file: Libraries/SomeGraphics/Windows/WindowFrame.swift
+build: build-host-tests
+test: test-host FILTER=WindowTests
+sign: Test resizeRequiresMatchingStorage() recorded an issue
+--- old
+        guard !closed, let pending, ticket == serial, let size = pending.contentBytes,
+--- new
+        guard !closed, let pending, let size = pending.contentBytes,
