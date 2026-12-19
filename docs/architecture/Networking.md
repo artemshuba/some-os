@@ -111,6 +111,39 @@ to this interface or during a new resolution. An unsolicited reply cannot revive
 Run `make test-host FILTER=IPv4Tests` for controlled time and packet tests, including
 the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swift).
 
+## TCP library
+
+[Connection](../../Libraries/TCP/Connection/Connection.swift) is one TCP connection that a peer
+opened: the states of RFC 9293 from the answer to a SYN to TIME-WAIT, without a clock, a link or
+an address. [SendStream](../../Libraries/TCP/Connection/SendStream.swift) keeps written bytes until
+the peer acknowledges them. [ReceiveStream](../../Libraries/TCP/Connection/ReceiveStream.swift)
+keeps bytes until they are read and decides what the peer has to be told. No service uses the
+library yet.
+
+The layer below verifies the checksum, which covers the IP addresses, before it parses a
+[SegmentHeader](../../Libraries/TCP/Segments/SegmentHeader.swift), and fills it in after a segment
+leaves. The caller finds the connection of a segment and answers one without a connection with
+`refusal()`. It also chooses the initial sequence number, which strangers must not be able to guess.
+
+Give a connection every segment that has come, then take `nextSegment` until it returns nil and
+schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent.
+
+- **Windows.** The receive window never shrinks and grows by a full segment or half the buffer.
+  Short segments wait while data is under way, unless `delaysSmallSegments` is off or the stream ends.
+- **Segments that do not fit.** At most they have the peer told where the connection stands. Only
+  a reset at the exact number expected ends an established connection. Answers to segments without
+  data are 500 ms apart at least.
+- **Departures from RFC 9293.** A pure acknowledgment right at the window's end is taken, since a
+  peer that has filled the window sends no other. A repeated SYN has the SYN sent again in the answer.
+  Urgent data is read as ordinary data. There is no active open.
+- **Not handled yet.** Lost segments are not sent again, data past a gap is dropped, a closed window
+  is not probed, and congestion is not controlled. FIN-WAIT-2 has no time limit.
+
+Run `make test-host FILTER=TCPTests` for the state, window and closing tests. Their
+[peer](../../Tests/LibraryTests/TCP/SampleSegment.swift) builds segments without the library, and
+the sequence numbers pass 2³² in every exchange. Several cases follow the conformance tests of
+[gVisor](https://github.com/google/gvisor/tree/master/test/packetimpact/tests) (Apache License 2.0).
+
 ## IPv4 service
 
 [IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wires a fresh driver to
@@ -142,6 +175,7 @@ a 1472-byte UDP echo. [IPv4Demonstration](../../Tests/Guest/Boot/Network/IPv4Dem
 advances the clock by 60 seconds. A new UDP echo must wait for resolution.
 The peer ignores the first request and answers the retry one virtual second
 later. It checks the held reply and another ping. The boot thread stops the
-driver and sends one more tick. The service must notice the closed link and\nexit while the clock is still open. The boot thread repeats the exchange
+driver and sends one more tick. The service must notice the closed link and
+exit while the clock is still open. The boot thread repeats the exchange
 with fresh grants. Each boot checks 18 outgoing frames byte for byte, including
 padding, and requires the original resource balance after both lives.

@@ -86,6 +86,19 @@ let package = Package(
             path: "Tests/LibraryTests/IPv4"
         ),
         .target(
+            name: "TCP",
+            path: "Libraries/TCP",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "TCPTests",
+            dependencies: ["TCP"],
+            path: "Tests/LibraryTests/TCP"
+        ),
+        .target(
             name: "Ethernet",
             path: "Libraries/Ethernet",
             swiftSettings: [

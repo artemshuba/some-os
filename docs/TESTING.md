@@ -69,7 +69,7 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | Keyboard layout or keyboard domain | Normal boot, input, EFI terminal and session lifetime | 14 |
 | Kernel console session | Normal boot and all EFI product tests | 19 |
 | Display driver or screen protocol | Direct display, graphics, short replies and product input | 15 |
-| Network link, Ethernet and IPv4 service | Host logic, normal boot and two network boots | 3 |
+| Network link, Ethernet, TCP and IPv4 service | Host logic, normal boot and two network boots | 3 |
 | Shared VirtIO transport | Normal boot, disk departure, display, short replies, network and keyboard | 10 |
 | Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and product input | 6 |
 | Storage engine | Full direct integration boot and storage tests | 28 |

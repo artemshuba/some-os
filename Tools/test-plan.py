@@ -152,6 +152,7 @@ def classify(path):
     if path.startswith(("Domains/Drivers/NetworkDevice/", "Tests/Guest/Domains/NetworkProbe/",
                         "Domains/Services/NetworkService/",
                         "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
+                        "Libraries/TCP/", "Tests/LibraryTests/TCP/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
         "Tests/Guest/Boot/Network/NetworkDemonstration.swift", "Tests/Guest/Boot/Network/NetworkLife.swift",
         "Tests/Guest/Boot/Network/NetworkObservations.swift",

@@ -1,0 +1,9 @@
+why: An acknowledgment of part of the data would free all of it, and the rest could not be sent again.
+file: Libraries/TCP/Connection/SendStream.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test bytesAreKeptUntilThePeerHasThem() recorded an issue
+--- old
+            queue.removeFirst(min(acknowledgment.offset(from: unacknowledged), queue.count))
+--- new
+            queue.removeFirst(queue.count)
