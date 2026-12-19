@@ -106,10 +106,15 @@ struct BootSession: ~Copyable, ByteSink {
         keyboard?.stop()
     }
 
-    /// The interpreter has joined. Serial outlives both optional branches.
-    consuming func finish() -> Drivers.Console {
+    /// Wait for outstanding surfaces at a quiescent boundary, subject to the presentation deadline.
+    mutating func drain() {
         if dirty { flush() }
         if output?.drain() == false { disconnect() }
+    }
+
+    /// The interpreter has joined. Serial outlives both optional branches.
+    consuming func finish() -> Drivers.Console {
+        drain()
         output?.stop()
         output = nil
         keyboard?.join()

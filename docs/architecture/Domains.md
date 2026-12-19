@@ -33,7 +33,10 @@ A positive shutdown reply ends admission and discards any remaining input.
 each life. The session rejects queued messages after sender loss. The supervisor
 can stop a child even when its reader is blocked. Only the reader joins it before
 serving another grant. Every restart uses the same supervisor and a new pair of
-channels. A permanent failure ends the session.
+channels. A fault after readiness gets up to three restarts in 100 ticks. A
+fourth fault in that window, a permanent exit or a missed ready deadline ends
+admission. The boot thread stops input and recovery before joining Shell. It
+keeps serial available while the optional branches unwind.
 
 To add a service, register its module in `mk/modules.mk`, define the smallest
 grant its work requires and construct the grant in its owning profile. Bind
@@ -45,7 +48,12 @@ stop with resource accounting in the separate session composition.
 
 The interactive profile grants summary, one launch target and power-off independently.
 [ShellHost](../../System/Sessions/ShellHost.swift) checks launch rights before
-allocating any child resources. Only `version` can start a program.
+allocating any child resources. The trusted endpoint resolves each ID against
+the profile's `ShellRights.programs`. Only `version` can start a program in the
+interactive profile. The isolated [session tests](../../Tests/UEFI/ShellChecks.swift)
+grant other IDs to specific lives so a failing or blocked child exercises the
+same start and drain path. A consuming finish on the noncopyable foreground
+program gives the boot thread one join even if the supervisor signals stop.
 
 1. The build compiles [version.swift](../../Commands/Version/Version.swift) as Embedded Swift
    with the [Swift application runtime](#swift-application-runtime), whose `ProcessInfo` reads

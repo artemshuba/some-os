@@ -5,9 +5,10 @@
 # cannot give, fails the build here, before it piles up.
 #
 # Each module is built as the kernel builds it, Embedded Swift with the kernel's own flags and
-# search paths, but for the host: its triple and its SDK, and the toolchain's own embedded
+# package boundaries, but for the host, with its triple and SDK and the toolchain's own embedded
 # `_Concurrency` for macOS. Each becomes a module and an object; nothing is linked or run, as Core
-# defines `malloc` and the runtime's hooks, which would stand in for the host's.
+# defines `malloc` and the runtime's hooks, which would stand in for the host's. This portability
+# check shares one module directory. The kernel builds enforce the import allowlists.
 #
 # Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' 'direct-sources' 'efi-sources' \
 #            domain-folder...
@@ -60,7 +61,7 @@ build() {
 
     # Word splitting of the flags and paths is meant: each is a list of arguments.
     # shellcheck disable=SC2086
-    if ! "$swiftc" $FLAGS $PACKAGE $paths -module-name "$name" \
+    if ! "$swiftc" $FLAGS $paths -module-name "$name" \
         -emit-module -emit-module-path "$modules/$name.swiftmodule" -c -o "$build/$name.o" \
         $sources $extra > "$log" 2>&1; then
         grep 'error:' "$log" >&2 || cat "$log" >&2
@@ -73,20 +74,20 @@ build Support "" Kernel/Support
 build Platform "-I $modules" Kernel/Platforms/QEMUVirt
 build Arch "-I $modules" Kernel/Arch/host-stub
 build Drivers "-I $modules" Kernel/Drivers
-build someOS "" Kernel/someOS
+build someOS "$PACKAGE" Kernel/someOS
 
 for library in $libraries; do
     build "$library" "" "Libraries/$library"
 done
 
 for protocol in $protocols; do
-    build "$protocol" "-I $modules" "Protocols/$protocol"
+    build "$protocol" "$PACKAGE -I $modules" "Protocols/$protocol"
 done
 
 for folder in "$@"; do
     build "${folder##*/}" "-I $modules" "$folder"
 done
 
-build Core "-I $modules" Kernel/Core "$core_sources"
-build Core "-I $modules -DEFI_KERNEL" Kernel/Core "$efi_sources"
+build Core "$PACKAGE -I $modules" Kernel/Core "$core_sources"
+build Core "$PACKAGE -I $modules -DEFI_KERNEL" Kernel/Core "$efi_sources"
 echo "HOSTED SEAM: Support, Platform, Drivers, someOS, the libraries, the protocols, $# domains and both Core profiles build for $HOST_TARGET against the stub Arch"

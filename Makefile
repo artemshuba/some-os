@@ -204,7 +204,7 @@ EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
 		$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
-EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/Session.swift,System/Profiles/Interactive.swift)
+EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift,System/Profiles/Interactive.swift)
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
@@ -502,8 +502,8 @@ run-keyboard: efi-kernel
 # session-kernel: isolate injected peers from both interactive images and direct boot.
 session-kernel:
 	@$(MAKE) --no-print-directory build BUILD_DIR=build/session VARIANT_DEFINES="-DEFI_KERNEL -DSESSION_TEST" \
-		PROGRAM_PROFILE=efi-test
-	python3 -I $(BUNDLE_CHECK) efi-test build/session
+		PROGRAM_PROFILE=swift-apps
+	python3 -I $(BUNDLE_CHECK) swift-apps build/session
 	python3 -I $(CORE_INPUTS_CHECK) session build/session
 
 test-uefi-kernel: session-kernel

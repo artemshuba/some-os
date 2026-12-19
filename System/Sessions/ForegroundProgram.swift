@@ -3,17 +3,22 @@ import ShellSession
 import Support
 
 /// Runs one application at a time on behalf of the command interpreter.
-enum ForegroundProgram {
+struct ForegroundProgram: ~Copyable {
+    private let output: ConsoleChannel
+    private let endpoint: ShellEndpoint
+    let child: HardwareDomain
+
     /// The boot thread owns the terminal. The child receives only a writer at handle 1.
+    init(_ grant: ShellProgram, for endpoint: ShellEndpoint) {
+        self.endpoint = endpoint
+        output = ConsoleChannel(name: grant.name)
+        child = HardwareDomain.start(grant.name, running: grant.program, handing: [.console(output)])
+        endpoint.child = child
+    }
+
     /// Drain before joining so a child waiting for room can finish and close its writer.
     /// - Context: Boot thread, with the scheduler running.
-    static func run(
-        _ program: BundledProgram, named name: StaticString, for endpoint: ShellEndpoint,
-        on console: inout BootSession
-    ) -> ShellResult {
-        let output = ConsoleChannel(name: name)
-        let child = HardwareDomain.start(name, running: program, handing: [.console(output)])
-        endpoint.child = child
+    consuming func finish(on console: inout BootSession) -> ShellResult {
         output.drain(into: &console, lineStart: nil)
         let ending = child.join()
         endpoint.child = nil
@@ -23,7 +28,7 @@ enum ForegroundProgram {
         #if !EFI_TEST
             if case .exited(status: 0) = ending { return .done }
         #endif
-        console.write(name)
+        console.write(output.name)
         console.write(": ")
         ending.write(to: &console)
         console.write("\n")

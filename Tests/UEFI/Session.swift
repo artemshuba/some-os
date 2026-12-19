@@ -9,7 +9,9 @@ import someOS
 
 /// One firmware boot, with the same device ports reused across independent sessions.
 enum SystemProfile {
-    private enum Scenario { case normal, refused, silent, pressure, stalled, unready }
+    private enum Scenario: Equatable {
+        case normal, refused, silent, pressure, stalled, unready, earlyFault, shell(ShellCheck)
+    }
 
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
         // Each typed domain has a kernel stack and a separate stack for its own code.
@@ -70,7 +72,12 @@ enum SystemProfile {
         var serial = machine.console
         let identifiers = KernelHeap.boxIdentifiersInUse
         var warm: KernelHoldings?
-        let scenarios: [Scenario] = [.normal, .refused, .silent, .pressure, .stalled, .normal, .unready]
+        let scenarios: [Scenario] = [
+            .normal, .refused, .silent, .pressure, .stalled,
+            .shell(.unlisted), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
+            .shell(.failure), .shell(.partial), .shell(.blocked), .shell(.limit),
+            .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
+        ]
         for scenario in scenarios {
             serial = run(
                 scenario, over: keyboard, display: display, cores: cores, memoryMiB: machine.memoryMiB,
@@ -129,8 +136,25 @@ enum SystemProfile {
         }
         var session = BootSession(
             serial, cores: cores, memoryMiB: memoryMiB, input: .ready, keyboard: consume keyboard, display: output)
-        let rights = ShellRights(summary: true, version: true, powerOff: true)
-        if scenario == .unready {
+        let rights = ShellRights(summary: true, programs: [.version], powerOff: true)
+        if case .shell(let check) = scenario {
+            check.run(on: &session)
+        } else if scenario == .earlyFault {
+            var host = ShellHost(FaultBeforeReady.self, rights: rights)
+            let supervisor = host.supervisor
+            let start = InterruptPath.tickCount
+            while supervisor.endedLifeCount == 0 {
+                guard InterruptPath.tickCount &- start < BootTicks.ticksPerSecond else {
+                    panic("missing startup fault")
+                }
+                Scheduler.sleep(ticks: 1)
+            }
+            guard !host.step(on: &session) else { panic("accepted failed start") }
+            host.stop(on: &session)
+            guard supervisor.endedLifeCount == 1, supervisor.recentEndings.first?.isFaultInCode == true else {
+                panic("restarted before shell readiness")
+            }
+        } else if scenario == .unready {
             let began = InterruptPath.tickCount
             ShellHost.run(SilentShell.self, rights: rights, on: &session)
             guard InterruptPath.tickCount &- began >= BootTicks.ticksPerSecond else {

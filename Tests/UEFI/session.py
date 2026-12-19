@@ -1,5 +1,6 @@
 """Check rollback and resource return through the real firmware serial port."""
 from pathlib import Path
+import re
 import runpy
 import socket
 import subprocess
@@ -38,14 +39,21 @@ def exercise(port):
         check("PANIC:" not in result and "BOOT PASS" not in result, result[-1500:])
         return result
 
-    for index, case in enumerate(("normal", "refused", "silent", "pressure", "stalled", "normal", "unready")):
+    probes = ("unlisted", "no launch", "no summary", "no power", "failed child", "partial",
+              "blocked", "limit", "stop recovery", "exit")
+    for index, case in enumerate(("normal", "refused", "silent", "pressure", "stalled", *probes, "early fault", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
-        if case == "unready":
+        if case in ("unready", "early fault"):
             log = through("session stopped\r\n", case)
-            diagnostic = prefix + "shell startup failed: ready timeout\n"
+            cause = "ready timeout" if case == "unready" else "ended before ready"
+            diagnostic = prefix + f"shell startup failed: {cause}\n"
             check(log == prefix + "display online 640x480\n" + diagnostic + stopped, "shell readiness: " + log)
             continue
         log = through(prompt, case, 45 if index == 0 else 8)
+        if case in probes:
+            check(log.startswith(prefix + "display online 640x480\n") and log.endswith("Keyboard: VirtIO\n" + prompt), log)
+            check_probe(case, through("session stopped\r\n", case + " stop"))
+            continue
         check("Keyboard: VirtIO\n" in log and "Type help for commands.\n" in log, log[-1200:])
         if case in ("refused", "silent"):
             reason = "terminal unavailable" if case == "refused" else "terminal timeout"
@@ -82,6 +90,29 @@ def exercise(port):
     end = through("live growth ", "port release") + through("\r\n", "heap accounting")
     check(end.startswith(prefix + "session released, reusable stack pages "), end)
     print(end, end="", flush=True)
+
+
+def check_probe(case, reply):
+    version = f"version\n{product['banner']}\n{prompt}"
+    denied = "\nPermission denied.\n" + prompt
+    help_reply = ("help\nhelp      List commands\nabout     Show system information\n"
+                  "version   Show system version\nshutdown  Power off\n" + prompt)
+    if case == "failed child":
+        status = r"filling\nexhaustion: stopped by a fault: [^\n]+\n"
+        check(re.fullmatch(status + re.escape(prompt + version + stopped), reply), repr(reply))
+        return
+    expected = {
+        "unlisted": prompt + version,
+        "no launch": "version" + denied + help_reply,
+        "no summary": "about" + denied + version,
+        "no power": "shutdown" + denied + version,
+        "partial": "shut\n" + prompt + "down\nUnknown command. Type help for commands.\n" + prompt + version,
+        "blocked": ("flooding the console\n" * 13)[:256] + "\n\n" + prompt + version,
+        "limit": ("\n" + prompt) * 3 + prefix + "shell recovery failed: restart limit\n",
+        "stop recovery": "",
+        "exit": prefix + "shell session failed: interpreter exited\n",
+    }
+    check(reply == expected[case] + stopped, f"{case}: {reply!r}")
 
 
 def main():

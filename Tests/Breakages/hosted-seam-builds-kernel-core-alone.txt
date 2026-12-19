@@ -4,6 +4,6 @@ build: check-tools
 test: test-hosted-seam
 sign: HOSTED SEAM: Core does not build
 --- old
-build Core "-I $modules" Kernel/Core "$core_sources"
+build Core "$PACKAGE -I $modules" Kernel/Core "$core_sources"
 --- new
-build Core "-I $modules" Kernel/Core
+build Core "$PACKAGE -I $modules" Kernel/Core

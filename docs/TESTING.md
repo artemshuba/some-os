@@ -174,7 +174,20 @@ The firmware can stop before loader entry for modes below 80×25 firmware cells.
 
 `make test-session` boots a separate EFI composition with a keyboard and a 640×480
 GPU. It exercises surface refusal, a silent terminal, a full stream and a stalled
-presentation. The final session withholds Shell readiness and checks the one-second
+presentation. The build checks the linked `swift-apps` inventory before boot.
+The [test peer](../Tests/Guest/Peers/ShellPeer.swift) requests the bundled
+`hello` directly. Other sessions withhold launch, summary or shutdown from
+ordinary commands. At idle boundaries the guest drains pending frames and
+compares live holdings. Consecutive holder numbers rule out even a short-lived
+child on refusal. The host checks a failing child's output and status before
+the next prompt and successful launch.
+
+The [guest](../Tests/UEFI/ShellChecks.swift) also faults with a partial line,
+a queued shutdown or a blocked foreground writer. It checks an old channel
+after replacement and separately observes a queued request after sender loss.
+It exercises the actual restart window, stops before a replacement's greeting
+and checks permanent exit. A fault before readiness must end the first life
+without granting a second. The final session withholds Shell readiness and checks the one-second
 budget, diagnostic and complete stop without a prompt or normal shutdown reply.
 The host checks a long line, multiple commands in one paste, real `version` replies
 and the absence of output from any command after shutdown. The guest warms fourteen
