@@ -85,4 +85,25 @@ import Testing
         let free = region.lowestFreeSlot()
         #expect(free == 129)
     }
+
+    @Test func returnedSlotsOnBothSidesOfAWordBoundaryAreReusedLowestFirst() {
+        var region = ThreadStackRegion(layout: ThreadStackLayout(region: Self.smallRegion))
+
+        for slot in 0..<130 {
+            region.take(slot)
+        }
+
+        region.release(64)
+        region.release(63)
+        let lastInFirstWord = region.lowestFreeSlot()
+        #expect(lastInFirstWord == 63)
+
+        region.take(63)
+        let firstInSecondWord = region.lowestFreeSlot()
+        #expect(firstInSecondWord == 64)
+
+        region.take(64)
+        let full = region.lowestFreeSlot()
+        #expect(full == nil)
+    }
 }

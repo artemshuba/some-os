@@ -1,3 +1,4 @@
+import Arch
 import Support
 
 /// How a domain ended: a box or a typed domain.
@@ -17,6 +18,9 @@ enum DomainEnd {
     /// The domain never ran, for this reason: a box's address space or program, or a typed domain's
     /// thread, stack or arena, could not be made.
     case notStarted(reason: StaticString)
+
+    /// The kernel refused a box's thread before entering its program. All grants are closed.
+    case threadUnavailable(MemoryError)
 
     /// Its parent stopped it (``HardwareDomain/stop()``).
     case stopped
@@ -71,6 +75,10 @@ enum DomainEnd {
         case .notStarted(let reason):
             sink.write("not started: ")
             sink.write(reason)
+
+        case .threadUnavailable(let error):
+            sink.write("not started: ")
+            sink.write(error.reason)
 
         case .stopped:
             sink.write("stopped by its parent")

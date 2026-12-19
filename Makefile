@@ -1509,6 +1509,21 @@ test-stack-starvation:
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-stack-starvation/kernel.elf) \
 		$(BUILD_DIR)/boot-test/stack-starvation/qemu.log
+	@$(MAKE) --no-print-directory test-launch-slots
+
+.PHONY: test-launch-slots
+# test-launch-slots: give all 32,768 stacks their 512 MiB of backing plus room for the guest.
+test-launch-slots:
+	@$(MAKE) --no-print-directory selftest-kernel-stack-starvation
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
+		--qemu-arg -m --qemu-arg 640M --qemu-arg -append --qemu-arg test=launch-slots \
+		--expect-line-start '$(SYSTEM_NAME): launch: not started: every thread stack slot is in use' \
+		--expect-line-start '$(SYSTEM_NAME): launch: exited with 0' \
+		--expect-line-start '$(SYSTEM_NAME): boxes: full stack region refused a launch, one returned slot sufficed, peer ran' \
+		$(BUILD_DIR)/selftest-stack-starvation/kernel.elf $(BUILD_DIR)/boot-test/launch-slots
+	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
+		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-stack-starvation/kernel.elf) \
+		$(BUILD_DIR)/boot-test/launch-slots/qemu.log
 
 # test-console-writers: checks that one drain of a full console channel wakes both waiting writers. Then
 # that a box whose program the image does not carry is refused and keeps nothing, and that one it carries

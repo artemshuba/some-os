@@ -26,7 +26,7 @@ GUESTS = {
     "test-boot-smp4": 1, "test-boot-max": 1, "test-panic": 1, "test-hang": 1, "test-trap": 1,
     "test-fault": 1, "test-fault-null": 1, "test-fault-write": 1, "test-fault-execute": 1,
     "test-fault-overflow": 1, "test-core-fault": 1, "test-thread-overflow": 1, "test-domain-kernel-trap": 1,
-    "test-stack-starvation": 1, "test-console-writers": 1, "test-domain-stops": 1, "test-task-switch": 1,
+    "test-stack-starvation": 2, "test-console-writers": 1, "test-domain-stops": 1, "test-task-switch": 1,
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,

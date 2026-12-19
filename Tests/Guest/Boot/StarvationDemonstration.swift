@@ -4,8 +4,8 @@ import Faulter
 import Support
 import someOS
 
-/// The boot's proof that a typed domain the kernel has no thread stack for ends not started, and the
-/// kernel goes on.
+/// The boot's proof that domains the kernel has no thread stack for end not started, and the kernel
+/// goes on.
 ///
 /// The kernel holds every free thread stack, and starts a domain, which gets no thread; then it
 /// frees one, and starts another, which gets a thread but no stack for its own code; then, with
@@ -13,8 +13,8 @@ import someOS
 /// not started, with the reason, and once the kernel frees the stacks it held, every thread stack
 /// and capability the three were given is back.
 ///
-/// Only the stack-starvation self-test runs it: the stacks it makes stay mapped, so it leaves the
-/// kernel no free page frames.
+/// A separate boot with enough memory to back every slot refuses a foreground program and then
+/// runs it in one returned slot. Both boots leave the stack pages mapped and end after this check.
 ///
 /// - Context: Thread, after `Scheduler.start()` and `KernelExecutor.start()`.
 enum StarvationDemonstration {
@@ -25,7 +25,7 @@ enum StarvationDemonstration {
         var stack: ThreadStack?
 
         /// The stack held before this one.
-        let next: HeldStack?
+        var next: HeldStack?
 
         init(_ stack: consuming ThreadStack, next: HeldStack?) {
             self.stack = .some(stack)
@@ -58,6 +58,11 @@ enum StarvationDemonstration {
 
     /// Starts the three without stacks, writes how each ended, and checks what came back.
     static func run(writingTo console: inout Drivers.Console) {
+        if readDeviceTree().bootArguments?.isString("test=launch-slots") == true {
+            launchAtCapacity(writingTo: &console)
+            return
+        }
+
         let before = Holdings.now
         var held = holdEveryFreeStack(onto: nil)
 
@@ -85,6 +90,82 @@ enum StarvationDemonstration {
 
         console.writeDiagnostic(summaryLineStart)
         console.write("ended not started, and every thread stack and capability came back\n")
+    }
+
+    /// Keep a second child running throughout refusal and recovery. The larger machine has enough
+    /// memory for every stack and both boxes, so only a slot can be missing here.
+    private static func launchAtCapacity(writingTo console: inout Drivers.Console) {
+        let initial = Holdings.now
+        let peerOutput = ConsoleChannel(name: "peer")
+        let spinner = HardwareDomain.start("peer", running: .spinner, handing: [.console(peerOutput)])
+
+        // Let the other core take the kernel lock even if the boot thread is the only one ready.
+        Scheduler.sleep(ticks: 5)
+
+        guard spinner.startTick != nil else {
+            panic("peer did not start before launch refusal")
+        }
+
+        var held = holdEveryFreeStack(onto: nil)
+        let full = KernelHoldings.now
+        let identifiers = KernelHeap.boxIdentifiersInUse
+
+        guard full.threadStacksInUse == ThreadStackRegion.maximumSlotCount else {
+            panic("launch test ran out of frames before slots")
+        }
+
+        guard case .threadUnavailable(.noFreeThreadStackSlot) = launch(writingTo: &console) else {
+            panic("box did not report thread slot exhaustion")
+        }
+
+        guard KernelHoldings.now == full, KernelHeap.boxIdentifiersInUse == identifiers else {
+            panic("refused box kept resources")
+        }
+
+        let interruptions = spinner.interruptionCount
+        freeOne(of: &held)
+        let beforeRetry = KernelHoldings.now
+
+        guard case .exited(status: 0) = launch(writingTo: &console) else {
+            panic("box failed after one slot returned")
+        }
+
+        guard KernelHoldings.now == beforeRetry, KernelHeap.boxIdentifiersInUse == identifiers else {
+            panic("retried box kept resources")
+        }
+
+        Scheduler.sleep(ticks: 5)
+
+        guard spinner.interruptionCount > interruptions else {
+            panic("peer did not resume after launch refusal")
+        }
+
+        spinner.stop()
+
+        guard case .stopped = spinner.join() else {
+            panic("peer did not survive launch refusal")
+        }
+
+        freeAll(held)
+
+        guard Holdings.now == initial else {
+            panic("launch test kept stacks or slots")
+        }
+
+        console.writeDiagnostic("boxes: full stack region refused a launch, one returned slot sufficed, peer ran\n")
+    }
+
+    /// Use the foreground caller's order. A retained writer would block the drain.
+    @inline(never)
+    private static func launch(writingTo console: inout Drivers.Console) -> DomainEnd {
+        let output = ConsoleChannel(name: "first")
+        let child = HardwareDomain.start("first", running: .first, handing: [.console(output)])
+        output.drain(into: &console, lineStart: nil)
+        let ending = child.join()
+        console.writeDiagnostic("launch: ")
+        ending.write(to: &console)
+        console.write("\n")
+        return ending
     }
 
     /// A grant that fails at once, if the domain ever ran, with a sender held by `domain` whose
@@ -140,6 +221,8 @@ enum StarvationDemonstration {
             }
 
             link = node.next
+            // Avoid recursively releasing up to 32,768 links when the caller lets go of the head.
+            node.next = nil
         }
     }
 
