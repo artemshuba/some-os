@@ -1,0 +1,9 @@
+why: A truncated pixel buffer can commit a resize.
+file: Libraries/SomeGraphics/Windows/WindowFrame.swift
+build: build-host-tests
+test: test-host FILTER=WindowTests
+sign: Test resizeRequiresMatchingStorage() recorded an issue
+--- old
+            pageSize > 0, bytes > 0, bytes % pageSize == 0, (bytes - 1) / pageSize == (size - 1) / pageSize
+--- new
+            pageSize > 0, bytes > 0, bytes % pageSize == 0, size > 0

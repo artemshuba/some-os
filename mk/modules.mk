@@ -75,13 +75,13 @@ KERNEL_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(KERNEL_DOMAIN_GROUPS)
 PRODUCT_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(PRODUCT_DOMAIN_GROUPS))
 DOMAIN_CHECK := Tools/check-domain.sh
 
-# domain-sources: the sources of the domain $(1). The terminal and the graphics demonstration also
+# domain-sources: the sources of the domain $(1). The terminal, compositor and graphics demonstration also
 # draw the console's glyphs, which the build generates.
 # Test peers compile under their own service's domain restrictions, outside Core.
 SESSION_PEERS := Terminal Compositor Shell
 session-peer = $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),$(if $(filter $(1),$(SESSION_PEERS)),Tests/Guest/Peers/$(1)Peer.swift))
 domain-sources = $(call session-peer,$(1)) $(sort $(wildcard $(DOMAIN_FOLDER_$(1))/*.swift)) \
-	$(if $(filter Terminal GraphicsDemo,$(1)),$(CONSOLE_BITMAP))
+	$(if $(filter Terminal GraphicsDemo Compositor,$(1)),$(CONSOLE_BITMAP))
 
 # MARK: - Checks
 

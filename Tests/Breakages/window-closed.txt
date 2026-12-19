@@ -1,0 +1,9 @@
+why: Allow a new configure request after client retirement.
+file: Libraries/SomeGraphics/Windows/WindowFrame.swift
+build: build-host-tests
+test: test-host FILTER=WindowTests
+sign: Test captureAndFocusSurviveLeavingTheWindow() recorded an issue
+--- old
+        guard !closed, pending == nil, serial < Int.max else { return nil }
+--- new
+        guard pending == nil, serial < Int.max else { return nil }

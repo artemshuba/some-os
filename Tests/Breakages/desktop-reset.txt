@@ -1,0 +1,9 @@
+why: A stream reset loses the negotiated tablet range.
+file: Libraries/SomeGraphics/Layers/PointerDecoder.swift
+build: build-host-tests
+test: test-host FILTER=DesktopTests
+sign: Test pointerUsesDetectedSizeAfterReset() recorded an issue
+--- old
+                self = PointerDecoder(mode, size: size)
+--- new
+                self = PointerDecoder(mode)

@@ -409,6 +409,10 @@ log_case overlapping-boxes-are-clean 0 'EXCEPTION LOG: clean' \
 write_log "$work/serialized.log" "$BEFORE_TWINS$BOX_ENTRY_LOG$BOX_CALL_LOG$BOX_ENTRY_LOG$BOX_CALL_ON_CORE_1$PSCI_LOG"
 log_case sequential-boxes-on-two-cores-fail 1 'EXCEPTION LOG: no overlapping runs at EL0' \
     "$work/serialized.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2 --boxes
+log_case sequential-foreground-is-clean 0 'EXCEPTION LOG: clean' \
+    "$work/serialized.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2 --foreground
+log_case overlapping-foreground-fails 1 'EXCEPTION LOG: expected one foreground program at a time' \
+    "$work/overlapping.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2 --foreground
 write_log "$work/missing-exit.log" "$BEFORE_TWINS$BOX_ENTRY_LOG$BOX_ENTRY_LOG$BOX_CALL_LOG$PSCI_LOG"
 log_case an-unmatched-entry-is-not-overlap 1 'EXCEPTION LOG: unbalanced entries and exits at EL0' \
     "$work/missing-exit.log" power-off --interrupts "$REQUIRED_INTERRUPTS" --cores 2 --boxes

@@ -59,7 +59,7 @@ public enum LayerCompositor: DomainProgram {
         while let event = try? await events.receive() {
             let owner: LayerID.Owner
             switch event.first {
-            case .closed: return
+            case .closed, .window: return
             case .client(let client): owner = client
             case .input(let packet):
                 let old = display.cursor

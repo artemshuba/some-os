@@ -32,7 +32,7 @@
 # build of the program's image instead, even with an image left from an earlier build, so that `clean`
 # still runs. BundleListTests compares the declarations with both enums and the program folders.
 #
-# Session permissions in System/Sessions/ShellEndpoint.swift determine which program the
+# Session permissions in System/Sessions/ShellRights.swift determine which program the
 # interpreter may request. The bundle records availability independently of that decision.
 PROGRAM_RUNTIMES := asm c picolibc swift
 PROGRAM_GROUPS := direct commands efi-probe swift-apps
@@ -152,6 +152,7 @@ PROGRAM_VARIANT_PROFILE_-DEFI_KERNEL := product
 PROGRAM_VARIANT_PROFILE_-DEFI_KERNEL+-DEFI_TEST := efi-test
 PROGRAM_VARIANT_PROFILE_-DEFI_KERNEL+-DSESSION_TEST := swift-apps
 PROGRAM_VARIANT_PROFILE_-DGRAPHICS_DEMO := empty
+PROGRAM_VARIANT_PROFILE_-DGRAPHICS_DEMO+-DDESKTOP_DEMO := product
 PROGRAM_PROFILE ?= $(or $(PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT)),direct)
 
 $(if $(filter undefined,$(origin PROGRAM_VARIANT_PROFILE_$(PROGRAM_VARIANT))), \

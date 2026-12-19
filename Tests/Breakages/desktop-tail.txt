@@ -1,0 +1,9 @@
+why: A rounded allocation is mistaken for the exact size of the image.
+file: Libraries/SomeGraphics/Layers/LayerOutput.swift
+build: build-host-tests
+test: test-host FILTER=DesktopTests
+sign: Test paddedPageDoesNotChangeTheVisibleExtent() recorded an issue
+--- old
+            viewport == AffineTransform(), target.fits(bytes.count), wallpaper.count >= manager.size.byteCount,
+--- new
+            viewport == AffineTransform(), target.fits(bytes.count), wallpaper.count == manager.size.byteCount,

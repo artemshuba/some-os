@@ -1,0 +1,9 @@
+why: Lose the drag when the pointer leaves the title bar.
+file: Libraries/SomeGraphics/Windows/WindowManager.swift
+build: build-host-tests
+test: test-host FILTER=WindowTests
+sign: Test captureAndFocusSurviveLeavingTheWindow() recorded an issue
+--- old
+        captured = owner
+--- new
+        captured = nil

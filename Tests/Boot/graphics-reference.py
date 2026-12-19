@@ -172,13 +172,13 @@ class Sheet:
             raise SystemExit(f"GRAPHICS: pixel ({index%WIDTH},{index//WIDTH}) expected {expected}, got {actual}")
 
 
-def save_png(pixels, destination):
+def save_png(pixels, destination, width=WIDTH, height=HEIGHT):
     """Lossless RGB copy of the verified QEMU capture for the handover."""
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
-    stride = WIDTH * 3
+    stride = width * 3
     lines = b"".join(b"\0" + pixels[i:i+stride] for i in range(0, len(pixels), stride))
-    header = struct.pack(">2I5B", WIDTH, HEIGHT, 8, 2, 0, 0, 0)
+    header = struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0)
     Path(destination).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
                                   + chunk(b"IDAT", zlib.compress(lines)) + chunk(b"IEND", b""))

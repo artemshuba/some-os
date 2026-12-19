@@ -4,21 +4,6 @@ import ShellSession
 import Support
 import someOS
 
-/// A command the session can launch, with its trusted diagnostic name.
-struct ShellProgram {
-    let program: BundledProgram
-    let name: StaticString
-
-    static var version: ShellProgram { ShellProgram(program: .version, name: "version") }
-}
-
-/// The profile grants operations to one server endpoint. A number in a message grants nothing.
-struct ShellRights {
-    let summary: Bool
-    let programs: [ShellProgram]
-    let powerOff: Bool
-}
-
 /// One life, shared by the boot thread and the supervisor under the kernel lock.
 final class ShellEndpoint {
     enum Phase { case starting, greeting, idle, processing, ended }
