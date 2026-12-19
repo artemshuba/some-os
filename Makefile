@@ -1591,6 +1591,27 @@ test-other-controller: $(KERNEL)
 		$(KERNEL) $(BUILD_DIR)/boot-test/other-controller
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off $(BUILD_DIR)/boot-test/other-controller/qemu.log
 
+# test-image-extent: relink the direct and EFI kernels across a level 3 table boundary.
+.PHONY: test-image-extent image-extent-fixtures image-extent-direct
+test-image-extent:
+	@$(MAKE) --no-print-directory image-extent-fixtures PROFILE=direct
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" uefi-files
+	@$(MAKE) --no-print-directory image-extent-fixtures PROFILE=efi \
+		BUILD_DIR=build/efi-kernel VARIANT_DEFINES=-DEFI_KERNEL PROGRAM_PROFILE=product
+
+image-extent-fixtures: $(KERNEL)
+	python3 -I Tests/UEFI/image-extent.py $(PROFILE) "$(MAKE)" $(KERNEL) $(LLVM_NM) $(LINKER_SCRIPT) \
+		$(LINKER) $(filter-out -T $(LINKER_SCRIPT) -Map=%,$(LINKER_FLAGS)) \
+		$(ASSEMBLY_OBJECTS) $(CORE_OBJECT) $(CONCURRENCY_LIBRARY)
+
+# Use the storage profile and null disk for a short boot with full translation and frame audits.
+image-extent-direct:
+	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) $(call unfit-line-arguments,null) \
+		--expect-line-start '$(call translation-line,$(EXTENT_ELF))' \
+		--expect-line-start '$(call page-line,$(EXTENT_ELF),$(BOOT_RAM_START),$(BOOT_RAM_END))' \
+		$(EXTENT_ELF) $(EXTENT_LOG)
+	$(call storage-profile-log,$(EXTENT_ELF),$(EXTENT_LOG))
+
 # test-boot-stub-exclusives: disassembles the normal kernel and fails on any exclusive access or
 # atomic memory instruction ($(EXCLUSIVE_MNEMONICS)) inside $(BOOT_STUB_SYMBOLS), the only code that
 # runs with translation off, printing the instruction's line. It also fails when the rest of the image holds

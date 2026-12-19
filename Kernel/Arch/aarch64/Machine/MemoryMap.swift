@@ -14,6 +14,9 @@ enum MemoryMap {
     /// Offset of the handoff page inside the read-only tree block, from memory-map.ld.
     static var firmwareHeaderOffset: Int { Int(arch_efi_header_offset) }
 
+    /// Bytes reserved by firmware starting at the kernel entry.
+    static var imageSlotBytes: UInt64 { arch_image_slot_size }
+
     /// The end of the region the kernel maps itself in: the 512 GiB that entry 0 of the level 0
     /// table covers (Arm DDI 0487 M.d, D8.2, Table D8-16). The rest of the lower half is left for
     /// other address spaces.

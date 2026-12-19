@@ -58,6 +58,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan([])[1:], ([], 0))
         self.assertEqual(plan(["README.md", "docs/images/boot.png"])[1:], (["lint"], 0))
 
+    def test_extent_fixtures_run_across_both_boot_paths(self):
+        fixture = "Tests/UEFI/image-extent.py"
+        self.assertEqual(plan([fixture])[1:], (["lint", "test-image-extent"], 11))
+        self.assertEqual(plan([fixture, "Kernel/Arch/aarch64/Boot/kernel.ld"])[2], FULL_BOOTS + 11)
+
     def test_font_and_its_packaged_license(self):
         self.assertEqual(plan(["Fonts/SwiftBird.txt"])[1:], (["lint", "test-console-host", "test-terminal"], 8))
         self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 33)

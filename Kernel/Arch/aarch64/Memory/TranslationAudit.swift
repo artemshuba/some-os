@@ -86,21 +86,21 @@ enum TranslationAudit {
         }
     }
 
-    /// Each part of the image translates to itself as what it is at both ends, the device tree's
+    /// Each part of the image translates to itself as what it is on every page, the device tree's
     /// window is one 2 MiB block of constants, and every guard page is unmapped.
     private static func imageIsProtectedAsLinked() -> Bool {
         let tables = LiveTranslation.tables
 
-        return endsAreMapped(MemoryMap.code, as: .code, in: tables)
-            && endsAreMapped(MemoryMap.constants, as: .constants, in: tables)
-            && endsAreMapped(MemoryMap.data, as: .data, in: tables)
-            && endsAreMapped(MemoryMap.bootStack, as: .data, in: tables)
+        return pagesAreMapped(MemoryMap.code, as: .code, in: tables)
+            && pagesAreMapped(MemoryMap.constants, as: .constants, in: tables)
+            && pagesAreMapped(MemoryMap.data, as: .data, in: tables)
+            && pagesAreMapped(MemoryMap.bootStack, as: .data, in: tables)
             && isMapped(MemoryMap.deviceTree.lowerBound, as: .constants, atLevel: 2, in: tables)
             && isUnmapped(MemoryMap.bootStackGuard, in: tables)
             && faultStacksAreProtected(in: tables)
     }
 
-    /// Each core's fault stack translates to itself as data at both ends, and its guard page is
+    /// Each core's fault stack translates to itself as data throughout, and its guard page is
     /// unmapped.
     private static func faultStacksAreProtected(in tables: borrowing TranslationTables<IdentityTableMemory>) -> Bool {
         for number in 0..<CoreIndex.limit {
@@ -109,7 +109,7 @@ enum TranslationAudit {
             }
 
             guard
-                endsAreMapped(MemoryMap.faultStack(of: core), as: .data, in: tables),
+                pagesAreMapped(MemoryMap.faultStack(of: core), as: .data, in: tables),
                 isUnmapped(MemoryMap.faultStackGuard(of: core), in: tables)
             else {
                 return false
@@ -119,9 +119,8 @@ enum TranslationAudit {
         return true
     }
 
-    /// Whether the first and the last page of `range` translate to themselves as level 3 pages
-    /// for `use`.
-    private static func endsAreMapped(
+    /// Walk every page, including both sides of any internal leaf-table boundary.
+    private static func pagesAreMapped(
         _ range: Range<PhysicalAddress>,
         as use: MemoryUse,
         in tables: borrowing TranslationTables<IdentityTableMemory>
@@ -130,10 +129,17 @@ enum TranslationAudit {
             return false
         }
 
-        let lastPage = PhysicalAddress(range.upperBound.rawValue - PageGeometry.pageByteCount)
+        var address = range.lowerBound
 
-        return isMapped(range.lowerBound, as: use, atLevel: TranslationGeometry.pageLevel, in: tables)
-            && isMapped(lastPage, as: use, atLevel: TranslationGeometry.pageLevel, in: tables)
+        while address < range.upperBound {
+            guard isMapped(address, as: use, atLevel: TranslationGeometry.pageLevel, in: tables) else {
+                return false
+            }
+
+            address = address.advanced(by: PageGeometry.pageByteCount)
+        }
+
+        return true
     }
 
     /// Whether `address` translates to itself for `use` through an entry at `level`.

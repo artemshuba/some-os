@@ -80,7 +80,9 @@ extension Machine {
         ) throws(MemoryError) -> KernelMemory {
             let window = MemoryMap.deviceTree
             guard ram.lowerBound == window.lowerBound, window.upperBound == MemoryMap.kernelImage.lowerBound,
-                let plan = FirmwareMemory(DeviceTreeBlob(), header: MemoryMap.firmwareHeaderOffset, ram: ram)
+                let plan = FirmwareMemory(
+                    DeviceTreeBlob(), header: MemoryMap.firmwareHeaderOffset, ram: ram,
+                    imageBytes: MemoryMap.imageSlotBytes)
             else { throw .invalidFirmwareMemory }
 
             let words = PageFrameAllocator.bitmapWordCount(managing: ram)

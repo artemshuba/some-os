@@ -196,6 +196,17 @@ An invalid header must stop the kernel during adoption. `make test-breakages ONL
 checks that ignoring holes in RAM fails `test-uefi-memory`. Host tests exercise synthetic map strides,
 fragments, exclusions, bad fields, partial pages and the line editor.
 
+Run `make test-image-extent` when changing the early image mapping or the EFI slot.
+It relinks the same objects into disposable kernels for direct and EFI entry. Each profile
+boots below and exactly at 2 MiB, with executable code crossing the boundary, with a guard
+starting there and with writable data crossing it in a full 4 MiB image. Each boot checks
+the kernel's live permission audit, page ownership and shutdown. A mismatched EFI note must
+stop the loader. The linker must reject an overlapping tree, an extra page and a short table
+pool. The corresponding breakages are `image-leaf-read-only`, `image-pool-too-small` and
+`image-slot-cut-short`. These fixtures add padding to the ordinary kernels. Once either
+linked span reaches 2 MiB, use a reduced test profile for its smaller cases. The fixture
+fails explicitly at that point so the below-boundary coverage cannot silently disappear.
+
 Run `make test-uefi` separately for the independent handoff fixture. It builds in `build/uefi` with the same Swift toolchain.
 Host Swift tests cover short reads, early EOF, invalid ELF fields, truncation, a shared RW
 page and late errors before any destination write. The direct kernel's zero-initialized TLS,

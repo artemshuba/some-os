@@ -1,0 +1,9 @@
+why: Treating the image slot as another tree window allows firmware to give away its tail.
+file: Kernel/Support/Memory/FirmwareMemory.swift
+build: build-host-tests
+test: test-host FILTER=FirmwareMemoryTests
+sign: Test requiresCoverageOfTheEntireImageReservation() recorded an issue
+--- old
+        let slots = base..<(base + treeBytes + imageBytes)
+--- new
+        let slots = base..<(base + treeBytes * 2)
