@@ -28,8 +28,8 @@ I also use [deliberate breakages](docs/TESTING.md#regression-checks-with-deliber
 to check whether the tests catch specific mistakes.
 
 The project targets QEMU's AArch64 `virt` machine. Physical hardware and
-long-running workloads remain unverified. The interactive shell runs one bundled application,
-`version`. The storage and driver recovery demonstrations run in a separate
+long-running workloads remain unverified. The interactive shell runs two bundled applications,
+`version` and `greet`, one at a time. The storage and driver recovery demonstrations run in a separate
 [boot profile](#boot-profiles).
 
 ## Run someOS
@@ -59,8 +59,9 @@ Use `make run-keyboard` to boot directly into the graphical terminal through UEF
 
 Focus the QEMU window. The boot screen shows a text logo alongside the system
 version, CPU count, memory and device information. At the `someOS>` prompt,
-type `about` to print the summary again, `version` for the short banner, `help`
-for the command list or `shutdown` to power off. The [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input)
+type `about` to print the summary again, `version` for the short banner,
+`greet` to be asked for your name, `help` for the command list or `shutdown` to
+power off. Ctrl+C stops a program and Ctrl+D ends its input. The [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input)
 uses the US ASCII layout. The launching terminal shows detailed boot diagnostics
 and an ASCII version of the session over serial.
 
@@ -76,7 +77,21 @@ It is ordinary Swift, with `@main` and the standard library's `print`, and it as
 `ProcessInfo` for the system's name and version.
 [statistics.swift](Tests/Guest/Programs/Runtime/statistics.swift) shows an array and an interpolated string.
 The program receives one capability for its output and one for diagnostics. When it exits, the
-shell displays the next prompt. The other three commands are built into the shell.
+shell displays the next prompt.
+
+[greet](Commands/Greet/Greet.swift) takes a name from its command line or asks for one:
+
+```text
+someOS> greet "Ada Lovelace"
+Hello, Ada Lovelace!
+someOS> greet
+What is your name?
+Ada
+Hello, Ada!
+```
+
+The other three commands are built into the shell. [Adding a command](docs/ARCHITECTURE.md#adding-a-command)
+takes a Swift file, its declarations and a launch permission.
 
 Run `make build/programs/version.elf` to build the executable on its own.
 The boot image carries this [application](docs/architecture/Domains.md#foreground-applications)

@@ -102,6 +102,9 @@ final class HardwareDomain {
     /// write runs under the kernel lock, which it gives up only to wait.
     var isWriting: Bool { writingTo != nil }
 
+    /// Whether the box is in a read of the console's input.
+    var isReading: Bool { readingFrom != nil }
+
     private init(
         name: StaticString, program: BundledProgram, argument: UInt64, words: BoxArguments?,
         capabilities: [Capability?]

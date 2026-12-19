@@ -20,6 +20,8 @@ public enum ShellProbe: UInt8 {
     case exit
     case malformed
     case pair
+    case ask
+    case starve
 }
 
 /// Keep the real editor and command loop for all ordinary batches.
@@ -50,11 +52,14 @@ public enum ExercisedShell: DomainProgram {
                 case .exhaustion:
                     try await grant.output.send(.request(.launch(request("exhaustion"))))
                     guard case .completion(.faulted) = try await grant.input.receive() else { return }
-                case .flood:
-                    try await grant.output.send(.request(.launch(request("flooder"))))
-                    // The fixture signals only after observing the blocked writer.
+                case .flood, .ask:
+                    try await grant.output.send(.request(.launch(request(probe == .flood ? "flooder" : "greet"))))
+                    // The fixture signals only after observing the blocked program.
                     _ = try await grant.input.receive()
                     _ = overflow(batch.count)
+                case .starve:
+                    try await grant.output.send(.request(.launch(request("version"))))
+                    guard case .completion(.noThread) = try await grant.input.receive() else { return }
                 case .pair:
                     // The second request arrives while the first one's program is not reaped yet.
                     try await grant.output.send(.request(.launch(request("version"))))

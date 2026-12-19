@@ -182,24 +182,32 @@ other sessions exercise surface refusal, a silent terminal, a full stream and a 
 presentation. The build checks the linked `swift-apps` inventory before boot.
 The [test peer](../Tests/Guest/Peers/ShellPeer.swift) requests the bundled
 `hello` directly. Other sessions withhold launch, summary or shutdown from
-ordinary commands. At idle boundaries the guest drains pending frames and
+ordinary commands, and `help` still lists what they withhold. One peer asks for two programs at
+once: the second is refused while the first waits to be joined, and so is a Ctrl+C that comes
+after its exit. At idle boundaries the guest drains pending frames and
 compares live holdings. Consecutive holder numbers rule out even a short-lived
 child on refusal. The host checks a failing child's output and status before
 the next prompt and successful launch.
 
 The [guest](../Tests/UEFI/ShellChecks.swift) also faults with a partial line,
-a queued shutdown or a blocked foreground writer. It checks an old channel
+a queued shutdown, a blocked foreground writer or a program that waits for an answer. A box the
+session knows nothing of keeps running meanwhile. It checks an old channel
 after replacement and separately observes a queued request after sender loss.
 It exercises the actual restart window, stops before a replacement's greeting
 and checks permanent exit. A fault before readiness must end the first life
 without granting a second. The final session withholds Shell readiness and checks the one-second
 budget, diagnostic and complete stop without a prompt or normal shutdown reply.
 The host checks a long line, multiple commands in one paste, real `version` replies
-and the absence of output from any command after shutdown. The guest warms fourteen
+and the absence of output from any command after shutdown. The guest warms fifteen
 reusable stack mappings and compares slots, stacks,
 child identifiers, page use and live heap at warmed stops. It checks device
 reset and IRQs before reusing the ports, then releases the ring pages and reports
 retained heap growth separately.
+
+A second boot of the same image has 768 MiB, enough to back all 32,768 thread stacks. The
+fixture holds every one, asks for `version` and requires the typed refusal with no change in live
+holdings, then returns one stack and runs the command, three times over. Only the first
+refusal may grow the kernel heap, for a table the kernel keeps.
 
 Run `make test-uefi-kernel` separately from the direct suite. It includes
 `test-keyboard`, `test-terminal` and `test-session`.
@@ -212,10 +220,12 @@ direct source set, including its guest scenarios, against the same record format
 Its third part, `test-uefi-memory`, checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `about`, `help`, an unknown command,
-the unlisted demo `hello`, another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
-The normal image prints only the version banner for each invocation. The instrumented
-image also prints the child's exit status from `HardwareDomain.join()`. Each of
-the three launches must exit with status zero. Built-ins produce no exit report.
+the unlisted demo `hello`, another `version`, `greet` with several operands and `shutdown`. Each reply must end at
+a new prompt before the next request. Then a `greet`, its answer and a `version` arrive in one paste.
+The normal image prints only a program's own output, and its status when that is not zero. The instrumented
+image also prints a zero status from `HardwareDomain.join()`. Built-ins produce no exit report.
+The last boot goes through `Tools/run-uefi.py` on a pseudo-terminal: Ctrl+C must stop a waiting `greet` and
+leave QEMU running, and `shutdown` must end the launcher with status zero.
 [BoxTurnoverDemonstration](../Tests/Guest/Boot/BoxTurnoverDemonstration.swift) checks
 resource reclamation across 300 launches in the direct suite. The machine must shut
 down via PSCI. The complete disk digest must be unchanged.

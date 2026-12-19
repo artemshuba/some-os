@@ -14,11 +14,27 @@ enum SystemProfile {
         case shell(ShellCheck)
     }
 
+    /// The sessions of the ordinary machine, in order.
+    private static let scenarios: [Scenario] = [
+        .interactive, .normal, .refused, .silent, .pressure, .stalled, .recovery,
+        .shell(.unlisted), .shell(.malformed), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
+        .shell(.failure), .shell(.busy), .shell(.partial), .shell(.blocked), .shell(.asked),
+        .shell(.limit), .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
+    ]
+
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
         // Each typed domain has a kernel stack and a separate stack for its own code.
-        // Add three watch threads and one foreground child. Returned slots stay mapped.
+        // Add three watch threads, one foreground child and the box beside it in one of the shell checks.
+        // Returned slots stay mapped.
         let initial = KernelHoldings.now
-        warmStacks(5 * 2 + 3 + 1)
+        let hasRoomForStacks = machine.memoryMiB >= ShellCheck.capacityMemoryMiB
+        if hasRoomForStacks {
+            var stacks = HeldStacks()
+            stacks.takeAll()
+            stacks.returnAll()
+        } else {
+            warmStacks(5 * 2 + 3 + 1 + 1)
+        }
         let cold = KernelHoldings.now
         guard initial.threadStacksInUse == cold.threadStacksInUse else { panic("stack warmup failed") }
         let identifiers = KernelHeap.boxIdentifiersInUse
@@ -73,12 +89,8 @@ enum SystemProfile {
         var serial = machine.console
         let identifiers = KernelHeap.boxIdentifiersInUse
         var warm: KernelHoldings?
-        let scenarios: [Scenario] = [
-            .interactive, .normal, .refused, .silent, .pressure, .stalled, .recovery,
-            .shell(.unlisted), .shell(.malformed), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
-            .shell(.failure), .shell(.busy), .shell(.partial), .shell(.blocked), .shell(.limit),
-            .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
-        ]
+        let scenarios: [Scenario] =
+            machine.memoryMiB >= ShellCheck.capacityMemoryMiB ? [.shell(.capacity)] : Self.scenarios
         for scenario in scenarios {
             serial = run(
                 scenario, over: keyboard, display: display, cores: cores, memoryMiB: machine.memoryMiB,

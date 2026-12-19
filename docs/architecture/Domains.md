@@ -46,14 +46,13 @@ stop with resource accounting in the separate session composition.
 
 ## Foreground applications
 
-The interactive profile grants summary, one launch target and power-off independently.
-[ShellHost](../../System/Sessions/ShellHost.swift) checks launch rights before
-allocating any child resources. The interpreter sends a command's words in a value
-of fixed size, [ShellLaunch](../../Protocols/ShellSession/ShellLaunch.swift). The
-trusted endpoint checks its framing and limits again, looks the name up in the
-profile's catalog, `ShellRights.catalog`, and then asks whether the session may launch
-that program. A name outside the catalog is unknown, a listed one without the right is
-refused. Only `version` is in the catalog of the interactive profile. The isolated
+The interactive profile grants summary, each launch target and power-off independently.
+The interpreter sends a command's words in a value of fixed size,
+[ShellLaunch](../../Protocols/ShellSession/ShellLaunch.swift), and
+[ShellRights](../../System/Sessions/ShellRights.swift) decides on it before anything is
+allocated for a child. `version` and `greet` are in the catalog of both the console and the
+[desktop's terminal window](Graphics.md). The console may launch both. The window lists
+`greet` and refuses it, because it has no input to give a program. The isolated
 [session tests](../../Tests/UEFI/ShellChecks.swift) grant other programs to specific
 lives so a failing, reading or blocked child exercises the same start and drain path.
 A consuming finish on the noncopyable foreground program gives the boot thread one join
@@ -78,6 +77,37 @@ even if the supervisor signals stop.
 
 The shell runs one program at a time. Programs have no separate on-disk files yet. All
 program images live in the read-only bundle.
+
+### The catalog and what becomes of a launch
+
+[ShellProgram](../../System/Sessions/ShellProgram.swift) declares each command once: its program,
+its name, what it does and whether it reads input. `help` is built from that list. The
+interpreter asks for one entry at a time by position and gets a
+[value of fixed size](../../Protocols/ShellSession/ShellCatalogEntry.swift), or nil past the end.
+A catalog holds at most 16 commands, with names up to 32 bytes and descriptions up to 48, all
+printable ASCII. `CommandCatalogTests` compares the commands with the program inventory on the
+host and rejects a second name, a name the interpreter keeps for itself and a text over its limit.
+
+Being in the catalog, in the image and in a session's rights are three separate things, and each
+can stop a launch:
+
+| What the session finds, in this order | What the interpreter gets | What the user reads |
+| --- | --- | --- |
+| The request's framing or a limit is broken | `invalid` | `Invalid command.` |
+| The catalog has no such name. A program the image carries for tests is no exception | `unknown` | `Unknown command. Type help for commands.` |
+| This session may not launch it, or still has a program to join | `refused` | `Permission denied.` |
+| The image does not carry its program | `unavailable` | `This system does not carry the command.` |
+| The kernel has no thread stack for it | `noThread` | `greet: not started:` and the reason |
+| Its address space or image cannot be set up | `notStarted` | The same |
+| It exits | `exited` with the signed status | Nothing for 0, else `greet: exited with 2` |
+| It faults | `faulted` | `greet: stopped by a fault:` and what it did |
+| Ctrl+C or the end of the session stops it | `cancelled` | `^C` |
+
+Each message has one author. The interpreter words the first four, for which nothing was
+allocated. The session words the rest, because the reason or a fault's address is the kernel's:
+the interpreter learns only the kind of ending
+([ShellResult](../../Protocols/ShellSession/Messages.swift)). A refused thread leaves the domain,
+its console writers and its address space returned, and the same command runs once a stack is free.
 
 ### Input and control keys
 

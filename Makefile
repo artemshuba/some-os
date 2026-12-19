@@ -207,7 +207,7 @@ EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
 		$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
-EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift,System/Profiles/Interactive.swift)
+EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/HeldStacks.swift Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift,System/Profiles/Interactive.swift)
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
@@ -513,7 +513,8 @@ session-kernel:
 
 test-uefi-kernel: session-kernel
 
-# test-session: repeated start, fallback and stop with real devices.
+# test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
+# stack, and launches a command with none free.
 test-session: session-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 

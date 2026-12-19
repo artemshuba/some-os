@@ -18,8 +18,8 @@ FULL_BOOTS = sum(planner["GUESTS"][name] for name in planner["FULL"])
 
 class SelectionTests(unittest.TestCase):
     def test_session_profile(self):
-        for path in ("Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift", "Tests/UEFI/session.py"):
-            self.assertEqual(plan([path])[1:], (["lint", "test-session"], 1))
+        for path in ("Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift", "Tests/UEFI/session.py"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-session"], 2))
         self.assertIn("test-session", plan(["Domains/Services/Terminal/Terminal.swift"])[1])
 
     def test_shell_modules(self):
@@ -90,7 +90,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_font_and_its_packaged_license(self):
         self.assertEqual(plan(["Fonts/SwiftBird.txt"])[1:], (["lint", "test-console-host", "test-terminal"], 8))
-        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 34)
+        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 36)
 
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
@@ -100,12 +100,12 @@ class SelectionTests(unittest.TestCase):
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
-        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 23)
+        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 24)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 28)
+        self.assertEqual(count, 30)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 66)
+        self.assertEqual(count, 68)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -154,12 +154,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Libraries/StoreTrace/TraceGenerator.swift"])[2], 1)
 
     def test_firmware_and_application_changes(self):
-        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 34)
+        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 36)
         _, targets, count = plan(["Runtime/Swift/output.swift"])
-        self.assertEqual(count, 20)
+        self.assertEqual(count, 22)
         self.assertIn("test-swift-apps", targets)
-        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 20)
-        self.assertEqual(plan(["Commands/Greet/Greet.swift"])[2], 20)
+        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 22)
+        self.assertEqual(plan(["Commands/Greet/Greet.swift"])[2], 22)
         # Only the Swift programs' kernel carries the Swift test programs.
         self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
         # The bundle's check runs in every profile's boot, as shared code.
@@ -171,7 +171,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Programs/swift-input-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Guest/Boot/InputDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
-        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 23)
+        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 24)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
     def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):

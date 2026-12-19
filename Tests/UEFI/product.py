@@ -1,7 +1,11 @@
 """Exercise the real kernel on a writable disposable GPT disk. Never boot with -kernel."""
+import os
 from pathlib import Path
+import pty
 import re
 import runpy
+import select
+import signal
 import socket
 import struct
 import subprocess
@@ -191,6 +195,59 @@ def boot(root, disk, symbols, ram, *, guarded=False, broken=False):
         verify_memory(root, symbols, ram, log, guarded)
 
 
+def use_launcher(loader, kernel):
+    """Start the launcher as a person does, on a terminal of its own, where Ctrl+C is the guest's."""
+    process, terminal = pty.fork()
+    if process == 0:
+        os.execv(sys.executable, [sys.executable, "-I", "Tools/run-uefi.py", str(loader), str(kernel)])
+    transcript = bytearray()
+
+    def until(marker, timeout=8):
+        """What came up to the marker, or up to the launcher's end without one."""
+        before = len(transcript)
+
+        def shown():
+            # The host's terminal puts a return of its own before every line feed.
+            return transcript[before:].decode(errors="replace").replace("\r\r\n", "\n")
+
+        deadline = time.monotonic() + timeout
+        while marker is None or marker not in shown():
+            check(time.monotonic() < deadline, f"the launcher shows no {marker!r}: {transcript[-900:]!r}")
+            if not select.select([terminal], [], [], 0.2)[0]:
+                continue
+            try:
+                chunk = os.read(terminal, 8192)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                check(marker is None, f"the launcher ended before {marker!r}: {transcript[-900:]!r}")
+                break
+            transcript.extend(chunk)
+        return shown()
+
+    status = None
+    try:
+        until(prompt, 45)
+        os.write(terminal, b"greet\r")
+        until("What is your name?\n")
+        os.write(terminal, b"\x03")
+        reply = until(prompt)
+        check(reply == f"^C\n{prompt}", repr(reply))
+        os.write(terminal, b"version\r")
+        reply = until(prompt)
+        check(reply == f"version\n{banner}\n{prompt}", repr(reply))
+        os.write(terminal, b"shutdown\r")
+        until(None)
+        status = os.waitpid(process, 0)[1]
+    finally:
+        if status is None:
+            # The launcher leads the terminal's session, with QEMU in its group.
+            os.killpg(process, signal.SIGKILL)
+            os.waitpid(process, 0)
+        os.close(terminal)
+    check(status == 0, f"the launcher ended with {status}")
+
+
 def main():
     out, product, instrumented = map(Path, sys.argv[1:])
     check(hello_label not in product.read_bytes(), "the product kernel carries hello")
@@ -209,6 +266,8 @@ def main():
             before = fixture["digest"](disk)
             boot(root, disk, symbols, ram, guarded=variant == "GUARD", broken=variant == "BAD_HEADER")
             check(before == fixture["digest"](disk), "boot changed the disk")
+    print("EFI kernel: launcher on a terminal", flush=True)
+    use_launcher(out / "normal/BOOTAA64.EFI", product)
     print("EFI kernel: memory, timers, scheduler, serial commands and disk preservation passed")
 
 

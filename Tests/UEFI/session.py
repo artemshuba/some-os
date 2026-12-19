@@ -8,15 +8,21 @@ import sys
 import tempfile
 import time
 
-product = runpy.run_path("Tests/UEFI/product.py")
+terminal = runpy.run_path("Tests/UEFI/terminal.py")
+product = terminal["product"]
 check = product["check"]
 prompt = product["prompt"]
 prefix = product["name"] + ": "
 stopped = prefix + "session stopped\n"
 fallback = prefix + "terminal unavailable, serial only\n"
 
+# The fixture's ordinary machine, and one whose memory backs all 32,768 thread stacks with room to spare.
+# ShellCheck.capacityMemoryMiB tells the two apart.
+ordinary, roomy = 128, 768
 
-def exercise(port, monitor):
+
+def reader(port):
+    """A function that returns what comes up to a marker. What follows it waits for the next call."""
     pending = bytearray()
 
     def through(marker, step, timeout=8):
@@ -39,8 +45,32 @@ def exercise(port, monitor):
         check("PANIC:" not in result and "BOOT PASS" not in result, result[-1500:])
         return result
 
+    return through
+
+
+def finish(through):
+    """The fixture compares what the kernel holds with the start, and says so only when it is the same."""
+    end = through("live growth ", "port release") + through("\r\n", "heap accounting")
+    check(end.startswith(prefix + "session released, reusable stack pages "), end)
+    print(end, end="", flush=True)
+
+
+def run_out_of_stacks(port, monitor, root):
+    """Three times a command finds no thread stack free, and runs once one is returned."""
+    through = reader(port)
+    log = through(prompt, "capacity", 90)
+    check("Memory: 768 MiB\n" in log, log[-1200:])
+    reply = through("session stopped\r\n", "capacity stop", 30)
+    version = f"version\n{product['banner']}\n{prompt}"
+    refusal = f"version: not started: every thread stack slot is in use\n{prompt}"
+    check(reply == (refusal + version) * 3 + version + stopped, repr(reply))
+    finish(through)
+
+
+def exercise(port, monitor, root):
+    through = reader(port)
     probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "busy", "partial",
-              "blocked", "limit", "stop recovery", "exit")
+              "blocked", "asked", "limit", "stop recovery", "exit")
     for index, case in enumerate(("interactive", "normal", "refused", "silent", "pressure", "stalled", "recovery", *probes, "early fault", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
         if case in ("unready", "early fault"):
@@ -64,7 +94,7 @@ def exercise(port, monitor):
         else:
             check(prefix + "display online 640x480\n" in log and "Display: 640x480\n" in log, log)
         if case == "interactive":
-            interact(port, monitor, through)
+            interact(port, monitor, through, root)
             continue
         check(log.count(", serial only\n") == int(case in ("refused", "silent", "pressure")), log)
         if case == "pressure":
@@ -93,12 +123,10 @@ def exercise(port, monitor):
         port.sendall(b"shutdown\rhelp\r")
         reply = through("session stopped\r\n", case + " stop")
         check(reply == "shutdown\nPowering off\n" + stopped, "output after shutdown: " + repr(reply))
-    end = through("live growth ", "port release") + through("\r\n", "heap accounting")
-    check(end.startswith(prefix + "session released, reusable stack pages "), end)
-    print(end, end="", flush=True)
+    finish(through)
 
 
-def interact(port, monitor, through):
+def interact(port, monitor, through, root):
     """Run foreground programs through one prompt: answers, pastes, Ctrl+C, Ctrl+D and lost input."""
     version = f"version\n{product['banner']}\n{prompt}"
     question = "greet\nWhat is your name?\n"
@@ -114,6 +142,19 @@ def interact(port, monitor, through):
         for key in keys:
             monitor.sendall(f"sendkey {key} 20\n".encode())
             time.sleep(0.06)
+
+    def shown(text):
+        """Wait until the screen has a row that begins with the text."""
+        frame = root / "frame.ppm"
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            frame.unlink(missing_ok=True)
+            monitor.sendall(b"screendump frame.ppm\n")
+            time.sleep(0.15)
+            if frame.exists() and terminal["find_line"](
+                    frame.read_bytes(), (640, 480), 16, text, terminal["text"]) is not None:
+                return
+        raise RuntimeError(f"not on the screen: {text!r}")
 
     def ask():
         send("greet\r")
@@ -147,6 +188,7 @@ def interact(port, monitor, through):
     # A prompt without a line feed is seen before the answer.
     send("reader prompt\r")
     expect("prompt on an unfinished line", "reader prompt\nName: ", "Name: ")
+    shown("Name: ")
     send("Bob\r")
     expect("answer on the same line", f"Bob\nhello Bob\n{prompt}")
 
@@ -173,8 +215,10 @@ def interact(port, monitor, through):
     ask()
     send("par")
     expect("partial answer", "par", "par")
+    started = time.monotonic()
     send("\x03")
     expect("interrupt from serial", f"^C\n{prompt}")
+    print(f"EFI session: prompt {1000 * (time.monotonic() - started):.0f} ms after Ctrl+C", flush=True)
     ask()
     press("ctrl-c")
     expect("interrupt from the keyboard", f"^C\n{prompt}")
@@ -295,6 +339,7 @@ def check_probe(case, reply):
         "busy": product["banner"] + "\n" + prompt + version,
         "partial": "shut\n" + prompt + "down\nUnknown command. Type help for commands.\n" + prompt + version,
         "blocked": ("flooding the console\n" * 13)[:256] + "\n\n" + prompt + version,
+        "asked": "What is your name?\n\n" + prompt + version,
         "limit": ("\n" + prompt) * 3 + prefix + "shell recovery failed: restart limit\n",
         "stop recovery": "",
         "exit": prefix + "shell session failed: interpreter exited\n",
@@ -302,24 +347,31 @@ def check_probe(case, reply):
     check(reply == expected[case] + stopped, f"{case}: {reply!r}")
 
 
-def main():
-    loader, kernel = sys.argv[1:]
+def boot(loader, kernel, ram, drive):
+    """Run the session image on a machine with `ram` MiB, with `drive` at its serial port and monitor."""
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         disk = root / "boot.img"
         subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", loader, kernel, disk], check=True)
-        cmd = product["fixture"]["machine"](root, disk, 128, serial="unix:serial,server=on,wait=on",
+        cmd = product["fixture"]["machine"](root, disk, ram, serial="unix:serial,server=on,wait=on",
                                            monitor="unix:monitor,server=on,wait=off", keyboard=True, resolution=(640, 480))
         with subprocess.Popen(cmd, cwd=root) as vm:
             try:
                 with product["connect"](vm, root / "serial") as port, \
                         product["connect"](vm, root / "monitor") as monitor:
-                    exercise(port, monitor)
+                    drive(port, monitor, root)
                     check(vm.wait(timeout=8) == 0, "power-off failed")
             finally:
                 if vm.poll() is None:
                     vm.kill()
                     vm.wait()
+
+
+def main():
+    loader, kernel = sys.argv[1:]
+    boot(loader, kernel, ordinary, exercise)
+    print(f"EFI session: every thread stack held, {roomy} MiB", flush=True)
+    boot(loader, kernel, roomy, run_out_of_stacks)
     print("EFI session PASS")
 
 

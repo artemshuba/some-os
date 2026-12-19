@@ -30,7 +30,7 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5, "test-session": 1,
+    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2,
     "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session"}
@@ -147,7 +147,9 @@ def classify(path):
         "Tests/Build/Rejected/Domain/ShellOpensConsole.swift",
     ):
         return "Shell"
-    if path.startswith("Tests/Guest/Peers/") or path in ("Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift", "Tests/UEFI/session.py"):
+    if path.startswith("Tests/Guest/Peers/") or path in (
+            "Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift",
+            "Tests/UEFI/session.py"):
         return "Session lifetime"
     if path == "System/Profiles/Direct.swift":
         return "Direct profile"

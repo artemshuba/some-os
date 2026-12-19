@@ -6,12 +6,20 @@ import someOS
 
 /// The host checks the entire transcript. Drive the timing-sensitive turns on the boot thread.
 enum ShellCheck {
-    case unlisted, malformed, noLaunch, noSummary, noPower, failure, busy, partial, blocked, limit, stopRecovery, exit
+    case unlisted, malformed, noLaunch, noSummary, noPower
+    case failure, busy, partial, blocked, asked, limit, stopRecovery, exit
+
+    /// Only for a machine with memory for every thread stack.
+    case capacity
+
+    /// The memory of a machine where stacks run out before page frames: 512 MiB back them all.
+    static let capacityMemoryMiB: UInt64 = 700
 
     private var rights: ShellRights {
         var catalog = [ShellProgram.version]
         if self == .failure { catalog.append(.exhaustion) }
         if self == .blocked { catalog.append(.flooder) }
+        if self == .asked { catalog.append(.greet) }
         return ShellRights(
             summary: self != .noSummary, catalog: catalog,
             launches: self == .noLaunch ? [] : catalog.map { $0.program },
@@ -48,6 +56,10 @@ enum ShellCheck {
             submit("down\r", to: idle(&host, on: &console))
         case .blocked:
             stopWriter(first, in: lives, on: &console)
+        case .asked:
+            stopReader(first, of: &host, on: &console)
+        case .capacity:
+            runOutOfStacks(&host, on: &console)
         case .limit:
             let start = InterruptPath.tickCount
             for _ in 0...Supervisor.restartLimit {
@@ -68,7 +80,7 @@ enum ShellCheck {
         if self != .limit && self != .stopRecovery && self != .exit {
             let next = idle(&host, on: &console)
             console.drain()
-            if self != .partial && self != .blocked {
+            if self != .partial && self != .blocked && self != .asked && self != .capacity {
                 // The next holder, past the one box these two started.
                 let expected = holder + (self == .failure || self == .busy ? 2 : 1)
                 guard DomainRegistry.newHolder() == .domain(expected) else { panic("wrong shell launch count") }
@@ -188,8 +200,55 @@ enum ShellCheck {
         wait("peer left the first completion") { endpoint.send(.completion(.refused)) }
     }
 
-    /// Pause the sole reader until the writer blocks, then let the supervisor revoke the grant.
+    /// Let the shell fail while its program waits for an answer. The host itself must stop the program,
+    /// throw away what was typed for both and greet the next life.
+    private func stopReader(_ endpoint: ShellEndpoint, of host: inout ShellHost, on console: inout BootSession) {
+        submit(.ask, to: endpoint)
+        let start = InterruptPath.tickCount
+        while endpoint.child?.isReading != true {
+            guard InterruptPath.tickCount &- start < BootTicks.ticksPerSecond, host.advance(on: &console) else {
+                panic("program never asked")
+            }
+        }
+        guard let child = endpoint.child else { panic("lost the program that asks") }
+        guard endpoint.send(.completion(.faulted)) else { panic("cannot trigger shell fault") }
+        let lives = host.lives
+        wait("reader owner did not change") { lives.current !== endpoint }
+        wait("reader still blocked after stop") { child.endTick != nil }
+        guard idle(&host, on: &console) !== endpoint else { panic("failed shell still serves") }
+    }
+
+    /// Launch with no stack free, then again with one returned. The first refusal may grow a kernel table,
+    /// which stays for later use. The two after it must take nothing at all.
+    private func runOutOfStacks(_ host: inout ShellHost, on console: inout BootSession) {
+        var held = HeldStacks()
+        for round in 0..<3 {
+            held.takeAll()
+            let endpoint = idle(&host, on: &console)
+            console.drain()
+            let before = KernelHoldings.now
+            let identifiers = KernelHeap.boxIdentifiersInUse
+            guard before.threadStacksInUse == ThreadStackRegion.maximumSlotCount else {
+                panic("session ran out of frames before stacks")
+            }
+            submit(.starve, to: endpoint)
+            _ = idle(&host, on: &console)
+            console.drain()
+            let after = KernelHoldings.now
+            guard endpoint.child == nil, KernelHeap.boxIdentifiersInUse == identifiers,
+                after == before || (round == 0 && after.differsOnlyInHeap(from: before))
+            else { panic("a launch without a stack kept resources") }
+            guard held.returnOne() else { panic("no stack to return") }
+            submit("version\r", to: endpoint)
+            _ = idle(&host, on: &console)
+        }
+        held.returnAll()
+    }
+
+    /// Pause the sole reader until the writer blocks, then let the supervisor revoke the grant. A box the
+    /// session knows nothing of goes on running.
     private func stopWriter(_ endpoint: ShellEndpoint, in lives: ShellLives, on console: inout BootSession) {
+        let bystander = HardwareDomain.start("bystander", running: .spinner, handing: [])
         submit(.flood, to: endpoint)
         let request = receive(from: endpoint)
         guard case .request(.launch(let launch)) = request, case .started(let program) = endpoint.start(launch) else {
@@ -204,6 +263,10 @@ enum ShellCheck {
         guard case .cancelled = program.finish(on: &console).reply, endpoint.child == nil else {
             panic("writer escaped old grant")
         }
+        let interruptions = bystander.interruptionCount
+        wait("a shell fault held up another box") { bystander.interruptionCount > interruptions }
+        bystander.stop()
+        guard case .stopped = bystander.join() else { panic("a shell fault ended another box") }
     }
 }
 

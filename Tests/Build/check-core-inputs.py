@@ -64,7 +64,7 @@ def problems(profile, folder):
             found.append(f"missing {label} {source}")
         for source in sorted(actual - expected):
             found.append(f"unexpected {label} {source}")
-        for source in ("Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift"):
+        for source in ("Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift"):
             if (source in paths) != session:
                 found.append(f"wrong {source} {label} for {profile}")
         if not any(item.startswith("Kernel/Core/") for item in paths):

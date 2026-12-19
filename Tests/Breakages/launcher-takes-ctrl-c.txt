@@ -1,0 +1,9 @@
+why: Ctrl+C in the launcher's terminal kills the machine instead of stopping the program.
+file: Tools/run-uefi.py
+build: efi-kernel
+test: test-uefi-memory
+sign: the launcher ended before
+--- old
+        cmd.extend(["-chardev", "stdio,id=console,signal=off"])
+--- new
+        cmd.extend(["-chardev", "stdio,id=console,signal=on"])
