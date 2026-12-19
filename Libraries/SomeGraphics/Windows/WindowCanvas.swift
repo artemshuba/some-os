@@ -57,7 +57,9 @@ public struct WindowCanvas {
         let record = manager[owner]
         let box = record.placement(owner)
         let source = record.frame
-        guard let count = source.contentBytes, count <= image.count else { throw .invalidLayout }
+        guard let count = source.contentBytes, count <= image.count,
+            box.x >= 0, box.y >= 0, box.x <= width - box.width, box.y <= height - box.height
+        else { throw .invalidLayout }
         let active = manager.focus == owner
         let ink: UInt32 = 0x20324A
         let accent: UInt32 = owner == .front ? 0x2353A8 : 0x136D68

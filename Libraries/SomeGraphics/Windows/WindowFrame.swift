@@ -44,12 +44,17 @@ public struct WindowRecord {
     public private(set) var minimized = false
     public var animating: Bool { spring != nil }
     public var visible: Bool { ready && !closed && (!minimized || animating) }
-    public var maximized: Bool { normal != nil }
+    public private(set) var maximized = false
+
+    /// A drag must start and finish in the same coordinate system. A second click may
+    /// already have requested restoration while the larger surface is still on its way.
+    var canDrag: Bool { !maximized && normal == nil && !(busy && pendingMaximized) }
     public var busy: Bool { pending != nil }
-    public var needsPaint: Bool { !closed && (!ready || desired != frame) }
+    public var needsPaint: Bool { !closed && (!ready || desired != frame || maximized != (normal != nil)) }
 
     private var normal: WindowFrame?
     private var pending: WindowFrame?
+    private var pendingMaximized = false
     private var serial = 0
     private var fraction: Float = 0
     private var spring: Motion?
@@ -68,6 +73,7 @@ public struct WindowRecord {
         guard !closed, pending == nil, serial < Int.max else { return nil }
         serial += 1
         pending = desired
+        pendingMaximized = normal != nil
         return serial
     }
 
@@ -79,6 +85,7 @@ public struct WindowRecord {
 
         self.pending = nil
         frame = pending
+        maximized = pendingMaximized
         ready = true
         return true
     }
@@ -96,8 +103,8 @@ public struct WindowRecord {
     }
 
     mutating func resize(width: Int, height: Int) {
-        desired.width = min(630 - frame.x, max(228, width))
-        desired.height = min(428 - frame.y, max(150, height))
+        desired.width = min(630 - desired.x, max(228, width))
+        desired.height = min(428 - desired.y, max(150, height))
     }
 
     mutating func maximize() {

@@ -99,7 +99,7 @@ public struct WindowManager {
         } else {
             return
         }
-        guard !self[owner].maximized else { return }
+        guard self[owner].canDrag else { return }
         captured = owner
         anchor = pixel
         original = box

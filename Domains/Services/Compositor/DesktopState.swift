@@ -70,7 +70,9 @@ struct DesktopState: ~Copyable {
         if manager[owner].closed && !closing[i] {
             closing[i] = true
             if owner == .front { front = nil } else { back = nil }
-            guard (try? await grant.control.send(.retire(i, stalled: stalled && owner == .back))) != nil else { return false }
+            guard (try? await grant.control.send(.retire(i, stalled: stalled && owner == .back))) != nil else {
+                return false
+            }
             await grant.console.write("window closed \(i)")
         }
         return true
