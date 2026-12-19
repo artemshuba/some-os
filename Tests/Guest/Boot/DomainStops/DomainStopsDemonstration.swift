@@ -40,6 +40,11 @@
                 StopSweep(
                     name: "pong stopped at each wait", ending: .stopWaiting, runDomains: ChannelStops.runStoppingPong),
                 StopSweep(
+                    name: "sleeper stopped at each kernel entry", ending: .stopAfterEntry,
+                    runDomains: DeadlineStops.run),
+                StopSweep(
+                    name: "sleeper stopped at each wait", ending: .stopWaiting, runDomains: DeadlineStops.run),
+                StopSweep(
                     name: "entropy stopped at each kernel entry", ending: .stopAfterEntry, runDomains: device.run),
                 StopSweep(
                     name: "entropy stopped at each wait", ending: .stopWaiting, runDomains: device.run),

@@ -1624,6 +1624,7 @@ test-domain-stops:
 		--expect-line-start '$(STOPS_CHECKER_LINE)' --expect-line-start '$(STOPS_CHECKER_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_PING_LINE)' --expect-line-start '$(STOPS_PING_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_PONG_LINE)' --expect-line-start '$(STOPS_PONG_WAIT_LINE)' \
+		--expect-line-start '$(STOPS_SLEEPER_LINE)' --expect-line-start '$(STOPS_SLEEPER_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_ENTROPY_LINE)' --expect-line-start '$(STOPS_ENTROPY_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_RESTART_LINE)' --expect-line-start '$(STOPS_ASKED_LINE)' \
 		--expect-line-start '$(STOPS_ASKED_WAIT_LINE)' --expect-line-start '$(STOPS_CONSOLE_LINE)' \

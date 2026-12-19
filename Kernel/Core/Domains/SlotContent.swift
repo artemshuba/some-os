@@ -27,11 +27,14 @@ enum SlotContent {
     /// A virtio device (someOS's `VirtioDevice`).
     case virtio(VirtioPort)
 
+    /// A clock (someOS's `MonotonicClock`).
+    case clock(DomainClock)
+
     /// The channel the slot reaches, for either end.
     var channel: Channel? {
         switch self {
         case .sender(let channel), .receiver(let channel): channel
-        case .console, .registers, .interrupt, .allowance, .buffer, .virtio: nil
+        case .console, .registers, .interrupt, .allowance, .buffer, .virtio, .clock: nil
         }
     }
 
@@ -72,7 +75,8 @@ enum SlotContent {
         case .receiver(let channel):
             return channel.closeReceiver()
 
-        case .registers, .allowance:
+        // No task waits on a clock through a slot that closes: each has the capability while it waits.
+        case .registers, .allowance, .clock:
             return []
 
         case .interrupt(let line):
@@ -95,8 +99,8 @@ enum SlotContent {
     }
 
     /// What the end of `holder`, which holds the slot, does to what it reaches, before the slot
-    /// closes or, for a slot lent to its next life, stays open: a channel or a device line forgets
-    /// the holder's waiting tasks, and the line is disabled until the next life arms it.
+    /// closes or, for a slot lent to its next life, stays open: a channel, a clock or a device line
+    /// forgets the holder's waiting tasks, and the line is disabled until the next life arms it.
     func holderEnded(_ holder: SlotHolder) {
         switch self {
         case .sender(let channel), .receiver(let channel):
@@ -107,6 +111,9 @@ enum SlotContent {
 
         case .virtio(let port):
             port.holderEnded(holder)
+
+        case .clock(let clock):
+            clock.dropWaits(heldBy: holder)
 
         case .console, .registers, .allowance, .buffer:
             break
@@ -126,6 +133,9 @@ enum SlotContent {
         case (.virtio(let port), .completion(let number)):
             port.wait(for: number, waker, id: id, heldBy: holder)
 
+        case (.clock(let clock), .deadline(let moment)):
+            clock.sleep(waker, id: id, heldBy: holder, until: moment)
+
         default:
             waker.wake()
         }
@@ -142,6 +152,9 @@ enum SlotContent {
 
         case .virtio(let port):
             port.line.cancelWait(id: id)
+
+        case .clock(let clock):
+            clock.cancelWait(id: id)
 
         case .console, .registers, .allowance, .buffer:
             break

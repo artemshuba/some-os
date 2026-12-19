@@ -217,7 +217,7 @@ final class DomainServices: KernelServices, Sendable {
         TypedDomain.asKernel { DomainRegistry.newWaitID() }
     }
 
-    func wait(_ waker: TaskWaker, id: UInt64, _ side: WaitSide, on slot: SlotName) {
+    func wait(_ waker: TaskWaker, id: UInt64, _ side: WaitSide, on slot: SlotName, until deadline: WaitDeadline?) {
         let actor = TypedDomain.actingHolder
 
         TypedDomain.asKernel {
@@ -225,6 +225,17 @@ final class DomainServices: KernelServices, Sendable {
                 // The slot closed under the task: it wakes, tries again, and finds it closed.
                 waker.wake()
                 return
+            }
+
+            if let deadline {
+                guard case .clock(let clock)? = DomainRegistry.content(of: SlotID(deadline.clock), heldBy: actor)
+                else {
+                    // Without its clock the wait might never end: the task wakes, and finds it gone.
+                    waker.wake()
+                    return
+                }
+
+                clock.end(id, on: SlotID(slot), heldBy: actor, at: deadline.moment)
             }
 
             content.wait(waker, id: id, heldBy: actor, side)

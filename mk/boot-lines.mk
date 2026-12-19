@@ -161,6 +161,8 @@ STOPS_PING_LINE := $(STOPS_LINE) ping stopped at each kernel entry, and everythi
 STOPS_PING_WAIT_LINE := $(STOPS_LINE) ping stopped at each wait, and everything came back:
 STOPS_PONG_LINE := $(STOPS_LINE) pong stopped at each kernel entry, and everything came back:
 STOPS_PONG_WAIT_LINE := $(STOPS_LINE) pong stopped at each wait, and everything came back:
+STOPS_SLEEPER_LINE := $(STOPS_LINE) sleeper stopped at each kernel entry, and everything came back:
+STOPS_SLEEPER_WAIT_LINE := $(STOPS_LINE) sleeper stopped at each wait, and everything came back:
 STOPS_ENTROPY_LINE := $(STOPS_LINE) entropy stopped at each kernel entry, and everything came back:
 STOPS_ENTROPY_WAIT_LINE := $(STOPS_LINE) entropy stopped at each wait, and everything came back:
 STOPS_RESTART_LINE := $(STOPS_LINE) counter faulted at each kernel entry, and everything came back:
@@ -290,6 +292,18 @@ DOMAIN_CLIENT_END_LINE := $(SYSTEM_NAME): domain client: life 1 finished
 DOMAIN_CRASHER_LAST_LINE := $(SYSTEM_NAME): domain crasher: life 4 stopped by a fault: a run-time check failed at 0x
 DOMAIN_CRASHER_GAVE_UP_LINE := $(SYSTEM_NAME): domain crasher: its supervisor gave up after 3 restarts in 100 ticks
 DOMAIN_SUPERVISED_LINE := $(SYSTEM_NAME): domains under supervision: every capability and thread stack came back
+
+# The lines of waits for a moment on a clock (Tests/Guest/Boot/Timing/DeadlineDemonstration.swift, beside it
+# SetClockChecks.swift, and Tests/Guest/Domains/Sleeper): the checks on a clock the kernel sets, then
+# sleeper's two lives on the machine's counter and what the kernel saw of the clock after each.
+CLOCK_SET_LINE := $(SYSTEM_NAME): clocks: every wait ended once, at its moment or before it, and none was left
+DOMAIN_SLEEPER_FIRST_LINE := $(SYSTEM_NAME): domain sleeper: faults on purpose while it waits for a deadline
+DOMAIN_SLEEPER_LINE := $(SYSTEM_NAME): domain sleeper: slept to its deadlines, took messages before theirs, and \
+	cancelled waits threw cancelled
+DOMAIN_SLEEPER_FORGOTTEN_LINE := $(SYSTEM_NAME): domain sleeper: its first life faulted while it waited for a deadline, \
+	and its clock forgot the wait
+DOMAIN_SLEEPER_RETURNED_LINE := $(SYSTEM_NAME): domain sleeper: its second life finished on the same clock, which forgot \
+	the two tasks it left waiting
 
 # The driver domain's lines (Tests/Guest/Boot/ClockDemonstration.swift and Domains/Drivers/Clock): the
 # clock's two lives over the real-time clock, and what the kernel saw of its line between and after.
@@ -567,15 +581,16 @@ VIRTIO_LINE := $(SYSTEM_NAME): virtio: entropy at 0x000000000a003e00, block at 0
 # ways of ContainmentDemonstration.swift fault the CPU (the fourth, a full heap, is noticed by the
 # heap), shown once and warmed up once, then 40 times each in its turnover of 200: 168. Then
 # SupervisionDemonstration.swift's counter faults once and its crasher on each of its four starts,
-# ClockDemonstration.swift's clock once, in its first life, BufferDemonstration.swift's checker
-# once, holding a page, EntropyDemonstration.swift's entropy domain once, in its first life, and
+# DeadlineDemonstration.swift's sleeper once, in its first life, ClockDemonstration.swift's clock
+# once, in its first life, BufferDemonstration.swift's checker once, holding a page,
+# EntropyDemonstration.swift's entropy domain once, in its first life, and
 # DisplayDemonstration.swift's display once, in its first life. The exception-log check sets exactly
 # these aside.
-DOMAIN_CPU_FAULTS := 177
+DOMAIN_CPU_FAULTS := 178
 
 # The faults of a boot whose disk keeps a store: StorageDemonstration.swift's storage domain faults
 # once more, in its first life. On the null disk it has no commit to fault in.
-STORE_DOMAIN_CPU_FAULTS := 178
+STORE_DOMAIN_CPU_FAULTS := 179
 
 # Focused boots omit the unrelated demonstration faults. Each author round loses its
 # first storage domain once. The space and large-value tests fault in three of four
@@ -648,6 +663,9 @@ box-line-arguments = --expect-line-start '$(BOX_HELLO_LINE)' --expect-line-start
 	--expect-line-start '$(DOMAIN_COUNTER_END_LINE)' --expect-line-start '$(DOMAIN_CLIENT_END_LINE)' \
 	--expect-line-start '$(DOMAIN_CRASHER_LAST_LINE)' --expect-line-start '$(DOMAIN_CRASHER_GAVE_UP_LINE)' \
 	--expect-line-start '$(DOMAIN_SUPERVISED_LINE)' \
+	--expect-line-start '$(CLOCK_SET_LINE)' --expect-line-start '$(DOMAIN_SLEEPER_FIRST_LINE)' \
+	--expect-line-start '$(DOMAIN_SLEEPER_LINE)' --expect-line-start '$(DOMAIN_SLEEPER_FORGOTTEN_LINE)' \
+	--expect-line-start '$(DOMAIN_SLEEPER_RETURNED_LINE)' \
 	--expect-line-start '$(DOMAIN_CLOCK_FIRST_LINE)' --expect-line-start '$(DOMAIN_CLOCK_ALARMS_LINE)' \
 	--expect-line-start '$(DOMAIN_CLOCK_TAKEN_BACK_LINE)' --expect-line-start '$(DOMAIN_CLOCK_RETURNED_LINE)' \
 	--expect-line-start '$(DOMAIN_FILLER_PASSES_LINE)' --expect-line-start '$(DOMAIN_FILLER_ALLOWANCE_LINE)' \

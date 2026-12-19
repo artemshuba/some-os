@@ -53,6 +53,44 @@ import Testing
         #expect(almostLongest == .max)
     }
 
+    @Test func countsTakeWholeNanosecondsRoundedDown() {
+        #expect(CounterSpan.nanoseconds(ofCounts: 0, countsPerSecond: Self.qemuFrequency) == 0)
+        #expect(CounterSpan.nanoseconds(ofCounts: 1, countsPerSecond: Self.qemuFrequency) == 16)
+
+        // A count of a 3 Hz counter takes 333 333 333.3 ns, and two take 666 666 666.7.
+        #expect(CounterSpan.nanoseconds(ofCounts: 1, countsPerSecond: 3) == 333_333_333)
+        #expect(CounterSpan.nanoseconds(ofCounts: 2, countsPerSecond: 3) == 666_666_666)
+        #expect(CounterSpan.nanoseconds(ofCounts: 3, countsPerSecond: 3) == 1_000_000_000)
+    }
+
+    @Test(arguments: [1, 3, 24_000_000, 62_500_000, 1_000_000_000, UInt64(UInt32.max)])
+    func timeGoesOnAcrossASecond(countsPerSecond: UInt64) {
+        let second = CounterSpan.nanoseconds(ofCounts: 7 * countsPerSecond, countsPerSecond: countsPerSecond)
+        let before = CounterSpan.nanoseconds(ofCounts: 7 * countsPerSecond - 1, countsPerSecond: countsPerSecond)
+        let after = CounterSpan.nanoseconds(ofCounts: 7 * countsPerSecond + 1, countsPerSecond: countsPerSecond)
+
+        #expect(second == 7_000_000_000)
+        #expect(before < second)
+        #expect(after >= second)
+    }
+
+    @Test func timeGoesOnPastTheProductOfCountsAndNanoseconds() {
+        // At 62.5 MHz the counts times 10^9 pass 64 bits after 295 s; a year is 31 536 000 s.
+        let fiveMinutes = CounterSpan.nanoseconds(
+            ofCounts: 300 * Self.qemuFrequency, countsPerSecond: Self.qemuFrequency)
+        #expect(fiveMinutes == 300_000_000_000)
+
+        let year = CounterSpan.nanoseconds(
+            ofCounts: 31_536_000 * Self.qemuFrequency + 1, countsPerSecond: Self.qemuFrequency)
+        #expect(year == 31_536_000_000_000_016)
+    }
+
+    @Test func timeTooLongForNanosecondsSaturates() {
+        #expect(CounterSpan.nanoseconds(ofCounts: .max, countsPerSecond: Self.qemuFrequency) == .max)
+        #expect(CounterSpan.nanoseconds(ofCounts: .max, countsPerSecond: 1) == .max)
+        #expect(CounterSpan.nanoseconds(ofCounts: .max, countsPerSecond: 1_000_000_000) == .max)
+    }
+
     @Test func aDeadlineSaturatesInsteadOfWrapping() {
         #expect(CounterSpan.deadline(from: 100, adding: 25) == 125)
         #expect(CounterSpan.deadline(from: .max - 1, adding: 2) == .max)

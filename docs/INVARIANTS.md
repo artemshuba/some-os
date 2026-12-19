@@ -106,15 +106,15 @@ for the corresponding implementations.
     reaches raises the depth (`TypedDomain.asKernel`). A block is freed into the arena that holds
     it. Its jobs run only on its thread: the executor gives a job whose task or actor lies in an
     arena to that domain. Nothing outside the domain points into the arena: a domain's waiting
-    tasks are dropped from every channel and device line when it ends, before its arena is freed
-    whole. And
+    tasks are dropped from every channel, clock and device line when it ends, before its arena is
+    freed whole. And
     nothing of the kernel's heap is ever in a domain's frame, where an end would leak it: the kernel
     boxes a message on its own heap only as the channel takes it, and moves it out of the box for the
     receiver; an answer of many parts goes into memory the domain brought
     (`KernelServices.collect`).
 18. **Who holds a right.** Every capability, a box's handle or a typed domain's `Console`, `Sender`,
-    `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`, `PageBuffer`, `AttachedBuffer`
-    or `VirtioDevice`,
+    `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`, `PageBuffer`, `AttachedBuffer`,
+    `VirtioDevice` or `MonotonicClock`,
     is a slot in one table (`DomainRegistry`), which records what it reaches and who
     holds it: a domain or the kernel. An operation finds only the slots its caller holds, and a
     closed slot's name never finds a later one (its generation moves on). Sending a message moves

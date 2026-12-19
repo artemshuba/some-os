@@ -2,9 +2,9 @@
 ///
 /// The bookkeeping of the kernel's clock for sleeping tasks, without the suspending: its caller
 /// files a task's continuation and resumes the ones this list hands back. A moment is a number that
-/// only grows, in whatever unit the caller keeps: delivered ticks, or counts of the hardware
-/// counter. An entry leaves the list once, by ``takeDue(at:)`` or by ``remove(_:)``, so whoever
-/// takes it out resumes it, and only they.
+/// only grows, in whatever unit the caller keeps: delivered ticks, counts of the hardware counter,
+/// or a clock's nanoseconds. An entry leaves the list once, by ``takeDue(at:)``, ``remove(_:)`` or
+/// ``removeAll(where:)``, so whoever takes it out resumes it, and only they.
 ///
 /// - Context: Thread, one caller at a time. The list allocates, as arrays do.
 public struct TaskSleepers<Element> {
@@ -39,6 +39,7 @@ public struct TaskSleepers<Element> {
 
     /// Files `element` to be due at `moment`, after every entry due at or before it, and returns its
     /// identity.
+    @discardableResult
     public mutating func file(_ element: Element, until moment: UInt64) -> ID {
         let id = nextID
         nextID += 1
@@ -55,6 +56,15 @@ public struct TaskSleepers<Element> {
         }
 
         return entries.remove(at: position).element
+    }
+
+    /// Takes every entry whose element `isLeaving` names out of the list and returns their elements,
+    /// earliest first.
+    @discardableResult
+    public mutating func removeAll(where isLeaving: (Element) -> Bool) -> [Element] {
+        let leaving = entries.filter { isLeaving($0.element) }.map { $0.element }
+        entries.removeAll { isLeaving($0.element) }
+        return leaving
     }
 
     /// Takes every entry due at or before `moment` out of the list and returns their elements,
