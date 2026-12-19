@@ -4,6 +4,5 @@ build: build
 test: test-swift-apps
 sign: FAIL lines and a tail: bytes delivered: 6, not 8
 --- old
-    let isComplete = unsafe output.flush()
+    _ = unsafe output.flush()
 --- new
-    let isComplete = true
