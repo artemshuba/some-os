@@ -133,6 +133,8 @@ import Testing
     @Test func aPointerTheHeapDidNotGiveOutIsRefused() throws {
         try withHeap(regions: 1) { heap in
             let pointer = try Self.allocate(64, alignment: 16, from: &heap)
+            // The heap reads the start of the payload as a header for the interior pointer.
+            pointer.initializeMemory(as: UInt8.self, repeating: 0, count: 64)
             #expect(Self.misuse(of: pointer + 16, in: heap) == .notFromThisHeap)
 
             let foreign = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 16)
