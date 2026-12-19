@@ -15,11 +15,37 @@ Read [the box implementation](../../Kernel/Arch/aarch64/Box/),
 [TypedDomain.swift](../../Kernel/Core/Domains/TypedDomain.swift) and
 [the domain-facing API](../../Kernel/someOS/).
 
+## Interactive Shell
+
+[Shell](../../Domains/Services/Shell/Shell.swift) runs in its own typed domain at EL1.
+It imports [ShellSyntax](../../Libraries/ShellSyntax/), [ShellSession](../../Protocols/ShellSession/)
+and someOS. Its only grant is a receiver and a sender. It has no console, program
+table or device. A life edits up to 80 printable ASCII bytes, discarding an overlong
+line through its terminator. Only submitted lines reach the exact byte parser.
+
+The one-slot inbox holds one 64-byte batch or one effect result. The 16-slot outbox
+carries readiness, output, effect requests and batch boundaries. The boot thread
+drains it during a batch, including when a long paste fills the outbox. Shell
+suspends at each effect until the result arrives. An idle Shell awaits input.
+A positive shutdown reply ends admission and discards any remaining input.
+
+[ShellEndpoint](../../System/Sessions/ShellEndpoint.swift) checks a fresh sender for
+each life. The session rejects queued messages after sender loss. The supervisor
+can stop a child even when its reader is blocked. Only the reader joins it before
+serving another grant. Every restart uses the same supervisor and a new pair of
+channels. A permanent failure ends the session.
+
+To add a service, register its module in `mk/modules.mk`, define the smallest
+grant its work requires and construct the grant in its owning profile. Bind
+permissions to the receiving endpoint independently of the parser. Retain the
+owner before waiting for readiness. Test startup refusal, a blocked peer and
+stop with resource accounting in the separate session composition.
+
 ## Foreground applications
 
-The EFI command interpreter in [ProductBoot](../../System/Sessions/ProductBoot.swift)
-selects an executable explicitly. Only `version` launches a program. Typing a name
-from the direct-boot test bundle does not run it.
+The interactive profile grants summary, one launch target and power-off independently.
+[ShellHost](../../System/Sessions/ShellHost.swift) checks launch rights before
+allocating any child resources. Only `version` can start a program.
 
 1. The build compiles [version.swift](../../Commands/Version/Version.swift) as Embedded Swift
    with the [Swift application runtime](#swift-application-runtime), whose `ProcessInfo` reads
@@ -34,7 +60,7 @@ from the direct-boot test bundle does not run it.
    The foreground reader omits diagnostic prefixes and terminates an unfinished
    line. [BootSession](../../System/Sessions/BootSession.swift) sends the text to serial
    and the graphical terminal. Once the child has exited and its resources have
-   been returned, the shell reports any failure and prints the next prompt.
+   been returned, the session reports any failure and Shell requests the next prompt.
 
 The shell runs one program at a time. Programs have no interactive input, arguments
 or separate on-disk files yet. All program images live in the read-only bundle.

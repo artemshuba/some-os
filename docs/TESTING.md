@@ -173,10 +173,12 @@ in 128 MiB, when a mode exceeds the supported width and when no GPU is attached.
 The firmware can stop before loader entry for modes below 80×25 firmware cells.
 
 `make test-session` boots a separate EFI composition with a keyboard and a 640×480
-GPU. It exercises surface refusal, a missing readiness reply, a full stream,
-a stalled presentation and cancellation before the prompt between two normal
-sessions. The host checks real `version` replies and shutdown. A byte queued
-after shutdown must remain in the UART. The guest warms the eleven permanent stack mappings and compares slots, stacks,
+GPU. It exercises surface refusal, a silent terminal, a full stream and a stalled
+presentation. The final session withholds Shell readiness and checks the one-second
+budget, diagnostic and complete stop without a prompt or normal shutdown reply.
+The host checks a long line, multiple commands in one paste, real `version` replies
+and the absence of output from any command after shutdown. The guest warms fourteen
+reusable stack mappings and compares slots, stacks,
 child identifiers, page use and live heap at warmed stops. It checks device
 reset and IRQs before reusing the ports, then releases the ring pages and reports
 retained heap growth separately.

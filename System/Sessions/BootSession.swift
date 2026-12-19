@@ -60,6 +60,11 @@ struct BootSession: ~Copyable, ByteSink {
             ? keyboard?.receive() ?? serial.receive() : serial.receive() ?? keyboard?.receive()
     }
 
+    /// Service failures stay on the serial diagnostic path.
+    mutating func diagnose(_ message: StaticString) {
+        serial.writeDiagnostic(message)
+    }
+
     /// Serial writes are immediate. The terminal draws once per input batch.
     mutating func write(_ byte: UInt8) {
         serial.write(byte)
@@ -72,11 +77,13 @@ struct BootSession: ~Copyable, ByteSink {
         packet = TerminalPacket(kind)
     }
 
-    /// One call at the prompt and after each boot loop tick.
-    mutating func flush() {
+    /// Poll presentation on every tick. Hold a partial command until its prompt or batch boundary.
+    mutating func flush(atBoundary: Bool = true) {
         guard output != nil else { return }
         if output?.poll() == false {
             disconnect()
+        } else if !atBoundary {
+            return
         } else if dirty {
             send(present: true)
             queued = 0
@@ -93,10 +100,14 @@ struct BootSession: ~Copyable, ByteSink {
         }
     }
 
-    /// Stop admitting input before yielding to the last frame. Serial outlives both branches.
-    consuming func finish() -> Drivers.Console {
+    /// Commit to shutdown before yielding to the interpreter or the final frame.
+    func stopInput() {
         output?.suppressRestarts()
         keyboard?.stop()
+    }
+
+    /// The interpreter has joined. Serial outlives both optional branches.
+    consuming func finish() -> Drivers.Console {
         if dirty { flush() }
         if output?.drain() == false { disconnect() }
         output?.stop()

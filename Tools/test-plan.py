@@ -79,6 +79,7 @@ RULES = {
     "Direct profile": {"test"},
     "Graphics capture": {"test-graphics"},
     "Shared capture": {"test-display", "test-graphics", "test-layers"},
+    "Shell": DOMAIN | {"test-console-host", "test-uefi-kernel"},
     "Session lifetime": {"test-session"},
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
     "Network link": DOMAIN | {"test-host", "test-net"},
@@ -123,7 +124,12 @@ def classify(path):
         "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
     ):
         return "Layers"
-    if path in ("Tests/UEFI/Session.swift", "Tests/UEFI/session.py"):
+    if path.startswith(("Libraries/ShellSyntax/", "Protocols/ShellSession/", "Domains/Services/Shell/")) or path in (
+        "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift",
+        "Tests/Build/Rejected/Domain/ShellOpensConsole.swift",
+    ):
+        return "Shell"
+    if path.startswith("Tests/Guest/Peers/") or path in ("Tests/UEFI/Session.swift", "Tests/UEFI/session.py"):
         return "Session lifetime"
     if path == "System/Profiles/Direct.swift":
         return "Direct profile"
@@ -140,9 +146,8 @@ def classify(path):
         path.startswith("Fonts/Terminus/") and path.endswith(".bdf.gz")
     ):
         return "Text rendering"
-    if path.startswith(("Tests/LibraryTests/RasterText/", "Tests/LibraryTests/KeyboardLayout/")) or (
-        path == "Tests/SupportTests/Formatting/ConsoleLineTests.swift"
-    ):
+    if path.startswith(("Tests/LibraryTests/RasterText/", "Tests/LibraryTests/KeyboardLayout/",
+                        "Tests/LibraryTests/ShellSyntax/", "Tests/LibraryTests/ShellSession/")):
         return "Console unit tests"
     if path.startswith(("Domains/Drivers/NetworkDevice/", "Tests/Guest/Domains/NetworkProbe/",
                         "Domains/Services/NetworkService/",
@@ -163,10 +168,10 @@ def classify(path):
         "System/Sessions/KeyboardInput.swift", "Tests/UEFI/keyboard.py"
     ):
         return "Keyboard and terminal"
-    if path in ("System/Profiles/Interactive.swift", "System/Sessions/ProductBoot.swift",
+    if path in ("System/Profiles/Interactive.swift",
                 "System/Sessions/BootSession.swift", "System/Startup/GraphicalOutput.swift",
                 "System/Sessions/ForegroundProgram.swift",
-                "Kernel/Support/Formatting/ConsoleLine.swift", "Tests/UEFI/product.py"):
+                "Tests/UEFI/product.py"):
         return "Console session"
     # Commands and the Swift runtime run in the product. Only the Swift programs' kernel carries the Swift
     # test programs.

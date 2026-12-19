@@ -236,7 +236,11 @@ retains the demonstrations and storage tests.
 
 ### Foreground applications
 
-The firmware shell starts [version](Commands/Version/Version.swift) as an independent
+The [firmware Shell](Domains/Services/Shell/Shell.swift) is a supervised typed
+domain. It exchanges bounded messages with [ShellHost](System/Sessions/ShellHost.swift),
+which owns the console and enforces the rights selected by the interactive profile.
+Run `make test-session` for the startup deadline, fallback and shutdown checks.
+The session starts [version](Commands/Version/Version.swift) as an independent
 Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
 for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays, strings and
 a small `ProcessInfo`. The

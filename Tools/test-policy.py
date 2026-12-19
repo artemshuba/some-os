@@ -226,6 +226,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
             "Storage": {"test-host", "test-store"},
             "Block device and storage": {"test-host", "test-store", "test-short-replies"},
             "Keyboard and terminal": {"test-console-host", "test-keyboard"},
+            "Shell": {"test-console-host", "test-session"},
             "Console session": {"test-console-host", "test-terminal", "test-session"},
             "Graphics": {"test-host", "test-graphics"},
             "Display lives": {"test-display", "test-layers", "test-terminal"},
