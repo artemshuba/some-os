@@ -65,9 +65,9 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | Graphics client or drawing library | Host tests, module checks, normal boot and graphics boots | 8 |
 | Font generator or 16/32-pixel strike | Shared glyphs, EFI terminal and graphics | 13 |
 | Other console strike or text logo | Text rendering and EFI terminal | 8 |
-| Terminal domain | Normal boot, text rendering and EFI terminal | 9 |
-| Keyboard layout or keyboard domain | Normal boot, input and EFI terminal | 13 |
-| Kernel console session | Normal boot and all EFI product tests | 18 |
+| Terminal domain | Normal boot, text rendering, EFI terminal and session lifetime | 10 |
+| Keyboard layout or keyboard domain | Normal boot, input, EFI terminal and session lifetime | 14 |
+| Kernel console session | Normal boot and all EFI product tests | 19 |
 | Display driver or screen protocol | Direct display, graphics, short replies and product input | 15 |
 | Network link, Ethernet and IPv4 service | Host logic, normal boot and two network boots | 3 |
 | Shared VirtIO transport | Normal boot, disk departure, display, short replies, network and keyboard | 10 |
@@ -156,8 +156,8 @@ queue can share acceptance across a small group of compatible changes.
 `make test-keyboard` runs four EFI boots. The first two send QEMU monitor key events
 to the guest, using a file for serial output so PL011 cannot supply input. They check
 Shift, Backspace, an ignored shortcut, `version` twice in a row, `help` and `shutdown` across multiple queue
-refills. The third boot attaches a tablet alone and requires the serial command suite
-without a keyboard diagnostic. The fourth reverses the order of the two devices,
+refills. The third boot attaches a tablet alone without a GPU and requires the serial
+command suite without a keyboard or display diagnostic. The fourth reverses the order of the two devices,
 corrects a serial typo from the keyboard and shuts down through serial. Host tests
 cover the printable US layout, modifiers, releases, repeats and malformed events.
 
@@ -172,7 +172,17 @@ and prompt visible. Three more boots check serial operation when two 4K buffers 
 in 128 MiB, when a mode exceeds the supported width and when no GPU is attached.
 The firmware can stop before loader entry for modes below 80×25 firmware cells.
 
-Run `make test-uefi-kernel` separately from the direct suite. It includes `test-keyboard` and `test-terminal`.
+`make test-session` boots a separate EFI composition with a keyboard and a 640×480
+GPU. It exercises surface refusal, a missing readiness reply, a full stream,
+a stalled presentation and cancellation before the prompt between two normal
+sessions. The host checks real `version` replies and shutdown. A byte queued
+after shutdown must remain in the UART. The guest warms the eleven permanent stack mappings and compares slots, stacks,
+child identifiers, page use and live heap at warmed stops. It checks device
+reset and IRQs before reusing the ports, then releases the ring pages and reports
+retained heap growth separately.
+
+Run `make test-uefi-kernel` separately from the direct suite. It includes
+`test-keyboard`, `test-terminal` and `test-session`.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
 record beside each `Core` object. Both the compiler arguments and the hashed dependencies

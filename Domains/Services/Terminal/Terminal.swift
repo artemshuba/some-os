@@ -50,6 +50,7 @@ public enum Terminal: DomainProgram {
                 surface.frame += 1
                 try await grant.surfaces.send(surface)
                 surface = try await grant.shown.receive()
+                try await grant.presented.send(batches)
             }
         } catch {
             return

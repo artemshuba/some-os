@@ -1,0 +1,91 @@
+"""Check rollback and resource return through the real firmware serial port."""
+from pathlib import Path
+import runpy
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+product = runpy.run_path("Tests/UEFI/product.py")
+check = product["check"]
+prompt = product["prompt"]
+prefix = product["name"] + ": "
+stopped = prefix + "session stopped\n"
+fallback = prefix + "terminal unavailable, serial only\n"
+
+
+def exercise(port):
+    pending = bytearray()
+
+    def through(marker, step, timeout=8):
+        deadline = time.monotonic() + timeout
+        while marker.encode() not in pending:
+            check(time.monotonic() < deadline, f"timeout at {step}: {pending[-1500:]!r}")
+            try:
+                chunk = port.recv(8192)
+            except socket.timeout:
+                continue
+            check(chunk, f"serial ended at {step}: {pending[-1500:]!r}")
+            pending.extend(chunk)
+            # PL011 can deliver the prefix and reason in separate socket reads.
+            # Keep the original deadline while collecting the complete failure line.
+            if b"\n" in pending.partition(b"PANIC:")[2] or b"BOOT PASS" in pending:
+                raise RuntimeError(f"{step}: {pending[-1500:]!r}")
+        end = pending.index(marker.encode()) + len(marker.encode())
+        result = pending[:end].decode(errors="replace").replace("\r\n", "\n")
+        del pending[:end]
+        check("PANIC:" not in result and "BOOT PASS" not in result, result[-1500:])
+        return result
+
+    for index, case in enumerate(("normal", "refused", "silent", "pressure", "stalled", "cancelled", "normal")):
+        print(f"EFI session {index + 1} {case}", flush=True)
+        if case == "cancelled":
+            log = through("session stopped\r\n", case)
+            check(log == prefix + "display online 640x480\n" + stopped, log)
+            continue
+        log = through(prompt, case, 45 if index == 0 else 8)
+        check("Keyboard: VirtIO\n" in log and "Type help for commands.\n" in log, log[-1200:])
+        if case in ("refused", "silent"):
+            reason = "terminal unavailable" if case == "refused" else "terminal timeout"
+            check(log.count(prefix + reason + ", serial only\n") == 1 and "Display: Serial only\n" in log, log)
+        else:
+            check(prefix + "display online 640x480\n" in log and "Display: 640x480\n" in log, log)
+        check(log.count(", serial only\n") == int(case in ("refused", "silent", "pressure")), log)
+        if case == "pressure":
+            check(fallback in log, "full terminal stream did not fall back")
+        port.sendall(b"version\r")
+        reply = through(prompt, case + " version")
+        check(reply == f"version\n{product['banner']}\n{prompt}", repr(reply))
+        if case == "stalled":
+            check(through("serial only\r\n", "stalled surface") == fallback, "missing stall diagnostic")
+        port.sendall(b"shutdown\r!")
+        reply = through("session stopped\r\n", case + " stop")
+        check(reply == "shutdown\nPowering off\n" + stopped, repr(reply))
+    end = through("live growth ", "port release") + through("\r\n", "heap accounting")
+    check(end.startswith(prefix + "session released, reusable stack pages "), end)
+    print(end, end="", flush=True)
+
+
+def main():
+    loader, kernel = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        disk = root / "boot.img"
+        subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", loader, kernel, disk], check=True)
+        cmd = product["fixture"]["machine"](root, disk, 128, serial="unix:serial,server=on,wait=on",
+                                           monitor="none", keyboard=True, resolution=(640, 480))
+        with subprocess.Popen(cmd, cwd=root) as vm:
+            try:
+                with product["connect"](vm, root / "serial") as port:
+                    exercise(port)
+                    check(vm.wait(timeout=8) == 0, "power-off failed")
+            finally:
+                if vm.poll() is None:
+                    vm.kill()
+                    vm.wait()
+    print("EFI session PASS")
+
+
+if __name__ == "__main__":
+    main()

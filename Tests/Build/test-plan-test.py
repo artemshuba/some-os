@@ -17,6 +17,11 @@ FULL_BOOTS = sum(planner["GUESTS"][name] for name in planner["FULL"])
 
 
 class SelectionTests(unittest.TestCase):
+    def test_session_profile(self):
+        for path in ("Tests/UEFI/Session.swift", "Tests/UEFI/session.py"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-session"], 1))
+        self.assertIn("test-session", plan(["Domains/Services/Terminal/Terminal.swift"])[1])
+
     def test_inventory(self):
         makefile = (ROOT / "Makefile").read_text()
         _, recipes = planner["split_recipes"](makefile.encode())
@@ -60,7 +65,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_font_and_its_packaged_license(self):
         self.assertEqual(plan(["Fonts/SwiftBird.txt"])[1:], (["lint", "test-console-host", "test-terminal"], 8))
-        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 33)
+        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 34)
 
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
@@ -70,12 +75,12 @@ class SelectionTests(unittest.TestCase):
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
-        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 12)
+        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 13)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 17)
+        self.assertEqual(count, 18)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 55)
+        self.assertEqual(count, 56)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -123,11 +128,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Libraries/StoreTrace/TraceGenerator.swift"])[2], 1)
 
     def test_firmware_and_application_changes(self):
-        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 33)
+        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 34)
         _, targets, count = plan(["Runtime/Swift/output.c"])
-        self.assertEqual(count, 19)
+        self.assertEqual(count, 20)
         self.assertIn("test-swift-apps", targets)
-        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 19)
+        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 20)
         # Only the Swift programs' kernel carries the Swift test programs.
         self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
         # The bundle's check runs in every profile's boot, as shared code.
@@ -137,7 +142,7 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(planner["FULL"] <= set(plan(["Tests/Guest/Programs/Isolation/sandbox.S"])[1]))
         self.assertTrue(planner["FULL"] <= set(plan(["Runtime/Picolibc/system.c"])[1]))
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
-        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 12)
+        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 13)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
     def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
@@ -160,7 +165,7 @@ class SelectionTests(unittest.TestCase):
         consumers = {"RasterText": set(), "KeyboardLayout": set(), "Screen": set()}
         # A domain counts by its name, the folder its sources are in.
         domain_trees = ("Domains/Drivers", "Domains/Services", "Tests/Guest/Domains")
-        for tree in ("Kernel", "System", "Tests/Guest/Boot", "Libraries", "Protocols", *domain_trees):
+        for tree in ("Kernel", "System", "Tests/Guest/Boot", "Tests/UEFI", "Libraries", "Protocols", *domain_trees):
             for path in (ROOT / tree).rglob("*.swift"):
                 for module in re.findall(r"^\s*import (RasterText|KeyboardLayout|Screen)\b", path.read_text(), re.M):
                     name = path.relative_to(ROOT).as_posix()
@@ -171,7 +176,7 @@ class SelectionTests(unittest.TestCase):
             "Terminal", "Display", "Compositor", "Painter", "System/Sessions/BootSession.swift",
             "System/Startup/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
             "System/Startup/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",
-            "Tests/Guest/Boot/Graphics/LayerBoot.swift",
+            "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/UEFI/Session.swift",
         })
         _, targets, _ = plan(["Protocols/Screen/Screen.swift"])
         self.assertTrue({"test-graphics", "test-layers", "test-display", "test-display-refused", "test-short-replies",

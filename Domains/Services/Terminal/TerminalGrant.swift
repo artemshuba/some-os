@@ -12,8 +12,11 @@ public struct TerminalGrant: ~Copyable, Sendable {
     /// Startup result, after reserving the surface and before accepting output.
     let ready: Sender<Bool>
 
+    /// Number of completed input batches in each returned frame.
+    let presented: Sender<Int>
+
     /// Output from the boot session.
-    let input: Receiver<TerminalPacket>
+    public let input: Receiver<TerminalPacket>
 
     /// Transfers the surface to the compositor and back.
     let surfaces: Sender<Surface>
@@ -22,13 +25,14 @@ public struct TerminalGrant: ~Copyable, Sendable {
     /// Joins one session to its compositor.
     public init(
         mode: ScreenMode, allowance: consuming PageAllowance, ready: consuming Sender<Bool>,
-        input: consuming Receiver<TerminalPacket>,
+        input: consuming Receiver<TerminalPacket>, presented: consuming Sender<Int>,
         surfaces: consuming Sender<Surface>, shown: consuming Receiver<Surface>
     ) {
         self.mode = mode
         self.allowance = allowance
         self.ready = ready
         self.input = input
+        self.presented = presented
         self.surfaces = surfaces
         self.shown = shown
     }

@@ -43,7 +43,12 @@ final class DisplayLives {
     /// for starts: the boot drains them after the supervisor let the domain go.
     private(set) var extraConsoles: [ConsoleChannel] = []
 
-    /// The account of each life started, in order.
+    /// Direct scenarios inspect every life. The persistent console needs no history.
+    private let recordLives: Bool
+    private var lifeCount = 0
+    private(set) var hasEnded = false
+
+    /// The accounts retained for direct boot checks, in order.
     private(set) var accounts: [PageAccount] = []
 
     /// Whether every life after the first started on a quiet port: the device reset, nothing given
@@ -62,6 +67,7 @@ final class DisplayLives {
     ) {
         pageLimit = (requiredMode?.pages ?? ScreenMode.maximumPages) + 1
         self.faultAfter = faultAfter
+        recordLives = requiredMode != nil
         mode = requiredMode
         self.port = port
         consoles = (0..<Self.expectedCount).map { _ in
@@ -72,8 +78,10 @@ final class DisplayLives {
 
     /// Gives the supervised driver a bounded startup window. Serial remains independent.
     func waitForMode() -> ScreenMode? {
-        for _ in 0..<BootTicks.ticksPerSecond {
-            if let detected = ready?.receiveWithoutWaiting() {
+        let start = InterruptPath.tickCount
+        while !hasEnded && InterruptPath.tickCount &- start < BootTicks.ticksPerSecond {
+            if ready?.isAbandoned == false, let detected = ready?.receiveWithoutWaiting() {
+                ready = nil
                 mode = detected
                 return detected
             }
@@ -86,7 +94,8 @@ final class DisplayLives {
     /// own, and its frame's two channels, whose other ends the compositor gets in a link. Only the
     /// first life can receive a requested fault.
     func grant(for domain: TypedDomain) -> DisplayGrant {
-        let life = accounts.count + 1
+        lifeCount += 1
+        let life = lifeCount
 
         if life > 1 {
             laterLivesStartedQuiet = laterLivesStartedQuiet && port.isQuiet
@@ -100,7 +109,7 @@ final class DisplayLives {
             ready = consume channel.second
             notify = consume channel.first
         }
-        accounts.append(account)
+        if recordLives { accounts.append(account) }
 
         let frames = DomainServices.makeChannel(
             of: AttachedBuffer.self, capacity: Self.frameCapacity, senderHeldBy: domain.holder,
@@ -127,6 +136,9 @@ final class DisplayLives {
     /// the compositor, waiting for another life, finds it closed, and the console channels of the
     /// expected lives that never started, so that the boot stops waiting for their lines.
     func end() {
+        if lifeCount == 0 { port.close() }
+        hasEnded = true
+        ready = nil
         links = nil
 
         for channel in consoles {
@@ -141,7 +153,7 @@ final class DisplayLives {
         }
 
         let channel = ConsoleChannel(name: Display.name)
-        extraConsoles.append(channel)
+        if recordLives { extraConsoles.append(channel) }
         return channel
     }
 }

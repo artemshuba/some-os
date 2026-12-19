@@ -112,9 +112,14 @@ final class Supervisor {
         startOnFreshGrant(domain)
     }
 
+    /// Let the current life finish pending work without granting another life on a fault.
+    func suppressRestarts() {
+        state.askToStop()
+    }
+
     /// Stops the domain for good: its life ends ``DomainEnd/stopped``, and no other starts.
     func stop() {
-        state.askToStop()
+        suppressRestarts()
         domain.stop()
     }
 

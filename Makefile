@@ -198,13 +198,14 @@ SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
 # System policy shares Core's package and import rules. Select it independently of the
 # bundled programs. The hosted check builds both source sets against the same machine stub.
 EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
-CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot
+CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
 COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) System/Startup/DisplayLives.swift
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
 		$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
-EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Interactive.swift \
+EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/Session.swift,System/Profiles/Interactive.swift)
+EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
 	System/Sessions/KeyboardInput.swift System/Sessions/ProductBoot.swift
@@ -495,6 +496,20 @@ run-uefi: efi-kernel
 
 # run-keyboard: boots the graphical terminal with a serial mirror. Override RESOLUTION=1280x720.
 run-keyboard: efi-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: session-kernel test-session
+# session-kernel: isolate injected peers from both interactive images and direct boot.
+session-kernel:
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/session VARIANT_DEFINES="-DEFI_KERNEL -DSESSION_TEST" \
+		PROGRAM_PROFILE=efi-test
+	python3 -I $(BUNDLE_CHECK) efi-test build/session
+	python3 -I $(CORE_INPUTS_CHECK) session build/session
+
+test-uefi-kernel: session-kernel
+
+# test-session: repeated start, fallback and stop with real devices.
+test-session: session-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 .PHONY: test-terminal

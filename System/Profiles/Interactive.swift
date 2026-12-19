@@ -8,13 +8,27 @@ enum SystemProfile {
     /// - Context: The boot thread after all started cores have ticked.
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
         var port = machine.console
-        let keyboard = KeyboardInput(machine.keyboard)
         port.writeDiagnostic("scheduler online\n")
+        var keyboard: KeyboardInput?
         let input: BootInfo.Keyboard
-        if let keyboard {
-            let ready = keyboard.waitUntilReady()
-            input = ready ? .ready : .timeout
-            port.writeDiagnostic(ready ? "keyboard online\n" : "keyboard timeout\n")
+        if let device = machine.keyboard {
+            if let source = try? VirtioPort(opening: device) {
+                let reader = KeyboardInput(over: source)
+                input = reader.waitUntilReady()
+                if case .failed = input {
+                    reader.join()
+                } else {
+                    keyboard = consume reader
+                }
+            } else {
+                input = .failed
+            }
+            switch input {
+            case .ready: port.writeDiagnostic("keyboard online\n")
+            case .timeout: port.writeDiagnostic("keyboard timeout\n")
+            case .failed: port.writeDiagnostic("keyboard unavailable\n")
+            case .absent: break
+            }
         } else {
             input = .absent
         }
@@ -28,7 +42,10 @@ enum SystemProfile {
         #endif
 
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
-        let session = BootSession(port, cores: cores, memoryMiB: machine.memoryMiB, keyboard: input, display: display)
-        ProductBoot.run(session, keyboard: keyboard)
+        var session = BootSession(
+            port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display)
+        ProductBoot.run(&session)
+        _ = session.finish()
+        powerOff()
     }
 }

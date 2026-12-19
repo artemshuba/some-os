@@ -8,9 +8,8 @@ enum ProductBoot {
     /// Check a bounded batch per tick. The scheduler releases the kernel lock while idle.
     private static let bytesPerTick = 64
 
-    /// The boot console remains owned by this thread for the life of the system.
-    static func run(_ session: consuming BootSession, keyboard: KeyboardInput?) -> Never {
-        var console = session
+    /// Return on the first shutdown, without reading another byte or printing a prompt.
+    static func run(_ console: inout BootSession) {
         console.summary()
         console.write("Type help for commands.\n")
         prompt(to: &console)
@@ -20,10 +19,7 @@ enum ProductBoot {
         var preferKeyboard = true
         while true {
             for _ in 0..<bytesPerTick {
-                let next =
-                    preferKeyboard
-                    ? keyboard?.receive() ?? console.receive() : console.receive() ?? keyboard?.receive()
-                guard let byte = next else { break }
+                guard let byte = console.receive(preferKeyboard: preferKeyboard) else { break }
                 preferKeyboard.toggle()
 
                 switch line.receive(byte) {
@@ -32,6 +28,10 @@ enum ProductBoot {
                 case .erase: console.write("\u{8} \u{8}")
                 case let command:
                     console.write("\n")
+                    if case .shutdown = command {
+                        console.write("Powering off\n")
+                        return
+                    }
                     execute(command, on: &console)
                     prompt(to: &console)
                 }
@@ -53,13 +53,10 @@ enum ProductBoot {
             console.write(
                 "help      List commands\nabout     Show system information\nversion   Show system version\nshutdown  Power off\n"
             )
-        case .shutdown:
-            console.write("Powering off\n")
-            powerOff()
         case .unknown: console.write("Unknown command. Type help for commands.\n")
         case .tooLong: console.write("Command too long.\n")
         case .empty: break
-        case .ignore, .echo, .erase: preconditionFailure("only complete lines are commands")
+        case .ignore, .echo, .erase, .shutdown: preconditionFailure("unexpected console action")
         }
     }
 

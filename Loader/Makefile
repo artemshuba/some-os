@@ -50,7 +50,11 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session
+
+.PHONY: test-session
+test-session: $(APP)
+	python3 -I Tests/UEFI/session.py $(APP) build/session/kernel.elf
 
 # Exercise the product on two RAM sizes, a reserved page and a broken handoff.
 test-uefi-memory: uefi-files $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI

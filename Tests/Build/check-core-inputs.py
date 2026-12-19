@@ -1,6 +1,6 @@
 """Check the composition compiled into Core against the successful build record.
 
-Usage: check-core-inputs.py <direct|product|efi-test> <build folder>
+Usage: check-core-inputs.py <direct|product|efi-test|session> <build folder>
 
 Tools/build-step.sh records the generation, NUL-separated command arguments and
 digests of prerequisites. Check both lists independently so that a source that
@@ -41,13 +41,18 @@ def problems(profile, folder):
     arguments, inputs = read(record)
     found = []
     direct = profile == "direct"
+    session = profile == "session"
     expected = DIRECT if direct else INTERACTIVE
+    if session:
+        expected = expected - {"System/Profiles/Interactive.swift"}
     for label, paths in (("argument", arguments), ("dependency", inputs)):
         actual = {item for item in paths if item.startswith("System/")}
         for source in sorted(expected - actual):
             found.append(f"missing {label} {source}")
         for source in sorted(actual - expected):
             found.append(f"unexpected {label} {source}")
+        if ("Tests/UEFI/Session.swift" in paths) != session:
+            found.append(f"wrong session fixture {label} for {profile}")
         if not any(item.startswith("Kernel/Core/") for item in paths):
             found.append(f"no kernel {label}")
         if direct:
@@ -57,7 +62,8 @@ def problems(profile, folder):
             for item in paths:
                 if item.startswith(GUEST_SOURCES) or GUEST_MODULES in item:
                     found.append(f"Core was compiled from {item}")
-    for flag, required in (("-DEFI_KERNEL", not direct), ("-DEFI_TEST", profile == "efi-test")):
+    for flag, required in (("-DEFI_KERNEL", not direct), ("-DEFI_TEST", profile == "efi-test"),
+                           ("-DSESSION_TEST", session)):
         if (flag in arguments) != required:
             found.append(f"wrong {flag} setting for {profile}")
     searched = [arguments[i + 1] for i, argument in enumerate(arguments[:-1]) if argument == "-I"]
@@ -69,8 +75,8 @@ def problems(profile, folder):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("direct", "product", "efi-test"):
-        sys.exit("usage: check-core-inputs.py <direct|product|efi-test> <build folder>")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("direct", "product", "efi-test", "session"):
+        sys.exit("usage: check-core-inputs.py <direct|product|efi-test|session> <build folder>")
     profile, name = sys.argv[1:]
     found, sources = problems(profile, pathlib.Path(name))
     for problem in found:

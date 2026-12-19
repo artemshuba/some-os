@@ -8,6 +8,7 @@ public struct BootInfo: BitwiseCopyable, Sendable {
         case absent
         case ready
         case timeout
+        case failed
     }
 
     private let cores: Int
@@ -28,6 +29,7 @@ public struct BootInfo: BitwiseCopyable, Sendable {
         case .absent: input = "Serial only"
         case .ready: input = "VirtIO"
         case .timeout: input = "VirtIO timeout"
+        case .failed: input = "VirtIO unavailable"
         }
 
         #if arch(arm64)

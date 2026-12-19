@@ -117,14 +117,15 @@ whatever the profile.
 | --- | --- | --- | --- |
 | `direct` | `direct` | 0–15 | `make build` and `run`, and the self-test kernels that run the direct sequence |
 | `product` | `commands` | 16 | `efi-kernel`, the image, `run-uefi` and `run-keyboard` |
-| `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel of `test-uefi-kernel` |
+| `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel and the separate session fixture |
 | `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel |
 | `empty` | None | None | The graphics, network and domain-stops kernels, and the self-test kernels that stop first |
 
 The build selects a system profile separately from the executable inventory.
 `Core` compiles `Kernel/Core` and an explicit set of `System/` files. Both EFI
 images select [Interactive](../System/Profiles/Interactive.swift) and build driver
-and service domains. All other images select [Direct](../System/Profiles/Direct.swift)
+and service domains. The [session fixture](../Tests/UEFI/Session.swift) replaces
+only that profile in a dedicated EFI build. Direct images select [Direct](../System/Profiles/Direct.swift)
 and add guest scenarios and domains. The [scenario table](architecture/Boot.md#direct-scenarios)
 lists the grants and cleanup for each route.
 
