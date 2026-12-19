@@ -127,6 +127,8 @@ $(call program,23,doublefree,swift,Tests/Guest/Programs/Runtime/doublefree.swift
 $(call program,24,identity,swift,Tests/Guest/Programs/Runtime/identity.swift,swift-apps,)
 $(call program,26,arguments,swift,Tests/Guest/Programs/Runtime/arguments.swift,swift-apps,)
 $(call program,27,vector,asm,Tests/Guest/Programs/Runtime/vector.S,swift-apps,)
+$(call program,28,reader,swift,Tests/Guest/Programs/Runtime/reader.swift,swift-apps,)
+$(call program,29,taker,asm,Tests/Guest/Programs/Runtime/taker.S,swift-apps,)
 
 # MARK: - Profiles
 
@@ -228,17 +230,23 @@ SWIFT_HEAP_HEADER := Runtime/Swift/heap.h
 SWIFT_OUTPUT_SOURCES := Runtime/Swift/output.swift Runtime/Swift/OutputBuffer.swift
 SWIFT_OUTPUT_HEADER := Runtime/Swift/output.h
 
+# So is the input, apart from the output: a program that never reads is linked without it.
+SWIFT_INPUT_SOURCES := Runtime/Swift/input.swift
+SWIFT_INPUT_HEADER := Runtime/Swift/input.h
+
 # The Swift sources compiled into every Swift program with its own: the system's identity, what
-# `ProcessInfo` makes of it, and the other Swift files of the runtime, which are neither the heap's nor
-# the output's. What a program does not use is left out of its image.
+# `ProcessInfo` makes of it, and the other Swift files of the runtime, which are in none of the modules
+# above. What a program does not use is left out of its image.
 SWIFT_PROGRAM_SUPPORT := Kernel/someOS/SystemIdentity.swift $(sort $(wildcard Kernel/Support/Identity/*.swift)) \
-	$(filter-out $(SWIFT_HEAP_SOURCES) $(SWIFT_OUTPUT_SOURCES),$(sort $(wildcard Runtime/Swift/*.swift)))
+	$(filter-out $(SWIFT_HEAP_SOURCES) $(SWIFT_OUTPUT_SOURCES) $(SWIFT_INPUT_SOURCES),$(sort $(wildcard Runtime/Swift/*.swift)))
+
 # The C functions of the runtime that the programs' own module calls.
-SWIFT_PROGRAM_HEADER := Runtime/Swift/arguments.h
+SWIFT_PROGRAM_HEADER := Runtime/Swift/program.h
 SWIFT_HEAP_OBJECT := $(PROGRAM_DIR)/Runtime/Swift/heap.o
 SWIFT_OUTPUT_OBJECT := $(PROGRAM_DIR)/Runtime/Swift/output.o
-SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_OUTPUT_OBJECT) $(SWIFT_HEAP_OBJECT) \
-	$(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
+SWIFT_INPUT_OBJECT := $(PROGRAM_DIR)/Runtime/Swift/input.o
+SWIFT_PROGRAM_LIBRARY := $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_OUTPUT_OBJECT) $(SWIFT_INPUT_OBJECT) \
+	$(SWIFT_HEAP_OBJECT) $(BUILD_DIR)/objects/Kernel/Arch/aarch64/Runtime/CompilerRuntime.o
 ASSEMBLY_PROGRAM_IMAGES := $(call program-images,asm)
 ASSEMBLY_PROGRAM_OBJECTS := $(call program-objects,asm)
 C_PROGRAM_IMAGES := $(call program-images,c)
@@ -263,8 +271,8 @@ PROGRAM_IMAGES := $(patsubst %,$(PROGRAM_DIR)/%.elf,$(BUNDLED_PROGRAMS))
 # which the loader never reads and the kernel's 2 MiB slot has no room for.
 BUNDLED_IMAGES := $(patsubst %,$(PROGRAM_DIR)/bundled/%.elf,$(BUNDLED_PROGRAMS))
 PROGRAM_OBJECTS := $(ASSEMBLY_PROGRAM_OBJECTS) $(C_PROGRAM_OBJECTS) $(PROGRAM_RUNTIME_OBJECTS) \
-	$(SWIFT_PROGRAM_OBJECTS) $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_OUTPUT_OBJECT) $(SWIFT_HEAP_OBJECT) \
-	$(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
+	$(SWIFT_PROGRAM_OBJECTS) $(SWIFT_RUNTIME_OBJECTS) $(SWIFT_OUTPUT_OBJECT) $(SWIFT_INPUT_OBJECT) \
+	$(SWIFT_HEAP_OBJECT) $(STANDARD_PROGRAM_OBJECTS) $(LIBC_PORT_OBJECTS)
 
 # picolibc, the C library: `Tools/build-picolibc.sh` builds it from its source archive into
 # PICOLIBC_DIR, once for every kernel variant, as the concurrency runtime is built. The archive is
@@ -317,7 +325,7 @@ $(ASSEMBLY_PROGRAM_IMAGES): $(PROGRAM_DIR)/%.elf: $(PROGRAM_DIR)/%.o $(PROGRAM_L
 	@$(BUILD_STEP) $(LINKER) $(PROGRAM_LINK_FLAGS) -o $@ $<
 
 # Compile each Swift application in isolation, with no kernel module search paths.
-$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(SWIFT_PROGRAM_SUPPORT) $(SWIFT_PROGRAM_HEADER) Makefile mk/programs.mk FORCE | check-tools
+$(SWIFT_PROGRAM_OBJECTS): $(PROGRAM_DIR)/%.o: $(SWIFT_PROGRAM_SUPPORT) $(SWIFT_RUNTIME_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name Application -import-objc-header $(SWIFT_PROGRAM_HEADER) \
 		-c -o $@ $(PROGRAM_SOURCE_$*) $(SWIFT_PROGRAM_SUPPORT)
 
@@ -327,6 +335,10 @@ $(SWIFT_RUNTIME_OBJECTS): $(PROGRAM_DIR)/%.o: %.c $(SWIFT_RUNTIME_HEADERS) $(PRO
 $(SWIFT_OUTPUT_OBJECT): $(SWIFT_OUTPUT_SOURCES) $(SWIFT_OUTPUT_HEADER) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name ApplicationOutput \
 		-import-objc-header $(SWIFT_OUTPUT_HEADER) -c -o $@ $(SWIFT_OUTPUT_SOURCES)
+
+$(SWIFT_INPUT_OBJECT): $(SWIFT_INPUT_SOURCES) $(SWIFT_RUNTIME_HEADERS) Makefile mk/programs.mk FORCE | check-tools
+	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name ApplicationInput \
+		-import-objc-header $(SWIFT_INPUT_HEADER) -c -o $@ $(SWIFT_INPUT_SOURCES)
 
 $(SWIFT_HEAP_OBJECT): $(SWIFT_HEAP_SOURCES) $(SWIFT_HEAP_HEADER) $(PROGRAM_HEADERS) Makefile mk/programs.mk FORCE | check-tools
 	@$(BUILD_STEP) $(SWIFTC) $(SWIFT_FLAGS) -module-name ApplicationHeap -Xcc -I$(PROGRAM_INCLUDE_DIR) \

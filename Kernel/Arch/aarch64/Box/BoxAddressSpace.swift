@@ -154,6 +154,11 @@ public struct BoxAddressSpace: ~Copyable {
         return byteCount
     }
 
+    /// Whether the box has all of `range` mapped for `access`.
+    public func isMapped(_ range: Range<VirtualAddress>, for access: BoxMappings.Access) -> Bool {
+        mappings.backing(of: range, for: access) != nil
+    }
+
     /// Writes the bytes of `content` to the box's memory from `address` on, when the box has all of that
     /// range mapped for writing. Returns whether it has; nothing is written otherwise.
     ///

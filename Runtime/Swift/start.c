@@ -10,11 +10,16 @@
 #include <stddef.h>
 
 #include "Trap.h"
-#include "arguments.h"
-#include "output.h"
+#include "input.h"
 
-/* The handle the shell hands a program its console under: its first and only grant. */
-#define CONSOLE_HANDLE 1
+/* The handles a program's grants come under: its output, its diagnostics and its input. A program that was
+ * given fewer is refused at the others. */
+#define OUTPUT_HANDLE 1
+#define DIAGNOSTICS_HANDLE 2
+#define INPUT_HANDLE 3
+
+_Static_assert(INPUT_UNAVAILABLE == -TRAP_ERROR_BAD_HANDLE, "the refusal of a handle that names nothing");
+_Static_assert(INPUT_LINE_DISCARDED == -TRAP_ERROR_LINE_DISCARDED, "the refusal of a discarded line");
 
 /* The entry the compiler makes for `@main`, with C's signature (emitArtificialTopLevel in
  * lib/SILGen/SILGenFunction.cpp of Swift 6.4.3). It returns 0 when `static func main()` returns. */
@@ -33,7 +38,19 @@ const unsigned char *program_argument(long index) {
 }
 
 long output_write(const char *bytes, unsigned long length) {
-    return trap_write(CONSOLE_HANDLE, bytes, length);
+    return trap_write(OUTPUT_HANDLE, bytes, length);
+}
+
+long diagnostics_write(const unsigned char *bytes, unsigned long length) {
+    return trap_write(DIAGNOSTICS_HANDLE, (const char *)bytes, length);
+}
+
+long input_read(unsigned char *buffer, unsigned long length) {
+    return trap_read(INPUT_HANDLE, buffer, length);
+}
+
+void program_exit(int status) {
+    trap_exit(output_finish(status));
 }
 
 /* The first instruction a box runs, placed first in the image by Runtime/ABI/box.ld. The word the
@@ -50,5 +67,5 @@ __attribute__((noreturn, used, section(".text.start"))) void _start(long own_wor
         words = list;
     }
 
-    trap_exit(output_finish(main((int)word_count, list != NULL ? list : no_words)));
+    program_exit(main((int)word_count, list != NULL ? list : no_words));
 }

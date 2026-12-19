@@ -1,0 +1,11 @@
+why: A program whose input failed exits as if it had read to the end.
+file: Runtime/Swift/input.swift
+build: build
+test: test-swift-apps
+sign: FAIL a refusal is remembered: losses after a hidden refusal: 0, not 1
+--- old
+    if count < 0 {
+        output_lose()
+    }
+
+--- new

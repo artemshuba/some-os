@@ -21,6 +21,10 @@ public struct BoxAddressSpace: ~Copyable {
         notHosted()
     }
 
+    public func isMapped(_ range: Range<VirtualAddress>, for access: BoxMappings.Access) -> Bool {
+        notHosted()
+    }
+
     public func write<Content: ByteSource>(_ content: Content, at address: VirtualAddress) -> Bool {
         notHosted()
     }

@@ -167,6 +167,35 @@ swift-words-arguments = \
 	--expect-line-start '$(SWIFT_WORDS_LINE) again: the same' \
 	--expect-line-start '$(SWIFT_WORDS_LINE) exited with 0.' \
 	--reject-line-start '$(SWIFT_WORDS_LINE) again: others'
+
+# What the programs of InputDemonstration make of their input, each line feed they write shown as `|`.
+SWIFT_INPUT_LINE := $(SYSTEM_NAME): input:
+swift-input-arguments = \
+	--expect-line-start '$(SWIFT_INPUT_LINE) taker: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo, before the next step: [[Ada Lovelace]|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo, before the next step: [[]|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo: [[tail]|ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed, before the next step: [line of 5|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed, before the next step: [discarded|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed, before the next step: [line of 1|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed: [ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) prompt, before the next step: [Name: ]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) prompt: [hello Ada|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) prompt: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) diagnose: [half a line]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) diagnose, diagnostics: [usage: reader|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) diagnose: exited with 2.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) discard: [ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) discard: exited with 1.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) stop, before the next step: [[one]|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) stop: stopped by its parent.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo without input: [ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo without input: exited with 1.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: [unavailable|unavailable|unavailable|unavailable|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: exited with 0.'
+
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
 # The lines of the sweeps that end a typed domain at each of its kernel entries or waits (test-domain-stops),

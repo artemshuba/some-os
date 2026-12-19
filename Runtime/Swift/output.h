@@ -24,8 +24,16 @@ long output_write(const char *bytes, unsigned long length);
  * byte (stdlib/public/core/EmbeddedPrint.swift of Swift 6.4.3), and ignores what it returns. */
 int putchar(int character);
 
+/* Writes the bytes that wait, if any, before the program waits for input; returns 0, or a negative number
+ * once any output was lost. */
+int output_flush(void);
+
+/* Remembers a loss of input or of diagnostics, so that the program cannot exit with 0. The output goes
+ * on. */
+void output_lose(void);
+
 /* Writes what is left when the program has returned `status`; returns the status to exit with:
- * `status`, or OUTPUT_FAILURE_STATUS when it is 0 and any output was lost. */
+ * `status`, or OUTPUT_FAILURE_STATUS when it is 0 and anything was lost. */
 int output_finish(int status);
 
 #endif

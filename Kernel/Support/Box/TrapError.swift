@@ -13,6 +13,9 @@ public enum TrapError: Int64, Error, Sendable {
     /// The box's budget of page frames is spent.
     case noMemory = 4
 
+    /// The next line of input was too long and was thrown away. The call after this one reads on.
+    case lineDiscarded = 5
+
     /// What x0 holds for this refusal: the code, negated, as a 64-bit pattern.
     public var registerValue: UInt64 {
         UInt64(bitPattern: -rawValue)

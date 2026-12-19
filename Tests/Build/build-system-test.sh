@@ -62,8 +62,8 @@ BUNDLE_STEP='Box/bundle.S'
 SWIFT_RUNTIME_HEADER=Runtime/Swift/output.h
 SWIFT_RUNTIME_ADDITION=Runtime/Swift/scratch.c
 SWIFT_HEAP_SOURCE=Kernel/Support/Memory/BlockHeap.swift
-SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree identity arguments'
-SWIFT_TEST_PROGRAMS='printer longline statistics objects copies exhaustion doublefree identity arguments'
+SWIFT_PROGRAMS='version printer longline statistics objects copies exhaustion doublefree identity arguments reader'
+SWIFT_TEST_PROGRAMS='printer longline statistics objects copies exhaustion doublefree identity arguments reader'
 
 # The bundle's list, and the IDs of the programs each profile the checks build with carries: the direct
 # programs, every program with the Swift ones, and none. The Swift programs are built with theirs.
@@ -71,7 +71,7 @@ BUNDLE_LIST=build/programs/bundled-programs.h
 BUNDLE_LIST_STEP='bundle-list'
 DIRECT_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
 DIRECT_IDS_WITHOUT_DECLARED='0 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
-SWIFT_APPS_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 26 27'
+SWIFT_APPS_IDS='0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 26 27 28 29'
 EMPTY_IDS=''
 SWIFT_PROFILE=PROGRAM_PROFILE=swift-apps
 

@@ -14,12 +14,14 @@
 #define TRAP_CALL_WRITE 1
 #define TRAP_CALL_EXIT 2
 #define TRAP_CALL_GROW_HEAP 3
+#define TRAP_CALL_READ 4
 
 /* The refusals: TrapError. x0 holds the code negated. */
 #define TRAP_ERROR_UNKNOWN_CALL 1
 #define TRAP_ERROR_BAD_HANDLE 2
 #define TRAP_ERROR_BAD_ADDRESS 3
 #define TRAP_ERROR_NO_MEMORY 4
+#define TRAP_ERROR_LINE_DISCARDED 5
 
 #ifndef __ASSEMBLER__
 
@@ -38,6 +40,14 @@ static inline long trap_call(long number, long first, long second, long third) {
  * written, or -TRAP_ERROR_BAD_HANDLE or -TRAP_ERROR_BAD_ADDRESS. */
 static inline long trap_write(long handle, const void *buffer, unsigned long length) {
     return trap_call(TRAP_CALL_WRITE, handle, (long)buffer, (long)length);
+}
+
+/* Reads up to `length` bytes into `buffer` from the input `handle` names, waiting while there are none;
+ * returns how many it read, which may be fewer, 0 at the end of the input, or -TRAP_ERROR_BAD_HANDLE,
+ * -TRAP_ERROR_BAD_ADDRESS or -TRAP_ERROR_LINE_DISCARDED. A refused call leaves the buffer and the input as
+ * they were, but for the discarded line, which is reported once. */
+static inline long trap_read(long handle, void *buffer, unsigned long length) {
+    return trap_call(TRAP_CALL_READ, handle, (long)buffer, (long)length);
 }
 
 /* Maps `page_count` pages of zeroes at the end of the box's heap; returns the heap's new end, or

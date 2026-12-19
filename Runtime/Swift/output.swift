@@ -23,6 +23,12 @@ struct ProgramOutput {
     /// Whether any output was refused or cut short.
     private var isLost = false
 
+    /// Whether the program lost something else: input, or diagnostics.
+    private var hasLostElsewhere = false
+
+    /// Whether nothing at all was lost so far.
+    var isComplete: Bool { !isLost && !hasLostElsewhere }
+
     /// Takes one byte, and writes what waits when it ends a line or fills the buffer. Returns whether
     /// all output so far was accepted.
     mutating func append(_ byte: UInt8) -> Bool {
@@ -65,16 +71,21 @@ struct ProgramOutput {
 
         return !isLost
     }
+
+    /// Records a loss that happened elsewhere. The output goes on.
+    mutating func noteLoss() {
+        hasLostElsewhere = true
+    }
 }
 
-/// The program's output, which the two C functions below give `print` and the program's exit to write
-/// through.
+/// The program's output, which the C functions below give `print`, the input and the program's exit to
+/// write through.
 ///
 /// This file is a module of its own, which no program imports. The state lies in the program's zeroed
 /// data and is never shared or reused: every launch gets fresh pages.
 ///
-/// Exempted from the compiler's check by hand: a program has one thread, and only the two functions
-/// below touch the output, neither of which calls back into them.
+/// Exempted from the compiler's check by hand: a program has one thread, and only the functions
+/// below touch the output, none of which calls back into them.
 nonisolated(unsafe) private var output = ProgramOutput()
 
 /// What `putchar` returns for output that was lost: C's `EOF`.
@@ -87,9 +98,21 @@ public func putchar(_ character: Int32) -> Int32 {
     return unsafe output.append(byte) ? Int32(byte) : lostOutput
 }
 
+/// Writes the bytes that wait, before the program waits for input.
+@c(output_flush) @implementation
+public func output_flush() -> Int32 {
+    unsafe output.flush() ? 0 : lostOutput
+}
+
+/// Remembers a loss that happened outside the buffer.
+@c(output_lose) @implementation
+public func output_lose() {
+    unsafe output.noteLoss()
+}
+
 /// Writes what is left when the program has returned `status`, and returns the status to exit with.
 @c(output_finish) @implementation
 public func output_finish(_ status: Int32) -> Int32 {
-    let isComplete = unsafe output.flush()
-    return status == 0 && !isComplete ? OUTPUT_FAILURE_STATUS : status
+    _ = unsafe output.flush()
+    return unsafe status == 0 && !output.isComplete ? OUTPUT_FAILURE_STATUS : status
 }

@@ -63,6 +63,18 @@ struct ConsoleChannelStateTests {
         #expect(second.isEmpty)
     }
 
+    @Test func aPromptIsShownWhileItsWriterAwaitsTheAnswer() {
+        var state = Self.channel(ofCapacity: 32, holding: "line\nname? ")
+        state.setAwaitsAnswer(true)
+        let shown = state.takeReady().bytes
+        state.setAwaitsAnswer(false)
+        _ = state.write(Array("rest".utf8).span, from: 0)
+        let afterwards = state.takeReady().bytes
+
+        #expect(shown == Array("line\nname? ".utf8))
+        #expect(afterwards.isEmpty)
+    }
+
     @Test func aClosedChannelTakesNoWriterAndClosesOnce() {
         var state = ConsoleChannelState<Int>(capacity: 4)
         let closed = state.closeUnused()

@@ -104,6 +104,17 @@ final class ConsoleChannel {
         Self.drain([self], into: &console, lineStart: lineStart)
     }
 
+    /// Whether the channel is closed and every byte was taken.
+    var isFinished: Bool { state.isFinished }
+
+    /// Takes what may be shown now, nothing when nothing may, for an owner that looks rather than waits
+    /// and adds nothing of its own. At most the channel's capacity.
+    func takeReady() -> [UInt8] {
+        let ready = state.takeReady()
+        Self.wake(ready.waking)
+        return ready.bytes
+    }
+
     // MARK: - Writing
 
     /// Adds the bytes of `chunk` to the channel, waiting for the reader whenever the buffer is full;
@@ -128,6 +139,16 @@ final class ConsoleChannel {
     /// Lets every writer check whether to stop. The one being stopped may be last in the queue.
     func interruptWriter() {
         Self.wake(state.interruptWriters())
+    }
+
+    /// Says that a writer starts, or stops, waiting for input. While it waits, the reader gets even a
+    /// line that is not finished: the prompt the input answers.
+    func setAwaitsAnswer(_ awaits: Bool) {
+        state.setAwaitsAnswer(awaits)
+
+        if awaits {
+            filled.signal()
+        }
     }
 
     /// Counts one more writer: a slot now reaches the channel. Panics once the channel has closed.

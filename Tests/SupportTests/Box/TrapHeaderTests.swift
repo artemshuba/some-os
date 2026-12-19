@@ -32,6 +32,7 @@ struct TrapHeaderTests {
         #expect(definitions["TRAP_CALL_WRITE"] == Int64(TrapCall.Number.write.rawValue))
         #expect(definitions["TRAP_CALL_EXIT"] == Int64(TrapCall.Number.exit.rawValue))
         #expect(definitions["TRAP_CALL_GROW_HEAP"] == Int64(TrapCall.Number.growHeap.rawValue))
+        #expect(definitions["TRAP_CALL_READ"] == Int64(TrapCall.Number.read.rawValue))
     }
 
     @Test func theRefusalCodesAreTheKernels() throws {
@@ -41,9 +42,10 @@ struct TrapHeaderTests {
         #expect(definitions["TRAP_ERROR_BAD_HANDLE"] == TrapError.badHandle.rawValue)
         #expect(definitions["TRAP_ERROR_BAD_ADDRESS"] == TrapError.badAddress.rawValue)
         #expect(definitions["TRAP_ERROR_NO_MEMORY"] == TrapError.noMemory.rawValue)
+        #expect(definitions["TRAP_ERROR_LINE_DISCARDED"] == TrapError.lineDiscarded.rawValue)
     }
 
     @Test func theHeaderDefinesNothingTheTestsMiss() throws {
-        #expect(try Self.definitions().count == 7)
+        #expect(try Self.definitions().count == 9)
     }
 }

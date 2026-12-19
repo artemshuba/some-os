@@ -151,6 +151,8 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(planner["FULL"] <= set(plan(["Tests/Guest/Programs/Isolation/sandbox.S"])[1]))
         self.assertTrue(planner["FULL"] <= set(plan(["Runtime/Picolibc/system.c"])[1]))
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
+        self.assertEqual(plan(["Tests/Programs/swift-input-test.c"])[1:], (["lint", "test-swift-apps"], 1))
+        self.assertEqual(plan(["Tests/Guest/Boot/InputDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 13)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 

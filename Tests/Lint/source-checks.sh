@@ -142,12 +142,14 @@ Tests/SupportTests/Authority/BootAuthorityTests.swift"
 # clock's sleeping tasks, touched only in thread context and never across a switch; the typed domains'
 # registry, touched only in thread context by kernel code; someOS's link to the kernel, written
 # once before any domain runs; the started cores' first threads, touched only in thread context
-# under the kernel lock; and the heap and the output of a Swift program in a box, which has one thread.
+# under the kernel lock; and the heap, the output and the input of a Swift program in a box, which has one
+# thread.
 NONISOLATED_UNSAFE='nonisolated\(unsafe\)'
 NONISOLATED_UNSAFE_FILES="Kernel/Core/Interrupts/InterruptPath.swift Kernel/Core/Memory/KernelHeap.swift \
 Kernel/Core/Threads/Scheduler.swift Kernel/Core/Threads/Scheduler+Cores.swift Kernel/Core/Concurrency/KernelExecutor.swift \
 Kernel/Core/Concurrency/KernelClock.swift Kernel/Core/Domains/DomainRegistry.swift \
-Kernel/someOS/KernelLink.swift Runtime/Swift/heap.swift Runtime/Swift/output.swift"
+Kernel/someOS/KernelLink.swift Runtime/Swift/heap.swift Runtime/Swift/output.swift \
+Runtime/Swift/input.swift"
 
 # The switch between threads: the assembly routines are called only by `Machine`'s wrappers, and
 # those only by the scheduler, whose run queue must agree with which thread runs, and which makes
@@ -171,9 +173,10 @@ RUNTIME_HOOK_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift Runtime/Swi
 HEAP_ENTRY='KernelHeap\.(allocate|deallocate)\('
 HEAP_ENTRY_FILES='Kernel/Core/Memory/KernelHeap+RuntimeHooks.swift'
 
-# The C name `print` writes each byte through: defined once, for the Swift programs in boxes.
-OUTPUT_HOOK='@c\(putchar\)'
-OUTPUT_HOOK_FILES='Runtime/Swift/output.swift'
+# The C names `print` writes each byte and `readLine` reads each line through: each defined once, for the
+# Swift programs in boxes.
+OUTPUT_HOOK='@c\((putchar|swift_stdlib_readLine_stdin)\)'
+OUTPUT_HOOK_FILES='Runtime/Swift/output.swift Runtime/Swift/input.swift'
 
 # The other C names the concurrency runtime calls: defined once, together.
 CONCURRENCY_RUNTIME_NAME='@c\((malloc|abort|__cxa_pure_virtual|memset_s|strlen|strncpy|puts|vprintf|vsnprintf)\)'
@@ -225,6 +228,7 @@ Kernel/Core/Interrupts/InterruptPath.swift Kernel/Arch/aarch64/Memory/IdentityTa
 Kernel/Arch/aarch64/Memory/KernelMemory.swift Kernel/Support/Memory/PageFrameAllocator.swift \
 Kernel/Support/Memory/Heap.swift Kernel/Support/Memory/BlockHeap.swift Kernel/Support/Box/BoxHeap.swift \
 Runtime/Swift/heap.swift Runtime/Swift/output.swift Runtime/Swift/OutputBuffer.swift Runtime/Swift/CommandLine.swift \
+Runtime/Swift/input.swift Runtime/Swift/StandardInput.swift Runtime/Swift/StandardError.swift \
 Tests/Guest/Programs/Runtime/doublefree.swift \
 Kernel/Core/Memory/KernelHeap.swift Kernel/Core/Threads/Scheduler.swift \
 Kernel/Core/Concurrency/KernelExecutor.swift Kernel/Core/Concurrency/KernelClock.swift \
@@ -511,7 +515,7 @@ check_confined "$REGION_FROM_ADDRESSES" "$REGION_FROM_ADDRESSES_FILES" \
 check_confined "$LINE_FROM_ID" "$LINE_FROM_ID_FILES" "only a claimed device makes an InterruptLine"
 check_confined "$RUNTIME_HOOK" "$RUNTIME_HOOK_FILES" "only the kernel heap defines the runtime's allocation hooks"
 check_confined "$HEAP_ENTRY" "$HEAP_ENTRY_FILES" "only the runtime's hooks allocate from the kernel heap directly"
-check_confined "$OUTPUT_HOOK" "$OUTPUT_HOOK_FILES" "only the output of the Swift programs defines the hook print calls"
+check_confined "$OUTPUT_HOOK" "$OUTPUT_HOOK_FILES" "only the input and the output of the Swift programs define the hooks readLine and print call"
 check_confined "$CONCURRENCY_RUNTIME_NAME" "$CONCURRENCY_RUNTIME_NAME_FILES" \
     "only RuntimeSupport.swift defines the C names the concurrency runtime calls"
 check_confined "$SILGEN_NAME" "$SILGEN_NAME_FILES" \

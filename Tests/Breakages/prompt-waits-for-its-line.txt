@@ -1,0 +1,9 @@
+why: A question without a line feed stays unseen while the program waits for the answer.
+file: Kernel/Support/Console/ConsoleChannelState.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test aPromptIsShownWhileItsWriterAwaitsTheAnswer() recorded an issue
+--- old
+        guard !isClosed, bytes.count < capacity, awaitedAnswerCount == 0 else {
+--- new
+        guard !isClosed, bytes.count < capacity else {

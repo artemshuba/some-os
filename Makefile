@@ -1520,17 +1520,19 @@ test-console-writers:
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-console-writers/kernel.elf) \
 		$(BUILD_DIR)/boot-test/console-writers/qemu.log
 
-# The host test of the Swift programs' output, compiled from the runtime's own source for macOS. Without
+# The host tests of the Swift programs' output and input, compiled from the runtime's own sources for macOS. Without
 # -fno-builtin, the compiler may turn the test's own printf into a call of the runtime's putchar.
 SWIFT_OUTPUT_TEST := $(BUILD_DIR)/swift-output-test
 SWIFT_OUTPUT_TEST_OBJECT := $(BUILD_DIR)/swift-output-test.o
-SWIFT_OUTPUT_TEST_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -fsanitize=address,undefined \
+SWIFT_INPUT_TEST := $(BUILD_DIR)/swift-input-test
+SWIFT_INPUT_TEST_OBJECT := $(BUILD_DIR)/swift-input-test.o
+SWIFT_RUNTIME_TEST_C_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -fsanitize=address,undefined \
 	-Wall -Wextra -Werror -I Runtime/Swift
 
-# The same compiler, module and checks as in the guest, with macOS for a target.
-SWIFT_OUTPUT_TEST_SWIFT_FLAGS = -target arm64-apple-macos26 -sdk $(MACOS_SDK) -enable-experimental-feature Embedded -wmo \
+# The same compiler and checks as in the guest, with macOS for a target. Each test adds its module.
+SWIFT_RUNTIME_TEST_FLAGS = -target arm64-apple-macos26 -sdk $(MACOS_SDK) -enable-experimental-feature Embedded -wmo \
 	-parse-as-library -swift-version 6 -Osize -g -strict-memory-safety -Werror StrictMemorySafety \
-	-Xfrontend -disable-stack-protector -module-name ApplicationOutput -import-objc-header $(SWIFT_OUTPUT_HEADER)
+	-Xfrontend -disable-stack-protector
 
 # The line `version` prints, read from the source it is compiled with.
 SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let version: StaticString = "\(.*\)"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
@@ -1541,20 +1543,26 @@ SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let ver
 SWIFT_VERSION_NUMBERS = $(shell sed -En 's/^ *public static let version: StaticString = "0*([0-9]+)\.0*([0-9]+)\.0*([0-9]+).*"$$/\1.\2.\3/p' Kernel/someOS/SystemIdentity.swift)
 
 # test-swift-apps: checks what Swift programs print. First the runtime's output on the host: each request's
-# length, and every kind of failure. Then the programs' linked images, and which of them may allocate.
+# length, and every kind of failure, and its input: how reads become lines. Then the programs' linked images, and which of them may allocate.
 # Then a boot that runs them in boxes with a console, without one, stopped while they wait for room, out
 # of memory and after a wrong `free`, twice, comparing every byte.
 test-swift-apps:
 	@mkdir -p $(BUILD_DIR)
-	$(SWIFTC) $(SWIFT_OUTPUT_TEST_SWIFT_FLAGS) -c -o $(SWIFT_OUTPUT_TEST_OBJECT) $(SWIFT_OUTPUT_SOURCES)
-	$(CLANG) $(SWIFT_OUTPUT_TEST_FLAGS) -o $(SWIFT_OUTPUT_TEST) Tests/Programs/swift-output-test.c $(SWIFT_OUTPUT_TEST_OBJECT)
+	$(SWIFTC) $(SWIFT_RUNTIME_TEST_FLAGS) -module-name ApplicationOutput -import-objc-header $(SWIFT_OUTPUT_HEADER) \
+		-c -o $(SWIFT_OUTPUT_TEST_OBJECT) $(SWIFT_OUTPUT_SOURCES)
+	$(CLANG) $(SWIFT_RUNTIME_TEST_C_FLAGS) -o $(SWIFT_OUTPUT_TEST) Tests/Programs/swift-output-test.c $(SWIFT_OUTPUT_TEST_OBJECT)
 	$(SWIFT_OUTPUT_TEST) '$(SWIFT_VERSION_BANNER)'
+	$(SWIFTC) $(SWIFT_RUNTIME_TEST_FLAGS) -module-name ApplicationInput -import-objc-header $(SWIFT_INPUT_HEADER) \
+		-c -o $(SWIFT_INPUT_TEST_OBJECT) $(SWIFT_INPUT_SOURCES)
+	$(CLANG) $(SWIFT_RUNTIME_TEST_C_FLAGS) -o $(SWIFT_INPUT_TEST) Tests/Programs/swift-input-test.c $(SWIFT_INPUT_TEST_OBJECT)
+	$(SWIFT_INPUT_TEST)
 	@$(MAKE) --no-print-directory selftest-kernel-swift-apps
 	python3 -I $(BUNDLE_CHECK) swift-apps $(BUILD_DIR)/selftest-swift-apps
 	python3 -I Tests/Programs/check-swift-programs.py \
 		$(patsubst %,$(BUILD_DIR)/selftest-swift-apps/programs/%.elf,$(SWIFT_APPS_SWIFT_PROGRAMS))
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) $(swift-words-arguments) \
+		$(swift-input-arguments) \
 		--expect-line-start '$(SWIFT_APPS_END_LINE)' \
 		$(BUILD_DIR)/selftest-swift-apps/kernel.elf $(BUILD_DIR)/boot-test/swift-apps
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \
