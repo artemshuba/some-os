@@ -108,6 +108,24 @@ struct ClosingTests {
         }
     }
 
+    @Test func onlyThePeersActualEndRestartsTimeWait() throws {
+        let bench = try Self.waiting()
+        bench.wait(nanoseconds: ConnectionBench.second)
+        bench.receive(Self.finish, at: -1, acknowledging: 1)
+        _ = bench.drain()
+        #expect(bench.nanosecondsToDeadline == ConnectionBench.timeWait - ConnectionBench.second)
+    }
+
+    @Test func anEndAtExpiryCannotRestartTimeWait() throws {
+        let bench = try Self.waiting()
+        bench.wait(nanoseconds: ConnectionBench.timeWait)
+        bench.receive(Self.finish, acknowledging: 1)
+        _ = bench.drain()
+        #expect(bench.connection.isOver)
+        #expect(bench.connection.ending == .finished)
+        #expect(bench.connection.nextDeadline == nil)
+    }
+
     @Test func anEndPastAGapWaitsForWhatIsMissing() throws {
         let bench = try ConnectionBench.established()
         bench.receive(Self.finish, at: 2, [3])

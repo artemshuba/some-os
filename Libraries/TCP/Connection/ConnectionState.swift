@@ -32,6 +32,14 @@ public enum ConnectionState: Equatable, Sendable {
     /// Whether the peer may still send data.
     var takesData: Bool { self == .established || self == .finishWait1 || self == .finishWait2 }
 
+    /// Whether an explicit abort still has to tell the peer (RFC 9293, 3.10.5).
+    var resetsOnAbort: Bool {
+        switch self {
+        case .synchronizeReceived, .established, .finishWait1, .finishWait2, .closeWait: true
+        case .closing, .lastAcknowledgment, .timeWait, .closed: false
+        }
+    }
+
     /// The state once this side has closed. A connection whose peer has not answered stays as it is.
     var afterClose: ConnectionState {
         switch self {
@@ -58,6 +66,15 @@ public enum ConnectionState: Equatable, Sendable {
         case .finishWait1: .closing
         case .finishWait2: .timeWait
         default: self
+        }
+    }
+
+    /// When a closing state expires without another segment, independently of retransmissions.
+    func deadline(from now: TransportInstant, limits: ConnectionLimits) -> TransportInstant? {
+        switch self {
+        case .finishWait2: now.advanced(byNanoseconds: limits.finishWaitNanoseconds)
+        case .timeWait: now.advanced(byNanoseconds: limits.timeWaitNanoseconds)
+        default: nil
         }
     }
 }

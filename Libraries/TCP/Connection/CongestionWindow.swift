@@ -45,8 +45,8 @@ struct CongestionWindow {
     /// How much was under way when the first of them came.
     private var flightBeforeDuplicates = 0
 
-    /// The first number not sent when the last loss was found, `recover`. Duplicates at or before it
-    /// can come from segments that were sent again without need.
+    /// The first number not sent at the last loss. Once passed, this boundary follows
+    /// the acknowledgment so the two remain comparable on arbitrarily long streams.
     private var recoveryEnd: SequenceNumber
 
     /// Whether a lost segment is being replaced, up to ``recoveryEnd``.
@@ -89,6 +89,11 @@ struct CongestionWindow {
         hasTimedOut = false
 
         guard isRecovering else {
+            // RFC 6582, section 6. Keep the strict comparison for a timeout's last byte.
+            if acknowledgment.offset(from: recoveryEnd) > 0 {
+                recoveryEnd = acknowledgment.advanced(by: -1)
+            }
+
             grow(by: count)
             return .proceed
         }

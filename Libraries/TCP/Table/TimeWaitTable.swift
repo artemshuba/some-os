@@ -83,6 +83,8 @@ struct TimeWaitTable {
 
     /// Takes a segment of the connection `key`, or returns nil when that is not remembered.
     mutating func receive(_ header: SegmentHeader, of key: ConnectionKey, now: TransportInstant) -> Reply? {
+        // The owner drains the receive batch before polling the timer at the same instant.
+        expire(now: now)
         guard let slot = slot(of: key) else {
             return nil
         }

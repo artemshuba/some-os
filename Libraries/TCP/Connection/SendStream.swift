@@ -55,10 +55,6 @@ struct SendStream {
     /// The data a segment may carry when the peer names no size (RFC 9293, MUST-15).
     private static let defaultSegmentByteCount = 536
 
-    /// The least data a segment is cut to, whatever the peer says: what is left of the 68 bytes every
-    /// link carries (RFC 791, 3.2) after two headers of 20.
-    private static let leastSegmentByteCount = 28
-
     /// What part of the largest window is worth a segment shorter than a full one: a half
     /// (RFC 9293, 3.8.6.2.1, `Fs`).
     private static let worthwhileWindowDivisor = 2
@@ -112,7 +108,7 @@ struct SendStream {
     init(initial: SequenceNumber, answering header: SegmentHeader, limits: ConnectionLimits, queue: ByteQueue) {
         // A peer that names zero names nothing.
         let offered = header.maximumSegmentSize.map { Int($0) } ?? 0
-        let usable = offered == 0 ? Self.defaultSegmentByteCount : max(offered, Self.leastSegmentByteCount)
+        let usable = offered == 0 ? Self.defaultSegmentByteCount : offered
 
         self.queue = queue
         self.limits = limits

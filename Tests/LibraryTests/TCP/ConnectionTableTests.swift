@@ -150,6 +150,26 @@ struct ConnectionTableTests {
         #expect(bench.table.nextDeadline == nil, "both places are free")
     }
 
+    @Test(arguments: [false, true])
+    func releasingUnreadFinalBytesInformsThePeer(releaseFirst: Bool) throws {
+        let bench = try TableBench(connectionCount: 1, halfOpenCount: 1)
+        var client = TableClient(bench)
+        let id = try client.connect()
+
+        if releaseFirst {
+            bench.use { $0.release(id) }
+            #expect(client.received().map(\.bits) == [[.finish, .acknowledge]])
+            try client.send([.finish, .acknowledge], acknowledging: 1, [7])
+        } else {
+            try client.send([.finish, .acknowledge], [7])
+            bench.use { $0.release(id) }
+        }
+
+        #expect(client.received().map(\.bits) == [[.reset, .acknowledge]])
+        #expect(bench.table.nextDeadline == nil)
+        #expect(try client.synchronize(), "the sole place is available again")
+    }
+
     // MARK: - TIME-WAIT
 
     /// Opens a connection, and has both sides close it, this one first.
@@ -184,6 +204,31 @@ struct ConnectionTableTests {
         #expect(bench.drain().isEmpty)
         try first.send([.finish, .acknowledge], acknowledging: 1)
         #expect(first.received().map(\.bits) == [.reset], "nobody remembers it")
+    }
+
+    @Test func aNewSynchronizeAtExpiryNeedsNoPriorTimerPoll() throws {
+        let bench = try TableBench()
+        var client = TableClient(bench)
+        try Self.closeFirst(&client)
+        bench.wait(nanoseconds: 60 * Self.second)
+
+        // The receive batch runs before nextSegment at this instant.
+        #expect(try client.synchronize(), "the old sequence space was forgotten")
+    }
+
+    @Test func anExpiredConnectionCanKeepItsNameWhileItsPeerReconnects() throws {
+        let bench = try TableBench()
+        var client = TableClient(bench)
+        let old = try client.connect()
+        bench.use { $0.close(old) }
+        #expect(client.received().map(\.bits) == [[.finish, .acknowledge]])
+        try client.send([.finish, .acknowledge], acknowledging: 1)
+        #expect(client.received().map(\.bits) == [.acknowledge])
+        bench.wait(nanoseconds: 60 * Self.second)
+
+        #expect(try client.synchronize())
+        #expect(bench.table.state(of: old) == .closed)
+        bench.use { $0.release(old) }
     }
 
     @Test func aWaitingConnectionGivesWayToANewOneOfThePeer() throws {

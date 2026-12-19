@@ -196,8 +196,8 @@ public struct ConnectionTable {
 
     /// Gives up a released connection that has something to read.
     private mutating func refuseUnreadData(at slot: Int) {
-        if places[slot].isReleased, places[slot].connection?.hasUnreadData == true {
-            places[slot].connection?.abort()
+        if places[slot].isReleased {
+            places[slot].connection?.refuseUnreadData()
         }
     }
 
@@ -212,7 +212,7 @@ public struct ConnectionTable {
         let key = ConnectionKey(
             remote: Endpoint(address: remoteAddress, port: header.sourcePort), localPort: header.destinationPort)
 
-        if let slot = index.slot(of: key, where: { places[$0].key == key }) {
+        if let slot = activeSlot(for: key, now: now) {
             if case .refused(let reset)? = places[slot].connection?.receive(payload, under: header, now: now) {
                 answer(reset, to: remoteAddress)
             }
@@ -240,6 +240,17 @@ public struct ConnectionTable {
         case TimeWaitTable.Reply.none?:
             break
         }
+    }
+
+    /// The owner may keep the old name after TIME-WAIT. A new SYN still needs a fresh lookup.
+    private mutating func activeSlot(for key: ConnectionKey, now: TransportInstant) -> Int? {
+        guard let slot = index.slot(of: key, where: { places[$0].key == key }) else { return nil }
+        guard places[slot].connection?.expireTimeWait(now: now) == true else { return slot }
+
+        noteState(at: slot)
+        deadlines.set(nil, for: slot)
+        vacateIfDone(slot)
+        return nil
     }
 
     /// Opens the connection `key` that the SYN `header` asks for, if its port takes connections and there

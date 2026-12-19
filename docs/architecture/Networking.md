@@ -131,21 +131,26 @@ schedule the next wake-up from `nextDeadline`. A segment that was taken counts a
 names the connections that need their owner, and each is the owner's until `release`.
 
 - **Losses.** The wait for an answer follows RFC 6298: one second at least, doubled each time up to 60.
-  Three duplicate acknowledgments repair a loss sooner (RFC 5681 and 6582). A peer silent for 100
-  seconds loses the connection. Up to four ranges past a gap are kept, and each segment past it is
-  answered, so that the peer sees the loss.
-- **Congestion.** A connection begins with three full segments under way and grows by slow start and
-  congestion avoidance. There is no selective acknowledgment and no window scaling.
+  Three duplicate acknowledgments repair a loss sooner (RFC 5681 and 6582). The first retry deadline
+  at or after 100 seconds of silence ends the connection (123 seconds for an initial one-second
+  timeout). Up to four ranges past a gap are kept, and each segment past it is answered, so that
+  the peer sees the loss.
+- **Congestion.** With a 1460-byte MSS a connection begins with three full segments under way
+  and grows by slow start and congestion avoidance. There is no selective acknowledgment and no window scaling.
 - **Closed windows.** A probe goes after the same growing waits. A peer that answers may keep its window
   closed for as long as it likes.
 - **Places.** A connection takes its buffers with its place, since a window once offered is not taken
   back. A SYN without a place is dropped. At most half of the places wait for an answer to the SYN by
   default, and one that gets none after five retries is free again. A released connection in TIME-WAIT
   gives its buffers back and leaves a record. The oldest record makes room for a new one.
+  Expiry precedes lookup even when a receive batch runs before the timer. Only a repeat of the
+  original FIN extends the wait. Releasing unread data sends a reset even if the data carried FIN.
 - **Cost.** A keyed hash finds a connection and a heap the next deadline, so neither grows with the
   number of connections as a search would. Connections take turns to send, one segment each.
 - **Initial numbers.** They follow a clock of 4 µs and SipHash-2-4 over both ends (RFC 6528). The
   16-byte key comes from outside and must be random. The library has no source for one.
+- **Segment size.** A positive peer MSS caps every data segment, even below 28 bytes. The local
+  limit also applies. A missing or zero MSS selects the 536-byte IPv4 default.
 - **Windows.** The receive window never shrinks and grows by a full segment or half the buffer.
   Short segments wait while data is under way, unless `delaysSmallSegments` is off or the stream ends.
 - **Segments that do not fit.** At most they have the peer told where the connection stands. Only

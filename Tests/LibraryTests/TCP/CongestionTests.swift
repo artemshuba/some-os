@@ -1,5 +1,6 @@
-import TCP
 import Testing
+
+@testable import TCP
 
 /// How much a connection has under way, and how it takes duplicate acknowledgments.
 struct CongestionTests {
@@ -104,6 +105,26 @@ struct CongestionTests {
 
         for _ in 0..<5 {
             #expect(!Self.acknowledge(5, bench).contains(5))
+        }
+    }
+
+    /// Advance the acknowledgment in window-sized steps without allocating a long stream.
+    @Test func aLongStreamStillRecoversAfterThreeDuplicates() {
+        let initial = SequenceNumber(rawValue: .max - 10)
+        var congestion = CongestionWindow(segmentByteCount: Self.full, initial: initial)
+        var acknowledged = initial
+
+        for _ in 0..<40_000 {
+            acknowledged = acknowledged.advanced(by: Self.window)
+            _ = congestion.acknowledge(acknowledged, count: Self.window, flight: 0)
+        }
+
+        let flight = 4 * Self.full
+        let end = acknowledged.advanced(by: flight)
+
+        for duplicate in 1...3 {
+            let retry = congestion.noteDuplicate(of: acknowledged, flight: flight, end: end)
+            #expect(retry == (duplicate == 3))
         }
     }
 

@@ -122,20 +122,27 @@ public struct Connection {
     /// Gives the connection up. What has not been sent or read is lost, and the peer is told unless it
     /// has closed as well (RFC 9293, 3.10.5).
     public mutating func abort() {
-        switch state {
-        case .synchronizeReceived, .established, .finishWait1, .finishWait2, .closeWait:
-            owesReset = true
-            end(.aborted)
+        guard state != .closed else { return }
+        owesReset = state.resetsOnAbort
+        end(.aborted)
+    }
 
-        case .closing, .lastAcknowledgment, .timeWait:
-            end(.aborted)
-
-        case .closed:
-            break
-        }
+    /// Releasing the read side loses these bytes even when they came with the peer's FIN.
+    /// Unlike an explicit abort after both FINs, this still owes the peer a reset (RFC 9293, 3.6.1).
+    mutating func refuseUnreadData() {
+        guard hasUnreadData, state != .closed else { return }
+        owesReset = true
+        end(.aborted)
     }
 
     // MARK: - Receiving
+
+    /// A segment received at the timer boundary can precede the owner's next timer poll.
+    mutating func expireTimeWait(now: TransportInstant) -> Bool {
+        guard state == .timeWait, let waitEnd, waitEnd <= now else { return false }
+        end(.finished)
+        return true
+    }
 
     /// Takes a segment between this connection's two ends, in the order RFC 9293, 3.10.7.4 gives.
     ///
@@ -145,7 +152,7 @@ public struct Connection {
     ) -> SegmentOutcome {
         precondition(payload.count == header.payload.count, "a header comes with its own data")
 
-        guard state != .closed else {
+        if state == .closed || expireTimeWait(now: now) {
             return refusal(of: header)
         }
 
@@ -202,8 +209,10 @@ public struct Connection {
         }
 
         // The peer did not get the acknowledgment of its FIN, and has to be answered as long again.
-        if state == .timeWait, header.flags.contains(.finish) {
-            waitEnd = now.advanced(byNanoseconds: limits.timeWaitNanoseconds)
+        if state == .timeWait, header.flags.contains(.finish),
+            header.sequence.advanced(by: header.sequenceCount) == incoming.next
+        {
+            waitEnd = state.deadline(from: now, limits: limits)
         }
 
         incoming.challenge(header, now: now)
@@ -249,7 +258,7 @@ public struct Connection {
             enter(state.afterPeersFinish, now: now)
         } else if state == .finishWait2 {
             // The peer still has something to say.
-            waitEnd = now.advanced(byNanoseconds: limits.finishWaitNanoseconds)
+            waitEnd = state.deadline(from: now, limits: limits)
         }
     }
 
@@ -259,21 +268,13 @@ public struct Connection {
             return
         }
 
-        state = newState
-
-        switch newState {
-        case .finishWait2:
-            waitEnd = now.advanced(byNanoseconds: limits.finishWaitNanoseconds)
-
-        case .timeWait:
-            waitEnd = now.advanced(byNanoseconds: limits.timeWaitNanoseconds)
-
-        case .closed:
+        if newState == .closed {
             end(.finished)
-
-        case .synchronizeReceived, .established, .finishWait1, .closeWait, .closing, .lastAcknowledgment:
-            break
+            return
         }
+
+        state = newState
+        waitEnd = state.deadline(from: now, limits: limits)
     }
 
     /// Ends the connection. Only one that finished leaves something to read.
