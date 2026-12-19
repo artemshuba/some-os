@@ -87,7 +87,7 @@ RULES = {
     "Shell": DOMAIN | {"test-desktop", "test-console-host", "test-uefi-kernel"},
     "Session lifetime": {"test-session"},
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
-    "Network link": DOMAIN | {"test-host", "test-net"},
+    "Network link": DOMAIN | {"test-host", "test-net", "test-tcp"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
     "Product test helpers": {"test-console-host", "test-uefi-kernel", "test-desktop"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
@@ -169,10 +169,8 @@ def classify(path):
                         "Domains/Services/NetworkService/",
                         "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/TCP/", "Tests/LibraryTests/TCP/",
-                        "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/")) or path in (
-        "Tests/Guest/Boot/Network/NetworkDemonstration.swift", "Tests/Guest/Boot/Network/NetworkLife.swift",
-        "Tests/Guest/Boot/Network/NetworkObservations.swift",
-        "Tests/Guest/Boot/Network/IPv4Demonstration.swift", "Tests/Guest/Boot/Network/IPv4Life.swift",
+                        "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/",
+                        "Tests/Guest/Boot/Network/")) or path in (
         "Kernel/Support/Virtio/NetworkLayout.swift", "Kernel/someOS/NetworkQueue.swift",
     ):
         return "Network link"

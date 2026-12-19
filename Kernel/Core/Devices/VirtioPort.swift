@@ -59,7 +59,7 @@ final class VirtioPort {
 
     var isNetwork: Bool { transport.type == .network }
 
-    #if SELFTEST_NET
+    #if SELFTEST_NET || SELFTEST_TCP
         var observations = NetworkObservations()
         var faultOnTransmit = false
         private(set) var overlappingHeads = 0
@@ -207,7 +207,7 @@ final class VirtioPort {
             buffer.frames.isInFlight = true
         }
 
-        #if SELFTEST_NET
+        #if SELFTEST_NET || SELFTEST_TCP
             if isNetwork {
                 if index == 0 { postedReceives += 1 }
                 if requests.contains(where: { $0.owns(queue: 1 - index, head: head) }) { overlappingHeads += 1 }
@@ -246,7 +246,7 @@ final class VirtioPort {
         }
 
         let request = requests.remove(at: index)
-        #if SELFTEST_NET
+        #if SELFTEST_NET || SELFTEST_TCP
             if isNetwork { observations.collect(request.queue, request.buffers[0].frames.number, written) }
         #endif
 

@@ -8,6 +8,10 @@ enum SystemProfile {
         #if SELFTEST_NET
             NetworkDemonstration.run(over: machine.network, writingTo: &machine.console)
             endBoot(writingTo: machine.console)
+        #elseif SELFTEST_TCP
+            TransportDemonstration.run(
+                over: machine.network, entropy: machine.entropy, writingTo: &machine.console)
+            endBoot(writingTo: machine.console)
         #elseif GRAPHICS_DEMO
             GraphicsBoot.run(
                 over: machine.gpu, keyboard: machine.keyboard, pointer: machine.pointer,

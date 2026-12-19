@@ -1,4 +1,4 @@
-#if SELFTEST_NET
+#if SELFTEST_NET || SELFTEST_TCP
     import IPv4
     import NetworkDevice
     import NetworkLink
@@ -8,16 +8,31 @@
 
     /// A new service and new channel endpoints accompany each driver life.
     final class IPv4Life {
-        let client = TypedDomain(name: NetworkService.name)
-        let dma = PageAccount(pageLimit: NetworkDevice.receiveCount + 1)
-        let delivery = PageAccount(pageLimit: NetworkDevice.deliveryCount)
-        let outgoing = PageAccount(pageLimit: 1)
-        var clock: Sender<UInt64>?
-        var progress: Receiver<NetworkProgress>?
+        /// How many ticks the service has for the answer to a question.
+        private static let answerTicks = 2 * BootTicks.ticksPerSecond
 
-        /// Both driver copies and all service messages have been released.
+        let client = TypedDomain(name: NetworkService.name)
+
+        private let dma = PageAccount(pageLimit: NetworkDevice.receiveCount + 1)
+        private let delivery = PageAccount(pageLimit: NetworkService.receiveCount)
+        private let outgoing = PageAccount(pageLimit: NetworkService.transmitCount)
+        private let clock: DomainClock
+        private let transport: TransportSettings?
+        private var questions: Sender<Bool>?
+        private var progress: Receiver<NetworkProgress>?
+
+        /// Both driver copies and all service messages have been released, and no wait is left.
         var balanced: Bool {
-            dma.pagesInUse == 0 && delivery.pagesInUse == 0 && outgoing.pagesInUse == 0
+            dma.pagesInUse == 0 && delivery.pagesInUse == 0 && outgoing.pagesInUse == 0 && clock.waitCount == 0
+        }
+
+        /// Whether the service has ended, or never began.
+        var isOver: Bool { progress?.isAbandoned != false }
+
+        /// A life whose service lives by `clock`, and takes TCP connections if `transport` is there.
+        init(clock: DomainClock, transport: TransportSettings? = nil) {
+            self.clock = clock
+            self.transport = transport
         }
 
         /// Starts the consumer first so its link endpoints have a live owner at driver startup.
@@ -27,32 +42,69 @@
             let capability = DomainServices.mintVirtio(over: port, heldBy: .kernel)
             guard device.first.sendWithoutWaiting(capability) else { panic("net: bootstrap failed") }
 
+            // The service's own receivers travel in a message, which makes them its own on arrival.
             let rx = DomainServices.makeChannel(
-                of: LinkFrame.self, capacity: NetworkDevice.deliveryCount, senderHeldBy: driver.holder,
-                receiverHeldBy: client.holder)
-            let tx = DomainServices.makeChannel(
-                of: LinkFrame.self, capacity: 1, senderHeldBy: client.holder, receiverHeldBy: driver.holder)
+                of: LinkFrame.self, capacity: NetworkService.receiveCount, senderHeldBy: driver.holder,
+                receiverHeldBy: .kernel)
             let receipts = DomainServices.makeChannel(
-                of: LinkReport.self, capacity: 1, senderHeldBy: driver.holder, receiverHeldBy: client.holder)
-            let ticks = DomainServices.makeChannel(
-                of: UInt64.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: client.holder)
+                of: LinkReport.self, capacity: 1, senderHeldBy: driver.holder, receiverHeldBy: .kernel)
+            let inquiry = DomainServices.makeChannel(
+                of: Bool.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
+            let ports = DomainServices.makeChannel(
+                of: ServicePorts.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: client.holder)
+            guard ports.first.sendWithoutWaiting(Pair(Pair(rx.second, receipts.second), inquiry.second)) else {
+                panic("net: ports transfer failed")
+            }
+
+            let tx = DomainServices.makeChannel(
+                of: LinkFrame.self, capacity: NetworkService.transmitCount, senderHeldBy: client.holder,
+                receiverHeldBy: driver.holder)
             let feedback = DomainServices.makeChannel(
                 of: NetworkProgress.self, capacity: 1, senderHeldBy: client.holder, receiverHeldBy: .kernel)
-            clock = consume ticks.first
+            questions = consume inquiry.first
             progress = consume feedback.second
 
             client.start(
                 NetworkService.self,
                 granting: ServiceGrant(
                     address: IPv4Address(10, 0, 2, 15), prefixLength: 24, gateway: IPv4Address(10, 0, 2, 2),
-                    input: rx.second, output: tx.first, reports: receipts.second,
+                    ports: ports.second, output: tx.first,
                     allowance: DomainServices.mintAllowance(over: outgoing, heldBy: client.holder),
-                    clock: ticks.second, progress: feedback.first))
+                    clock: DomainServices.mintClock(over: clock, heldBy: client.holder), transport: transport,
+                    progress: feedback.first))
 
             return NetworkGrant(
                 device: device.second, dma: DomainServices.mintAllowance(over: dma, heldBy: driver.holder),
                 delivery: DomainServices.mintAllowance(over: delivery, heldBy: driver.holder),
                 input: tx.second, output: rx.first, reports: receipts.first)
+        }
+
+        /// Asks the service for its counts and sleeps until they come; nil when they do not.
+        ///
+        /// - Context: Boot thread, with no other question under way.
+        func counts() -> NetworkProgress? {
+            guard questions?.sendWithoutWaiting(true) == true else { return nil }
+
+            for _ in 0..<Self.answerTicks {
+                Scheduler.sleep(ticks: 1)
+
+                if let counts = progress?.receiveWithoutWaiting() { return counts }
+                if isOver { return nil }
+            }
+
+            return nil
+        }
+
+        /// Waits for the service to see that its driver is gone, and ends it if it does not. Returns
+        /// whether it ended by itself, with everything given back.
+        func endsWithItsDriver() -> Bool {
+            for _ in 0..<Self.answerTicks where !isOver {
+                Scheduler.sleep(ticks: 1)
+            }
+
+            let ended = isOver
+            if !ended { client.stop() }
+            return client.join().isFinish && ended && balanced
         }
     }
 #endif

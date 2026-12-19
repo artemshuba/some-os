@@ -8,11 +8,13 @@
 /// ``nextChange()`` names the connections that something has happened to, new ones among them. From then
 /// on a connection is its owner's, until ``release(_:)``: it can end, but its name stays good.
 ///
+/// Where the way to a peer may be missing, ask ``nextDestination(now:)`` before each segment is made.
+///
 /// No segment makes the table's memory grow. Without a place for another connection a SYN is dropped,
 /// and the peer sends it again.
 public struct ConnectionTable {
     /// The room for one connection.
-    private struct Place {
+    struct Place {
         /// The buffers while there is no connection to use them.
         var idleBuffers: ConnectionBuffers?
 
@@ -31,31 +33,37 @@ public struct ConnectionTable {
     }
 
     /// An answer to a segment without a connection.
-    private struct Answer {
+    struct Answer {
         let remoteAddress: UInt32
         let header: SegmentHeader
     }
 
-    private let limits: TableLimits
+    let limits: TableLimits
     private let initialSequence: InitialSequence
 
     /// The ports that take connections.
     private var listeningPorts: [UInt16] = []
 
-    private var places: [Place]
+    var places: [Place]
     private var freePlaces: [Int32]
     private var index: KeyIndex
-    private var deadlines: DeadlineQueue
-    private var waiting: TimeWaitTable
+    var deadlines: DeadlineQueue
+    var waiting: TimeWaitTable
 
     /// The places that may have something to send.
-    private var ready: SlotQueue
+    var ready: SlotQueue
 
     /// The places whose owners have not been told what happened.
     private var changed: SlotQueue
 
-    /// The answers to send, at most ``TableLimits/answerCount``.
-    private var answers: [Answer] = []
+    /// The places with something to send that has to wait for its way.
+    var postponed: SlotQueue
+
+    /// The answers to send, at most ``TableLimits/answerCount`` with the postponed ones.
+    var answers: [Answer] = []
+
+    /// The answers that have to wait for their way.
+    var postponedAnswers: [Answer] = []
 
     private var halfOpenCount = 0
 
@@ -83,6 +91,7 @@ public struct ConnectionTable {
         deadlines = DeadlineQueue(slotCount: count)
         waiting = TimeWaitTable(limits: limits, secret: secret, localAddress: localAddress)
         ready = SlotQueue(slotCount: count)
+        postponed = SlotQueue(slotCount: count)
         changed = SlotQueue(slotCount: count)
         answers.reserveCapacity(limits.answerCount)
 
@@ -141,12 +150,14 @@ public struct ConnectionTable {
         ready.append(slot)
     }
 
-    /// See ``Connection/read(into:)``.
-    public mutating func read(from id: ConnectionID, into output: inout MutableSpan<UInt8>) -> ReadOutcome {
+    /// See ``Connection/read(atMost:into:)``.
+    public mutating func read(
+        from id: ConnectionID, atMost limit: Int = .max, into output: inout MutableSpan<UInt8>
+    ) -> ReadOutcome {
         let slot = checked(id)
         ready.append(slot)
 
-        return places[slot].connection?.read(into: &output) ?? .broken
+        return places[slot].connection?.read(atMost: limit, into: &output) ?? .broken
     }
 
     /// See ``Connection/write(_:)``.
@@ -298,56 +309,15 @@ public struct ConnectionTable {
 
     /// Has `header` sent, unless too many answers wait already. The peer then asks again.
     private mutating func answer(_ header: SegmentHeader, to remoteAddress: UInt32) {
-        if answers.count < limits.answerCount {
+        if answers.count + postponedAnswers.count < limits.answerCount {
             answers.append(Answer(remoteAddress: remoteAddress, header: header))
         }
-    }
-
-    // MARK: - Sending
-
-    /// Leaves the next segment to send at the start of `output`, its checksum zero, and returns how long
-    /// it is and where it goes. Returns nil when there is none now.
-    ///
-    /// The segment counts as sent, so it has to go.
-    ///
-    /// - Precondition: `output` holds ``ConnectionLimits/outputByteCount`` bytes.
-    public mutating func nextSegment(into output: inout MutableSpan<UInt8>, now: TransportInstant) -> OutgoingSegment? {
-        precondition(output.count >= limits.connection.outputByteCount, "a segment needs a whole output buffer")
-
-        if !answers.isEmpty {
-            let answer = answers.removeFirst()
-            answer.header.store(into: &output)
-            return OutgoingSegment(
-                remoteAddress: answer.remoteAddress, byteCount: answer.header.payload.upperBound)
-        }
-
-        waiting.expire(now: now)
-
-        while let first = deadlines.first, first.deadline <= now {
-            deadlines.set(nil, for: Int(first.slot))
-            ready.append(Int(first.slot))
-        }
-
-        while let slot = ready.removeFirst() {
-            let byteCount = places[slot].connection?.nextSegment(into: &output, now: now)
-            noteState(at: slot)
-
-            if let byteCount {
-                ready.append(slot)
-                return OutgoingSegment(remoteAddress: places[slot].key.remote.address, byteCount: byteCount)
-            }
-
-            deadlines.set(places[slot].connection?.nextDeadline, for: slot)
-            vacateIfDone(slot)
-        }
-
-        return nil
     }
 
     // MARK: - Places
 
     /// Takes note of what the connection at `slot` has become.
-    private mutating func noteState(at slot: Int) {
+    mutating func noteState(at slot: Int) {
         guard let connection = places[slot].connection else {
             return
         }
@@ -368,7 +338,7 @@ public struct ConnectionTable {
 
     /// Frees the place at `slot` if its connection has nothing left to do for anybody. One in TIME-WAIT
     /// needs no buffers, and waits elsewhere.
-    private mutating func vacateIfDone(_ slot: Int) {
+    mutating func vacateIfDone(_ slot: Int) {
         guard places[slot].isReleased, let connection = places[slot].connection else {
             return
         }

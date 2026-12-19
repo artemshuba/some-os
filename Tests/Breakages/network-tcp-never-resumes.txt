@@ -1,0 +1,9 @@
+why: A connection whose neighbor has answered would go on waiting for the way to it.
+file: Domains/Services/NetworkService/NetworkStack.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: no answer to a SYN
+--- old
+            connections?.resumePostponed()
+--- new
+            _ = connections?.nextDeadline

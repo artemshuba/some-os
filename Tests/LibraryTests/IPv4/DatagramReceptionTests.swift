@@ -101,7 +101,7 @@ struct DatagramReceptionTests {
     @Test func partsLongDatagramsAndOtherProtocolsAreDropped() throws {
         let bench = try InterfaceBench()
         let other = SamplePackets.ipv4(
-            SamplePackets.tcp, from: SampleNetwork.peer, to: SampleNetwork.host, SamplePackets.data(20))
+            132, from: SampleNetwork.peer, to: SampleNetwork.host, SamplePackets.data(20))
 
         #expect(bench.receive(Self.packet(fragment: 0x2000)) == .dropped(.fragment))
         #expect(bench.receive(Self.packet(fragment: 0x00b9)) == .dropped(.fragment))

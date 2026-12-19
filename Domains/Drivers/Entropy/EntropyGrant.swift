@@ -15,15 +15,20 @@ public struct EntropyGrant: ~Copyable, Sendable {
     /// Whether it gives the device a page and faults on purpose before it takes it back.
     public let faultsOnPurpose: Bool
 
+    /// Where it sends a seed, and does nothing else; nil for a life that checks the device.
+    let seeds: Sender<EntropySeed>?
+
     public init(
         console: consuming Console,
         device: consuming VirtioDevice,
         allowance: consuming PageAllowance,
-        faultsOnPurpose: Bool
+        faultsOnPurpose: Bool,
+        seeds: consuming Sender<EntropySeed>? = nil
     ) {
         self.console = console
         self.device = device
         self.allowance = allowance
         self.faultsOnPurpose = faultsOnPurpose
+        self.seeds = seeds
     }
 }

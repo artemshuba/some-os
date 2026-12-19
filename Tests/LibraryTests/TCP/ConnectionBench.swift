@@ -65,9 +65,10 @@ final class ConnectionBench {
 
     /// A connection that both sides know of.
     static func established(
-        peerWindow: Int = 8000, options: [UInt8] = SampleSegment.maximumSegmentSize(segmentByteCount)
+        peerWindow: Int = 8000, options: [UInt8] = SampleSegment.maximumSegmentSize(segmentByteCount),
+        limits: ConnectionLimits? = ConnectionLimits()
     ) throws -> ConnectionBench {
-        let bench = try ConnectionBench(peerWindow: peerWindow, options: options)
+        let bench = try ConnectionBench(peerWindow: peerWindow, options: options, limits: limits)
         #expect(bench.drain().count == 1, "the answer to the SYN")
         #expect(bench.receive(window: peerWindow) == .accepted)
         #expect(bench.connection.state == .established)

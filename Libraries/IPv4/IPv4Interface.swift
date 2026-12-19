@@ -1,10 +1,14 @@
 /// One network interface of a host: it answers ARP requests and ICMP Echo Requests for its address,
-/// and takes and sends UDP datagrams.
+/// takes and sends UDP datagrams, and carries TCP segments.
 ///
 /// It reads and writes what Ethernet frames carry, and does nothing by itself: it has no clock, no
 /// task and no link. After each call to ``receive(_:as:groupAddressed:into:now:)`` or
 /// ``send(_:from:to:into:now:)``, and at ``nextDeadline``, its owner calls
 /// ``nextTransmission(into:now:)`` until that returns nil.
+///
+/// A datagram waits here for its next hop's Ethernet address, the latest for each hop. A TCP segment
+/// never does: a whole window of them would push each other out. So ask ``prepareRoute(to:now:)``
+/// before making one, and again after ``takeRouteChange()``.
 ///
 /// Whatever a packet says, its worst is to be dropped. The memory is taken when the interface is
 /// made, and no packet makes it grow.
@@ -27,9 +31,11 @@ public struct IPv4Interface: ~Copyable {
     /// How many held datagrams were lost because a later one for the same neighbor took their place.
     public private(set) var replacedDatagramCount: UInt64 = 0
 
-    /// The link's hosts. Each one asked for has a datagram in ``held``, so the table has room for
-    /// every question.
+    /// The link's hosts.
     private var neighbors: NeighborTable
+
+    /// Whether a neighbor has answered or been given up since ``takeRouteChange()``.
+    private var routesChanged = false
 
     /// The packets whose next hop is asked for.
     private var held: HeldDatagrams
@@ -80,6 +86,8 @@ public struct IPv4Interface: ~Copyable {
                     return try receiveMessage(message, under: header, into: &output, now: now)
                 case IPv4Header.udp:
                     return try receiveDatagram(message, under: header)
+                case IPv4Header.tcp:
+                    return try receiveSegment(message, under: header)
                 default:
                     return .dropped(.unsupportedProtocol)
                 }
@@ -108,6 +116,7 @@ public struct IPv4Interface: ~Copyable {
         if configuration.subnet.containsHost(packet.senderAddress) {
             isLearned = neighbors.learn(
                 packet.senderHardware, of: packet.senderAddress, addsNeighbor: isRequestForThisHost, now: now)
+            routesChanged = routesChanged || isLearned
         }
 
         guard isRequestForThisHost else {
@@ -190,6 +199,28 @@ public struct IPv4Interface: ~Copyable {
                 payload: start + datagram.payload.lowerBound..<start + datagram.payload.upperBound))
     }
 
+    /// Verifies a TCP segment. One whose answer has no way back is refused, as no connection could come
+    /// of it.
+    private func receiveSegment(_ segment: Span<UInt8>, under header: IPv4Header) throws(PacketError) -> Reception {
+        guard header.destination == configuration.address else {
+            return .dropped(.groupSegment)
+        }
+
+        guard segment.count >= SegmentChecksum.leastSegmentByteCount else {
+            throw .truncated
+        }
+
+        guard SegmentChecksum.isRight(in: segment, from: header.source, to: header.destination) else {
+            throw .badChecksum
+        }
+
+        guard configuration.nextHop(to: header.source) != nil else {
+            return .dropped(.noRoute)
+        }
+
+        return .segment(ReceivedSegment(source: header.source, bytes: header.payload))
+    }
+
     // MARK: - Sending
 
     /// Sends `payload` in a UDP datagram from `sourcePort` of this host to another host.
@@ -254,6 +285,8 @@ public struct IPv4Interface: ~Copyable {
                 return storeRequest(for: address, into: &output)
 
             case .giveUp(let address):
+                routesChanged = true
+
                 if held.discard(for: address) {
                     unansweredDatagramCount += 1
                 }
@@ -262,6 +295,66 @@ public struct IPv4Interface: ~Copyable {
 
         return nil
     }
+
+    // MARK: - Sending segments
+
+    /// Whether a TCP segment to `destination` can go now. Starts asking for its next hop if that is not
+    /// known: ``nextTransmission(into:now:)`` then has the request.
+    public mutating func prepareRoute(to destination: IPv4Address, now: MonotonicInstant) -> RouteReadiness {
+        guard let nextHop = configuration.nextHop(to: destination) else {
+            return .unreachable
+        }
+
+        return neighbors.prepare(nextHop, now: now)
+    }
+
+    /// Whether a neighbor has answered or been given up since the last call, so that packets that waited
+    /// for one may go, or are lost.
+    public mutating func takeRouteChange() -> Bool {
+        defer { routesChanged = false }
+        return routesChanged
+    }
+
+    /// Has the next hop to `destination` be asked for again before anything else goes there: that host
+    /// has not answered for a while, and the hop may have moved (RFC 9293, MUST-20).
+    public mutating func doubtRoute(to destination: IPv4Address, now: MonotonicInstant) {
+        if let nextHop = configuration.nextHop(to: destination) {
+            neighbors.doubt(nextHop, now: now)
+        }
+    }
+
+    /// Puts a TCP segment into a packet to another host, with its checksum. Returns nil, and the segment
+    /// is lost, unless ``prepareRoute(to:now:)`` says ``RouteReadiness/ready`` at this moment.
+    ///
+    /// - Precondition: `segment` is a whole one whose checksum is zero, and fits in a packet. `output`
+    ///   holds ``maximumTransmissionUnit`` bytes.
+    public func sendSegment(
+        _ segment: Span<UInt8>, to destination: IPv4Address, into output: inout MutableSpan<UInt8>,
+        now: MonotonicInstant
+    ) -> Transmission? {
+        precondition(
+            segment.count >= SegmentChecksum.leastSegmentByteCount
+                && segment.count <= Self.maximumTransmissionUnit - IPv4Header.byteCount,
+            "a packet carries one whole segment")
+
+        guard let nextHop = configuration.nextHop(to: destination),
+            let hardwareAddress = neighbors.hardwareAddress(of: nextHop, now: now)
+        else {
+            return nil
+        }
+
+        let header = IPv4Header(
+            from: configuration.address, to: destination, transport: IPv4Header.tcp,
+            payloadByteCount: segment.count)
+        header.store(into: &output)
+        output.copy(segment, to: header.payload.lowerBound)
+        SegmentChecksum.store(into: &output, at: header.payload, from: header.source, to: destination)
+
+        return Transmission(
+            destination: hardwareAddress, linkProtocol: .ipv4, byteCount: header.payload.upperBound)
+    }
+
+    // MARK: - Dispatching
 
     /// Whether a packet to `nextHop` can go now or be held.
     private func canDispatch(to nextHop: IPv4Address, now: MonotonicInstant) -> Bool {

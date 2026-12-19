@@ -119,7 +119,14 @@ def exchange(process, wire, guest, mac, folder, ipv4=None):
     print(f"NET: host verified {expected} frames from {mac.hex(':')}, sent {len(sent)}")
 
 
-def run(qemu, kernel, point, flags, order):
+def converse(process, wire, guest, mac, folder):
+    """Check the link itself, and then the IPv4 service on it."""
+    peer = runpy.run_path(str(Path(__file__).with_name("ipv4.py")))["IPv4Peer"]
+    exchange(process, wire, guest, mac, folder, peer(PEER, mac, lambda data: wire.sendto(data, guest)))
+
+
+def run(qemu, kernel, point, flags, order, talk=converse):
+    """Boot the kernel with its interface on a loopback socket, and have `talk` hold the conversation."""
     folder = Path(kernel).parent / f"wire-{order}"
     folder.mkdir(parents=True, exist_ok=True)
     mac = bytes.fromhex("52540012") + bytes([order]) + secrets.token_bytes(1)
@@ -140,9 +147,7 @@ def run(qemu, kernel, point, flags, order):
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT)
             try:
-                peer = runpy.run_path(str(Path(__file__).with_name("ipv4.py")))["IPv4Peer"]
-                ipv4 = peer(PEER, mac, lambda data: wire.sendto(data, guest))
-                exchange(process, wire, guest, mac, folder, ipv4)
+                talk(process, wire, guest, mac, folder)
             except FileExistsError:
                 if attempt == 2:
                     raise
@@ -163,11 +168,16 @@ def terminate(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-if __name__ == "__main__":
+def main(orders, talk=converse):
+    """Run one boot for each place of the interface among the devices."""
     signal.signal(signal.SIGTERM, terminate)
     qemu, kernel, option, point, *flags = sys.argv[1:]
     if option != "--preemption-point" or not point:
         raise SystemExit("missing preemption point")
     subprocess.run([qemu, "--version"], check=True, timeout=5)
-    for order in range(2):
-        run(qemu, kernel, point, flags, order)
+    for order in orders:
+        run(qemu, kernel, point, flags, order, talk)
+
+
+if __name__ == "__main__":
+    main(range(2))
