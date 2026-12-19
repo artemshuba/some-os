@@ -126,6 +126,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_network_uses_both_device_orders_and_shared_transport_keeps_every_consumer(self):
         for path in ("Libraries/IPv4/IPv4Interface.swift", "Tests/LibraryTests/IPv4/EchoTests.swift",
+                     "Libraries/TCP/Connection/Connection.swift", "Tests/LibraryTests/TCP/ClosingTests.swift",
                      "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
                      "Tests/Guest/Boot/Network/NetworkLife.swift", "Tests/Guest/Boot/Network/NetworkObservations.swift",
                      "Tests/Guest/Boot/Network/IPv4Demonstration.swift", "Tests/Guest/Boot/Network/IPv4Life.swift",

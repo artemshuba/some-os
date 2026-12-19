@@ -111,6 +111,66 @@ to this interface or during a new resolution. An unsolicited reply cannot revive
 Run `make test-host FILTER=IPv4Tests` for controlled time and packet tests, including
 the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swift).
 
+## TCP library
+
+[ConnectionTable](../../Libraries/TCP/Table/ConnectionTable.swift) holds the TCP connections of one
+address, without a clock or a link. It finds the connection of a segment, opens one for a SYN to a
+listening port and answers what belongs to none with a reset. No service uses the library yet.
+
+Each [Connection](../../Libraries/TCP/Connection/Connection.swift) goes through the states of RFC 9293
+from the answer to a SYN to TIME-WAIT. Its
+[SendStream](../../Libraries/TCP/Connection/SendStream.swift) keeps written bytes until the peer
+acknowledges them, and sends them again when it does not. Its
+[ReceiveStream](../../Libraries/TCP/Connection/ReceiveStream.swift) puts what comes in order, keeps it
+until it is read and decides what the peer has to be told.
+
+The layer below verifies the checksum, which covers the IP addresses, before it parses a
+[SegmentHeader](../../Libraries/TCP/Segments/SegmentHeader.swift), and fills it in after a segment
+leaves. Give the table every segment that has come, then take `nextSegment` until it returns nil and
+schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent. `nextChange`
+names the connections that need their owner, and each is the owner's until `release`.
+
+- **Losses.** The wait for an answer follows RFC 6298: one second at least, doubled each time up to 60.
+  Three duplicate acknowledgments repair a loss sooner (RFC 5681 and 6582). The first retry deadline
+  at or after 100 seconds of silence ends the connection (123 seconds for an initial one-second
+  timeout). Up to four ranges past a gap are kept, and each segment past it is answered, so that
+  the peer sees the loss.
+- **Congestion.** With a 1460-byte MSS a connection begins with three full segments under way
+  and grows by slow start and congestion avoidance. There is no selective acknowledgment and no window scaling.
+- **Closed windows.** A probe goes after the same growing waits. A peer that answers may keep its window
+  closed for as long as it likes.
+- **Places.** A connection takes its buffers with its place, since a window once offered is not taken
+  back. A SYN without a place is dropped. At most half of the places wait for an answer to the SYN by
+  default, and one that gets none after five retries is free again. A released connection in TIME-WAIT
+  gives its buffers back and leaves a record. The oldest record makes room for a new one.
+  Expiry precedes lookup even when a receive batch runs before the timer. Only a repeat of the
+  original FIN extends the wait. Releasing unread data sends a reset even if the data carried FIN.
+- **Cost.** A keyed hash finds a connection and a heap the next deadline, so neither grows with the
+  number of connections as a search would. Connections take turns to send, one segment each.
+- **Initial numbers.** They follow a clock of 4 µs and SipHash-2-4 over both ends (RFC 6528). The
+  16-byte key comes from outside and must be random. The library has no source for one.
+- **Segment size.** The smaller of the peer's MSS and the local limit caps every data segment. A missing
+  or zero MSS selects the 536-byte IPv4 default.
+- **Windows.** The receive window never shrinks and grows by a full segment or half the buffer.
+  Short segments wait while data is under way, unless `delaysSmallSegments` is off or the stream ends.
+- **Segments that do not fit.** At most they have the peer told where the connection stands. Only
+  a reset at the exact number expected ends an established connection. Answers to segments without
+  data are 500 ms apart at least.
+- **Departures from RFC 9293.** An MSS below 28 bytes counts as 28, so that a peer cannot have every
+  byte sent in a packet of its own. A pure acknowledgment right at the window's end is taken, since a
+  peer that has filled the window sends no other. A repeated SYN has the SYN sent again in the answer.
+  Urgent data is read as ordinary data. There is no active open.
+- **Limits chosen here.** FIN-WAIT-2 ends with a reset after 60 seconds without a segment, and TIME-WAIT
+  lasts 60 seconds instead of four minutes. A SYN is given up on after about a minute, not the three
+  that RFC 9293 asks for.
+
+Run `make test-host FILTER=TCPTests` for the tests. In the
+[network model](../../Tests/LibraryTests/TCP/NetworkModel.swift), two connections exchange streams while
+segments are lost, repeated and reordered, the same way for the same seed. In the others, a
+[peer](../../Tests/LibraryTests/TCP/SampleSegment.swift) builds segments without the library, and
+the sequence numbers pass 2³² in every exchange. Several cases follow the conformance tests of
+[gVisor](https://github.com/google/gvisor/tree/master/test/packetimpact/tests) (Apache License 2.0).
+
 ## IPv4 service
 
 [IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wires a fresh driver to
@@ -142,6 +202,7 @@ a 1472-byte UDP echo. [IPv4Demonstration](../../Tests/Guest/Boot/Network/IPv4Dem
 advances the clock by 60 seconds. A new UDP echo must wait for resolution.
 The peer ignores the first request and answers the retry one virtual second
 later. It checks the held reply and another ping. The boot thread stops the
-driver and sends one more tick. The service must notice the closed link and\nexit while the clock is still open. The boot thread repeats the exchange
+driver and sends one more tick. The service must notice the closed link and
+exit while the clock is still open. The boot thread repeats the exchange
 with fresh grants. Each boot checks 18 outgoing frames byte for byte, including
 padding, and requires the original resource balance after both lives.

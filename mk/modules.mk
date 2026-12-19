@@ -12,7 +12,7 @@
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := Ethernet IPv4 StoreFormat StoreTrace KeyboardLayout RasterText SomeGraphics ShellSyntax
+SWIFT_LIBRARIES := Ethernet IPv4 TCP StoreFormat StoreTrace KeyboardLayout RasterText SomeGraphics ShellSyntax
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
