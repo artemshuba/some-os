@@ -9,10 +9,10 @@
 # `_Concurrency` for macOS. Each becomes a module and an object; nothing is linked or run, as Core
 # defines `malloc` and the runtime's hooks, which would stand in for the host's.
 #
-# Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' 'core-source...' \
+# Usage: hosted-seam.sh swiftc sdk build-directory 'library...' 'protocol...' 'direct-sources' 'efi-sources' \
 #            domain-folder...
 #
-# Core's sources are the direct kernel's (CORE_SOURCES in the Makefile), its boot scenarios included.
+# Compile Core once per composition, with the same source lists as the kernels.
 # Each domain is the folder of its sources, as the build registers it (mk/modules.mk); the folder's
 # last component is the domain's module name.
 set -eu
@@ -23,7 +23,8 @@ build=$3
 libraries=$4
 protocols=$5
 core_sources=$6
-shift 6
+efi_sources=$7
+shift 7
 
 # The host's triple: arm64 macOS 26, the first whose standard library has `InlineArray`, as the
 # host tests' package says.
@@ -87,4 +88,5 @@ for folder in "$@"; do
 done
 
 build Core "-I $modules" Kernel/Core "$core_sources"
-echo "HOSTED SEAM: Support, Platform, Drivers, someOS, the libraries, the protocols, $# domains and Core build for $HOST_TARGET against the stub Arch"
+build Core "-I $modules -DEFI_KERNEL" Kernel/Core "$efi_sources"
+echo "HOSTED SEAM: Support, Platform, Drivers, someOS, the libraries, the protocols, $# domains and both Core profiles build for $HOST_TARGET against the stub Arch"

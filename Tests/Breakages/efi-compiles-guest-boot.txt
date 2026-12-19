@@ -4,6 +4,6 @@ build: check-tools
 test: test-efi-inputs
 sign: CORE INPUTS: FAIL build/efi-kernel: Core was compiled from Tests/Guest/Boot/Graphics/
 --- old
-KERNEL_CORE_FOLDERS := $(if $(EFI_KERNEL_BUILD),Kernel/Core,$(CORE_FOLDERS))
+CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 --- new
-KERNEL_CORE_FOLDERS := $(if $(EFI_KERNEL_BUILD),Kernel/Core Tests/Guest/Boot/Graphics,$(CORE_FOLDERS))
+CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES) $(wildcard Tests/Guest/Boot/Graphics/*.swift),$(DIRECT_CORE_SOURCES))

@@ -195,16 +195,18 @@ PLATFORM_SOURCES := $(shell find $(PLATFORM_DIR) -name '*.swift' 2>/dev/null | s
 ARCH_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.swift' 2>/dev/null | sort)
 DRIVERS_SOURCES := $(shell find Kernel/Drivers -name '*.swift' 2>/dev/null | sort)
 SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
-# Core: the kernel's own code in Kernel/Core, and the boot scenarios only its tests run, in
-# Tests/Guest/Boot, which are Core's too and keep its rules: lint checks both folders. The EFI kernels
-# boot the product and compile Kernel/Core alone, as they build no guest domain (mk/modules.mk). The
-# exception migration's source joins only the kernel of its test (below).
+# System policy shares Core's package and import rules. Select it independently of the
+# bundled programs. The hosted check builds both source sets against the same machine stub.
 EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
-CORE_FOLDERS := Kernel/Core Tests/Guest/Boot
-KERNEL_CORE_FOLDERS := $(if $(EFI_KERNEL_BUILD),Kernel/Core,$(CORE_FOLDERS))
+CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot
+COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) System/Startup/DisplayLives.swift
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
-CORE_SOURCES := $(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
-	$(shell find $(KERNEL_CORE_FOLDERS) -name '*.swift' 2>/dev/null | sort))
+DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
+	$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
+EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Startup/GraphicalOutput.swift \
+	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
+	System/Sessions/KeyboardInput.swift System/Sessions/ProductBoot.swift
+CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
 	$(ARCH_INCLUDE_DIR)/module.modulemap
@@ -726,7 +728,7 @@ debug: $(KERNEL)
 # lint: checks formatting with the toolchain's swift-format, then the source tree's rules, then that
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
-	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
+	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel System Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
 		Tools/LayerViewer Package.swift
 	sh $(SOURCE_CHECKS) '$(DOMAINS)' '$(CORE_FOLDERS)'
 	sh $(BOOT_STRINGS_CHECK)
@@ -1651,7 +1653,7 @@ test-exception-paths: $(KERNEL) | check-tools
 # interface and runs nothing. Objects only: nothing is linked or run. The SDK is the one `xcrun` names.
 test-hosted-seam: | check-tools
 	sh $(HOSTED_SEAM_CHECK) $(SWIFTC) "$$(xcrun --show-sdk-path)" $(BUILD_DIR)/hosted-seam \
-		'$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' '$(CORE_SOURCES)' \
+		'$(SWIFT_LIBRARIES)' '$(PROTOCOLS)' '$(DIRECT_CORE_SOURCES)' '$(EFI_CORE_SOURCES)' \
 		$(foreach domain,$(KERNEL_DOMAINS),$(DOMAIN_FOLDER_$(domain)))
 
 # Which of the build-system test's checks run: all when empty, or `inventory`.

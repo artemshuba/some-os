@@ -121,7 +121,7 @@ def classify(path):
         "Tests/Guest/Boot/Graphics/LayerBoot.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
     ):
         return "Layers"
-    if path == "Kernel/Core/Boot/DisplayLives.swift":
+    if path == "System/Startup/DisplayLives.swift":
         return "Display lives"
     if path.startswith("Tests/LibraryTests/SomeGraphics/"):
         return "Host unit tests"
@@ -154,16 +154,16 @@ def classify(path):
         return "Terminal"
     # The terminal guest tests also exercise input and import the keyboard test helpers.
     if path.startswith(("Domains/Drivers/Keyboard/", "Libraries/KeyboardLayout/")) or path in (
-        "Kernel/Core/Boot/KeyboardInput.swift", "Tests/UEFI/keyboard.py"
+        "System/Sessions/KeyboardInput.swift", "Tests/UEFI/keyboard.py"
     ):
         return "Keyboard and terminal"
-    if path in ("Kernel/Core/Boot/ProductBoot.swift", "Kernel/Core/Boot/BootSession.swift",
-                "Kernel/Core/Boot/GraphicalOutput.swift", "Kernel/Support/Formatting/ConsoleLine.swift",
+    if path in ("System/Sessions/ProductBoot.swift", "System/Sessions/BootSession.swift",
+                "System/Startup/GraphicalOutput.swift", "Kernel/Support/Formatting/ConsoleLine.swift",
                 "Tests/UEFI/product.py"):
         return "Console session"
     # Commands and the Swift runtime run in the product. Only the Swift programs' kernel carries the Swift
     # test programs.
-    if path.startswith(("Commands/", "Runtime/Swift/")) or path == "Kernel/Core/Boot/ForegroundProgram.swift":
+    if path.startswith(("Commands/", "Runtime/Swift/")) or path == "System/Sessions/ForegroundProgram.swift":
         return "Foreground application"
     # The bundle's check runs in the boot of every program profile, and the check of the EFI kernels'
     # Core inputs before their boots.

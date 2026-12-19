@@ -34,7 +34,7 @@ set -u
 
 # What the scratch copy holds: everything `make build` reads, each at its own path, the concurrency
 # runtime's source archive included, at the path the Makefile names.
-COPIED_PATHS='Makefile mk Kernel Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools'
+COPIED_PATHS='Makefile mk Kernel System Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools'
 DOWNLOADS_DIR=artifacts/downloads
 
 # A source nothing needs, added and deleted again, and a source the kernel needs.

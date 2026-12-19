@@ -20,9 +20,9 @@ implementation in this revision.
 | Device discovery, interrupts and queues | [Drivers](architecture/Drivers.md) | [DeviceInventory.swift](../Kernel/Drivers/Discovery/DeviceInventory.swift), [VirtioPort.swift](../Kernel/Core/Devices/VirtioPort.swift) |
 | IPv4, ARP, ICMP Echo and UDP | [IPv4 service](architecture/Networking.md#ipv4-service) | [NetworkService](../Domains/Services/NetworkService/), [IPv4Interface](../Libraries/IPv4/IPv4Interface.swift), [host tests](../Tests/LibraryTests/IPv4/) |
 | Ethernet and VirtIO Net | [Networking](architecture/Networking.md) | [NetworkDevice](../Domains/Drivers/NetworkDevice/), [NetworkLink](../Protocols/NetworkLink/), [Ethernet](../Libraries/Ethernet/) |
-| Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../Kernel/Core/Boot/BootSession.swift), [Terminal](../Domains/Services/Terminal/), [RasterText](../Libraries/RasterText/) |
-| Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift), [version](../Commands/Version/Version.swift), [runtime](../Runtime/Swift/) |
-| Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Drivers/Keyboard/Keyboard.swift), [ProductBoot.swift](../Kernel/Core/Boot/ProductBoot.swift) |
+| Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../System/Sessions/BootSession.swift), [Terminal](../Domains/Services/Terminal/), [RasterText](../Libraries/RasterText/) |
+| Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../System/Sessions/ForegroundProgram.swift), [version](../Commands/Version/Version.swift), [runtime](../Runtime/Swift/) |
+| Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Drivers/Keyboard/Keyboard.swift), [ProductBoot.swift](../System/Sessions/ProductBoot.swift) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Drivers/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Services/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) |
 | Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Services/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
@@ -36,7 +36,7 @@ is broken, so a forgotten step fails the build instead of leaving code unbuilt.
 
 | What | Where it lives | What registers it | What checks it |
 | --- | --- | --- | --- |
-| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a `ConsoleLine.Action` case and a branch in [ProductBoot](../Kernel/Core/Boot/ProductBoot.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
+| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a `ConsoleLine.Action` case and a branch in [ProductBoot](../System/Sessions/ProductBoot.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
 | A program only tests run | `Tests/Guest/Programs/<area>/` | A declaration in the `direct`, `efi-probe` or `swift-apps` group, and both enums | `test-boot` or `test-swift-apps` |
 | A runtime for programs | `Runtime/<Runtime>/`, on the ABI in [Runtime/ABI](../Runtime/ABI/) | The runtime's name in `PROGRAM_RUNTIMES` and its compile and link rules in mk/programs.mk | The boots of its programs |
 | A driver domain, one device each | `Domains/Drivers/<Name>/` | `DRIVER_DOMAINS` in [mk/modules.mk](../mk/modules.mk) | `test-fixture`, `test-hosted-seam` and its boot |
@@ -48,8 +48,7 @@ is broken, so a forgotten step fails the build instead of leaving code unbuilt.
 | Build rules | A public target and its `make help` comment in the root Makefile. The rules of one part of the build in `mk/<part>.mk` | The file's `include` line and the list in the Makefile's header | `test-build-system` and `test-selection` |
 
 Code in `Kernel/Core` that only a test needs belongs in `Tests/Guest/Boot`, behind the condition
-of the kernel that runs it. The EFI kernels compile `Kernel/Core` alone, so a call from the
-product's code into a scenario does not build there.
+of the kernel that runs it. EFI uses only `Kernel/Core` and the interactive sources in `System/`. A call into a guest scenario fails to compile there.
 
 ### Worked example: `version`
 
@@ -71,7 +70,7 @@ product's code into a scenario does not build there.
    The `swift-apps` group adds it to the Swift programs' self-test kernel.
 4. **Dispatch.** The console line editor recognizes the word as `ConsoleLine.Action.version`
    ([ConsoleLine.swift](../Kernel/Support/Formatting/ConsoleLine.swift)). `ProductBoot.execute` runs
-   it with [ForegroundProgram](../Kernel/Core/Boot/ForegroundProgram.swift) and lists it in `help`.
+   it with [ForegroundProgram](../System/Sessions/ForegroundProgram.swift) and lists it in `help`.
    Carrying a program does not let a user run it: only a branch in `execute` does.
 5. **Tests.** `BundleListTests` compares the declaration with both enums.
    [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.
@@ -115,7 +114,7 @@ whatever the profile.
 | `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel |
 | `empty` | None | None | The graphics, network and domain-stops kernels, and the self-test kernels that stop first |
 
-The EFI kernels also compile less Swift. `Core` comes from `Kernel/Core` alone, and only the
+The EFI kernels also compile less Swift. `Core` comes from `Kernel/Core` and the interactive sources in `System/`, and only the
 driver and service domains are built. Every other kernel adds the guest boot scenarios and
 the guest domains.
 
@@ -200,7 +199,8 @@ graph makes the hardware boundary visible in the source.
 | [Protocols](../Protocols/) | Service messages, including messages that carry capabilities |
 | [Domains](../Domains/) | [Drivers](../Domains/Drivers/) of one device each and [services](../Domains/Services/) for other domains and the user |
 | [Guest domains](../Tests/Guest/Domains/) | Clients and demonstrations that only the kernel's tests start |
-| [Core](../Kernel/Core/) | Kernel policy, resource accounting, service startup and execution |
+| [Core](../Kernel/Core/) | Resource accounting, machine startup and execution |
+| [System](../System/) | Service wiring and the interactive session, compiled into Core under its rules |
 | [Guest boot scenarios](../Tests/Guest/Boot/) | Demonstrations and self-test boots, compiled into Core under its rules |
 
 `Core` reaches the machine through `Arch` and `Drivers`. The

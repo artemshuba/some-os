@@ -160,7 +160,7 @@ class SelectionTests(unittest.TestCase):
         consumers = {"RasterText": set(), "KeyboardLayout": set(), "Screen": set()}
         # A domain counts by its name, the folder its sources are in.
         domain_trees = ("Domains/Drivers", "Domains/Services", "Tests/Guest/Domains")
-        for tree in ("Kernel", "Tests/Guest/Boot", "Libraries", "Protocols", *domain_trees):
+        for tree in ("Kernel", "System", "Tests/Guest/Boot", "Libraries", "Protocols", *domain_trees):
             for path in (ROOT / tree).rglob("*.swift"):
                 for module in re.findall(r"^\s*import (RasterText|KeyboardLayout|Screen)\b", path.read_text(), re.M):
                     name = path.relative_to(ROOT).as_posix()
@@ -168,9 +168,9 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(consumers["RasterText"], {"Terminal"})
         self.assertEqual(consumers["KeyboardLayout"], {"Keyboard"})
         self.assertEqual(consumers["Screen"], {
-            "Terminal", "Display", "Compositor", "Painter", "Kernel/Core/Boot/BootSession.swift",
-            "Kernel/Core/Boot/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
-            "Kernel/Core/Boot/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",
+            "Terminal", "Display", "Compositor", "Painter", "System/Sessions/BootSession.swift",
+            "System/Startup/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
+            "System/Startup/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",
             "Tests/Guest/Boot/Graphics/LayerBoot.swift",
         })
         _, targets, _ = plan(["Protocols/Screen/Screen.swift"])

@@ -43,7 +43,7 @@ CHANNEL_FILES = {
     "Kernel/someOS/KernelServices.swift", "Kernel/someOS/WaitSide.swift",
 }
 # What runs in the guest: a change to any of it boots the kernel at least once.
-GUEST_FOLDERS = ("Domains/", "Libraries/", "Kernel/", "Protocols/", "Commands/", "Runtime/", "Tests/Guest/")
+GUEST_FOLDERS = ("Domains/", "Libraries/", "Kernel/", "System/", "Protocols/", "Commands/", "Runtime/", "Tests/Guest/")
 APP_FILES = {
     "Kernel/Arch/aarch64/Box/BundledProgram.swift", "Kernel/Arch/host-stub/Box/BundledProgram.swift",
     "Kernel/Core/Domains/HardwareDomain.swift", "Runtime/ABI/box.ld", "Runtime/C/start.c",

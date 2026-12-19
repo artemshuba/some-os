@@ -17,7 +17,7 @@ Read [the box implementation](../../Kernel/Arch/aarch64/Box/),
 
 ## Foreground applications
 
-The EFI command interpreter in [ProductBoot](../../Kernel/Core/Boot/ProductBoot.swift)
+The EFI command interpreter in [ProductBoot](../../System/Sessions/ProductBoot.swift)
 selects an executable explicitly. Only `version` launches a program. Typing a name
 from the direct-boot test bundle does not run it.
 
@@ -25,14 +25,14 @@ from the direct-boot test bundle does not run it.
    with the [Swift application runtime](#swift-application-runtime), whose `ProcessInfo` reads
    [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift). The linker makes a standalone ELF
    of it. The same build supplies the identity to the boot banner and the executable.
-2. [ForegroundProgram](../../Kernel/Core/Boot/ForegroundProgram.swift) starts a new
+2. [ForegroundProgram](../../System/Sessions/ForegroundProgram.swift) starts a new
    [hardware domain](#hardware-domains) for every invocation. It grants one console
    writer at handle 1. The program prints through the standard library and exits with 0,
    or with 1 when any of its output was lost.
 3. The boot thread drains the bounded [console channel](../../Kernel/Core/Domains/ConsoleChannel.swift)
    before joining the child. This lets a writer blocked on a full buffer resume.
    The foreground reader omits diagnostic prefixes and terminates an unfinished
-   line. [BootSession](../../Kernel/Core/Boot/BootSession.swift) sends the text to serial
+   line. [BootSession](../../System/Sessions/BootSession.swift) sends the text to serial
    and the graphical terminal. Once the child has exited and its resources have
    been returned, the shell reports any failure and prints the next prompt.
 

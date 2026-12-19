@@ -158,8 +158,8 @@ The normal direct boot hands the machine to [DirectBoot](../../Tests/Guest/Boot/
 which runs the kernel and service demonstrations. Self-test builds can replace this sequence or
 end earlier. These scenarios live in [Tests/Guest/Boot](../../Tests/Guest/Boot/), by area
 (`Storage/`, `Network/`, `Graphics/`, `DomainStops/`). They are compiled into `Core` and keep its
-import and lint rules. Startup, device discovery and the EFI console stay in `Kernel/Core/Boot`.
-The EFI kernels compile `Kernel/Core` alone, without these scenarios or the guest domains they
+import and lint rules. Device discovery stays in `Kernel/Core/Boot`. The EFI console lives in `System/Sessions`.
+The EFI kernels compile `Kernel/Core` and the interactive sources in `System/`, without these scenarios or the guest domains they
 start, so `KernelMain` reaches them only in arms the EFI kernels do not take.
 The normal completion path prints the pass marker and calls `Machine.powerOff`.
 

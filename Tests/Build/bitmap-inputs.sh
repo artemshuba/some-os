@@ -4,7 +4,7 @@ set -eu
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/someos-bitmap.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-for path in Makefile mk Kernel Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools; do
+for path in Makefile mk Kernel System Libraries Protocols Domains Commands Runtime Tests/Guest Fonts Tools; do
     mkdir -p "$scratch/$(dirname "$path")"
     cp -R "$path" "$scratch/$path"
 done
