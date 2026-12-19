@@ -7,7 +7,10 @@ public struct LayerGrant: ~Copyable, Sendable {
     public typealias Ports = Pair<Inputs, Pair<LayerRequest.Endpoint, LayerRequest.Endpoint>>
 
     /// Independent notifications for a driver restart and a scheduled wake.
-    public typealias Inputs = Pair<Receiver<DisplayLink>, Receiver<Bool>>
+    public typealias Inputs = Pair<Pair<Receiver<DisplayLink>, Receiver<Bool>>, Seat?>
+
+    /// One trusted stream in, one private channel per client out.
+    public typealias Seat = Pair<Receiver<SeatPacket>, Pair<Sender<SceneEvent>, Sender<SceneEvent>>>
 
     /// Per-presentation measurements.
     public let console: Console

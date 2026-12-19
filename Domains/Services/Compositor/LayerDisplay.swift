@@ -16,7 +16,8 @@ struct LayerDisplay: ~Copyable {
 
     private let links: Receiver<DisplayLink?>
     private var connection: DisplayConnection?
-    private var output: LayerOutput?
+    private(set) var output: LayerOutput?
+    var cursor: Point?
     private var recoveryReported = false
 
     init(_ links: consuming Receiver<DisplayLink?>) {
@@ -52,7 +53,7 @@ struct LayerDisplay: ~Copyable {
             let work = back.withBytes { base in
                 front.withBytes { top in
                     frame.withMutableBytes { bytes in
-                        try? output?.draw(scene, back: base, front: top, into: &bytes)
+                        try? output?.draw(scene, back: base, front: top, into: &bytes, cursor: cursor)
                     }
                 }
             }

@@ -84,12 +84,12 @@ class SelectionTests(unittest.TestCase):
 
     def test_mixed_changes_do_not_repeat_guests_or_host_suites(self):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
-        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 13)
+        self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 16)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 18)
+        self.assertEqual(count, 21)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 56)
+        self.assertEqual(count, 59)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -125,7 +125,7 @@ class SelectionTests(unittest.TestCase):
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
-        self.assertEqual(count, 9)
+        self.assertEqual(count, 12)
         for target in ("test-host", "test-hosted-seam", "test-net", "test-graphics", "test-layers"):
             self.assertEqual(targets.count(target), 1)
 
@@ -151,17 +151,18 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(planner["FULL"] <= set(plan(["Tests/Guest/Programs/Isolation/sandbox.S"])[1]))
         self.assertTrue(planner["FULL"] <= set(plan(["Runtime/Picolibc/system.c"])[1]))
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
-        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 13)
+        self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 16)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
     def test_graphics_uses_shared_glyphs_and_display_but_has_its_own_profile(self):
         for path in ["Tests/Guest/Domains/GraphicsDemo/Specimen.swift", "Libraries/SomeGraphics/Path.swift",
                      "Tests/Guest/Boot/Graphics/GraphicsBoot.swift"]:
             _, targets, count = plan([path])
-            self.assertEqual(count, 7)
+            self.assertEqual(count, 10)
             self.assertTrue({"test-host", "test-hosted-seam", "test-graphics", "test-layers"} <= set(targets))
         for path in ["Tools/console-font.py", "Fonts/Terminus/ter-u16n.bdf.gz", "Fonts/Terminus/ter-u32n.bdf.gz"]:
             self.assertEqual(plan([path])[2], 13)
+        self.assertEqual(plan(["Tests/Boot/check-pointer.py"])[1:], (["lint", "test-pointer"], 3))
         self.assertEqual(plan(["Tests/Boot/check-graphics.py"])[2], 5)
         self.assertEqual(plan(["Tests/Boot/check-display.py"])[2], 8)
         for path in ["Tools/LayerViewer/Canvas.swift", "Tests/Guest/Boot/Graphics/FrameTimer.swift",
@@ -182,6 +183,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(consumers["RasterText"], {"Terminal"})
         self.assertEqual(consumers["KeyboardLayout"], {"Keyboard"})
         self.assertEqual(consumers["Screen"], {
+            "Keyboard", "Tests/Guest/Boot/Graphics/InputLives.swift",
             "Terminal", "Display", "Compositor", "Painter", "System/Sessions/BootSession.swift",
             "System/Startup/GraphicalOutput.swift", "Tests/Guest/Boot/DisplayDemonstration.swift",
             "System/Startup/DisplayLives.swift", "GraphicsDemo", "Tests/Guest/Boot/Graphics/GraphicsBoot.swift",

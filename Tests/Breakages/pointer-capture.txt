@@ -1,0 +1,9 @@
+why: A drag goes to the hovered client when leaving its owner.
+file: Libraries/SomeGraphics/Layers/PointerRouter.swift
+build: build-host-tests
+test: test-host FILTER=PointerTests
+sign: Test captureSurvivesLeaveAndEndsOnLoss() recorded an issue
+--- old
+        let recipient = buttons == 0 && sample.buttons == 0 ? target : capture
+--- new
+        let recipient = target

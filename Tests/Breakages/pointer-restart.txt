@@ -1,0 +1,10 @@
+why: A device restart leaves the old capture in place.
+file: Libraries/SomeGraphics/Layers/PointerRouter.swift
+build: build-host-tests
+test: test-host FILTER=PointerTests
+sign: Test captureSurvivesLeaveAndEndsOnLoss() recorded an issue
+--- old
+        capture = nil
+        buttons = 0
+--- new
+        buttons = 0

@@ -42,6 +42,11 @@ public enum PostcardClient: DomainProgram {
             for i in 0..<bytes.count { bytes[i] = 0 }
         }
 
+        if grant.events != nil {
+            await interact(grant)
+            return
+        }
+
         if grant.owner == .back {
             guard (try? await grant.ready.receive()) == true else { return }
         }
@@ -104,7 +109,7 @@ public enum PostcardClient: DomainProgram {
         return staged.first == .queued
     }
 
-    private static func exchange(_ request: consuming LayerRequest, _ grant: borrowing PostcardGrant)
+    static func exchange(_ request: consuming LayerRequest, _ grant: borrowing PostcardGrant)
         async throws(ChannelError) -> LayerRequest.Reply
     {
         try await grant.requests.send(request)

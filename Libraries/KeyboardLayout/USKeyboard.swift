@@ -10,6 +10,16 @@ public struct USKeyboard {
     private var shortcuts: UInt8 = 0
     private var capsLock = false
 
+    /// Shift, Control, Alt, Meta and Caps Lock, independent of printable text.
+    public var modifiers: UInt8 {
+        var mask: UInt8 = shifts == 0 ? 0 : 1
+        if shortcuts & 3 != 0 { mask |= 2 }
+        if shortcuts & 12 != 0 { mask |= 4 }
+        if shortcuts & 48 != 0 { mask |= 8 }
+        if capsLock { mask |= 16 }
+        return mask
+    }
+
     /// Starts with every modifier released.
     public init() {}
 

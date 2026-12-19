@@ -9,7 +9,23 @@ public enum Keyboard: DomainProgram {
     public static let allowancePages = 32
 
     /// A fixed slot in submission order, reused for the lifetime of the domain.
-    private final class Slot {
+    struct Word {
+        let type: UInt16
+        let code: UInt16
+        let value: Int32
+        let byte: UInt8?
+
+        init(_ data: Span<UInt8>, layout: inout USKeyboard) {
+            type = UInt16(data[0]) | UInt16(data[1]) << 8
+            code = UInt16(data[2]) | UInt16(data[3]) << 8
+            let low = UInt32(data[4]) | UInt32(data[5]) << 8
+            let high = UInt32(data[6]) | UInt32(data[7]) << 8
+            value = Int32(bitPattern: low | high << 16)
+            byte = layout.receive(data)
+        }
+    }
+
+    final class Slot {
         /// The page's position in this slot's single-buffer chain.
         private var part: ChainBuffer?
 
@@ -26,18 +42,18 @@ public enum Keyboard: DomainProgram {
         }
 
         /// Replenish the queue before waiting for a slow console. Never read a short event.
-        func collect(on device: borrowing VirtioDevice, layout: inout USKeyboard) async throws(VirtioError) -> UInt8? {
+        func collect(on device: borrowing VirtioDevice, layout: inout USKeyboard) async throws(VirtioError) -> Word? {
             guard let request = pending.take(), let part else {
                 preconditionFailure("an input slot must be submitted before collection")
             }
             var used = try await request.completion()
             let page = used.take(part)
-            var byte: UInt8?
+            var word: Word?
             if used.writtenByteCount == USKeyboard.eventSize {
-                byte = page.withBytes { layout.receive($0.extracting(first: USKeyboard.eventSize)) }
+                word = page.withBytes { Word($0.extracting(first: USKeyboard.eventSize), layout: &layout) }
             }
             try submit(page, to: device)
-            return byte
+            return word
         }
     }
 
@@ -62,7 +78,7 @@ public enum Keyboard: DomainProgram {
                 for slot in slots {
                     let byte: UInt8?
                     do throws(VirtioError) {
-                        byte = try await slot.collect(on: grant.device, layout: &layout)
+                        byte = try await slot.collect(on: grant.device, layout: &layout)?.byte
                     } catch {
                         return
                     }
