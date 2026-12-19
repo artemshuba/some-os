@@ -374,7 +374,8 @@ measures retained array capacity after warm-up, excluding the destination.
 
 `make test-pointer` uses [QMP](../Tests/Boot/check-pointer.py) to inject hardware events.
 The mouse and tablet appear on opposite sides of the keyboard in discovery order.
-The tablet driver faults during capture and must resume on a fresh grant. Escape
+The mouse boot checks cursor pixels, pauses on a moving card before dragging
+and holds a physical key across a focus change. The tablet driver faults during capture and must resume on a fresh grant. Escape
 removes its client during a second drag. The remaining client receives the next
 click. The keyboard-only boot exercises the same private channels without a pointer.
 Each boot checks exception counts and the return of pages, slots and ports.

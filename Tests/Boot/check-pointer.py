@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import runpy
 import socket
 import subprocess
 import sys
@@ -31,8 +33,6 @@ def drive(log, monitor, mode, timeout):
             time.sleep(0.02)
         raise SystemExit(f"POINTER: missing {marker} occurrence {count} in {mode}")
 
-    wait("interactive 0")
-    wait("interactive 1")
     wait("input ready 0")
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(3)
@@ -56,10 +56,29 @@ def drive(log, monitor, mode, timeout):
             send(key("esc", True), key("esc", False))
 
         execute("qmp_capabilities")
+        if mode == "tablet":
+            # Cursor-only frames may race the display replacement before the second client is ready.
+            wait("input ready 2")
+            send(*motion("abs", 1282, 1368))
+        wait("interactive 0")
+        wait("interactive 1")
         if mode == "mouse":
             wait("input ready 1")
+            shot = log.parent / "cursor.ppm"
+            execute("screendump", filename=str(shot))
+            header = runpy.run_path(str(Path(__file__).with_name("check-display.py")))["ppm_header"]
+            frame = header(shot.read_bytes())
+            start = 3 * (246 * 640 + 320)
+            if not frame or frame[:2] != (640, 480) or frame[2][start:start + 6] != bytes([8] * 3 + [255] * 3):
+                raise SystemExit("POINTER: missing cursor above the front image")
             send(button("left", True))
             wait("pointer 1 320 240 buttons 1")
+            send(button("left", False))
+            wait("domain layers: sample ")
+            send(button("left", True))
+            wait("pointer 1 320 240 buttons 1", 2)
+            # Hold through several frame intervals before starting the drag.
+            time.sleep(0.25)
             send(*motion("rel", 500, 500))
             wait("pointer 1 639 479 buttons 1")
             send(button("left", False))
@@ -72,8 +91,18 @@ def drive(log, monitor, mode, timeout):
             wait("pointer 0 100 100 buttons 0 wheel 1 mods 1")
             send(key("a", True), key("a", False), key("shift", False))
             wait("text 1 65")
+            wait("key 1 42 0 mods 0")
+            send(key("a", True))
+            wait("text 1 97")
+            send(button("right", True))
+            wait("pointer 0 100 100 buttons 2")
+            send(button("right", False))
+            send(key("a", False), key("c", True), key("c", False))
+            wait("text 0 99")
+            send(*motion("rel", 539, 379), button("right", True))
+            wait("pointer 1 639 479 buttons 2")
+            send(button("right", False))
         elif mode == "tablet":
-            wait("input ready 2")
             send(*motion("abs", 16384, 16384), button("left", True))
             wait("pointer 1 320 240 buttons 1")
             wait("cancel 1 source 2")
@@ -125,6 +154,12 @@ def boot(kernel, timeout, exceptions, mode, devices):
         status = process.wait(timeout=int(timeout) + 10)
     if status or "graphics: port quiet, quotas, slots and pages returned" not in log.read_text():
         raise SystemExit(f"POINTER: incomplete shutdown in {mode}")
+    if mode == "mouse":
+        serial = log.read_text()
+        held = re.findall(r"held 1 at (\d+ \d+)", serial)
+        if "key 0 30 0" in serial or len(held) < 3 or held[1] != held[2]:
+            raise SystemExit(f"POINTER: foreign key release={'key 0 30 0' in serial}, "
+                             f"translations on press and first drag={held[1:3]}")
     if any(token in log.read_text() for token in ("text 0 65", "text 0 97", "pointer 0 100 100 buttons 1")):
         raise SystemExit("POINTER: delivery to the wrong client")
     subprocess.run(["sh", "Tests/Boot/check-exception-log.sh", "--expect", "power-off",

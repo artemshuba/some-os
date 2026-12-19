@@ -65,10 +65,12 @@ public enum SeatDriver: DomainProgram {
                         dropped = true
                         continue
                     }
-                    let sync = event.type == 0 && event.code == 0
+                    let sync = event.type == InputCode.sync && event.code == InputCode.report
                     if source == .keyboard {
-                        if event.type == 0 && event.code == 3 { dropped = true }
-                        if event.type == 1 && event.code < 256 && (0...2).contains(event.value) {
+                        if event.type == InputCode.sync && event.code == InputCode.dropped {
+                            dropped = true
+                        }
+                        if event.type == InputCode.key && event.code < 256 && (0...2).contains(event.value) {
                             if keys.count == Keyboard.allowancePages {
                                 dropped = true
                             } else {

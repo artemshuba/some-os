@@ -30,11 +30,13 @@ Close both to power off. The window has a two-minute limit.
    The output draws its own cursor last and restores both footprints on movement.
 3. [LayerSeat](../../Domains/Services/Compositor/LayerSeat.swift) grants capture until
    the last button lifts. A press sets keyboard focus. Hover and scrolling leave
-   focus alone. Clients have separate channels for addressed events. Physical keys
-   and printable US bytes are distinct. A stalled client loses its input stream
+   focus alone. The compositor cancels the previous client's keyboard state and
+   suppresses orphan repeats and releases. Clients have separate channels for
+   addressed events. Physical keys and printable US bytes are distinct. A stalled client loses its input stream
    if its 32 messages fill the queue. The compositor never waits on that stream.
 4. [PostcardInput](../../Tests/Guest/Domains/GraphicsDemo/PostcardInput.swift)
-   anchors each drag to the displayed root translation. A device restart cancels
+   anchors each drag to the displayed root translation. The primary press stops
+   the spring without waiting for the first movement. A device restart cancels
    the gesture. A departing client leaves held buttons suppressed until release.
    This direct profile uses a single keyboard and one pointer with fixed calibration.
    Hot plug, window management and text composition are outside this demo.

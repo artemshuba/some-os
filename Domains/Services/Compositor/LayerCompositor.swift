@@ -63,7 +63,7 @@ public enum LayerCompositor: DomainProgram {
             case .client(let client): owner = client
             case .input(let packet):
                 let old = display.cursor
-                seat.accept(packet, display.output)
+                seat.accept(packet, display.output, &motion)
                 display.cursor = seat.cursor
                 if display.count > 0 && old != display.cursor {
                     guard await display.present(scene, base.pixels, top.pixels, copied: 0, grant, intermediate: true)

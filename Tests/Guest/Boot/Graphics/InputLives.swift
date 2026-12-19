@@ -41,6 +41,7 @@
             func released(_ ends: [DomainEnd]) -> Bool {
                 return quiet && port.isQuiet && account.pagesInUse == 0 && starts == (restart ? 2 : 1)
                     && ends.count == starts && (!restart || ends[0].isFaultInCode)
+                    && (ends.last?.isStop == true || ends.last?.isFinish == true)
             }
         }
 

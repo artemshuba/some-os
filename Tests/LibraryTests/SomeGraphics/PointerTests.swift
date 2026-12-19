@@ -5,9 +5,11 @@ struct PointerTests {
     @Test func reportBoundariesPreserveEdges() {
         var decoder = PointerDecoder(.relative)
         var samples: [PointerSample] = []
-        for (type, code, value) in [(2, 0, 20), (1, 272, 1), (2, 0, -30), (1, 273, 1),
-            (2, 1, 15), (1, 272, 0), (2, 8, -1), (1, 273, 0)]
-        {
+        let events = [
+            (2, 0, 20), (1, 272, 1), (2, 0, -30), (1, 273, 1),
+            (2, 1, 15), (1, 272, 0), (2, 8, -1), (1, 273, 0),
+        ]
+        for (type, code, value) in events {
             #expect(decoder.receive(UInt16(type), UInt16(code), Int32(value), into: &samples))
         }
         #expect(samples.isEmpty)

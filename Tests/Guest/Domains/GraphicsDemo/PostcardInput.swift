@@ -19,7 +19,7 @@ extension PostcardClient {
                 await grant.console.write("cancel \(index) source \(source.rawValue)")
             case .key(let code, let value, let modifiers, _):
                 await grant.console.write("key \(index) \(code) \(value) mods \(modifiers)")
-                if code == 1 && value == 1 { return }
+                if code == InputCode.escape && value == 1 { return }
             case .text(let byte, _):
                 await grant.console.write("text \(index) \(byte)")
             case .pointer(_, let sample, let point, let translation, let modifiers, let time):
@@ -28,6 +28,11 @@ extension PostcardClient {
                 await grant.console.write(
                     "pointer \(index) \(x) \(y) buttons \(sample.buttons) wheel \(sample.wheel) mods \(modifiers)"
                 )
+                if sample.buttons & 1 != 0 {
+                    await grant.console.write(
+                        "held \(index) at \(translation.x.bitPattern) \(translation.y.bitPattern)"
+                    )
+                }
                 if sample.changed & sample.buttons & 1 != 0 {
                     origin = translation
                     anchor = point

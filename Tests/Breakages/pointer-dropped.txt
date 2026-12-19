@@ -4,6 +4,6 @@ build: build-host-tests
 test: test-host FILTER=PointerTests
 sign: Test droppedReportsCancelPartialState() recorded an issue
 --- old
-        } else if type == 0 && code == 3 {
+        } else if type == InputCode.sync && code == InputCode.dropped {
 --- new
-        } else if type == 0 && code == 4 {
+        } else if type == InputCode.sync && code == 4 {

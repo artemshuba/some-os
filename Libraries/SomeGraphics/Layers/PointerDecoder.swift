@@ -31,16 +31,18 @@ public struct PointerDecoder {
     public mutating func receive(_ type: UInt16, _ code: UInt16, _ value: Int32, into samples: inout [PointerSample])
         -> Bool
     {
-        if type == 0 && code == 0 {
+        if type == InputCode.sync && code == InputCode.report {
             if dropped {
                 self = PointerDecoder(mode)
                 return false
             }
             finish(&samples)
-        } else if type == 0 && code == 3 {
+        } else if type == InputCode.sync && code == InputCode.dropped {
             dropped = true
-        } else if type == 1 && (272...274).contains(code) && (value == 0 || value == 1) {
-            let bit: UInt8 = 1 << (code - 272)
+        } else if type == InputCode.key && (InputCode.left...InputCode.middle).contains(code)
+            && (value == 0 || value == 1)
+        {
+            let bit: UInt8 = 1 << (code - InputCode.left)
             let next = value == 1 ? buttons | bit : buttons & ~bit
             if buttons != next {
                 guard edges.count < 32 else {
@@ -50,14 +52,14 @@ public struct PointerDecoder {
                 edges.append(next)
                 buttons = next
             }
-        } else if type == 2 && code == 8 {
+        } else if type == InputCode.relative && code == InputCode.wheel {
             wheel = Self.add(wheel, value)
-        } else if type == 2, case .relative = mode {
-            if code == 0 { dx = Self.add(dx, value) }
-            if code == 1 { dy = Self.add(dy, value) }
-        } else if type == 3, case .absolute(let left, let right, let top, let bottom) = mode {
-            if code == 0 { dx = Self.map(value, left, right, 639) - x }
-            if code == 1 { dy = Self.map(value, top, bottom, 479) - y }
+        } else if type == InputCode.relative, case .relative = mode {
+            if code == InputCode.x { dx = Self.add(dx, value) }
+            if code == InputCode.y { dy = Self.add(dy, value) }
+        } else if type == InputCode.absolute, case .absolute(let left, let right, let top, let bottom) = mode {
+            if code == InputCode.x { dx = Self.map(value, left, right, 639) - x }
+            if code == InputCode.y { dy = Self.map(value, top, bottom, 479) - y }
         }
         return true
     }

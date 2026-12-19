@@ -26,7 +26,7 @@ public struct LayerOutput {
 
     /// Project the physical pixel center through the same viewport used for sampling.
     public func logical(_ pixel: Point) -> Point {
-        toScene.apply(Point(pixel.x + 0.5, pixel.y + 0.5))
+        toScene.apply(Point(pixel.x.rounded(.down) + 0.5, pixel.y.rounded(.down) + 0.5))
     }
 
     /// The caller serializes picking with the fence for this buffer.

@@ -4,6 +4,6 @@ build: build-host-tests
 test: test-host FILTER=PointerTests
 sign: Test tabletEndpointsAreInclusive() recorded an issue
 --- old
-            if code == 0 { dx = Self.map(value, left, right, 639) - x }
+            if code == InputCode.x { dx = Self.map(value, left, right, 639) - x }
 --- new
-            if code == 0 { dx = Self.map(value, left, right, 638) - x }
+            if code == InputCode.x { dx = Self.map(value, left, right, 638) - x }
