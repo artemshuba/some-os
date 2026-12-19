@@ -175,7 +175,7 @@ enum ShellCheck {
         wait("writer owner did not change") { lives.current !== endpoint }
         guard child.wasWritingWhenStopped else { panic("shell left blocked writer running") }
         wait("writer still blocked after stop") { child.endTick != nil }
-        guard case .failed = program.finish(on: &console), endpoint.child == nil else {
+        guard case .failed = program.finish(on: &console).reply, endpoint.child == nil else {
             panic("writer escaped old grant")
         }
     }

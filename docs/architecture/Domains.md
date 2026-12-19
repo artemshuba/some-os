@@ -96,8 +96,13 @@ sleep.
   program gets a line only while it waits for one, after what it wrote before it waited has been
   shown, so a question comes before the echo of its answer. The rest stays for whoever is
   next. A command, its answer and the next command can be pasted together. A program that does not read takes
-  nothing. When a program ends in the middle of a line, the rest of that line is thrown away. So is
-  what has come of a line whose interpreter failed before its end.
+  nothing. When a program ends in the middle of a line, the rest of that line is thrown away.
+- **Nothing for an owner that failed.** When the interpreter fails, or a program fails without exiting,
+  everything typed for it goes too, so an answer or an old command never runs at the next prompt. A
+  long paste may still be on its way, so before that prompt the session throws away what arrives until
+  the console has been silent for two ticks, for half a second at most. A paste that goes on longer,
+  or pauses for longer, cannot be told from new typing. An exit with any status keeps what follows,
+  and so does Ctrl+C.
 - **Too much at once.** While a program runs, the session goes on reading to see Ctrl+C. What
   does not fit in the ring is lost, whole lines at a time, and the user is told once. With no
   program in front the session leaves bytes in the port instead, and nothing is lost.

@@ -10,6 +10,16 @@ import Support
 ///
 /// - Context: Boot thread, with the scheduler running.
 struct ForegroundProgram: ~Copyable {
+    /// What is left of a program once it was joined.
+    struct Outcome {
+        /// What the interpreter is told.
+        let reply: ShellResult
+
+        /// Whether what is typed ahead still goes to the next owner. A program that failed on its own may
+        /// leave answers meant for it, and they must not run as commands.
+        let leavesInput: Bool
+    }
+
     /// How many typed bytes one turn takes at most.
     private static let inputBatch = 64
 
@@ -32,6 +42,9 @@ struct ForegroundProgram: ~Copyable {
 
     /// Whether Ctrl+C asked the child to stop.
     private var isCancelled = false
+
+    /// Whether Ctrl+C came at all, even too late to stop the child: what waits was typed after it.
+    private var wasInterrupted = false
 
     /// Whether the child ended and everything it wrote was shown.
     var isOver: Bool { output.isFinished && diagnostics.isFinished }
@@ -71,6 +84,8 @@ struct ForegroundProgram: ~Copyable {
 
     /// Ctrl+C: stops the child, whatever it does. One that already ended is left its own ending.
     mutating func cancel(on console: inout BootSession) {
+        wasInterrupted = true
+
         guard !isCancelled, child.endTick == nil else {
             return
         }
@@ -91,7 +106,7 @@ struct ForegroundProgram: ~Copyable {
     }
 
     /// Shows what is left, waiting for the child to end, joins it and says how it ended.
-    consuming func finish(on console: inout BootSession) -> ShellResult {
+    consuming func finish(on console: inout BootSession) -> Outcome {
         input?.close()
 
         while !isOver {
@@ -107,11 +122,19 @@ struct ForegroundProgram: ~Copyable {
         let ending = child.join()
         endpoint.child = nil
 
-        guard endpoint.isLive else {
-            return .failed
+        let leavesInput: Bool
+
+        switch ending {
+        case .exited: leavesInput = true
+        default: leavesInput = wasInterrupted
         }
 
-        return result(of: ending, on: &console)
+        // Nobody is left to tell.
+        guard endpoint.isLive else {
+            return Outcome(reply: .failed, leavesInput: leavesInput)
+        }
+
+        return Outcome(reply: result(of: ending, on: &console), leavesInput: leavesInput)
     }
 
     // MARK: - Private

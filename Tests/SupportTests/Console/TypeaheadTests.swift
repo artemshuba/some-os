@@ -151,19 +151,38 @@ struct TypeaheadTests {
         #expect(Self.drain(&typeahead) == Array("version\n".utf8))
     }
 
-    @Test func aForgottenLineIsGoneToItsEnding() {
+    @Test func aDiscardTakesEveryLineThatWaits() {
         var typeahead = Self.typed("shutdown\rversion\r")
         _ = typeahead.next()
-        typeahead.forgetLine()
-        typeahead.forgetLine()
+        typeahead.discard()
+        _ = Self.type("help\r", into: &typeahead)
 
-        #expect(Self.drain(&typeahead) == Array("version\n".utf8))
+        #expect(Self.drain(&typeahead) == Array("help\n".utf8))
     }
 
-    @Test func whatComesAfterAForgottenLineStartsItsOwn() {
+    @Test(arguments: [0, 2, 5])
+    func aDiscardTakesTheRestOfTheLineItStopsIn(takenCount: Int) {
+        var typeahead = Self.typed("greet")
+        for _ in 0..<takenCount { _ = typeahead.next() }
+        typeahead.discard()
+        typeahead.discard()
+        _ = Self.type(" shutdown\rhelp\r", into: &typeahead)
+
+        #expect(Self.drain(&typeahead) == Array("help\n".utf8))
+    }
+
+    @Test func aDiscardGoesOnLosingALostLine() {
+        var typeahead = Self.typed("help\r" + String(repeating: "x", count: 4097))
+        typeahead.discard()
+        _ = Self.type("shutdown\rhelp\r", into: &typeahead)
+
+        #expect(Self.drain(&typeahead) == Array("help\n".utf8))
+    }
+
+    @Test func whatComesAfterAClearStartsALineOfItsOwn() {
         var typeahead = Self.typed("shut")
-        _ = typeahead.next()
-        typeahead.forgetLine()
+        typeahead.discard()
+        typeahead.clear()
         _ = Self.type("help\r", into: &typeahead)
 
         #expect(Self.drain(&typeahead) == Array("help\n".utf8))

@@ -61,6 +61,9 @@ public struct Typeahead {
     /// The byte at the front, which stays there.
     public var first: UInt8? { count == 0 ? nil : bytes[start] }
 
+    /// The byte that came last of those that wait.
+    private var last: UInt8? { count == 0 ? nil : bytes[(start + count - 1) % Self.capacity] }
+
     /// Nothing typed yet.
     public init() {}
 
@@ -134,13 +137,13 @@ public struct Typeahead {
         isLosingLine = true
     }
 
-    /// Throws away what waits of a line whose start went to an owner that is gone, down to its ending.
-    /// What comes later is a line of its own, unlike after ``abandonLine()``: by then the next owner has
-    /// asked for one.
-    public mutating func forgetLine() {
-        let wasLosingLine = isLosingLine
-        abandonLine()
-        isLosingLine = wasLosingLine
+    /// Throws away everything that waits, and the rest of the line it stops in, which is still to come.
+    /// ``clear()`` takes that line back once it is known that nothing more of it comes.
+    public mutating func discard() {
+        let isLineOpen = count == 0 ? isInsideLine : last != Self.lineFeed
+        let losesLine = isLosingLine || isLineOpen
+        clear()
+        isLosingLine = losesLine
     }
 
     /// Throws away everything that waits. Bytes still to come are taken again at once.
@@ -178,7 +181,7 @@ public struct Typeahead {
     /// Removes the bytes after the last line ending. An owner that has the start of their line gets a
     /// byte that spoils it instead.
     private mutating func loseLastLine() {
-        while count > 0, bytes[(start + count - 1) % Self.capacity] != Self.lineFeed {
+        while let last, last != Self.lineFeed {
             count -= 1
         }
 

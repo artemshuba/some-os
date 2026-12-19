@@ -1,0 +1,9 @@
+why: The answers pasted for a program that failed run as commands.
+file: System/Sessions/ForegroundProgram.swift
+build: session-kernel
+test: test-session
+sign: command after a failed program
+--- old
+        default: leavesInput = wasInterrupted
+--- new
+        default: leavesInput = true

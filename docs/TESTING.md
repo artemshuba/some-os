@@ -175,7 +175,9 @@ The firmware can stop before loader entry for modes below 80×25 firmware cells.
 `make test-session` boots a separate EFI composition with a keyboard and a 640×480
 GPU. Its first session runs programs that read, compute and write without end from one
 prompt: a command pasted with its answer and the next command, line endings split between
-owners, Ctrl+C from serial and from the keyboard, Ctrl+D, and more than 4 KiB typed ahead. The
+owners, Ctrl+C from serial and from the keyboard, Ctrl+D, and more than 4 KiB typed ahead. Another
+pastes commands behind a program that fails and behind a fault of the interpreter, and requires that
+only what is typed at the next prompt runs. The
 other sessions exercise surface refusal, a silent terminal, a full stream and a stalled
 presentation. The build checks the linked `swift-apps` inventory before boot.
 The [test peer](../Tests/Guest/Peers/ShellPeer.swift) requests the bundled

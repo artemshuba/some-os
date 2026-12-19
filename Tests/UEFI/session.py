@@ -41,7 +41,7 @@ def exercise(port, monitor):
 
     probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "partial",
               "blocked", "limit", "stop recovery", "exit")
-    for index, case in enumerate(("interactive", "normal", "refused", "silent", "pressure", "stalled", *probes, "early fault", "normal", "unready")):
+    for index, case in enumerate(("interactive", "normal", "refused", "silent", "pressure", "stalled", "recovery", *probes, "early fault", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
         if case in ("unready", "early fault"):
             log = through("session stopped\r\n", case)
@@ -50,6 +50,9 @@ def exercise(port, monitor):
             check(log == prefix + "display online 640x480\n" + diagnostic + stopped, "shell readiness: " + log)
             continue
         log = through(prompt, case, 45 if index == 0 else 8)
+        if case == "recovery":
+            recover(port, through)
+            continue
         if case in probes:
             check(log.startswith(prefix + "display online 640x480\n") and log.endswith("Keyboard: VirtIO\n" + prompt), log)
             check_probe(case, through("session stopped\r\n", case + " stop"))
@@ -219,6 +222,48 @@ def interact(port, monitor, through):
     expect("command after a spoiled one", version)
     send("shutdown\r")
     expect("interactive stop", "shutdown\nPowering off\n" + stopped, "session stopped\r\n")
+
+
+def recover(port, through):
+    """Nothing typed for a program or a shell that failed runs as a command, whatever is typed next does."""
+    version = f"version\n{product['banner']}\n{prompt}"
+    fresh = f"greet fresh\nHello, fresh!\n{prompt}"
+
+    # Far more than the session reads ahead for the interpreter: most of it still waits in the port.
+    stale = "version\r" * 100
+
+    # The test peer asks for a power-off and fails at this byte.
+    failure = "\x04\r"
+
+    def send(text):
+        port.sendall(text.encode())
+
+    def expect(step, reply):
+        result = through(prompt, step)
+        check(result == reply, f"{step}: {result!r}, not {reply!r}")
+
+    for rest in ("version\r", stale, stale + "shut"):
+        send("exhaustion\r" + rest)
+        reply = through(prompt, "failed program")
+        status = r"exhaustion\nfilling\nexhaustion: stopped by a fault: [^\n]+\n"
+        check(re.fullmatch(status + re.escape(prompt), reply), f"failed program: {reply!r}")
+        send("greet fresh\r")
+        expect("command after a failed program", fresh)
+
+    # A program that ends on its own, even with a failure, leaves what follows to the commands.
+    send("greet a b\rversion\r")
+    expect("program with a failure status", f"greet a b\nusage: greet [name]\ngreet: exited with 2\n{prompt}")
+    expect("command after a failure status", version)
+
+    for rest in ("version\r", stale, stale + "shut"):
+        send(failure + rest)
+        expect("failed shell", "\n" + prompt)
+        send("greet fresh\r")
+        expect("command after a failed shell", fresh)
+
+    send("shutdown\r")
+    reply = through("session stopped\r\n", "recovery stop")
+    check(reply == "shutdown\nPowering off\n" + stopped, repr(reply))
 
 
 def check_probe(case, reply):

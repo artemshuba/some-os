@@ -10,7 +10,8 @@ import someOS
 /// One firmware boot, with the same device ports reused across independent sessions.
 enum SystemProfile {
     private enum Scenario: Equatable {
-        case interactive, normal, refused, silent, pressure, stalled, unready, earlyFault, shell(ShellCheck)
+        case interactive, normal, refused, silent, pressure, stalled, recovery, unready, earlyFault
+        case shell(ShellCheck)
     }
 
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
@@ -73,7 +74,7 @@ enum SystemProfile {
         let identifiers = KernelHeap.boxIdentifiersInUse
         var warm: KernelHoldings?
         let scenarios: [Scenario] = [
-            .interactive, .normal, .refused, .silent, .pressure, .stalled,
+            .interactive, .normal, .refused, .silent, .pressure, .stalled, .recovery,
             .shell(.unlisted), .shell(.malformed), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
             .shell(.failure), .shell(.partial), .shell(.blocked), .shell(.limit),
             .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
@@ -114,6 +115,15 @@ enum SystemProfile {
         ]
     }
 
+    /// What each kind of session may run.
+    private static func catalog(for scenario: Scenario) -> [ShellProgram] {
+        switch scenario {
+        case .interactive: interactiveCatalog
+        case .recovery: [.version, .greet, ShellProgram(program: .exhaustion, name: "exhaustion")]
+        default: [.version]
+        }
+    }
+
     private static func run(
         _ scenario: Scenario, over input: VirtioPort, display: VirtioPort, cores: Int, memoryMiB: UInt64,
         serial: consuming Drivers.Console
@@ -147,7 +157,7 @@ enum SystemProfile {
         }
         var session = BootSession(
             serial, cores: cores, memoryMiB: memoryMiB, input: .ready, keyboard: consume keyboard, display: output)
-        let catalog = scenario == .interactive ? interactiveCatalog : [.version]
+        let catalog = Self.catalog(for: scenario)
         let rights = ShellRights(
             summary: true, catalog: catalog, launches: catalog.map { $0.program }, powerOff: true)
         if case .shell(let check) = scenario {
@@ -173,6 +183,8 @@ enum SystemProfile {
             guard InterruptPath.tickCount &- began >= BootTicks.ticksPerSecond else {
                 panic("shell readiness deadline skipped")
             }
+        } else if scenario == .recovery {
+            ShellHost.run(ExercisedShell.self, rights: rights, on: &session)
         } else {
             ShellHost.run(Shell.self, rights: rights, on: &session)
         }

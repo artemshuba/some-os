@@ -33,6 +33,13 @@ struct ShellHost: ~Copyable {
     /// than the longest command line, so that a whole line can be thrown away with its owner.
     private static let inputBatch = 128
 
+    /// How long the console is silent once a paste is over. The sender's gaps are far shorter, and a
+    /// person's far longer.
+    private static let silenceTicks: UInt64 = 2
+
+    /// How long input is thrown away at most, so that a sender that never stops cannot hold the prompt.
+    private static let discardTicks = BootTicks.ticksPerSecond / 2
+
     let lives: ShellLives
     let supervisor: Supervisor
 
@@ -142,6 +149,30 @@ struct ShellHost: ~Copyable {
         return readCount > 0
     }
 
+    /// Throws away what was typed for an owner that failed, with the part of a paste that is still on
+    /// its way: none of it may run as a command. Called before the next prompt, so that nothing typed at
+    /// that prompt is lost.
+    private mutating func discardInput(on console: inout BootSession) {
+        let start = InterruptPath.tickCount
+        var lastArrival = start
+        typeahead.discard()
+
+        while InterruptPath.tickCount &- start < Self.discardTicks {
+            if readConsole(upTo: Self.inputBatch, on: &console) {
+                // What follows a Ctrl+C was typed for whoever is next.
+                guard typeahead.first != Typeahead.interrupt else { return }
+                typeahead.discard()
+                lastArrival = InterruptPath.tickCount
+                Scheduler.yield()
+            } else if InterruptPath.tickCount &- lastArrival >= Self.silenceTicks {
+                typeahead.clear()
+                return
+            } else {
+                Scheduler.sleep(ticks: 1)
+            }
+        }
+    }
+
     /// Stops the program, or lets the interpreter throw away the line it edits.
     private mutating func interrupt(on console: inout BootSession) {
         if foreground == nil {
@@ -193,12 +224,17 @@ struct ShellHost: ~Copyable {
     private mutating func finishForeground(on console: inout BootSession) {
         guard let program = foreground.take() else { return }
         let endpoint = program.endpoint
-        let reply = program.finish(on: &console)
+        let outcome = program.finish(on: &console)
         hasReportedLoss = false
 
-        // The program may have ended with half a line taken. The other half is no command.
-        typeahead.abandonLine()
-        complete(reply, for: endpoint)
+        if outcome.leavesInput {
+            // The program may have ended with half a line taken. The other half is no command.
+            typeahead.abandonLine()
+        } else {
+            discardInput(on: &console)
+        }
+
+        complete(outcome.reply, for: endpoint)
     }
 
     // MARK: - The interpreter
@@ -243,10 +279,9 @@ struct ShellHost: ~Copyable {
             }
             endpoint.phase = .greeting
 
-            // The life before this one may have ended inside a line. Its rest is no command.
-            typeahead.forgetLine()
-
             if welcomed {
+                // The life before this one left what was typed for it.
+                discardInput(on: &console)
                 console.write("\n")
             } else {
                 console.summary()

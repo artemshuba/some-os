@@ -1,0 +1,9 @@
+why: A new life of the interpreter runs the commands typed for the one that failed.
+file: System/Sessions/ShellHost.swift
+build: session-kernel
+test: test-session
+sign: command after a failed shell
+--- old
+                // The life before this one left what was typed for it.
+                discardInput(on: &console)
+--- new
