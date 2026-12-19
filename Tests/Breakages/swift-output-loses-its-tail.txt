@@ -1,9 +1,9 @@
 why: A Swift program that returns without ending its line loses what it printed last.
-file: Runtime/Swift/output.c
+file: Runtime/Swift/output.swift
 build: build
 test: test-swift-apps
 sign: FAIL lines and a tail: bytes delivered: 6, not 8
 --- old
-    int flushed = output_flush();
+    let isComplete = unsafe output.flush()
 --- new
-    int flushed = output_failed ? OUTPUT_LOST : 0;
+    let isComplete = true

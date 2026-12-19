@@ -84,7 +84,7 @@ and names no handle, address or trap. [Runtime/Swift](../../Runtime/Swift/) supp
   and a list holding only the null pointer that ends it. The word the kernel leaves in x0
   is not passed on.
 - **Output.** Embedded Swift's `print` calls `putchar` for every byte.
-  [output.c](../../Runtime/Swift/output.c) collects the bytes in 1 KiB of the
+  [output.swift](../../Runtime/Swift/output.swift), a module no program imports, collects the bytes in 1 KiB of the
   program's zeroed data and makes one `write` call per line or full buffer. The kernel
   copies them into the console channel before the call returns.
 - **Exit.** When `main` returns, the runtime writes what is left, without adding a line

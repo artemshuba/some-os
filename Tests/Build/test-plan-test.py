@@ -138,7 +138,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_firmware_and_application_changes(self):
         self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 34)
-        _, targets, count = plan(["Runtime/Swift/output.c"])
+        _, targets, count = plan(["Runtime/Swift/output.swift"])
         self.assertEqual(count, 20)
         self.assertIn("test-swift-apps", targets)
         self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 20)

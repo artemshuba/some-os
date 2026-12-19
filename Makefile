@@ -1522,9 +1522,14 @@ test-console-writers:
 # The host test of the Swift programs' output, compiled from the runtime's own source for macOS. Without
 # -fno-builtin, the compiler may turn the test's own printf into a call of the runtime's putchar.
 SWIFT_OUTPUT_TEST := $(BUILD_DIR)/swift-output-test
-SWIFT_OUTPUT_TEST_SOURCES := Tests/Programs/swift-output-test.c Runtime/Swift/output.c
+SWIFT_OUTPUT_TEST_OBJECT := $(BUILD_DIR)/swift-output-test.o
 SWIFT_OUTPUT_TEST_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -fsanitize=address,undefined \
 	-Wall -Wextra -Werror -I Runtime/Swift
+
+# The same compiler, module and checks as in the guest, with macOS for a target.
+SWIFT_OUTPUT_TEST_SWIFT_FLAGS = -target arm64-apple-macos26 -sdk $(MACOS_SDK) -enable-experimental-feature Embedded -wmo \
+	-parse-as-library -swift-version 6 -Osize -g -strict-memory-safety -Werror StrictMemorySafety \
+	-Xfrontend -disable-stack-protector -module-name ApplicationOutput -import-objc-header $(SWIFT_OUTPUT_HEADER)
 
 # The line `version` prints, read from the source it is compiled with.
 SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let version: StaticString = "\(.*\)"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
@@ -1540,7 +1545,8 @@ SWIFT_VERSION_NUMBERS = $(shell sed -En 's/^ *public static let version: StaticS
 # of memory and after a wrong `free`, twice, comparing every byte.
 test-swift-apps:
 	@mkdir -p $(BUILD_DIR)
-	$(CLANG) $(SWIFT_OUTPUT_TEST_FLAGS) -o $(SWIFT_OUTPUT_TEST) $(SWIFT_OUTPUT_TEST_SOURCES)
+	$(SWIFTC) $(SWIFT_OUTPUT_TEST_SWIFT_FLAGS) -c -o $(SWIFT_OUTPUT_TEST_OBJECT) $(SWIFT_OUTPUT_SOURCES)
+	$(CLANG) $(SWIFT_OUTPUT_TEST_FLAGS) -o $(SWIFT_OUTPUT_TEST) Tests/Programs/swift-output-test.c $(SWIFT_OUTPUT_TEST_OBJECT)
 	$(SWIFT_OUTPUT_TEST) '$(SWIFT_VERSION_BANNER)'
 	@$(MAKE) --no-print-directory selftest-kernel-swift-apps
 	python3 -I $(BUNDLE_CHECK) swift-apps $(BUILD_DIR)/selftest-swift-apps

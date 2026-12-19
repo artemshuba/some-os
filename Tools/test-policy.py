@@ -119,11 +119,11 @@ def build_scope(data, features, modules):
                 if declared and declared[1] in modules.get(PROGRAM_DECLARATIONS, ()):
                     continue
                 if re.match(r"^(SWIFT_(PROGRAM_(SUPPORT|LIBRARY)|RUNTIME_(HEADERS|SOURCES|OBJECTS)|"
-                            r"HEAP_(SOURCES|HEADER|OBJECT)|"
-                            r"OUTPUT_TEST(_SOURCES|_FLAGS)?|APPS_(LINE|WELL|END_LINE)|VERSION_(BANNER|NUMBERS))"
+                            r"(HEAP|OUTPUT)_(SOURCES|HEADER|OBJECT)|"
+                            r"OUTPUT_TEST(_OBJECT|_FLAGS|_SWIFT_FLAGS)?|APPS_(LINE|WELL|END_LINE)|VERSION_(BANNER|NUMBERS))"
                             r"|swift-apps-round-arguments) :?= ", line):
                     continue
-                if re.match(r"^(\$\((SWIFT_PROGRAM_OBJECTS|SWIFT_RUNTIME_OBJECTS|SWIFT_HEAP_OBJECT|"
+                if re.match(r"^(\$\((SWIFT_PROGRAM_OBJECTS|SWIFT_RUNTIME_OBJECTS|SWIFT_HEAP_OBJECT|SWIFT_OUTPUT_OBJECT|"
                             r"SWIFT_PROGRAM_IMAGES|C_PROGRAM_IMAGES)\) *)+:", line):
                     skip = True
                     continue

@@ -1,6 +1,6 @@
 /*
- * The host test of a Swift program's standard output: the runtime's own output.c
- * (Programs/swift/runtime/), compiled for macOS, with a console that records each request and can
+ * The host test of a Swift program's standard output: the runtime's own output.swift
+ * (Runtime/Swift/), compiled for macOS, with a console that records each request and can
  * refuse one.
  *
  * Usage: swift-output-test <banner>   (the line `version` prints, without its line feed;

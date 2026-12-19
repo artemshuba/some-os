@@ -1,6 +1,6 @@
 /*
- * The standard output of a Swift program in a box: what start.c, output.c and the host test of
- * output.c (Tests/Programs/swift-output-test.c) share.
+ * The standard output of a Swift program in a box: what start.c, output.swift and the host test of
+ * output.swift (Tests/Programs/swift-output-test.c) share.
  */
 
 #ifndef SOMEOS_SWIFT_OUTPUT_H
@@ -8,7 +8,8 @@
 
 /* How many bytes wait at most before they are written, as in the C library's port
  * (Runtime/Picolibc/console.c): more than the kernel's console channel holds, so one call can fill the
- * channel and wait for it to drain. */
+ * channel and wait for it to drain. OutputBuffer.swift has room for as many, which the host test
+ * checks. */
 #define OUTPUT_BUFFER_SIZE 1024
 
 /* The status of a program that returned 0 though its output was not all written. */
