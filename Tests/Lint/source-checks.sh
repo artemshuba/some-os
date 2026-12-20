@@ -439,6 +439,8 @@ while IFS= read -r file; do
         Tests/Guest/Programs/Memory/grower.c|Tests/Guest/Programs/Memory/heapedge.c|\
         Tests/Guest/Programs/Runtime/hello.c|Tests/Guest/Programs/Memory/recycler.c|\
         Tests/Guest/Programs/Runtime/primes.c) continue ;;
+        # The calls on a pipe themselves, with the refusals and short counts a Swift program never sees.
+        Tests/Guest/Programs/Runtime/pipeend.c) continue ;;
         # The two C runtime profiles.
         Runtime/C/start.c|Runtime/Picolibc/start.c|Runtime/Picolibc/console.c|Runtime/Picolibc/system.c) continue ;;
         # The entry of Swift executables, which makes the trap calls.

@@ -43,9 +43,10 @@ struct TrapHeaderTests {
         #expect(definitions["TRAP_ERROR_BAD_ADDRESS"] == TrapError.badAddress.rawValue)
         #expect(definitions["TRAP_ERROR_NO_MEMORY"] == TrapError.noMemory.rawValue)
         #expect(definitions["TRAP_ERROR_LINE_DISCARDED"] == TrapError.lineDiscarded.rawValue)
+        #expect(definitions["TRAP_ERROR_READER_GONE"] == TrapError.readerGone.rawValue)
     }
 
     @Test func theHeaderDefinesNothingTheTestsMiss() throws {
-        #expect(try Self.definitions().count == 9)
+        #expect(try Self.definitions().count == 10)
     }
 }

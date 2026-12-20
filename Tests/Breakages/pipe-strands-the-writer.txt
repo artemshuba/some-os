@@ -1,0 +1,9 @@
+why: A box that waits for room in a pipe waits for ever once the reader is gone.
+file: Kernel/Core/Domains/BytePipe.swift
+build: build
+test: test-swift-apps
+sign: a box at a pipe did not come to its wait or its end in time
+--- old
+        Self.wake(state.closeReader())
+--- new
+        _ = state.closeReader()

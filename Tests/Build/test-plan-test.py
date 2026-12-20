@@ -171,6 +171,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/Programs/swift-output-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Programs/swift-input-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Guest/Boot/InputDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
+        self.assertEqual(plan(["Tests/Guest/Boot/PipeDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 24)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 

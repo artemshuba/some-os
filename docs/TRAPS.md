@@ -244,6 +244,10 @@ Review the relevant sections before changing the build or the kernel.
   body's releases and `defer`s (`Tests/Build/Rejected/Core/`). Do not hold a reference to a thread
   across a switch in new scheduler code: on a thread that finishes, it stays on the dead stack for
   ever, so the object leaks.
+- **A loop of `yield()` keeps the kernel lock.** With nobody ready, `yield()` returns at once and
+  never gives the lock up. When another core already runs the box the loop waits for, that box cannot
+  enter the kernel for its next call, and both wait for ever. Wait with `sleep(ticks:)`, `join()` or an
+  `Event`. The pipes' demonstration once hung so.
 - **A thread may wake on another core.** After a sleep, a wait or a yield the thread goes on on
   whichever core took it: read `Machine.coreIndex` again after anything that may switch. A value
   read before is the core it slept on (the cores' demonstration once checked the wrong core so).

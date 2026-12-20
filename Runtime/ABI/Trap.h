@@ -22,6 +22,7 @@
 #define TRAP_ERROR_BAD_ADDRESS 3
 #define TRAP_ERROR_NO_MEMORY 4
 #define TRAP_ERROR_LINE_DISCARDED 5
+#define TRAP_ERROR_READER_GONE 6
 
 #ifndef __ASSEMBLER__
 
@@ -37,7 +38,8 @@ static inline long trap_call(long number, long first, long second, long third) {
 }
 
 /* Writes `length` bytes from `buffer` to the capability `handle` names; returns how many were
- * written, or -TRAP_ERROR_BAD_HANDLE or -TRAP_ERROR_BAD_ADDRESS. */
+ * written, or -TRAP_ERROR_BAD_HANDLE or -TRAP_ERROR_BAD_ADDRESS. A pipe whose reader leaves takes fewer than
+ * all, and then answers -TRAP_ERROR_READER_GONE for good. */
 static inline long trap_write(long handle, const void *buffer, unsigned long length) {
     return trap_call(TRAP_CALL_WRITE, handle, (long)buffer, (long)length);
 }

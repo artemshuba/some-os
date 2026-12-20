@@ -1,0 +1,9 @@
+why: A box that waits for bytes of a pipe never learns that the writer is gone.
+file: Kernel/Core/Domains/BytePipe.swift
+build: build
+test: test-swift-apps
+sign: a box at a pipe did not come to its wait or its end in time
+--- old
+        Self.wake(state.closeWriter())
+--- new
+        _ = state.closeWriter()

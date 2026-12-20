@@ -130,6 +130,7 @@ $(call program,26,arguments,swift,Tests/Guest/Programs/Runtime/arguments.swift,s
 $(call program,27,vector,asm,Tests/Guest/Programs/Runtime/vector.S,swift-apps,)
 $(call program,28,reader,swift,Tests/Guest/Programs/Runtime/reader.swift,swift-apps,)
 $(call program,29,taker,asm,Tests/Guest/Programs/Runtime/taker.S,swift-apps,)
+$(call program,30,pipeend,c,Tests/Guest/Programs/Runtime/pipeend.c,swift-apps,)
 
 # MARK: - Profiles
 

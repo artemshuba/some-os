@@ -316,18 +316,30 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   does not. A program includes `Runtime/ABI/Trap.h` for the numbers and, in C, an inline
   function per call; a host test (`TrapHeaderTests`) fails when the header and the Swift enums
   differ.
-- **Reading.** `read` gives up to 64 bytes of what waits in the input `handle` names, and waits
-  while there is nothing. It returns 0 at the end of the input, again at every later call, and
+- **Reading.** `read` gives up to 64 bytes of what waits in the console's input `handle` names, and waits
+  while there is nothing. A pipe has other rules, below. It returns 0 at the end of the input, again at every later call, and
   `lineDiscarded` once for a line that was thrown away. The whole range is checked for writing before any byte
   is taken, so a refused read loses nothing, and a read of zero bytes returns 0 at once without
   looking at the address. The kernel copies through its own map of the box's frames,
   page by page. While a box waits here, its console channels hand over even a line that is not
   finished, so a prompt is seen before the answer.
+- **Pipes.** A [BytePipe](../../Kernel/Core/Domains/BytePipe.swift) makes one box's output another's
+  input: a ring of 1024 bytes with a writing and a reading end, each a capability of its own. Whoever makes
+  the pipe hands out the ends and then has no part in it. The pipe knows no lines: what was written can be
+  read at once, and one read gives up to all the pipe holds.
+  - A write waits until all its bytes are in. If the reader's box ends meanwhile, the write returns how
+    many the pipe took, and every later one answers `readerGone`. What nobody read is dropped.
+  - A read waits while the pipe is empty and its writer lives. Once the writer's box has ended, the reader gets
+    what is left and then 0 for good. It looks the same whether the writer finished, failed or was
+    stopped: only their parent can tell.
+  - The ends learn of each other through the slots. Every end of a box closes its slots, so a fault
+    needs no case of its own. Each change wakes all who wait at the other end, for the reason given for the
+    console channel below. `BytePipeState` (`Support/Pipe`) holds the bytes, the ends and who waits.
 - **Starting and stopping.** A box starts with one word in x0: its parent's, or the program's own
   (`BundledProgram.argument`; the programs that attack the kernel get the address of its first
   page, which only `Arch` knows). `stop()` asks a box to end; it ends with `stopped` when it next
-  leaves the CPU, within a tick, or at once from a console write that waits for room or a read
-  that waits for input: the stop wakes that wait. A box records the ticks it started and ended at and how often an
+  leaves the CPU, within a tick, or at once from a write that waits for room or a read
+  that waits for input, at a console or a pipe: the stop wakes that wait. A box records the ticks it started and ended at and how often an
   interrupt took the CPU from it.
 - **Words.** A parent may give a box up to nine words, 96 bytes with their terminators
   (`BoxArguments`). The kernel writes them as one record of 176 bytes at the top of the stack, ten pointers
@@ -337,7 +349,8 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   in the same table as typed domains' capabilities (`DomainRegistry`); handle `n` names the slot of
   the `n`-th, from 1, and there is no other way to name anything. A write looks the slot up for the
   box, so a slot that closed answers `badHandle`; the box's end closes all its slots. A handle may be
-  left empty, and those after it keep their numbers. There are two kinds. A `ConsoleInput` can only be read: a
+  left empty, and those after it keep their numbers. There are four kinds: the two
+  ends of a pipe, above, and two that reach a console. A `ConsoleInput` can only be read: a
   buffer of 128 bytes that the console's owner fills a line at a time and never waits for. A
   console endpoint can only be written: a `ConsoleChannel`, a bounded buffer the box's thread fills and the
   console's owner drains, each line under the channel's name. A full channel makes the box's
@@ -587,6 +600,7 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
 | picolibc is built with no thread-local storage and no locks, as a box has one thread. | Threads in a box. |
 | A stopped box ends at its next interrupt or call. A stop wakes a writer waiting for room. | A parent that must end a box at once, whatever it waits for. |
 | `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
+| The two ends of a pipe are handed out when its boxes are made; a box can neither make a pipe nor pass an end on. | Programs that start programs. |
 | A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |
 | The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |

@@ -11,7 +11,8 @@ public enum TrapCall: Equatable, Sendable {
     /// The numbers of the calls, the box's interface: x8 holds one.
     public enum Number: UInt64, Sendable {
         /// `write(handle, address, length)`: writes `length` bytes from `address` to the capability
-        /// `handle` names; returns how many were written.
+        /// `handle` names, waiting while there is no room; returns how many were written. Those are all,
+        /// unless the reader of a pipe left meanwhile.
         case write = 1
 
         /// `exit(status)`: ends the box; does not return.
@@ -22,8 +23,9 @@ public enum TrapCall: Equatable, Sendable {
         case growHeap = 3
 
         /// `read(handle, address, length)`: reads up to `length` bytes, and at most
-        /// ``readByteLimit``, from the input `handle` names to `address`; waits while there are none;
-        /// returns how many were read, and 0 at the end of the input.
+        /// ``readByteLimit`` of a console's, from the input `handle` names to `address`; waits while there are none;
+        /// returns how many were read, and 0 at the end of the input, which for a pipe comes once its
+        /// writer left and every byte was read.
         case read = 4
     }
 
@@ -39,7 +41,7 @@ public enum TrapCall: Equatable, Sendable {
     /// Reads from the input `handle` names to `buffer`.
     case read(handle: UInt64, buffer: Buffer)
 
-    /// How many bytes one `read` gives at most.
+    /// How many bytes one `read` of a console's input gives at most. A pipe gives up to all it holds.
     public static let readByteLimit = 64
 
     /// The request in `number`, with its arguments `x0` to `x2`.

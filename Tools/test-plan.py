@@ -205,7 +205,7 @@ def classify(path):
         return FALLBACK
     if path.startswith("Tests/Programs/") or path in (
         "Tests/Guest/Boot/ApplicationsDemonstration.swift", "Tests/Guest/Boot/ArgumentsDemonstration.swift",
-        "Tests/Guest/Boot/InputDemonstration.swift",
+        "Tests/Guest/Boot/InputDemonstration.swift", "Tests/Guest/Boot/PipeDemonstration.swift",
     ) or (path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Swift application tests"
     if path.startswith("Tests/Guest/Domains/WakeLoad/") or path in (

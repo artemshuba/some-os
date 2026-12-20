@@ -13,11 +13,19 @@ enum Capability {
     /// A console's input: what its owner delivers, the box reads, and can do nothing else with.
     case input(ConsoleInput)
 
+    /// The writing end of a pipe: what the box writes, the holder of the other end reads.
+    case pipeWriter(BytePipe)
+
+    /// The reading end of a pipe.
+    case pipeReader(BytePipe)
+
     /// What the box's slot reaches.
     var slotContent: SlotContent {
         switch self {
         case .console(let channel): .console(channel)
         case .input(let input): .input(input)
+        case .pipeWriter(let pipe): .pipeWriter(pipe)
+        case .pipeReader(let pipe): .pipeReader(pipe)
         }
     }
 }

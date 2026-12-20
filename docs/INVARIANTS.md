@@ -112,7 +112,7 @@ for the corresponding implementations.
     boxes a message on its own heap only as the channel takes it, and moves it out of the box for the
     receiver; an answer of many parts goes into memory the domain brought
     (`KernelServices.collect`).
-18. **Who holds a right.** Every capability, a box's handle or a typed domain's `Console`, `Sender`,
+18. **Who holds a right.** Every capability, a box's handle, an end of a pipe among them, or a typed domain's `Console`, `Sender`,
     `Receiver`, `DeviceRegisters`, `DeviceInterrupt`, `PageAllowance`, `PageBuffer`, `AttachedBuffer`
     or `VirtioDevice`,
     is a slot in one table (`DomainRegistry`), which records what it reaches and who

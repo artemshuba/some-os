@@ -196,6 +196,19 @@ swift-input-arguments = \
 	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: [unavailable|unavailable|unavailable|unavailable|]' \
 	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: exited with 0.'
 
+# How the boxes at the two ends of a pipe ended (PipeDemonstration): each checks for itself what its calls gave.
+# The kernel panics at the first that ends in another way, in either round.
+SWIFT_PIPE_LINE := $(SYSTEM_NAME): pipes:
+swift-pipe-arguments = \
+	--expect-line-start '$(SWIFT_PIPE_LINE) calls: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) sender: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) receiver: exited with 0.' \
+	$(foreach end,writer reader,$(foreach way,stopped failed, \
+	--expect-line-start '$(SWIFT_PIPE_LINE) $(end) $(way): exited with 0.')) \
+	--expect-line-start '$(SWIFT_PIPE_LINE) waiting reader stopped: stopped by its parent.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) waiting writer stopped: stopped by its parent.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) every end came out the same each time'
+
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
 # The lines of the sweeps that end a typed domain at each of its kernel entries or waits (test-domain-stops),

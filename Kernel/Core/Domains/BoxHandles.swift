@@ -19,24 +19,24 @@ struct BoxHandles {
         }
     }
 
-    /// The console channel the slot of `handle` reaches, or nil when the handle names no slot the box
-    /// holds, or one that is not a console.
-    func console(named handle: UInt64) -> ConsoleChannel? {
-        guard case .console(let channel)? = content(named: handle) else {
-            return nil
+    /// What the slot of `handle` lets the box write to, or nil when the handle names no slot the box
+    /// holds, or one that cannot be written.
+    func output(named handle: UInt64) -> BoxOutput? {
+        switch content(named: handle) {
+        case .console(let channel)?: .console(channel)
+        case .pipeWriter(let pipe)?: .pipe(pipe)
+        default: nil
         }
-
-        return channel
     }
 
-    /// The console's input the slot of `handle` reaches, or nil when the handle names no slot the box
-    /// holds, or one that is not an input.
-    func input(named handle: UInt64) -> ConsoleInput? {
-        guard case .input(let input)? = content(named: handle) else {
-            return nil
+    /// What the slot of `handle` lets the box read, or nil when the handle names no slot the box holds, or
+    /// one that cannot be read.
+    func input(named handle: UInt64) -> BoxInput? {
+        switch content(named: handle) {
+        case .input(let input)?: .console(input)
+        case .pipeReader(let pipe)?: .pipe(pipe)
+        default: nil
         }
-
-        return input
     }
 
     /// Tells every console channel of the box that it starts, or stops, waiting for input, so that a

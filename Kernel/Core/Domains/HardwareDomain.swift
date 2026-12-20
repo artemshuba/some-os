@@ -18,21 +18,6 @@ final class HardwareDomain {
     /// How many page frames a box gets, its tables included: 256 KiB.
     private static let budgetPageCount = 64
 
-    /// The register that holds a call's number: x8.
-    private static let callNumberRegister = 8
-
-    /// The register that holds a call's result: x0.
-    private static let resultRegister = 0
-
-    /// The register that holds the word the box starts with: x0, as the first argument of a call.
-    private static let argumentRegister = 0
-
-    /// The register that holds how many words a box with ``BoxArguments`` starts with: x1.
-    private static let wordCountRegister = 1
-
-    /// The register that holds the address of the list of those words: x2.
-    private static let wordListRegister = 2
-
     /// The interrupt path's record for a box whose holder had no holder word. None does: a box's
     /// holder is always a domain's.
     private static let noHolderWord: UInt64 = 0
@@ -54,7 +39,7 @@ final class HardwareDomain {
     /// How many times an interrupt took the CPU from the box.
     private(set) var interruptionCount = 0
 
-    /// Whether the box was waiting in a console write when its parent asked it to stop.
+    /// Whether the box was waiting in a write when its parent asked it to stop.
     private(set) var wasWritingWhenStopped = false
 
     #if SELFTEST_SWIFT_APPS
@@ -80,11 +65,11 @@ final class HardwareDomain {
     /// What the box may use.
     private let handles: BoxHandles
 
-    /// The console channel a write of the box waits on, while it does.
-    private var writingTo: ConsoleChannel?
+    /// What a write of the box waits on, while it does.
+    private var writingTo: BoxOutput?
 
-    /// The console's input a read of the box waits on, while it does.
-    private var readingFrom: ConsoleInput?
+    /// What a read of the box waits on, while it does.
+    private var readingFrom: BoxInput?
 
     /// The box's thread, absent when the scheduler refused its stack.
     private var thread: KernelThread?
@@ -98,11 +83,11 @@ final class HardwareDomain {
     /// The end of the box's heap: the first page above its program, until `growHeap` maps more.
     private var heapEnd = BoxLayout.programBase
 
-    /// Whether the box is in a console write. Seen from another thread, it waits for room there: the
+    /// Whether the box is in a write. Seen from another thread, it waits for room there: the
     /// write runs under the kernel lock, which it gives up only to wait.
     var isWriting: Bool { writingTo != nil }
 
-    /// Whether the box is in a read of the console's input.
+    /// Whether the box is in a read.
     var isReading: Bool { readingFrom != nil }
 
     private init(
@@ -160,8 +145,8 @@ final class HardwareDomain {
     }
 
     /// Asks the box to stop. It ends with ``DomainEnd/stopped`` when it next leaves the CPU: at the
-    /// next interrupt, which comes within a tick, or at once from a write waiting for room in a
-    /// console channel or a read waiting for input.
+    /// next interrupt, which comes within a tick, or at once from a write waiting for room or
+    /// a read waiting for input.
     func stop() {
         isStopRequested = true
         wasWritingWhenStopped = writingTo != nil
@@ -251,11 +236,11 @@ final class HardwareDomain {
     private func serve(_ space: inout BoxAddressSpace, startingAt image: ELFImage) -> DomainEnd {
         let stackTop = words == nil ? BoxLayout.stack.upperBound : BoxArguments.record.lowerBound
         let registers = BoxRegisters(entry: image.entry, stackTop: stackTop)
-        registers[general: Self.argumentRegister] = argument
+        registers[general: BoxRegister.argument] = argument
 
         if let words {
-            registers[general: Self.wordCountRegister] = UInt64(words.count)
-            registers[general: Self.wordListRegister] = BoxArguments.record.lowerBound.rawValue
+            registers[general: BoxRegister.wordCount] = UInt64(words.count)
+            registers[general: BoxRegister.wordList] = BoxArguments.record.lowerBound.rawValue
         }
 
         startTick = InterruptPath.tickCount
@@ -304,10 +289,10 @@ final class HardwareDomain {
 
         do {
             call = try TrapCall(
-                number: registers[general: Self.callNumberRegister], x0: registers[general: 0],
+                number: registers[general: BoxRegister.callNumber], x0: registers[general: 0],
                 x1: registers[general: 1], x2: registers[general: 2])
         } catch {
-            registers[general: Self.resultRegister] = error.registerValue
+            registers[general: BoxRegister.result] = error.registerValue
             return nil
         }
 
@@ -316,21 +301,11 @@ final class HardwareDomain {
             return status
 
         case .write(let handle, let buffer):
-            guard let channel = handles.console(named: handle) else {
-                registers[general: Self.resultRegister] = TrapError.badHandle.registerValue
-                return nil
-            }
-
-            writingTo = channel
-            let written = space.withBytes(of: buffer, for: .read) { bytes in
-                channel.write(bytes) { self.isStopRequested }
-            }
-            writingTo = nil
-            registers[general: Self.resultRegister] = written.map { UInt64($0) } ?? TrapError.badAddress.registerValue
+            registers[general: BoxRegister.result] = write(to: handle, from: buffer, in: space)
             return nil
 
         case .read(let handle, let buffer):
-            registers[general: Self.resultRegister] = read(from: handle, to: buffer, in: space)
+            registers[general: BoxRegister.result] = read(from: handle, to: buffer, in: space)
             return nil
 
         case .growHeap(let pageCount):
@@ -340,9 +315,24 @@ final class HardwareDomain {
                 noteGrowth(by: pageCount, answering: result)
             #endif
 
-            registers[general: Self.resultRegister] = result
+            registers[general: BoxRegister.result] = result
             return nil
         }
+    }
+
+    /// Writes `buffer` to what `handle` names, waiting while there is no room; returns how many bytes were
+    /// written, or why none were.
+    private func write(
+        to handle: UInt64, from buffer: TrapCall.Buffer, in space: borrowing BoxAddressSpace
+    ) -> UInt64 {
+        guard let output = handles.output(named: handle) else {
+            return TrapError.badHandle.registerValue
+        }
+
+        writingTo = output
+        defer { writingTo = nil }
+
+        return output.write(from: buffer, in: space, stoppingWhen: { self.isStopRequested })
     }
 
     /// Reads from the input `handle` names to `buffer`, waiting while there is nothing; returns how many

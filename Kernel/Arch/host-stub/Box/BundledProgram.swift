@@ -36,6 +36,7 @@ public enum BundledProgram: UInt64, CaseIterable {
     case vector = 27
     case reader = 28
     case taker = 29
+    case pipeend = 30
 
     public var argument: UInt64 {
         notHosted()

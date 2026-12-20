@@ -47,7 +47,8 @@ GUEST_FOLDERS = ("Domains/", "Libraries/", "Kernel/", "System/", "Protocols/", "
 APP_FILES = {
     "Kernel/Arch/aarch64/Box/BundledProgram.swift", "Kernel/Arch/host-stub/Box/BundledProgram.swift",
     "Kernel/Core/Domains/HardwareDomain.swift", "Kernel/Core/Domains/BoxHandles.swift",
-    "Kernel/Core/Domains/ConsoleInput.swift", "Kernel/Core/Domains/ConsoleInput+BoxMemory.swift",
+    "Kernel/Core/Domains/ConsoleInput.swift", "Kernel/Core/Domains/BoxInput.swift",
+    "Kernel/Core/Domains/BoxOutput.swift", "Kernel/Core/Domains/BytePipe.swift",
     "Runtime/ABI/box.ld", "Runtime/C/start.c",
 }
 # Only Swift programs in boxes run this heap. The blocks under it are the kernel's too.
@@ -123,8 +124,8 @@ def build_scope(data, features, modules):
                 if re.match(r"^(SWIFT_(PROGRAM_(SUPPORT|LIBRARY)|RUNTIME_(HEADERS|SOURCES|OBJECTS)|"
                             r"(HEAP|OUTPUT|INPUT)_(SOURCES|HEADER|OBJECT)|PROGRAM_HEADER|"
                             r"(OUTPUT|INPUT)_TEST(_OBJECT)?|RUNTIME_TEST(_C)?_FLAGS|APPS_(LINE|WELL|END_LINE)|"
-                            r"(WORDS|INPUT)_LINE|VERSION_(BANNER|NUMBERS))"
-                            r"|swift-(apps-round|words|input)-arguments) :?= ", line):
+                            r"(WORDS|INPUT|PIPE)_LINE|VERSION_(BANNER|NUMBERS))"
+                            r"|swift-(apps-round|words|input|pipe)-arguments) :?= ", line):
                     continue
                 if re.match(r"^(\$\((SWIFT_PROGRAM_OBJECTS|SWIFT_RUNTIME_OBJECTS|SWIFT_HEAP_OBJECT|"
                             r"SWIFT_OUTPUT_OBJECT|SWIFT_INPUT_OBJECT|SWIFT_PROGRAM_IMAGES|C_PROGRAM_IMAGES)\) *)+:", line):

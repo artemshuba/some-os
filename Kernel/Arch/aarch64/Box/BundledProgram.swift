@@ -108,6 +108,9 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// Checks what the `read` call takes and refuses: `Tests/Guest/Programs/Runtime/taker.S`.
     case taker = 29
 
+    /// Writes to a pipe, reads from one, or holds an end: `Tests/Guest/Programs/Runtime/pipeend.c`.
+    case pipeend = 30
+
     /// The word the program starts with in x0 when its parent gives none.
     ///
     /// The programs that test the kernel's protection get the address of the kernel's first page,
@@ -117,7 +120,7 @@ public enum BundledProgram: UInt64, CaseIterable {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
             .fpstate, .heapedge, .flooder, .version, .printer, .longline, .statistics, .objects, .copies,
-            .exhaustion, .doublefree, .identity, .greet, .arguments, .vector, .reader, .taker:
+            .exhaustion, .doublefree, .identity, .greet, .arguments, .vector, .reader, .taker, .pipeend:
             0
         }
     }

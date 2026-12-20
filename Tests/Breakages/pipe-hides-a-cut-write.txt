@@ -1,0 +1,9 @@
+why: A write the reader's end cut short looks whole, so the writer never learns which bytes were lost.
+file: Kernel/Core/Domains/BoxOutput.swift
+build: build
+test: test-swift-apps
+sign: pipes: reader stopped: exited with 2.
+--- old
+        return writtenCount > 0 ? UInt64(writtenCount) : TrapError.readerGone.registerValue
+--- new
+        return writtenCount > 0 ? UInt64(mappedCount ?? 0) : TrapError.readerGone.registerValue

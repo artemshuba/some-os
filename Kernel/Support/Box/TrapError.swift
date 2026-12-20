@@ -16,6 +16,9 @@ public enum TrapError: Int64, Error, Sendable {
     /// The next line of input was too long and was thrown away. The call after this one reads on.
     case lineDiscarded = 5
 
+    /// Nothing was written, because nobody is left to read it. Nor will anything be, ever again.
+    case readerGone = 6
+
     /// What x0 holds for this refusal: the code, negated, as a 64-bit pattern.
     public var registerValue: UInt64 {
         UInt64(bitPattern: -rawValue)
