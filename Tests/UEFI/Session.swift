@@ -18,8 +18,8 @@ enum SystemProfile {
     private static let scenarios: [Scenario] = [
         .interactive, .normal, .refused, .silent, .pressure, .stalled, .recovery,
         .shell(.unlisted), .shell(.malformed), .shell(.noLaunch), .shell(.noSummary), .shell(.noPower),
-        .shell(.failure), .shell(.busy), .shell(.partial), .shell(.blocked), .shell(.asked),
-        .shell(.limit), .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
+        .shell(.failure), .shell(.busy), .shell(.pair), .shell(.partial), .shell(.blocked), .shell(.filled),
+        .shell(.asked), .shell(.limit), .shell(.stopRecovery), .shell(.exit), .earlyFault, .normal, .unready,
     ]
 
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
@@ -119,8 +119,7 @@ enum SystemProfile {
     /// Programs that read, compute, write without end or write more than a line, beside the shipped ones.
     private static var interactiveCatalog: [ShellProgram] {
         [
-            .version, .greet,
-            ShellProgram(program: .reader, name: "reader", description: "Say what was read", readsInput: true),
+            .version, .greet, .reader,
             ShellProgram(program: .spinner, name: "spinner", description: "Compute without end"), .flooder,
             ShellProgram(program: .objects, name: "objects", description: "Make and drop objects"),
         ]

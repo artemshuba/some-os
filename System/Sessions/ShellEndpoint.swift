@@ -16,6 +16,13 @@ final class ShellEndpoint {
     private(set) var input: Sender<ShellInput>?
     private(set) var output: Receiver<ShellOutput>?
 
+    /// Whether a program was started for the batch in hand. A batch holds one command at most, so a second
+    /// request in it is not one the user made, even once the first one's program was joined.
+    private var hasStartedProgram = false
+
+    /// The answer there was no room for, because the interpreter has not taken the one before it.
+    private var owedAnswer: ShellInput?
+
     init(rights: ShellRights) {
         self.rights = rights
     }
@@ -34,8 +41,16 @@ final class ShellEndpoint {
     /// A dead sender can still have requests queued. Never dispatch those requests.
     var isLive: Bool { phase != .ended && output?.isAbandoned == false }
 
+    /// The interpreter's next message. While an answer is still owed there is none: an interpreter that
+    /// asks again before it took its answer waits, and the answers keep the order of the requests.
     func next() -> ShellOutput? {
         guard isLive else { return nil }
+
+        if let owedAnswer {
+            guard send(owedAnswer) else { return nil }
+            self.owedAnswer = nil
+        }
+
         return output?.receiveWithoutWaiting()
     }
 
@@ -43,20 +58,29 @@ final class ShellEndpoint {
         isLive && input?.sendWithoutWaiting(message) == true
     }
 
+    /// Answers the request that ``next()`` gave last, at once or as soon as there is room.
+    func answer(_ reply: ShellInput) {
+        if !send(reply) { owedAnswer = reply }
+    }
+
     /// Admit a single batch. Only the matching boundary permits the next one.
     func submit(_ batch: ShellBytes) -> Bool {
         guard phase == .idle, send(.bytes(batch)) else { return false }
         phase = .processing
+        hasStartedProgram = false
         return true
     }
 
-    /// Starts the program `request` names when this life has the right to it and no other program runs.
+    /// Starts the program `request` names when this life has the right to it and the batch in hand has
+    /// started none.
     func start(_ request: ShellLaunch) -> ShellAdmission {
-        guard phase == .processing, isLive, child == nil else { return .refused(.refused) }
+        guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused) }
 
         switch rights.decision(on: request) {
         case .refused(let reason): return .refused(reason)
-        case .granted(let command, let words): return .started(ForegroundProgram(command, with: words, for: self))
+        case .granted(let command, let words):
+            hasStartedProgram = true
+            return .started(ForegroundProgram(command, with: words, for: self))
         }
     }
 
@@ -66,6 +90,7 @@ final class ShellEndpoint {
         phase = .ended
         input = nil
         output = nil
+        owedAnswer = nil
         child?.stop()
     }
 }

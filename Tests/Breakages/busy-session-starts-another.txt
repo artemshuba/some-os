@@ -4,6 +4,6 @@ build: session-kernel
 test: test-session
 sign: second launch was not refused
 --- old
-        guard phase == .processing, isLive, child == nil else { return .refused(.refused) }
+        guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused) }
 --- new
         guard phase == .processing, isLive else { return .refused(.refused) }

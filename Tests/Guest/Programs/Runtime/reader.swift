@@ -1,8 +1,8 @@
 /// Reads its input in the way its operand names, and says what it got: `echo`, `typed`, `prompt` or
-/// `diagnose`.
+/// `diagnose`. With `fill` it reads nothing and fills both of its streams.
 ///
 /// `InputDemonstration` gives it the operand and the input, and the boot test compares the lines.
-/// Change all three together.
+/// Change all three together. The session test uses some of the operands too (`Tests/UEFI/session.py`).
 @main
 struct Reader {
     /// How many times `typed` reads.
@@ -10,6 +10,9 @@ struct Reader {
 
     /// The status `diagnose` exits with.
     private static let usageStatus: Int32 = 2
+
+    /// How many bytes a console channel holds (`ConsoleChannel`).
+    private static let channelByteCount = 256
 
     static func main() {
         let arguments = CommandLine.arguments
@@ -19,6 +22,7 @@ struct Reader {
         case UInt8(ascii: "e"): echo()
         case UInt8(ascii: "t"): readTyped()
         case UInt8(ascii: "p"): prompt()
+        case UInt8(ascii: "f"): fill()
         default: diagnose()
         }
     }
@@ -56,6 +60,14 @@ struct Reader {
         print("Name: ", terminator: "")
         let name = readLine() ?? "nobody"
         print("hello \(name)")
+    }
+
+    /// Writes as much output as its channel holds, then four times as many diagnostics: with nobody reading,
+    /// it waits with both channels full, and its channel emptied once does not let it finish.
+    private static func fill() {
+        var diagnostics = StandardError()
+        print(String(repeating: "o", count: channelByteCount - 1))
+        print(String(repeating: "e", count: 4 * channelByteCount - 1), to: &diagnostics)
     }
 
     /// Writes to both streams, leaves a line of output unfinished, and exits with a status of its own.

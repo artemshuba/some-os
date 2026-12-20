@@ -363,10 +363,7 @@ struct ShellHost: ~Copyable {
         // Draining or writing may have yielded to a supervisor that revoked this grant.
         guard endpoint.isLive else { return }
 
-        guard endpoint.send(reply) else {
-            result = .failure("shell reply failed: channel full\n")
-            return
-        }
+        endpoint.answer(reply)
 
         // Let Shell finish the command without waiting an extra timer tick for its next message.
         Scheduler.yield()

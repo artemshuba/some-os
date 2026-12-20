@@ -7,7 +7,7 @@ import someOS
 /// The host checks the entire transcript. Drive the timing-sensitive turns on the boot thread.
 enum ShellCheck {
     case unlisted, malformed, noLaunch, noSummary, noPower
-    case failure, busy, partial, blocked, asked, limit, stopRecovery, exit
+    case failure, busy, pair, partial, blocked, filled, asked, limit, stopRecovery, exit
 
     /// Only for a machine with memory for every thread stack.
     case capacity
@@ -15,10 +15,20 @@ enum ShellCheck {
     /// The memory of a machine where stacks run out before page frames: 512 MiB back them all.
     static let capacityMemoryMiB: UInt64 = 700
 
+    /// How many boxes the session starts before the check's last command, where the check counts them.
+    private var launchCount: UInt32 {
+        switch self {
+        case .failure, .busy, .pair: 1
+        case .filled: 2
+        default: 0
+        }
+    }
+
     private var rights: ShellRights {
         var catalog = [ShellProgram.version]
         if self == .failure { catalog.append(.exhaustion) }
         if self == .blocked { catalog.append(.flooder) }
+        if self == .filled { catalog.append(.reader) }
         if self == .asked { catalog.append(.greet) }
         return ShellRights(
             summary: self != .noSummary, catalog: catalog,
@@ -45,6 +55,7 @@ enum ShellCheck {
         case .noPower: submit("shutdown\r", to: first)
         case .failure: submit(.exhaustion, to: first)
         case .busy: askTwice(first, on: &console)
+        case .pair: submit(.pair, to: first)
         case .partial:
             submit("shut", to: first)
             _ = idle(&host, on: &console)
@@ -56,6 +67,8 @@ enum ShellCheck {
             submit("down\r", to: idle(&host, on: &console))
         case .blocked:
             stopWriter(first, in: lives, on: &console)
+        case .filled:
+            fillBothStreams(&host, on: &console)
         case .asked:
             stopReader(first, of: &host, on: &console)
         case .capacity:
@@ -81,8 +94,7 @@ enum ShellCheck {
             let next = idle(&host, on: &console)
             console.drain()
             if self != .partial && self != .blocked && self != .asked && self != .capacity {
-                // The next holder, past the one box these two started.
-                let expected = holder + (self == .failure || self == .busy ? 2 : 1)
+                let expected = holder + launchCount + 1
                 guard DomainRegistry.newHolder() == .domain(expected) else { panic("wrong shell launch count") }
                 guard KernelHoldings.now == before else { panic("shell effect changed live holdings") }
             }
@@ -177,7 +189,8 @@ enum ShellCheck {
     }
 
     /// Serves two requests of one batch by hand. The second one comes while the first one's program still
-    /// waits to be joined, and so does a Ctrl+C, which is too late to change how it ended.
+    /// waits to be joined, and so does a Ctrl+C, which is too late to change how it ended. Both are answered
+    /// before the peer runs again, which has room for one answer only.
     private func askTwice(_ endpoint: ShellEndpoint, on console: inout BootSession) {
         submit(.pair, to: endpoint)
         guard case .request(.launch(let launch)) = receive(from: endpoint),
@@ -196,8 +209,33 @@ enum ShellCheck {
             panic("a late interrupt changed an ending")
         }
 
-        guard endpoint.send(.completion(outcome.reply)) else { panic("no room for the first completion") }
-        wait("peer left the first completion") { endpoint.send(.completion(.refused)) }
+        endpoint.answer(.completion(outcome.reply))
+        endpoint.answer(.completion(.refused))
+        guard endpoint.next() == nil else { panic("served a peer that owes a read") }
+    }
+
+    /// Leaves a program waiting with both of its streams full, then shows everything it wrote, or stops it
+    /// there and shows what it had written.
+    private func fillBothStreams(_ host: inout ShellHost, on console: inout BootSession) {
+        for isStopped in [false, true] {
+            let endpoint = idle(&host, on: &console)
+            submit(.fill, to: endpoint)
+            guard case .request(.launch(let launch)) = receive(from: endpoint),
+                case .started(var program) = endpoint.start(launch)
+            else { panic("cannot start a program with two streams") }
+            let child = program.child
+            wait("program never filled its streams") { child.isWriting }
+
+            if isStopped { program.cancel(on: &console) }
+            let reply = program.finish(on: &console).reply
+
+            switch reply {
+            case .exited(status: 0) where !isStopped: break
+            case .cancelled where isStopped: break
+            default: panic("wrong ending with both streams full")
+            }
+            endpoint.answer(.completion(reply))
+        }
     }
 
     /// Let the shell fail while its program waits for an answer. The host itself must stop the program,
@@ -275,6 +313,11 @@ extension ShellProgram {
     /// Takes memory until it is stopped for it.
     static var exhaustion: ShellProgram {
         ShellProgram(program: .exhaustion, name: "exhaustion", description: "Fill the memory")
+    }
+
+    /// Reads, or fills its streams, as its operand says.
+    static var reader: ShellProgram {
+        ShellProgram(program: .reader, name: "reader", description: "Say what was read", readsInput: true)
     }
 
     /// Writes without end.

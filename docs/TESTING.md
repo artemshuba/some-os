@@ -175,16 +175,19 @@ The firmware can stop before loader entry for modes below 80×25 firmware cells.
 `make test-session` boots a separate EFI composition with a keyboard and a 640×480
 GPU. Its first session runs programs that read, compute and write without end from one
 prompt: a command pasted with its answer and the next command, line endings split between
-owners, Ctrl+C from serial and from the keyboard, Ctrl+D, and more than 4 KiB typed ahead. Another
+owners, Ctrl+D, Ctrl+C while a program waits, computes or writes, both keys from serial and from the
+keyboard, and more than 4 KiB typed ahead. Another
 pastes commands behind a program that fails and behind a fault of the interpreter, and requires that
 only what is typed at the next prompt runs. The
 other sessions exercise surface refusal, a silent terminal, a full stream and a stalled
 presentation. The build checks the linked `swift-apps` inventory before boot.
 The [test peer](../Tests/Guest/Peers/ShellPeer.swift) requests the bundled
 `hello` directly. Other sessions withhold launch, summary or shutdown from
-ordinary commands, and `help` still lists what they withhold. One peer asks for two programs at
-once: the second is refused while the first waits to be joined, and so is a Ctrl+C that comes
-after its exit. At idle boundaries the guest drains pending frames and
+ordinary commands, and `help` still lists what they withhold. One peer asks for two programs in
+one batch. The second is refused while the first waits to be joined, and so is a Ctrl+C that comes
+after its exit. In a session of its own it is refused by the ordinary loop, which reads it once the
+first was joined. Another program waits with its output and its diagnostics full, and both are shown
+whole, or up to where it was stopped. At idle boundaries the guest drains pending frames and
 compares live holdings. Consecutive holder numbers rule out even a short-lived
 child on refusal. The host checks a failing child's output and status before
 the next prompt and successful launch.

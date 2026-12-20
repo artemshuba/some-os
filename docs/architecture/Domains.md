@@ -95,7 +95,7 @@ can stop a launch:
 | --- | --- | --- |
 | The request's framing or a limit is broken | `invalid` | `Invalid command.` |
 | The catalog has no such name. A program the image carries for tests is no exception | `unknown` | `Unknown command. Type help for commands.` |
-| This session may not launch it, or still has a program to join | `refused` | `Permission denied.` |
+| This session may not launch it, or has started a program for this batch already | `refused` | `Permission denied.` |
 | The image does not carry its program | `unavailable` | `This system does not carry the command.` |
 | The kernel has no thread stack for it | `noThread` | `greet: not started:` and the reason |
 | Its address space or image cannot be set up | `notStarted` | The same |
@@ -108,6 +108,12 @@ allocated. The session words the rest, because the reason or a fault's address i
 the interpreter learns only the kind of ending
 ([ShellResult](../../Protocols/ShellSession/Messages.swift)). A refused thread leaves the domain,
 its console writers and its address space returned, and the same command runs once a stack is free.
+
+A batch of input ends with the line, so it holds one command at most, and the session starts one
+program for it at most. An interpreter that asks for a second one is refused, also once the first
+one has ended and was joined. It has room for one answer. The session keeps an answer that does not
+fit and reads nothing more from the interpreter until that answer is taken, so the answers come in
+the order of the requests.
 
 ### Input and control keys
 
@@ -367,9 +373,9 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   program profile, the groups it carries: `direct`, `product`, `efi-test`, `swift-apps` or `empty`;
   a kernel variant is pinned to its profile, and every self-test kernel has one. A kernel carries
   each program in one of its profile's groups, once, in the order of their IDs: the direct programs
-  (IDs 0–15), the version command alone in the product, the command and the `hello` probe in the
-  instrumented EFI kernel, every program in the Swift programs' kernel, and none in the network, the
-  graphics and the early self-test kernels. Every program still has its build rules; a profile
+  (IDs 0–15), the commands `version` and `greet` in the product and the desktop, both with the `hello`
+  probe in the instrumented EFI kernel, every program in the Swift programs' kernel and the session
+  fixture, and none in the network, the other graphics and the early self-test kernels. Every program still has its build rules; a profile
   changes only what is bundled. `Tests/Programs/check-bundle.py` checks each profile's linked kernel
   against IDs it lists by hand. The build makes
   each image by its runtime's rule, fails for a program whose source or script is gone even when an

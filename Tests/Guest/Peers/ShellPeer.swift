@@ -22,6 +22,9 @@ public enum ShellProbe: UInt8 {
     case pair
     case ask
     case starve
+
+    /// Past the line feed, 10, which is what an empty line sends.
+    case fill = 11
 }
 
 /// Keep the real editor and command loop for all ordinary batches.
@@ -61,12 +64,16 @@ public enum ExercisedShell: DomainProgram {
                     try await grant.output.send(.request(.launch(request("version"))))
                     guard case .completion(.noThread) = try await grant.input.receive() else { return }
                 case .pair:
-                    // The second request arrives while the first one's program is not reaped yet.
+                    // Both requests wait in the outbox before either is answered.
                     try await grant.output.send(.request(.launch(request("version"))))
                     try await grant.output.send(.request(.launch(request("version"))))
                     guard case .completion(.exited(status: 0)) = try await grant.input.receive(),
                         case .completion(.refused) = try await grant.input.receive()
                     else { return }
+                case .fill:
+                    let words = [Array("reader".utf8), Array("fill".utf8)]
+                    try await grant.output.send(.request(.launch(ShellLaunch(unchecked: words))))
+                    guard case .completion = try await grant.input.receive() else { return }
                 case .fault:
                     try await grant.output.send(.request(.powerOff))
                     _ = overflow(batch.count)

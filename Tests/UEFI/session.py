@@ -69,8 +69,8 @@ def run_out_of_stacks(port, monitor, root):
 
 def exercise(port, monitor, root):
     through = reader(port)
-    probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "busy", "partial",
-              "blocked", "asked", "limit", "stop recovery", "exit")
+    probes = ("unlisted", "malformed", "no launch", "no summary", "no power", "failed child", "busy", "pair", "partial",
+              "blocked", "filled", "asked", "limit", "stop recovery", "exit")
     for index, case in enumerate(("interactive", "normal", "refused", "silent", "pressure", "stalled", "recovery", *probes, "early fault", "normal", "unready")):
         print(f"EFI session {index + 1} {case}", flush=True)
         if case in ("unready", "early fault"):
@@ -211,6 +211,14 @@ def interact(port, monitor, through, root):
     send("one\rtail\x04")
     expect("end after part of a line", f"one\n[one]\ntail[tail]\nended\n{prompt}")
 
+    ask()
+    press("ctrl-d")
+    expect("end from the keyboard before a name", prompt)
+    send("reader echo\r")
+    expect("second reader", "reader echo\n", "echo\r\n")
+    press("t", "a", "ctrl-d")
+    expect("end from the keyboard after part of a line", f"ta[ta]\nended\n{prompt}")
+
     # Ctrl+C stops a program that waits, whichever source it came from.
     ask()
     send("par")
@@ -230,12 +238,20 @@ def interact(port, monitor, through, root):
     expect("interrupt of a computation", f"^C\n{prompt}")
     expect("command after an interrupt", version)
 
+    send("spinner\r")
+    expect("spinner for the keyboard", "spinner\n", "spinner\r\n")
+    press("ctrl-c")
+    expect("interrupt of a computation from the keyboard", f"^C\n{prompt}")
+
     # And one that writes without end, from which what it wrote is still shown.
-    send("flooder\r")
-    through("flooding the console\r\n", "flooder")
-    send("\x03")
-    reply = through(prompt, "interrupt of a writer")
-    check(reply.count("^C") == 1 and len(reply.partition("^C")[2]) <= 300, repr(reply[-600:]))
+    for source, interrupt in (("serial", lambda: send("\x03")), ("the keyboard", lambda: press("ctrl-c"))):
+        send("flooder\r")
+        through("flooding the console\r\n", "flooder")
+        interrupt()
+        reply = through(prompt, f"interrupt of a writer from {source}")
+        check(reply.count("^C") == 1 and len(reply.partition("^C")[2]) <= 300, repr(reply[-600:]))
+        send("version\r")
+        expect(f"command after a writer stopped from {source}", version)
 
     # Nobody reads more than 4 KiB. The loss is said once, and nothing of it runs.
     send("spinner\r")
@@ -330,13 +346,21 @@ def check_probe(case, reply):
         status = r"filling\nexhaustion: stopped by a fault: [^\n]+\n"
         check(re.fullmatch(status + re.escape(prompt + version + stopped), reply), repr(reply))
         return
+    if case == "filled":
+        # Output and diagnostics are whole the first time. The program stopped with both full adds at most what
+        # fits into the room that showing them makes.
+        whole = "o" * 255 + "\n" + "e" * 1023 + "\n" + prompt + "^C" + "o" * 255 + "\n"
+        check(re.fullmatch(re.escape(whole) + "e{256,512}\n" + re.escape(prompt + version + stopped), reply), repr(reply))
+        return
     expected = {
         "unlisted": prompt + version,
         "malformed": prompt + version,
         "no launch": "version" + denied + help_reply,
         "no summary": "about" + denied + version,
         "no power": "shutdown" + denied + version,
+        # Two requests in one batch start one program, however late the session reads the second.
         "busy": product["banner"] + "\n" + prompt + version,
+        "pair": product["banner"] + "\n" + prompt + version,
         "partial": "shut\n" + prompt + "down\nUnknown command. Type help for commands.\n" + prompt + version,
         "blocked": ("flooding the console\n" * 13)[:256] + "\n\n" + prompt + version,
         "asked": "What is your name?\n\n" + prompt + version,
