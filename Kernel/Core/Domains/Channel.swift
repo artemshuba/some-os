@@ -102,8 +102,8 @@ final class Channel {
         switch side {
         case .send: wakeNow = state.waitToSend(waiter)
         case .receive: wakeNow = state.waitToReceive(waiter)
-        // A channel has no interrupt: the task tries again at once, and finds out.
-        case .interrupt, .completion: wakeNow = waker
+        // A channel has no interrupt and no moments: the task tries again at once, and finds out.
+        case .interrupt, .completion, .deadline: wakeNow = waker
         }
 
         // The channel changed after the task found it full or empty: it tries again at once.

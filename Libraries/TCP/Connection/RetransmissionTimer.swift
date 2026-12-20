@@ -49,12 +49,11 @@ struct RetransmissionTimer {
             return
         }
 
-        noteSilence(now: now)
         self.isProbing = isProbing
         deadline = now.advanced(byNanoseconds: isProbing ? probeInterval ?? timeout : timeout)
     }
 
-    /// Counts the peer as silent from now on, unless it already does.
+    /// Notes that the peer owes an answer from now on, unless it already does.
     mutating func noteSilence(now: TransportInstant) {
         silenceStart = silenceStart ?? now
     }
@@ -92,12 +91,9 @@ struct RetransmissionTimer {
     }
 
     /// Notes that the peer has answered, though it took nothing: its window is closed, and it may stay
-    /// so for ever (RFC 9293, MUST-37).
-    mutating func noteAnswer(now: TransportInstant) {
-        if silenceStart != nil {
-            silenceStart = now
-        }
-
+    /// so for ever (RFC 9293, MUST-37). It owes nothing until the next probe, however long that waits.
+    mutating func noteAnswer() {
+        silenceStart = nil
         expiryCount = 0
     }
 

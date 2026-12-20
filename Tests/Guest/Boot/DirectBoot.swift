@@ -45,6 +45,7 @@
             ChannelDemonstration.run(writingTo: &machine.console)
             ContainmentDemonstration.run(writingTo: &machine.console)
             SupervisionDemonstration.run(writingTo: &machine.console)
+            DeadlineDemonstration.run(writingTo: &machine.console)
             ClockDemonstration.run(over: machine.clock, writingTo: &machine.console)
             BufferDemonstration.run(writingTo: &machine.console)
             DriverDemonstration.run(

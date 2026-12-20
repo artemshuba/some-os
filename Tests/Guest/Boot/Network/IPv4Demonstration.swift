@@ -8,82 +8,74 @@
     /// Only time and counters cross the boot thread. The peer checks all packet bytes.
     /// - Context: Boot thread under the kernel lock. Sleeping yields to both domains.
     enum IPv4Demonstration {
+        /// The time on the service's clock, which the boot thread sets.
+        private final class SetTime {
+            var nanoseconds: UInt64 = 0
+        }
+
+        private static let second: UInt64 = 1_000_000_000
+
+        /// How long the service is left alone at a deadline, so that only the deadline can wake it.
+        private static let quietTicks = BootTicks.ticksPerSecond / 2
+
+        /// How often the counts are asked for before an exchange counts as stalled.
+        private static let questionLimit = 10 * BootTicks.ticksPerSecond
+
         /// Exercises the same port twice with independent driver and service grants.
         static func run(_ port: VirtioPort, console: inout Drivers.Console) -> Bool {
             for number in 1...2 {
-                let life = IPv4Life()
+                let time = SetTime()
+                let life = IPv4Life(clock: DomainClock { time.nanoseconds })
                 let supervisor = Supervisor(TypedDomain(name: NetworkDevice.name))
                 supervisor.start(NetworkDevice.self) { life.start($0, port: port) }
-                let complete = exchange(life, number: number, console: &console)
+                let complete = exchange(life, time, number: number, console: &console)
                 supervisor.stop()
                 supervisor.join()
-                let stopped = complete && stoppedWithDriver(life)
-                life.clock = nil
-                guard life.client.join().isFinish, supervisor.recentEndings.first?.isStop == true,
-                    port.isQuiet, life.balanced
-                else {
+
+                guard life.endsWithItsDriver() else {
+                    console.writeDiagnostic("ip: service outlived link\n")
+                    return false
+                }
+
+                guard supervisor.recentEndings.first?.isStop == true, port.isQuiet else {
                     console.writeDiagnostic("ip: teardown failed\n")
                     return false
                 }
 
                 guard complete else { return false }
-                guard stopped else {
-                    console.writeDiagnostic("ip: service outlived link\n")
-                    return false
-                }
             }
 
             console.writeDiagnostic("ip: two clean lives\n")
             return true
         }
 
-        /// Keep the publisher alive until the service observes that the driver is gone.
-        /// Close the clock in the caller even on failure so a broken service can still join.
-        private static func stoppedWithDriver(_ life: IPv4Life) -> Bool {
-            guard life.clock?.sendWithoutWaiting(62_000_000_000) == true else { return false }
-
-            for _ in 0..<BootTicks.ticksPerSecond {
-                if life.progress?.isAbandoned == true { return true }
-                Scheduler.sleep(ticks: 1)
-            }
-
-            return false
-        }
-
-        /// Freeze time between milestones. The peer waits for the expiry acknowledgement
-        /// before sending the next UDP datagram and ignores the first resolution request.
-        private static func exchange(_ life: IPv4Life, number: Int, console: inout Drivers.Console) -> Bool {
-            let second: UInt64 = 1_000_000_000
-            var time: UInt64 = 0
-            var ready = false
-            var expired = false
+        /// Freeze time between milestones. The peer waits for the expiry mark before sending the next
+        /// UDP datagram and ignores the first resolution request.
+        private static func exchange(
+            _ life: IPv4Life, _ time: SetTime, number: Int, console: inout Drivers.Console
+        ) -> Bool {
+            var isReady = false
             var sent = 0
-            guard life.clock?.sendWithoutWaiting(time) == true else { return false }
 
-            for _ in 0..<(10 * BootTicks.ticksPerSecond) {
-                Scheduler.sleep(ticks: 1)
-                guard let counts = life.progress?.receiveWithoutWaiting() else {
-                    if life.progress?.isAbandoned == true { break }
-                    continue
-                }
-
+            for _ in 0..<questionLimit {
+                guard let counts = life.counts() else { break }
                 sent = counts.transmitted
 
-                if !ready {
-                    ready = true
+                if !isReady {
+                    isReady = true
                     mark("ip: ready ", number, console: &console)
-                } else if time == 0 && sent == 5 && counts.dropped == 1 {
-                    time = 60 * second
-                } else if time == 60 * second && !expired {
-                    expired = true
+                } else if time.nanoseconds == 0 && sent == 5 && counts.dropped == 1 {
+                    time.nanoseconds = 60 * second
                     mark("ip: expired ", number, console: &console)
-                } else if expired && sent == 6 {
-                    time = 61 * second
-                } else if sent == 9 {
-                    return counts.received == 9 && counts.dropped == 1 && time == 61 * second
-                }
+                } else if time.nanoseconds == 60 * second && sent == 6 {
+                    time.nanoseconds = 61 * second
+                    Scheduler.sleep(ticks: quietTicks)
 
-                guard life.clock?.sendWithoutWaiting(time) == true else { break }
+                    // The answer tells what was sent before the question woke the service.
+                    guard let retried = life.counts(), retried.transmitted > sent else { break }
+                } else if sent == 9 {
+                    return counts.received == 9 && counts.dropped == 1 && time.nanoseconds == 61 * second
+                }
             }
 
             mark("ip: stalled after TX ", sent, console: &console)

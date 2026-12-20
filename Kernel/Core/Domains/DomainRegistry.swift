@@ -6,7 +6,7 @@ import Support
 /// The allocation hooks find the arena a freed pointer lies in here, and the executor the typed
 /// domain a job belongs to. Every capability's operation looks its slot up here, for the holder
 /// acting, and a domain's end closes every slot it held. The scheduler finds here the lines whose
-/// interrupts it delivers.
+/// interrupts it delivers and the clocks whose moments it looks for.
 ///
 /// - Context: Thread, as kernel code; nothing here may be used in any other.
 enum DomainRegistry {
@@ -29,6 +29,9 @@ enum DomainRegistry {
 
         /// The device lines adopted for driver domains, in the order they were.
         var lines: [DeviceLine] = []
+
+        /// The clocks that have waits to end, in the order their first wait came.
+        var clocksWaitedOn: [DomainClock] = []
     }
 
     /// The most open slots a domain may be charged for, those it minted wherever they are now: what
@@ -160,7 +163,7 @@ enum DomainRegistry {
         content.map(closeEndpoint)
     }
 
-    /// Ends `holder`'s part in every channel and device line: forgets its waiting tasks and
+    /// Ends `holder`'s part in every channel, clock and device line: forgets its waiting tasks and
     /// disables its lines, then closes every slot it held but those in `lent`, waking the other ends.
     /// Its devices are reset first, whatever their slots' places in the table: an attached buffer
     /// whose slot closes with them, or with a message that never arrives, then goes straight back,
@@ -204,9 +207,29 @@ enum DomainRegistry {
         unsafe state.lines.filter { $0.pendingBit & pending != 0 }
     }
 
+    // MARK: - Clocks
+
+    /// The clocks that have waits to end.
+    static var clocksWaitedOn: [DomainClock] {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.clocksWaitedOn
+    }
+
+    /// Adds `clock`, whose first wait has come, to those the scheduler looks at.
+    static func startLooking(at clock: DomainClock) {
+        // Valid by the discipline on `state`: thread context, in kernel code.
+        unsafe state.clocksWaitedOn.append(clock)
+    }
+
+    /// Takes `clock`, which has no waits, from those the scheduler looks at.
+    static func stopLooking(at clock: DomainClock) {
+        // Valid for the same reason.
+        unsafe state.clocksWaitedOn.removeAll { $0 === clock }
+    }
+
     // MARK: - Waits
 
-    /// A new id for a channel or interrupt wait.
+    /// A new id for a wait on a channel, an interrupt line or a clock.
     static func newWaitID() -> UInt64 {
         // Valid by the discipline on `state`: thread context, in kernel code.
         defer { unsafe state.nextWaitID += 1 }

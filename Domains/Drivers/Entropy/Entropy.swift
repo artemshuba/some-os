@@ -14,6 +14,8 @@ import someOS
 /// The kernel runs it under a supervisor that starts each life on a fresh grant. The first life is
 /// told to fault: it gives the device a page and faults on purpose before it takes it back, so that
 /// the kernel must reset the device and take the page back before the next life's grant is made.
+///
+/// A life whose grant has a place to send a seed to does only that.
 public enum Entropy: DomainProgram {
     public static let name: StaticString = "entropy"
 
@@ -27,6 +29,9 @@ public enum Entropy: DomainProgram {
     /// writes one request across a chain of two descriptors.
     private static let halves = 2
 
+    /// The bytes of each half of a seed.
+    private static let wordByteCount = 8
+
     /// The FNV-1a hash's starting value, for 64 bits: what tells two fills apart without keeping
     /// the first (Fowler, Noll and Vo's published parameters).
     private static let hashOffsetBasis: UInt64 = 0xcbf2_9ce4_8422_2325
@@ -35,7 +40,9 @@ public enum Entropy: DomainProgram {
     private static let hashPrime: UInt64 = 0x100_0000_01b3
 
     public static func run(_ grant: borrowing EntropyGrant) async {
-        if grant.faultsOnPurpose {
+        if grant.seeds != nil {
+            await sendSeed(grant)
+        } else if grant.faultsOnPurpose {
             await faultWithAPageOut(grant)
         } else {
             await fillThreeTimes(grant)
@@ -115,6 +122,50 @@ public enum Entropy: DomainProgram {
             asExpected
                 ? "the device filled 4 KiB with random bytes, \(fills) times, each different"
                 : "the device filled its page short, with zeros only, or as the time before")
+    }
+
+    /// Has the device fill a page, and sends its first bytes as a seed. Sends nothing when the device
+    /// wrote less, or only zeros.
+    private static func sendSeed(_ grant: borrowing EntropyGrant) async {
+        guard let page = try? grant.allowance.take(pages: allowancePages) else {
+            return
+        }
+
+        var chain = VirtioWritableChain()
+        let byteCount = page.byteCount
+        let whole = chain.add(page)
+        chain.deviceWrites(whole, bytes: 0..<byteCount)
+
+        guard let request = try? grant.device.submit(chain), var used = try? await request.completion(),
+            used.writtenByteCount == byteCount
+        else {
+            return
+        }
+
+        var filled = used.take(whole)
+        let seed: (UInt64, UInt64)? = filled.withMutableBytes { bytes in
+            guard holdsANonZeroByte(bytes.span) else {
+                return nil
+            }
+
+            let words = (word(of: bytes.span, at: 0), word(of: bytes.span, at: wordByteCount))
+
+            // The seed is a secret, and the page goes back to the kernel.
+            for index in bytes.indices {
+                bytes[index] = 0
+            }
+
+            return words
+        }
+
+        if let seed {
+            try? await grant.seeds?.send(Pair(seed.0, seed.1))
+        }
+    }
+
+    /// The word of ``wordByteCount`` bytes at `offset`.
+    private static func word(of bytes: Span<UInt8>, at offset: Int) -> UInt64 {
+        (0..<wordByteCount).reduce(0) { $0 << UInt8.bitWidth | UInt64(bytes[offset + $1]) }
     }
 
     /// Gives the device a page whose two segments the device writes overlap; returns whether the

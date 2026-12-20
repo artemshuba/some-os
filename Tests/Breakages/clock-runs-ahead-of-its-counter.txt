@@ -1,0 +1,9 @@
+why: A clock rounds its counter up, so a wait may end before its deadline.
+file: Kernel/Support/Time/CounterSpan.swift
+build: build-host-tests
+test: test-host FILTER=SupportTests
+sign: Test countsTakeWholeNanosecondsRoundedDown() recorded an issue
+--- old
+        let part = rest * nanosecondsPerSecond / countsPerSecond
+--- new
+        let part = (rest * nanosecondsPerSecond + countsPerSecond - 1) / countsPerSecond

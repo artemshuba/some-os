@@ -7,6 +7,7 @@ struct IPv4Header: Equatable {
 
     /// The numbers of the protocols carried (IANA, "Protocol Numbers").
     static let icmp: UInt8 = 1
+    static let tcp: UInt8 = 6
     static let udp: UInt8 = 17
 
     /// The version in the first byte's upper half.

@@ -1,0 +1,12 @@
+why: A connection whose peer has closed would never be closed here, and keep its place for good.
+file: Domains/Services/NetworkService/ConnectionTable+Echo.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: no end of the stream
+--- old
+            case .finished, .broken:
+                release(connection)
+                return
+--- new
+            case .finished, .broken:
+                return

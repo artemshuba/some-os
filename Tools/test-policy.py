@@ -172,7 +172,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
     covered = set(evidence.get(inventory.get("INCLUDES"), ())) & paths
     areas, _, _ = inventory["plan"](paths, recipes, covered)
     features = {goal for area in areas for goal in inventory["RULES"][area]
-                if goal in {"test-layers", "test-net", "test-swift-apps"}}
+                if goal in {"test-layers", "test-net", "test-swift-apps", "test-tcp"}}
     build = bool(paths & (BUILD_INPUTS | BUILD_CHECKS))
     for path in areas.pop(fallback, []):
         if path in PLANNER or path == "Tools/check-breakages.py" or (

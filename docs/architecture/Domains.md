@@ -516,8 +516,8 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
   and the asker sees `.closed`.
 - **Its end.** The domain has finished when its first task returns, or a fault or a stop has ended
   one of its jobs, or a stop came between them. Its thread drops the jobs left
-  and refuses, and counts, any that reach it later; drops its waiting tasks from every channel it
-  holds a slot of, so that none is woken into a freed arena; closes every slot it held; leaves the
+  and refuses, and counts, any that reach it later; drops its waiting tasks from every channel and
+  clock it holds a slot of, so that none is woken into a freed arena; closes every slot it held; leaves the
   registry; gives the arena's frames back whole with whatever it still held (`Heap.end`, which reads
   only the region's header, never written after the region is added, so a job abandoned in the
   middle of an allocation cannot mislead it); and ends. `join` says `finished`, the fault, or
@@ -560,6 +560,18 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
   cancellation removes its waiter and the wait throws `cancelled`. Closing every sender ends a
   receiver's wait with `closed`; closing the receiver ends the senders' and closes the slots of the
   messages it never took.
+- **Clocks.** A [MonotonicClock](../../Kernel/someOS/MonotonicClock.swift) in a domain's grant lets
+  it read a time in nanoseconds that never goes back, and wait for a moment on it. Its kernel side,
+  [DomainClock](../../Kernel/Core/Domains/DomainClock.swift), reads the system counter, or the time a
+  kernel test sets. `sleep(until:)` suspends a task. `Receiver.receive(until:on:)` waits for a
+  message and returns nil when the deadline came first, so one task can wait for events and for the
+  nearest of its own deadlines, which may move closer each time. A grant is only lent, so a second
+  task could not take the clock from it. With a deadline, the receiver checks for a queued message
+  first, then cancellation, then the deadline, both on entry and when it resumes. A deadline is a
+  lower bound. The scheduler looks at the clocks at each switch, usually once a tick. A wait with a
+  deadline leaves its waker in the channel alone. The clock keeps the wait's id
+  and the channel's slot, and ends the wait there as a cancellation does, so the task wakes once. A
+  task that a message woke takes its deadline back from the clock.
 - **Its console.** `Console.write` reaches `DomainServices` with the slot name; the line goes
   through the slot's console channel as a box's does, and a closed slot writes nothing. A console
   channel counts its slots, a capability handed on included, and closes when the last closes. The

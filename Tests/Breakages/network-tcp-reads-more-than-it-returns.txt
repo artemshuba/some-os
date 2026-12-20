@@ -1,0 +1,9 @@
+why: Bytes read without room to send them back would be gone, and the stream would go on without them.
+file: Domains/Services/NetworkService/ConnectionTable+Echo.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: wrong bytes
+--- old
+            switch read(from: connection, atMost: room, into: &buffer) {
+--- new
+            switch read(from: connection, into: &buffer) {

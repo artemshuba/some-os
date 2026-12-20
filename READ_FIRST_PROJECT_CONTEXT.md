@@ -81,6 +81,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make run-fresh` | As `make run`, with a new disk, which later runs then keep. What was on the old one is lost. |
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
 | `make test-net` | Checks VirtIO Net, ARP, ICMP and UDP over loopback, including overload, expiry and restart. |
+| `make test-tcp` | Checks TCP connections to the network service with a scripted peer and with sockets of the host, across a driver fault. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected PHASE=dev` | Run development checks for the changed areas. Add `BASE=HEAD` for uncommitted edits only. |
@@ -261,7 +262,9 @@ N1 exercises an optional [VirtIO network device](docs/architecture/Networking.md
 dedicated direct boot. A typed driver and its client exchange Ethernet frames on
 bounded channels. N2 connects the [IPv4 service](docs/architecture/Networking.md#ipv4-service)
 to this link with a controlled monotonic clock. The host checks ARP, ICMP Echo
-and UDP Echo on both sides of a driver restart.
+and UDP Echo on both sides of a driver restart. The service waits for events and deadlines and also
+takes TCP connections, which `make test-tcp` checks on the hardware clock with a scripted peer
+and with ordinary sockets of the host.
 
 ### Software graphics
 

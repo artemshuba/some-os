@@ -44,13 +44,19 @@ package protocol KernelServices: AnyObject, Sendable {
     /// A new id for a wait, which its cancellation names.
     func newWaitID() -> UInt64
 
-    /// Registers the running task as waiting on `side` of what `slot` names, a channel or an
-    /// interrupt line; `waker` is handed back once, to wake it, unless its domain ends first.
-    func wait(_ waker: TaskWaker, id: UInt64, _ side: WaitSide, on slot: SlotName)
+    /// Registers the running task as waiting on `side` of what `slot` names, a channel, an
+    /// interrupt line or a clock; `waker` is handed back once, to wake it, unless its domain ends
+    /// first. With a `deadline`, its clock takes the wait out of what `slot` names when the moment
+    /// comes, as ``cancelWait(id:on:)`` does.
+    func wait(_ waker: TaskWaker, id: UInt64, _ side: WaitSide, on slot: SlotName, until deadline: WaitDeadline?)
 
     /// Takes the wait `id` out of what `slot` names and wakes its task; does nothing when it was
-    /// woken already.
+    /// woken already. On the clock of a wait's deadline, it forgets the deadline and wakes nobody.
     func cancelWait(id: UInt64, on slot: SlotName)
+
+    /// The time on the clock of `clock`, the caller's, in nanoseconds since its start; nil when the
+    /// caller does not hold that slot.
+    func readClock(_ clock: SlotName) -> UInt64?
 
     /// Enables the interrupt line of `slot`, the caller's, so that its next interrupt is delivered;
     /// returns false when the caller does not hold that slot.

@@ -71,6 +71,27 @@ final class InterfaceBench {
             payload.span, from: port, to: SampleNetwork.endpoint(address, destinationPort), into: &span, now: now)
     }
 
+    /// Has the interface carry a TCP segment, or returns nil when it is lost.
+    func sendSegment(_ segment: [UInt8], to address: [UInt8]) -> Sent? {
+        clearOutput()
+        var span = output.mutableSpan
+        let transmission = interface.sendSegment(
+            segment.span, to: SampleNetwork.address(address), into: &span, now: now)
+        return transmission.map(sent)
+    }
+
+    func prepareRoute(to address: [UInt8]) -> RouteReadiness {
+        interface.prepareRoute(to: SampleNetwork.address(address), now: now)
+    }
+
+    func doubtRoute(to address: [UInt8]) {
+        interface.doubtRoute(to: SampleNetwork.address(address), now: now)
+    }
+
+    func takeRouteChange() -> Bool {
+        interface.takeRouteChange()
+    }
+
     /// Everything the interface has to send now, as its owner would take it.
     func drain() -> [Sent] {
         var packets: [Sent] = []

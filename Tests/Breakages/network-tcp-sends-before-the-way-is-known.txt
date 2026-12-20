@@ -1,0 +1,11 @@
+why: A segment made while its neighbor is being asked for would be lost, and come again only a second later.
+file: Domains/Services/NetworkService/NetworkStack.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: no answer to a SYN
+--- old
+                connections?.postponeNext()
+                continue
+--- new
+                _ = connections?.nextSegment(into: &buffer, now: moment)
+                continue

@@ -236,7 +236,9 @@ imports the module and the kernel links the archive.
   cancellation handler takes the entry off instead and resumes it with `CancellationError`;
   whoever takes it off resumes it, once. A deadline too far to count never comes; only
   cancellation ends that sleep. `Task.sleep(for:)` is the kernel's extension over the clock, since
-  Swift's own is unavailable in Embedded Swift.
+  Swift's own is unavailable in Embedded Swift. A typed domain waits on a clock it was granted
+  instead (see [Clocks](Domains.md#communication)): beside `KernelClock.wakeDue`, the scheduler
+  calls `DomainClock.wakeDue()`, which reads only the clocks that have waits.
 - **A task never blocks or switches its thread.** `Scheduler.yield`, `sleep`, `Event.wait` and
   `join` panic while the executor runs a job, before they change anything: blocking the thread
   would stop every task, the one that would wake it included, and switching away mid-job would
@@ -245,7 +247,7 @@ imports the module and the kernel links the archive.
   panics, `memset_s`, `strlen` and `strncpy`; its diagnostics (`puts`, `vprintf`, `vsnprintf`)
   come only before an abort, and panic. They are in `RuntimeSupport.swift`.
 - **Handlers stay out.** `make test-exception-paths` refuses any path from the vector table to the
-  executor, the clock, `TaskSleepers`, or the runtime's `swift_task…`, `swift_job…`,
+  executor, the clocks, `TaskSleepers`, or the runtime's `swift_task…`, `swift_job…`,
   `swift_continuation…` and `swift_asyncLet…`.
 
 ## Current constraints
@@ -257,6 +259,7 @@ imports the module and the kernel links the archive.
 | An event remembers at most one signal. A broadcast wakes only current waiters. | A semaphore's count. |
 | One kernel executor thread serves global jobs. A long job can delay other kernel tasks. Domain jobs run on their own domain threads. | A task that must run on time, or tasks on several CPUs. |
 | A task's deadline is looked at only at switches; no one-shot timer for the nearest one. | A task that must wake on time to less than a tick. |
+| Filing a sleep or taking one back searches a sorted array, in a time that grows with the tasks that wait on the same list. | Many domains on one clock, or many sleeping tasks in one: a heap. |
 | The concurrency runtime's diagnostics panic with a fixed reason; its own message is lost. | Debugging the runtime itself. |
 | A thread stack is 16 KiB, fixed, and its slot's frames are never given back to the frame allocator. | Many short-lived threads, or one that needs a deep stack. |
 | The boot thread's stack is the boot stack, and it has no slot. | Never, unless the boot thread ends. |

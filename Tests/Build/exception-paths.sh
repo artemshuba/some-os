@@ -4,10 +4,10 @@
 # `interrupt_entry`, and fails if it reaches `posix_memalign` or `free`, the heap's hooks; the
 # scheduler, which is `arch_switch_context` and every function of `Scheduler`, `Event`,
 # `KernelThread`, `RunQueue` and `WaitQueue`; the executor, which is every function of
-# `KernelExecutor`, `KernelClock` and `TaskSleepers` and every task entry point of the concurrency
-# runtime, `swift_task…`, `swift_job…`, `swift_continuation…`, `swift_asyncLet…`; or a function
-# that calls through a register (`blr`), whose target the walk cannot know. Prints the chain of
-# callers on a failure.
+# `KernelExecutor`, `KernelClock`, `DomainClock` and `TaskSleepers` and every task entry point of
+# the concurrency runtime, `swift_task…`, `swift_job…`, `swift_continuation…`, `swift_asyncLet…`; or
+# a function that calls through a register (`blr`), whose target the walk cannot know. Prints the
+# chain of callers on a failure.
 #
 # A node is a function symbol (`F` in the symbol table); a label inside a function belongs to it.
 # An edge is a direct branch from one function to another: b, bl, b.<cond>, cbz, cbnz, tbz, tbnz.
@@ -37,7 +37,7 @@ SWITCH=arch_switch_context
 # demangled name holds one, a specialization or a closure of theirs included, is theirs. The
 # runtime's task entry points are C++ and C names, matched as they are in the symbol table; the
 # executor's hook, `swift_task_enqueueGlobalImpl`, is one of them.
-SCHEDULER_TYPES='Core\.(Scheduler|Event|KernelThread|KernelExecutor|KernelClock)|Support\.(RunQueue|WaitQueue|TaskSleepers)'
+SCHEDULER_TYPES='Core\.(Scheduler|Event|KernelThread|KernelExecutor|KernelClock|DomainClock)|Support\.(RunQueue|WaitQueue|TaskSleepers)'
 RUNTIME_TASK_NAMES='^swift_(task|job|continuation|asyncLet)'
 
 mkdir -p "$scratch"

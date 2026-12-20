@@ -1,0 +1,9 @@
+why: A clock keeps the waits of a domain that has ended, and wakes its tasks in an arena that is gone.
+file: Kernel/Core/Domains/DomainClock.swift
+build: build
+test: test-boot
+sign: domain sleeper: its first life did not fault, or its clock kept the wait
+--- old
+        waits.removeAll { $0.holder == holder }
+--- new
+        _ = holder

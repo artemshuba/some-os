@@ -20,8 +20,11 @@ public struct InterfaceLimits: Equatable, Sendable {
     public let requestCount: Int
 
     /// These limits, or nil when one is zero or negative, or when there are not more neighbors than
-    /// held datagrams: every neighbor asked for has a datagram waiting, and one place more means
-    /// that a known address survives all of them.
+    /// held datagrams: a neighbor is asked for each of those, and one place more means that a known
+    /// address survives all of them.
+    ///
+    /// The places left over are what ``IPv4Interface/prepareRoute(to:now:)`` may ask for neighbors with.
+    /// With no more than one, only hosts whose addresses are known already take TCP segments.
     public init?(
         neighborCount: Int = 32, heldDatagramCount: Int = 4, neighborLifetimeNanoseconds: UInt64 = 60_000_000_000,
         requestIntervalNanoseconds: UInt64 = 1_000_000_000, requestCount: Int = 3

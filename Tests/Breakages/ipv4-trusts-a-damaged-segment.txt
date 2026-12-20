@@ -1,0 +1,9 @@
+why: A segment damaged on its way would reach a connection, and wrong bytes its stream.
+file: Libraries/IPv4/IPv4Interface.swift
+build: build-host-tests
+test: test-host FILTER=IPv4Tests
+sign: Test aSegmentWithAWrongByteIsDropped() recorded an issue
+--- old
+        guard SegmentChecksum.isRight(in: segment, from: header.source, to: header.destination) else {
+--- new
+        guard SegmentChecksum.leastSegmentByteCount > 0 else {

@@ -11,6 +11,9 @@ struct SlotQueue {
 
     private var count = 0
 
+    /// The slot whose turn is next, or nil when none waits.
+    var first: Int? { count > 0 ? Int(storage[start]) : nil }
+
     /// An empty queue for slots below `slotCount`.
     init(slotCount: Int) {
         storage = [Int32](repeating: 0, count: slotCount)

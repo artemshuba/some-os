@@ -82,7 +82,7 @@ let package = Package(
         ),
         .testTarget(
             name: "IPv4Tests",
-            dependencies: ["IPv4", "Ethernet"],
+            dependencies: ["IPv4", "Ethernet", "TCP"],
             path: "Tests/LibraryTests/IPv4"
         ),
         .target(

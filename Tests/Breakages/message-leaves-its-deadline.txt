@@ -1,0 +1,9 @@
+why: A wait that a message ended leaves its deadline with the clock, one more for each message.
+file: Kernel/someOS/ChannelWait.swift
+build: build
+test: test-boot
+sign: clocks: a message left the deadline of its wait with the clock
+--- old
+            services.cancelWait(id: id, on: deadline.clock)
+--- new
+            _ = deadline

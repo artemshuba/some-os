@@ -63,6 +63,24 @@ final class TableBench {
         }
     }
 
+    /// Where the next segment goes, or nil when there is none now.
+    func nextDestination() -> UInt32? {
+        table.nextDestination(now: now)
+    }
+
+    /// Takes everything the table has to send now. Returns for each segment whether the way is in doubt.
+    func drainDoubts() -> [Bool] {
+        var doubts: [Bool] = []
+        var output = [UInt8](repeating: 0, count: limits.connection.outputByteCount)
+        var span = output.mutableSpan
+
+        while let sent = table.nextSegment(into: &span, now: now) {
+            doubts.append(sent.doubtsRoute)
+        }
+
+        return doubts
+    }
+
     /// Changes the table through one of its own calls.
     func use<Result>(_ body: (inout ConnectionTable) -> Result) -> Result {
         body(&table)

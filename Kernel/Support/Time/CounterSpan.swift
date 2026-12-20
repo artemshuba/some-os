@@ -1,6 +1,6 @@
-/// How a span of time is counted on a counter of a given frequency, rounded so that a wait of that
-/// many counts is never shorter than the span: the arithmetic of a task's sleep by the hardware
-/// counter.
+/// How a span of time is counted on a counter of a given frequency, and how long a count is. A span
+/// rounds up to counts and a count rounds down to time, so a wait is never shorter than what was
+/// asked: the arithmetic of a task's sleep by the hardware counter, and of a clock over it.
 ///
 /// Every result saturates at `UInt64.max` instead of trapping: a deadline that far away never comes,
 /// which suits a sleep nobody expects to end except by cancellation.
@@ -36,5 +36,22 @@ public enum CounterSpan {
     public static func deadline(from start: UInt64, adding counts: UInt64) -> UInt64 {
         let (deadline, overflowed) = start.addingReportingOverflow(counts)
         return overflowed ? .max : deadline
+    }
+
+    /// The nanoseconds that `counts` of a counter that advances `countsPerSecond` times a second have
+    /// taken: rounded down, `UInt64.max` when they do not fit.
+    ///
+    /// Whole seconds and the counts left over are converted apart: the product of every count and
+    /// 10^9 would overflow within minutes of the counter's start. The rest is less than a second's
+    /// counts, so its product fits in 64 bits for any 32-bit frequency.
+    ///
+    /// - Precondition: `countsPerSecond` is at least 1, and fits in 32 bits.
+    public static func nanoseconds(ofCounts counts: UInt64, countsPerSecond: UInt64) -> UInt64 {
+        let (seconds, rest) = counts.quotientAndRemainder(dividingBy: countsPerSecond)
+        let part = rest * nanosecondsPerSecond / countsPerSecond
+        let (whole, wholeOverflowed) = seconds.multipliedReportingOverflow(by: nanosecondsPerSecond)
+        let (total, totalOverflowed) = whole.addingReportingOverflow(part)
+
+        return wholeOverflowed || totalOverflowed ? .max : total
     }
 }

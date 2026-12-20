@@ -110,7 +110,7 @@ PL031 so.
    `DeviceLineState` tracks these three states and the waiting tasks under the kernel lock. The handler disables the
    line, sets its bit in the pending set and completes it, and returns "preempt", as a tick does.
    At the next switch on any core, `DeviceLine.deliverPending()` takes the set, beside
-   `KernelClock.wakeDue`, and an armed line is marked fired and wakes its waiters. A level line the
+   `KernelClock.wakeDue` and `DomainClock.wakeDue`, and an armed line is marked fired and wakes its waiters. A level line the
    device still holds is taken again only when the driver's next `next()` enables it.
 5. **Ends.** A domain's end forgets its waiting tasks on the line and disables it
    (`SlotContent.holderEnded`), on a slot lent to the next life too; closing the slot does the same

@@ -130,20 +130,21 @@ class SelectionTests(unittest.TestCase):
                      "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
                      "Tests/Guest/Boot/Network/NetworkLife.swift", "Tests/Guest/Boot/Network/NetworkObservations.swift",
                      "Tests/Guest/Boot/Network/IPv4Demonstration.swift", "Tests/Guest/Boot/Network/IPv4Life.swift",
+                     "Tests/Guest/Boot/Network/TransportDemonstration.swift", "Tests/Network/tcp.py",
                      "Domains/Drivers/NetworkDevice/Adapter.swift",
                      "Domains/Services/NetworkService/NetworkService.swift",
                      "Tests/Guest/Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
             _, targets, count = plan([path])
-            self.assertEqual(count, 2)
-            self.assertTrue({"test-net", "test-host", "test-hosted-seam"} <= set(targets))
+            self.assertEqual(count, 4)
+            self.assertTrue({"test-net", "test-tcp", "test-host", "test-hosted-seam"} <= set(targets))
         for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
             self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
 
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
-        self.assertEqual(count, 19)
-        for target in ("test-host", "test-hosted-seam", "test-net", "test-graphics", "test-layers"):
+        self.assertEqual(count, 21)
+        for target in ("test-host", "test-hosted-seam", "test-net", "test-tcp", "test-graphics", "test-layers"):
             self.assertEqual(targets.count(target), 1)
 
     def test_storage_and_disk_cover_their_consumers(self):
