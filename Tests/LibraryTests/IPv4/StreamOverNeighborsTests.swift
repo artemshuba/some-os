@@ -22,7 +22,7 @@ struct StreamOverNeighborsTests {
             table = ConnectionTable(
                 localAddress: SampleNetwork.address(SampleNetwork.host).rawValue, secret: try #require(secret),
                 limits: limits)
-            table.listen(on: 7)
+            table.listen(on: 7, connectionLimit: limits.connectionCount)
             segment = [UInt8](repeating: 0, count: connection.outputByteCount)
         }
 
@@ -81,7 +81,7 @@ struct StreamOverNeighborsTests {
             return sent + bench.drain()
         }
 
-        func nextChange() -> ConnectionID? { table.nextChange() }
+        func accept() -> ConnectionID? { table.accept(on: 7) }
 
         func write(_ bytes: [UInt8], to id: ConnectionID) -> WriteOutcome { table.write(bytes.span, to: id) }
     }
@@ -105,7 +105,7 @@ struct StreamOverNeighborsTests {
         let answer = try #require(host.drain().first)
         let initial = Self.sequence(of: answer.packet)
         try host.receive(Self.acknowledge, sequence: 100, acknowledgment: initial &+ 1)
-        let connection = try #require(host.nextChange())
+        let connection = try #require(host.accept())
 
         #expect(host.write(SamplePackets.data(1460), to: connection) == .accepted(1460))
         #expect(host.drain().map { Self.sequence(of: $0.packet) } == [initial &+ 1])

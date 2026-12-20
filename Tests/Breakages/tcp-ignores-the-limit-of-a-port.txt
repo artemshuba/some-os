@@ -1,0 +1,9 @@
+why: A server that accepts nothing would take every place, and the servers of other ports would get no connection.
+file: Libraries/TCP/Table/ConnectionTable.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test aPortThatAcceptsNothingLeavesPlacesToOthers() recorded an issue
+--- old
+        guard listeners[listener].connectionCount < listeners[listener].connectionLimit,
+--- new
+        guard listeners[listener].connectionLimit > 0,

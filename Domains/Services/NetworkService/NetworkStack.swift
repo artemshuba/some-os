@@ -39,7 +39,7 @@ struct NetworkStack: ~Copyable {
         if let transport = grant.transport {
             connections = ConnectionTable(
                 localAddress: configuration.address.rawValue, secret: transport.secret, limits: transport.limits)
-            connections?.listen(on: Self.echoPort)
+            connections?.listen(on: Self.echoPort, connectionLimit: transport.limits.connectionCount)
             segment = Array(repeating: 0, count: transport.limits.connection.outputByteCount)
         }
     }
@@ -82,7 +82,7 @@ struct NetworkStack: ~Copyable {
     /// Has the connections that something has happened to get their echo.
     mutating func serveConnections() {
         var buffer = segment.mutableSpan
-        connections?.echoChanges(through: &buffer)
+        connections?.echoChanges(on: Self.echoPort, through: &buffer)
     }
 
     /// Replaces the output with the next ready packet, if any. A TCP segment is among them only if the

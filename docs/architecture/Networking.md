@@ -136,8 +136,8 @@ The layer below verifies the checksum, which covers the IP addresses, before it 
 leaves. Give the table every segment that has come, then take `nextSegment` until it returns nil and
 schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent. So ask
 `nextDestination` first, and `postponeNext` while the way there is unknown: the connection waits without
-losing time until `resumePostponed`. `nextChange` names the connections that need their owner, and each is
-the owner's until `release`.
+losing time until `resumePostponed`. A connection whose peer has answered waits until `accept` gives it to
+an owner, who has it until `release`. `nextChange` names the accepted connections that need their owner.
 
 - **Losses.** The wait for an answer follows RFC 6298: one second at least, doubled each time up to 60.
   Three duplicate acknowledgments repair a loss sooner (RFC 5681 and 6582). The first retry deadline
@@ -154,6 +154,10 @@ the owner's until `release`.
   gives its buffers back and leaves a record. The oldest record makes room for a new one.
   Expiry precedes lookup even when a receive batch runs before the timer. Only a repeat of the
   original FIN extends the wait. Releasing unread data sends a reset even if the data carried FIN.
+- **Ports.** Each listening port has a limit of its own for the places its connections hold, accepted or
+  not. So an owner that accepts nothing fills its own port, as long as the limits together fit the table.
+  The places for half-open connections are shared by all ports. A port that stops listening resets what
+  nobody has accepted, and the accepted connections go on.
 - **Cost.** A keyed hash finds a connection and a heap the next deadline, so neither grows with the
   number of connections as a search would. Connections take turns to send, one segment each.
 - **Initial numbers.** They follow a clock of 4 µs and SipHash-2-4 over both ends (RFC 6528). The

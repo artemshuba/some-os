@@ -1,0 +1,9 @@
+why: Connections that nobody can accept any more would keep their places, and their peers would wait for good.
+file: Libraries/TCP/Table/ConnectionTable+Listening.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test aPortThatStopsListeningKeepsOnlyWhatWasAccepted() recorded an issue
+--- old
+            abandonUnlessAccepted(slot)
+--- new
+            if places[slot].stage == .halfOpen { abandonUnlessAccepted(slot) }

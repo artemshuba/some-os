@@ -3,9 +3,10 @@ import TCP
 /// The echo service (RFC 862): each connection gets back what it sent, and is closed once its peer has
 /// closed.
 extension ConnectionTable {
-    /// Sees to every connection that something has happened to. `buffer` holds bytes on their way back.
-    mutating func echoChanges(through buffer: inout MutableSpan<UInt8>) {
-        while let connection = nextChange() {
+    /// Sees to every new connection to `port`, and to every one that something has happened to. `buffer`
+    /// holds bytes on their way back.
+    mutating func echoChanges(on port: UInt16, through buffer: inout MutableSpan<UInt8>) {
+        while let connection = accept(on: port) ?? nextChange() {
             echo(connection, through: &buffer)
         }
     }

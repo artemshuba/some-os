@@ -5,8 +5,9 @@
 /// take ``nextSegment(into:now:)`` until that returns nil, and call that again at ``nextDeadline`` and
 /// after each use of a connection. Connections that have something to send take turns, one segment each.
 ///
-/// ``nextChange()`` names the connections that something has happened to, new ones among them. From then
-/// on a connection is its owner's, until ``release(_:)``: it can end, but its name stays good.
+/// A connection whose peer has answered waits until ``accept(on:)`` gives it to an owner. It is the owner's
+/// until ``release(_:)``: it can end, but its name stays good. ``nextChange()`` names the accepted
+/// connections that something has happened to.
 ///
 /// Where the way to a peer may be missing, ask ``nextDestination(now:)`` before each segment is made.
 ///
@@ -15,6 +16,21 @@
 public struct ConnectionTable {
     /// The room for one connection.
     struct Place {
+        /// Whose the connection is.
+        enum Stage {
+            /// Nobody's yet: the peer has not answered the SYN.
+            case halfOpen
+
+            /// Nobody's yet: it waits in the ``Listener/arrivals`` of its port.
+            case arrived
+
+            /// Its owner's, who has its name.
+            case accepted
+
+            /// Nobody's any more. The place is free once the connection is over.
+            case released
+        }
+
         /// The buffers while there is no connection to use them.
         var idleBuffers: ConnectionBuffers?
 
@@ -25,11 +41,8 @@ public struct ConnectionTable {
         /// Whether segments with ``key`` are for the connection. Once it is over they are not.
         var isIndexed = false
 
-        /// Whether the connection counts as half open.
-        var isHalfOpen = false
-
-        /// Whether nobody will use the connection, so that the place is free once it is over.
-        var isReleased = false
+        /// Whose ``connection`` is, if there is one.
+        var stage = Stage.released
     }
 
     /// An answer to a segment without a connection.
@@ -42,7 +55,10 @@ public struct ConnectionTable {
     private let initialSequence: InitialSequence
 
     /// The ports that take connections.
-    private var listeningPorts: [UInt16] = []
+    var listeners: [Listener] = []
+
+    /// Links the connections that wait to be accepted, each port's to each other.
+    var arrivals: SlotLinks
 
     var places: [Place]
     private var freePlaces: [Int32]
@@ -65,9 +81,10 @@ public struct ConnectionTable {
     /// The answers that have to wait for their way.
     var postponedAnswers: [Answer] = []
 
-    private var halfOpenCount = 0
+    /// How many connections are ``Place/Stage/halfOpen``.
+    var halfOpenCount = 0
 
-    /// How many SYNs were dropped because there was no place for a connection.
+    /// How many SYNs were dropped because the table or their port had no place for a connection.
     public private(set) var refusedConnectionCount = 0
 
     /// How many closed connections were forgotten early to make room for others.
@@ -93,6 +110,7 @@ public struct ConnectionTable {
         ready = SlotQueue(slotCount: count)
         postponed = SlotQueue(slotCount: count)
         changed = SlotQueue(slotCount: count)
+        arrivals = SlotLinks(slotCount: count)
         answers.reserveCapacity(limits.answerCount)
 
         for slot in 0..<count {
@@ -101,27 +119,13 @@ public struct ConnectionTable {
         }
     }
 
-    // MARK: - Listening
-
-    /// Takes connections to `port` from now on.
-    public mutating func listen(on port: UInt16) {
-        if !listeningPorts.contains(port) {
-            listeningPorts.append(port)
-        }
-    }
-
-    /// Takes no more connections to `port`. Those there are go on.
-    public mutating func stopListening(on port: UInt16) {
-        listeningPorts.removeAll { $0 == port }
-    }
-
     // MARK: - Using a connection
 
-    /// The next connection that something has happened to: it is new, there is something to read or room
-    /// to write, or it has ended. Returns nil when there is none. It may name one for nothing.
+    /// The next accepted connection that something has happened to: there is something to read or room to
+    /// write, or it has ended. Returns nil when there is none. It may name one for nothing.
     public mutating func nextChange() -> ConnectionID? {
         while let slot = changed.removeFirst() {
-            if places[slot].connection != nil, !places[slot].isHalfOpen, !places[slot].isReleased {
+            if places[slot].connection != nil, places[slot].stage == .accepted {
                 return ConnectionID(slot: Int32(slot), generation: places[slot].generation)
             }
         }
@@ -188,7 +192,7 @@ public struct ConnectionTable {
     /// The name means nothing from here on.
     public mutating func release(_ id: ConnectionID) {
         let slot = checked(id)
-        places[slot].isReleased = true
+        places[slot].stage = .released
         places[slot].generation &+= 1
         places[slot].connection?.close()
         refuseUnreadData(at: slot)
@@ -207,7 +211,7 @@ public struct ConnectionTable {
 
     /// Gives up a released connection that has something to read.
     private mutating func refuseUnreadData(at slot: Int) {
-        if places[slot].isReleased {
+        if places[slot].stage == .released {
             places[slot].connection?.refuseUnreadData()
         }
     }
@@ -231,7 +235,7 @@ public struct ConnectionTable {
             refuseUnreadData(at: slot)
             noteState(at: slot)
             ready.append(slot)
-            changed.append(slot)
+            noteChange(at: slot)
             return
         }
 
@@ -264,17 +268,19 @@ public struct ConnectionTable {
         return nil
     }
 
-    /// Opens the connection `key` that the SYN `header` asks for, if its port takes connections and there
-    /// is a place. `last` is where an earlier one between the same ends stopped.
+    /// Opens the connection `key` that the SYN `header` asks for, if its port takes connections and has a
+    /// place for one. `last` is where an earlier one between the same ends stopped.
     private mutating func open(
         _ key: ConnectionKey, with header: SegmentHeader, after last: SequenceNumber?, now: TransportInstant
     ) {
-        guard listeningPorts.contains(key.localPort) else {
+        guard let listener = listenerIndex(of: key.localPort) else {
             refuse(header, from: key.remote.address)
             return
         }
 
-        guard halfOpenCount < limits.halfOpenCount, let free = freePlaces.popLast() else {
+        guard listeners[listener].connectionCount < listeners[listener].connectionLimit,
+            halfOpenCount < limits.halfOpenCount, let free = freePlaces.popLast()
+        else {
             refusedConnectionCount += 1
             return
         }
@@ -292,8 +298,8 @@ public struct ConnectionTable {
             limits: limits.connection, buffers: buffers)
         places[slot].key = key
         places[slot].isIndexed = true
-        places[slot].isHalfOpen = true
-        places[slot].isReleased = false
+        places[slot].stage = .halfOpen
+        listeners[listener].connectionCount += 1
         halfOpenCount += 1
         index.insert(slot, for: key)
         waiting.remove(key)
@@ -322,16 +328,24 @@ public struct ConnectionTable {
             return
         }
 
-        if places[slot].isHalfOpen, connection.state != .synchronizeReceived {
-            places[slot].isHalfOpen = false
+        if connection.state == .closed {
+            // One that ended before it was accepted was never anybody's.
+            abandonUnlessAccepted(slot)
+        } else if places[slot].stage == .halfOpen, connection.state != .synchronizeReceived {
             halfOpenCount -= 1
-            // One that ended before it was established was never anybody's.
-            places[slot].isReleased = connection.state == .closed
+            arrive(slot)
         }
 
         if places[slot].isIndexed, connection.isOver {
             places[slot].isIndexed = false
             index.remove(slot, for: places[slot].key)
+            noteChange(at: slot)
+        }
+    }
+
+    /// Has the owner of the connection at `slot`, if there is one, look at it.
+    private mutating func noteChange(at slot: Int) {
+        if places[slot].stage == .accepted {
             changed.append(slot)
         }
     }
@@ -339,7 +353,7 @@ public struct ConnectionTable {
     /// Frees the place at `slot` if its connection has nothing left to do for anybody. One in TIME-WAIT
     /// needs no buffers, and waits elsewhere.
     mutating func vacateIfDone(_ slot: Int) {
-        guard places[slot].isReleased, let connection = places[slot].connection else {
+        guard places[slot].stage == .released, let connection = places[slot].connection else {
             return
         }
 
@@ -357,5 +371,9 @@ public struct ConnectionTable {
         places[slot].connection = nil
         deadlines.set(nil, for: slot)
         freePlaces.append(Int32(slot))
+
+        if let listener = listenerIndex(of: places[slot].key.localPort) {
+            listeners[listener].connectionCount -= 1
+        }
     }
 }
