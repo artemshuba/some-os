@@ -46,6 +46,19 @@
                 return
             }
 
+            // The transport can model other links, but this service must fit every segment in IPv4.
+            guard let oversized = ConnectionLimits(segmentByteCount: 1461),
+                let limits = TableLimits(connection: oversized)
+            else {
+                console.writeDiagnostic("tcp: could not construct the oversized test configuration\n")
+                return
+            }
+
+            guard TransportSettings(secret: first, limits: limits) == nil else {
+                console.writeDiagnostic("tcp: accepted a segment larger than the link permits\n")
+                return
+            }
+
             let after = KernelHoldings.now
             guard before.bufferPagesInUse == after.bufferPagesInUse, before.openSlotCount == after.openSlotCount,
                 before.threadStacksInUse == after.threadStacksInUse, DomainRegistry.everyLineIsAtRest,
@@ -70,9 +83,12 @@
                 return false
             }
 
-            let lives = secrets.map {
-                IPv4Life(clock: clock, transport: TransportSettings(secret: $0, limits: limits))
+            var lives: [IPv4Life] = []
+            for secret in secrets {
+                guard let transport = TransportSettings(secret: secret, limits: limits) else { return false }
+                lives.append(IPv4Life(clock: clock, transport: transport))
             }
+
             let supervisor = Supervisor(TypedDomain(name: NetworkDevice.name))
             var started = 0
 
@@ -122,7 +138,14 @@
             guard life.counts() != nil else { return false }
             mark("tcp: ready ", number, console: &console)
 
-            for _ in 0..<(lifeSeconds * BootTicks.ticksPerSecond / questionTicks) {
+            // The first peer fills the table and lets one connection time out. No question should
+            // wake the service to reclaim its place before the next SYN arrives.
+            let quietSeconds: UInt64 = number == 1 ? 10 : 0
+            if quietSeconds > 0 {
+                Scheduler.sleep(ticks: quietSeconds * BootTicks.ticksPerSecond)
+            }
+
+            for _ in 0..<((lifeSeconds - quietSeconds) * BootTicks.ticksPerSecond / questionTicks) {
                 Scheduler.sleep(ticks: questionTicks)
                 guard let counts = life.counts() else { return false }
 

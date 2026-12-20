@@ -451,16 +451,20 @@ def expect_reset(client, timeout=2.0):
           f"no reset: {segment}")
 
 
-def vanished_peer(host):
-    """A peer that stops answering loses its place once the service has waited long enough."""
+def vanished_peer(host, survivor):
+    """After an idle timeout the very next SYN can take the last place without a retry."""
+    others = [Client(host).connect() for _ in range(PLACES - 2)]
     client = Client(host).connect()
     client.say(b"anyone?")
     first = client.receive()
     check(first is not None and first.data == b"anyone?", "no echo for a peer that goes")
     while (segment := client.receive(3.5)) is not None:
         check(segment.data == b"anyone?", f"unexpected {segment}")
+    replacement = Client(host).connect()
+    replacement.echo(b"reused")
     client.send()
     expect_reset(client)
+    sweep(host, survivor, [*others, replacement])
 
 
 def datagram(host, data, port=49152):
@@ -481,6 +485,7 @@ def converse(process, socket, guest, mac, folder):
 
     line.mark("tcp: ready 1")
     client = cold_start(host)
+    vanished_peer(host, client)
     repeats = transfer(client, secrets.token_bytes(60000), lost=(5, 12))
     repetition(client)
     held, more = closed_window(client)
@@ -488,7 +493,6 @@ def converse(process, socket, guest, mac, folder):
     closed_port(host)
     exhaustion(host, client)
     ending(host)
-    vanished_peer(host)
     client.echo(b"before the crash")
     end_life(host)
     line.mark("tcp: fault armed 1")

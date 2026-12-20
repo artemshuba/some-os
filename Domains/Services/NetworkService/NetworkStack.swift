@@ -107,7 +107,7 @@ struct NetworkStack: ~Copyable {
         var buffer = segment.mutableSpan
         let moment = TransportInstant(nanoseconds: now.nanoseconds)
 
-        while let rawAddress = connections?.nextDestination(now: moment) {
+        while let rawAddress = connections?.nextEchoDestination(now: moment, through: &buffer) {
             let address = IPv4Address(rawValue: rawAddress)
 
             if interface.prepareRoute(to: address, now: now) == .resolving {

@@ -184,8 +184,9 @@ the sequence numbers pass 2³² in every exchange. Several cases follow the conf
 
 [NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) owns the addresses of one
 link: ARP, ICMP Echo, UDP Echo, and TCP Echo when its grant has
-[TransportSettings](../../Domains/Services/NetworkService/TransportSettings.swift). Only the driver has
-the device capability. Normal boots have no network service.
+[TransportSettings](../../Domains/Services/NetworkService/TransportSettings.swift). The settings reject
+a TCP payload limit above 1460 bytes so that both headers and the payload fit the 1500-byte MTU.
+Only the driver has the device capability. Normal boots have no network service.
 
 One task changes the interface and the connections. Three relay tasks pass the driver's frames, its
 receipts and the owner's questions into one [event](../../Domains/Services/NetworkService/NetworkEvent.swift)
@@ -245,11 +246,13 @@ no code with the guest's TCP and verifies every packet. In the first life it che
 - an unanswered segment comes again after a second and no sooner;
 - a closed window is probed, bounds what the guest takes, and loses nothing once it opens;
 - a closed port refuses, and a SYN without a place is dropped while the connections there go on;
-- the stream ends in order after the peer's FIN, and a peer that vanishes loses its place.
+- with the table full and no progress queries, the first SYN after a timeout takes the freed place;
+- the stream ends in order after the peer's FIN.
 
 [TransportDemonstration](../../Tests/Guest/Boot/Network/TransportDemonstration.swift) then has the driver
 fault on its next transmission with a connection open. The second life gets a new key, asks for the peer
 twice before it is answered, resets the old connection and carries a new one. After a planned stop all
-pages, slots, stacks and waits must be back. The peer ends each life with a UDP datagram, which the boot
-thread sees in the service's counts. The echo closes only after its peer, so TIME-WAIT is covered by the
-host tests alone, as is the expiry of a neighbor during a stream.
+pages, slots, stacks and waits must be back. The guest also checks that the settings reject a configured
+TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot thread sees
+in the service's counts. The echo closes only after its peer, so TIME-WAIT is covered by the host tests
+alone, as is the expiry of a neighbor during a stream.

@@ -10,6 +10,17 @@ extension ConnectionTable {
         }
     }
 
+    /// Looking for a segment can time out a connection without sending anything. Return its
+    /// place to the table before the service sleeps or accepts another frame.
+    mutating func nextEchoDestination(now: TransportInstant, through buffer: inout MutableSpan<UInt8>) -> UInt32? {
+        while true {
+            let destination = nextDestination(now: now)
+            guard let connection = nextChange() else { return destination }
+
+            echo(connection, through: &buffer)
+        }
+    }
+
     /// Moves what has come on `connection` to what it sends, and gives the connection back at its end.
     ///
     /// Only as much is read as can be written. So a peer that does not read its echo finds the window

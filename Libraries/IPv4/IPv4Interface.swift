@@ -17,6 +17,11 @@ public struct IPv4Interface: ~Copyable {
     /// as many.
     public static let maximumTransmissionUnit = 1500
 
+    /// The most bytes of a TCP segment, including its header, in one outgoing packet.
+    public static var maximumSegmentByteCount: Int {
+        maximumTransmissionUnit - IPv4Header.byteCount
+    }
+
     /// The most bytes of data in a datagram to send.
     public static var maximumDatagramByteCount: Int {
         maximumTransmissionUnit - IPv4Header.byteCount - UDPHeader.byteCount
@@ -334,7 +339,7 @@ public struct IPv4Interface: ~Copyable {
     ) -> Transmission? {
         precondition(
             segment.count >= SegmentChecksum.leastSegmentByteCount
-                && segment.count <= Self.maximumTransmissionUnit - IPv4Header.byteCount,
+                && segment.count <= Self.maximumSegmentByteCount,
             "a packet carries one whole segment")
 
         guard let nextHop = configuration.nextHop(to: destination),
