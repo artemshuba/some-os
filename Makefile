@@ -1409,10 +1409,13 @@ test-net:
 		$(call preemption-point,$(BUILD_DIR)/selftest-net/kernel.elf) $(QEMU_MACHINE_FLAGS)
 
 # test-tcp: a scripted peer opens TCP connections to the network service, across a crash of its driver.
+# Then the host's own sockets do the same through QEMU's user network.
 test-tcp:
 	@$(MAKE) --no-print-directory selftest-kernel-tcp
 	python3 -I $(BUNDLE_CHECK) empty $(BUILD_DIR)/selftest-tcp
 	python3 -I Tests/Network/tcp.py "$(QEMU)" $(BUILD_DIR)/selftest-tcp/kernel.elf \
+		$(call preemption-point,$(BUILD_DIR)/selftest-tcp/kernel.elf) $(QEMU_MACHINE_FLAGS)
+	python3 -I Tests/Network/host-client.py "$(QEMU)" $(BUILD_DIR)/selftest-tcp/kernel.elf \
 		$(call preemption-point,$(BUILD_DIR)/selftest-tcp/kernel.elf) $(QEMU_MACHINE_FLAGS)
 
 # test-short-replies: boots a kernel whose virtio devices say they wrote a byte less than they did.

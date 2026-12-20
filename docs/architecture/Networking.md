@@ -237,8 +237,9 @@ padding, and requires the original resource balance after both lives.
 
 ### Checks of TCP
 
-`make test-tcp` boots once, on the hardware clock. The [scripted peer](../../Tests/Network/tcp.py) shares
-no code with the guest's TCP and verifies every packet. In the first life it checks that:
+`make test-tcp` boots the same kernel twice, on the hardware clock, each time with another peer. The
+[scripted peer](../../Tests/Network/tcp.py) shares no code with the guest's TCP and verifies every
+packet. In the first life it checks that:
 
 - the answer to a cold SYN waits for ARP and goes at once when the address is known;
 - 60,000 bytes come back whole, though the peer reorders and repeats segments and ignores two of the
@@ -256,3 +257,18 @@ pages, slots, stacks and waits must be back. The guest also checks that the sett
 TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot thread sees
 in the service's counts. The echo closes only after its peer, so TIME-WAIT is covered by the host tests
 alone, as is the expiry of a neighbor during a stream.
+
+In the second boot the clients are [ordinary sockets of the host](../../Tests/Network/host-client.py). QEMU's
+user network forwards one loopback port to port 7 of the guest, and with `restrict=on` nothing else
+passes. QEMU accepts the host's connection itself and opens another one to the guest, so the guest's peer
+is the TCP of libslirp. A successful `connect` proves nothing. The verdict rests on the bytes that come
+back and on the end of the stream:
+
+- a client writes and reads 1 MiB at the same time, closes its writing side and gets every byte and the end;
+- a client that does not read stops its own stream. Another one exchanges 1 MiB meanwhile, and the first
+  loses nothing once it reads;
+- four connections opened at once each get their own stream back;
+- a connection that is open when the driver faults ends in the next life, and a new one works.
+
+This boot does not see the segments, so it cannot tell a retransmission from a slow answer. Nor does it
+measure speed: both ends and the emulated machine share the host's processors.

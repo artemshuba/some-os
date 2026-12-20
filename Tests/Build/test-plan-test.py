@@ -135,7 +135,7 @@ class SelectionTests(unittest.TestCase):
                      "Domains/Services/NetworkService/NetworkService.swift",
                      "Tests/Guest/Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift"):
             _, targets, count = plan([path])
-            self.assertEqual(count, 3)
+            self.assertEqual(count, 4)
             self.assertTrue({"test-net", "test-tcp", "test-host", "test-hosted-seam"} <= set(targets))
         for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
             self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
@@ -143,7 +143,7 @@ class SelectionTests(unittest.TestCase):
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
-        self.assertEqual(count, 20)
+        self.assertEqual(count, 21)
         for target in ("test-host", "test-hosted-seam", "test-net", "test-tcp", "test-graphics", "test-layers"):
             self.assertEqual(targets.count(target), 1)
 

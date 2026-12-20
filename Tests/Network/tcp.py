@@ -1,6 +1,5 @@
 """Scripted TCP peer for the two lives of the network service. It shares no code with the guest's TCP."""
 from collections import deque, namedtuple
-import os
 from pathlib import Path
 import runpy
 import secrets
@@ -11,6 +10,8 @@ import time
 here = Path(__file__)
 wire = runpy.run_path(str(here.with_name("wire.py")))
 ip = runpy.run_path(str(here.with_name("ipv4.py")))
+scenario = runpy.run_path(str(here.with_name("scenario.py")))
+check = scenario["check"]
 
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
 ECHO, CLOSED_PORT = 7, 9
@@ -36,72 +37,36 @@ def offset(number, start):
     return (number - start + 2**31) % 2**32 - 2**31
 
 
-def check(condition, message):
-    if not condition:
-        raise RuntimeError(f"tcp: {message}")
-
-
-class Line:
+class Line(scenario["Scenario"]):
     """The wire and the serial console, read together."""
 
     def __init__(self, process, socket, guest, folder):
-        self.process, self.socket, self.guest = process, socket, guest
-        self.log = folder / "serial.log"
-        self.serial = bytearray()
+        super().__init__(process, folder)
+        self.socket, self.guest = socket, guest
         self.frames = deque()
-        self.events = selectors.DefaultSelector()
-        self.events.register(process.stdout, selectors.EVENT_READ)
-        self.events.register(socket, selectors.EVENT_READ)
+        self.events.register(socket, selectors.EVENT_READ, self.take)
 
-    def pump(self, timeout):
-        """Take what has come within `timeout`. Returns whether the machine still runs."""
-        for key, _ in self.events.select(max(timeout, 0)):
-            if key.fileobj == self.socket:
-                data, sender = self.socket.recvfrom(65536)
-                check(sender == self.guest, "unexpected wire peer")
-                self.frames.append(data)
-                continue
-            chunk = os.read(self.process.stdout.fileno(), 8192)
-            if not chunk:
-                return False
-            self.serial.extend(chunk)
-            self.log.write_bytes(self.serial)
-            print(chunk.decode(errors="replace"), end="", flush=True)
-        return True
+    def take(self, _ready):
+        data, sender = self.socket.recvfrom(65536)
+        check(sender == self.guest, "unexpected wire peer")
+        self.frames.append(data)
 
     def frame(self, timeout):
         """The next frame, or None when none comes in time."""
         deadline = time.monotonic() + timeout
         while not self.frames and time.monotonic() < deadline:
-            self.alive(self.pump(deadline - time.monotonic()))
+            self.run(deadline - time.monotonic())
         return self.frames.popleft() if self.frames else None
-
-    def mark(self, text, timeout=30):
-        """Wait until the guest writes a line that is `text`."""
-        deadline = time.monotonic() + timeout
-        while text.encode() + b"\r\n" not in self.serial:
-            check(time.monotonic() < deadline, f"no line '{text}'")
-            self.alive(self.pump(deadline - time.monotonic()))
-
-    def alive(self, running):
-        if not running:
-            if b"Address already in use" in self.serial:
-                raise FileExistsError("guest port in use")
-            raise RuntimeError("tcp: the machine ended early")
 
     def finish(self):
         """Wait for the machine's end. Nothing more may come."""
-        deadline = time.monotonic() + 30
-        while self.pump(deadline - time.monotonic()):
-            check(time.monotonic() < deadline, "the machine does not end")
-        status = self.process.wait(timeout=5)
+        super().finish()
         self.socket.setblocking(False)
         try:
             self.frames.append(self.socket.recvfrom(65536)[0])
         except BlockingIOError:
             pass
         check(not self.frames, "a frame after the end")
-        return status
 
 
 class Host:
@@ -512,9 +477,7 @@ def converse(process, socket, guest, mac, folder):
     host.quiet(SETTLED, "an answer to another echo service")
     end_life(host)
 
-    status = line.finish()
-    verdict = b"tcp: faulted, restarted, stopped, all pages, slots, stacks and waits returned\r\n"
-    check(status == 0 and verdict in line.serial and b": BOOT PASS" in line.serial, f"bad verdict, exit {status}")
+    line.finish()
     print(f"TCP: host verified {host.segments} segments, sent again {repeats} times, "
           f"got {host.reminders} reminders, {held} bytes held behind a closed window")
 

@@ -1,0 +1,14 @@
+why: A client that has sent everything and reads slowly would lose the rest of its echo at the first full buffer.
+file: Domains/Services/NetworkService/ConnectionTable+Echo.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: cut short
+--- old
+            guard room > 0 else {
+                return
+            }
+--- new
+            guard room > 0 else {
+                if state(of: connection) == .closeWait { release(connection) }
+                return
+            }
