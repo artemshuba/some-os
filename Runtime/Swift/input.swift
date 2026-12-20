@@ -1,7 +1,7 @@
 /// The standard input of a Swift program in a box.
 ///
-/// The kernel hands over at most 64 bytes a call, so a line may take several. What comes after a line's
-/// end is kept for the next one.
+/// A console hands over at most 64 bytes a call and a pipe what it holds, so a line may take several calls,
+/// and one call may bring many lines. What comes after a line's end is kept for the next one.
 ///
 /// - Context: The program's one thread. Allocates, as arrays do.
 struct ProgramInput: ~Copyable {
@@ -14,27 +14,33 @@ struct ProgramInput: ~Copyable {
     /// The byte that ends a line.
     private static let lineFeed: UInt8 = 0x0A
 
-    /// How many bytes are asked for at once: all the kernel gives.
-    private static let chunkByteCount = 64
+    /// How many bytes are asked for at once: all a pipe holds (`BytePipe.capacity`).
+    private static let chunkByteCount = 1024
 
-    /// Bytes read and not returned yet.
+    /// The bytes read last, with those of returned lines at the start.
     private var pending: [UInt8] = []
+
+    /// Where the bytes not returned yet start in ``pending``.
+    private var start = 0
 
     /// The next line with its line feed, or what there is of it at the end of the input; nothing when
     /// the input has ended. Writes the waiting output before it waits, so that a prompt is seen.
     ///
     /// A refusal drops the bytes read so far: they are the start of a line that has no end.
     mutating func readLine() throws(Refusal) -> [UInt8] {
-        var searchedCount = 0
+        var searchStart = start
 
         while true {
-            if let end = pending[searchedCount...].firstIndex(of: Self.lineFeed) {
-                let line = Array(pending[...end])
-                pending.removeFirst(line.count)
+            if let end = pending[searchStart...].firstIndex(of: Self.lineFeed) {
+                let line = Array(pending[start...end])
+                start = end + 1
                 return line
             }
 
-            searchedCount = pending.count
+            // Only here, once for all the lines of a read: the bytes after them move.
+            pending.removeFirst(start)
+            start = 0
+            searchStart = pending.count
             _ = output_flush()
 
             var result = 0

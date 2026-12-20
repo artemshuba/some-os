@@ -4,8 +4,11 @@
 /// full buffer, in one request, so a line costs one trap.
 ///
 /// `print` reports no failure, so the first one is kept here until the program exits: nothing is
-/// written after it, and the program cannot exit with 0. A short write counts as a failure. The bytes
-/// it took are already in the console, and sending the buffer again would repeat them.
+/// written after it, and the program cannot exit with 0. A short write is no failure yet. Only the bytes
+/// it left are sent again, and the answer to those says whether the output goes on.
+///
+/// A pipe whose reader is gone is a failure of its own: nobody will ever read what the program prints, so
+/// the functions below end the program there.
 ///
 /// Copyable only so that the global below is ready from the first instruction on (``OutputBuffer``).
 ///
@@ -20,8 +23,11 @@ struct ProgramOutput {
     /// How many bytes at the start of ``buffer`` wait.
     private var length = 0
 
-    /// Whether any output was refused or cut short.
+    /// Whether any output was refused.
     private var isLost = false
+
+    /// Whether it was lost because nobody is left to read it.
+    private(set) var isReaderGone = false
 
     /// Whether the program lost something else: input, or diagnostics.
     private var hasLostElsewhere = false
@@ -58,18 +64,28 @@ struct ProgramOutput {
         }
 
         let waiting = length
+        var written = 0
         length = 0
 
-        // The request copies the bytes before it returns, so the pointer does not outlive the call.
-        let accepted = unsafe buffer.withFirst(waiting) { bytes, count in
-            unsafe output_write(bytes, UInt(count))
+        while written < waiting {
+            let remaining = waiting - written
+
+            // The request copies the bytes before it returns, so the pointer does not outlive the call.
+            let accepted = unsafe buffer.withBytes(from: written, count: remaining) { bytes, count in
+                unsafe output_write(bytes, UInt(count))
+            }
+
+            // Without progress the next request could get the same answer for ever.
+            guard accepted > 0, accepted <= remaining else {
+                isLost = true
+                isReaderGone = accepted == Int(OUTPUT_READER_GONE)
+                return false
+            }
+
+            written += accepted
         }
 
-        if accepted != waiting {
-            isLost = true
-        }
-
-        return !isLost
+        return true
     }
 
     /// Records a loss that happened elsewhere. The output goes on.
@@ -95,13 +111,32 @@ private let lostOutput: Int32 = -1
 @c(putchar) @implementation
 public func putchar(_ character: Int32) -> Int32 {
     let byte = UInt8(truncatingIfNeeded: character)
-    return unsafe output.append(byte) ? Int32(byte) : lostOutput
+
+    guard unsafe output.append(byte) else {
+        stopIfReaderGone()
+        return lostOutput
+    }
+
+    return Int32(byte)
 }
 
 /// Writes the bytes that wait, before the program waits for input.
 @c(output_flush) @implementation
 public func output_flush() -> Int32 {
-    unsafe output.flush() ? 0 : lostOutput
+    guard unsafe output.flush() else {
+        stopIfReaderGone()
+        return lostOutput
+    }
+
+    return 0
+}
+
+/// Ends the program when nobody is left to read its output. `print` could not tell it, and one that prints
+/// without end would go on for ever.
+private func stopIfReaderGone() {
+    if unsafe output.isReaderGone {
+        output_stop(OUTPUT_READER_GONE_STATUS)
+    }
 }
 
 /// Remembers a loss that happened outside the buffer.
@@ -110,9 +145,15 @@ public func output_lose() {
     unsafe output.noteLoss()
 }
 
-/// Writes what is left when the program has returned `status`, and returns the status to exit with.
+/// Writes what is left when the program has returned `status`, and returns the status to exit with. One the
+/// program chose to report a failure of its own stays, whatever became of the output.
 @c(output_finish) @implementation
 public func output_finish(_ status: Int32) -> Int32 {
     _ = unsafe output.flush()
-    return unsafe status == 0 && !output.isComplete ? OUTPUT_FAILURE_STATUS : status
+
+    guard status == 0, unsafe !output.isComplete else {
+        return status
+    }
+
+    return unsafe output.isReaderGone ? OUTPUT_READER_GONE_STATUS : OUTPUT_FAILURE_STATUS
 }

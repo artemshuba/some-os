@@ -16,7 +16,7 @@ struct ShellRights {
 
     /// The console may launch every command the system ships.
     static var interactive: Self {
-        Self(summary: true, catalog: ShellProgram.shipped, launches: [.version, .greet], powerOff: true)
+        Self(summary: true, catalog: ShellProgram.shipped, launches: [.version, .greet, .count], powerOff: true)
     }
 
     /// A terminal window knows the same commands, and may launch those that need no input: it has none to

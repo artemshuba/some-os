@@ -20,6 +20,8 @@
 
 _Static_assert(INPUT_UNAVAILABLE == -TRAP_ERROR_BAD_HANDLE, "the refusal of a handle that names nothing");
 _Static_assert(INPUT_LINE_DISCARDED == -TRAP_ERROR_LINE_DISCARDED, "the refusal of a discarded line");
+_Static_assert(OUTPUT_READER_GONE == -TRAP_ERROR_READER_GONE, "the refusal of a pipe without a reader");
+_Static_assert(OUTPUT_READER_GONE_STATUS == TRAP_STATUS_READER_GONE, "the status of a program without a reader");
 
 /* The entry the compiler makes for `@main`, with C's signature (emitArtificialTopLevel in
  * lib/SILGen/SILGenFunction.cpp of Swift 6.4.3). It returns 0 when `static func main()` returns. */
@@ -47,6 +49,10 @@ long diagnostics_write(const unsigned char *bytes, unsigned long length) {
 
 long input_read(unsigned char *buffer, unsigned long length) {
     return trap_read(INPUT_HANDLE, buffer, length);
+}
+
+void output_stop(int status) {
+    trap_exit(status);
 }
 
 void program_exit(int status) {

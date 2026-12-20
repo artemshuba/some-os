@@ -55,16 +55,20 @@ struct OutputBuffer {
         }
     }
 
-    /// Hands the first `count` bytes to `write`, whose pointer is good only until it returns.
+    /// Hands the `count` bytes from `offset` on to `write`, whose pointer is good only until it returns.
     ///
-    /// - Precondition: `count` is at most ``byteCount``.
-    mutating func withFirst(_ count: Int, _ write: (UnsafePointer<CChar>?, Int) -> Int) -> Int {
-        precondition(count >= 0 && count <= Self.byteCount, "more bytes than the output buffer has")
+    /// - Precondition: they lie in the buffer's ``byteCount`` bytes.
+    mutating func withBytes(
+        from offset: Int, count: Int, _ write: (UnsafePointer<CChar>?, Int) -> Int
+    ) -> Int {
+        precondition(
+            offset >= 0 && offset <= Self.byteCount && count >= 0 && count <= Self.byteCount - offset,
+            "more bytes than the output buffer has")
 
         // `CChar` is a byte, so the bytes can be read as characters.
         return withUnsafeMutableBytes(of: &storage) { bytes in
             let start = unsafe bytes.baseAddress?.assumingMemoryBound(to: CChar.self)
-            return unsafe write(start, count)
+            return unsafe write(start.map { unsafe $0 + offset }, count)
         }
     }
 }

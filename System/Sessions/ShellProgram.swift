@@ -21,7 +21,7 @@ struct ShellProgram {
 
     /// Every command the system ships, in the order `help` lists them. A host test compares them with the
     /// inventory of programs (CommandCatalogTests).
-    static var shipped: [ShellProgram] { [.version, .greet] }
+    static var shipped: [ShellProgram] { [.version, .greet, .count] }
 
     static var version: ShellProgram {
         ShellProgram(program: .version, name: "version", description: "Show system version")
@@ -29,6 +29,10 @@ struct ShellProgram {
 
     static var greet: ShellProgram {
         ShellProgram(program: .greet, name: "greet", description: "Greet someone by name", readsInput: true)
+    }
+
+    static var count: ShellProgram {
+        ShellProgram(program: .count, name: "count", description: "Count lines of input", readsInput: true)
     }
 
     let program: BundledProgram

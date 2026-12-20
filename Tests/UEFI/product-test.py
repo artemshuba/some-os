@@ -13,7 +13,8 @@ boot = "\n".join([fixture["APPLICATION"], fixture["LOADED"], f"{name}: running o
 replies = {
     "about": summary, "version": banner, "help": product["help_text"]().rstrip("\n"), "greet Ada": "Hello, Ada!",
     'greet "Ada Lovelace"': "Hello, Ada Lovelace!", 'greet ""': "Hello, !",
-    "greet a b": "usage: greet [name]\ngreet: exited with 2", "shutdown": "Powering off",
+    "greet a b": "usage: greet [name]\ngreet: exited with 2",
+    "count a": "usage: count\ncount: exited with 2", "shutdown": "Powering off",
 }
 paste = b"greet\r\nAda\r\nversion\r\n"
 answers = f"greet\nWhat is your name?\nAda\nHello, Ada!\n{prompt}", f"version\n{banner}\n{prompt}"

@@ -3,7 +3,8 @@ import Support
 import Testing
 
 /// The header programs in boxes include, `Runtime/ABI/Trap.h`, says what the kernel decodes:
-/// the same call numbers as `TrapCall.Number` and the same refusal codes as `TrapError`.
+/// the same call numbers as `TrapCall.Number`, the same refusal codes as `TrapError` and the same status for
+/// a program without a reader.
 struct TrapHeaderTests {
     /// The header, from the repository, whose root is four folders up from this file.
     private static let headerURL = URL(fileURLWithPath: #filePath)
@@ -46,7 +47,11 @@ struct TrapHeaderTests {
         #expect(definitions["TRAP_ERROR_READER_GONE"] == TrapError.readerGone.rawValue)
     }
 
+    @Test func theStatusWithoutAReaderIsTheKernels() throws {
+        #expect(try Self.definitions()["TRAP_STATUS_READER_GONE"] == TrapCall.readerGoneStatus)
+    }
+
     @Test func theHeaderDefinesNothingTheTestsMiss() throws {
-        #expect(try Self.definitions().count == 10)
+        #expect(try Self.definitions().count == 11)
     }
 }

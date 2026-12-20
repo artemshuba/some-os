@@ -15,8 +15,11 @@
 
 #include "input.h"
 
-/* How many bytes the runtime may ask for at once: all the kernel gives. */
-#define READ_LIMIT 64
+/* How many bytes the runtime asks for at once: all a pipe holds. */
+#define READ_LIMIT 1024
+
+/* How many bytes the kernel gives at once of a console's input. */
+#define CONSOLE_READ_LIMIT 64
 
 /* The longest line the console's editor delivers, without its line feed. */
 #define LONGEST_LINE 80
@@ -126,14 +129,49 @@ static void several_lines_in_one_read(void) {
 }
 
 static void longest_line(void) {
-    static char start[READ_LIMIT + 1], rest[LONGEST_LINE - READ_LIMIT + 2], whole[LONGEST_LINE + 2];
+    static char start[CONSOLE_READ_LIMIT + 1], rest[LONGEST_LINE - CONSOLE_READ_LIMIT + 2];
+    static char whole[LONGEST_LINE + 2];
 
     memset(whole, 'x', LONGEST_LINE);
     whole[LONGEST_LINE] = '\n';
-    memcpy(start, whole, READ_LIMIT);
-    memcpy(rest, whole + READ_LIMIT, LONGEST_LINE - READ_LIMIT + 1);
+    memcpy(start, whole, CONSOLE_READ_LIMIT);
+    memcpy(rest, whole + CONSOLE_READ_LIMIT, LONGEST_LINE - CONSOLE_READ_LIMIT + 1);
     SCRIPT({start, 0}, {rest, 0});
     expect_line(swift_stdlib_readLine_stdin, whole);
+}
+
+/* A whole pipe of three-byte lines in one read, which ends inside the last of them. */
+static void full_read_of_short_lines(void) {
+    static char lines[READ_LIMIT + 1];
+    const int whole_lines = READ_LIMIT / 3;
+
+    for (int index = 0; index < READ_LIMIT; index += 1) {
+        lines[index] = index % 3 == 2 ? '\n' : (char)('a' + index % 23);
+    }
+
+    SCRIPT({lines, 0}, {"z\nlast", 0});
+
+    for (int line = 0; line < whole_lines; line += 1) {
+        char expected[4] = {lines[3 * line], lines[3 * line + 1], '\n', 0};
+        expect_line(input_line, expected);
+    }
+
+    expect("reads for the lines at hand", read_count, 1);
+    char split[4] = {lines[READ_LIMIT - 1], 'z', '\n', 0};
+    expect_line(input_line, split);
+    expect_line(input_line, "last");
+    expect_no_line(input_line, 0);
+}
+
+static void line_longer_than_several_reads(void) {
+    static char part[READ_LIMIT + 1], whole[3 * READ_LIMIT + 2];
+
+    memset(part, 'x', READ_LIMIT);
+    memset(whole, 'x', 3 * READ_LIMIT);
+    whole[3 * READ_LIMIT] = '\n';
+    SCRIPT({part, 0}, {part, 0}, {part, 0}, {"\nnext\n", 0});
+    expect_line(input_line, whole);
+    expect_line(input_line, "next\n");
 }
 
 static void byte_by_byte(void) {
@@ -228,6 +266,8 @@ int main(void) {
     run("several lines in one read", several_lines_in_one_read);
     run("the longest line", longest_line);
     run("a line byte by byte", byte_by_byte);
+    run("a full read of short lines", full_read_of_short_lines);
+    run("a line longer than several reads", line_longer_than_several_reads);
     run("the end, again and again", end_again_and_again);
     run("a last line without a feed", last_line_without_a_feed);
     run("a refusal is remembered", refusal_is_remembered);

@@ -1,0 +1,9 @@
+why: The start of a line is dropped when the rest of it comes with the next read.
+file: Runtime/Swift/input.swift
+build: build
+test: test-swift-apps
+sign: FAIL several lines in one read: bytes in a line: 3, not 6
+--- old
+            pending.removeFirst(start)
+--- new
+            pending.removeAll()

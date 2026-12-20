@@ -5,8 +5,9 @@
 
     /// Joins boxes with pipes: bytes that go through many buffers, what a pipe refuses, and the end of either
     /// box, by a stop or a fault, while the other waits. The boxes check what they are told; the parent
-    /// checks how each ended, and that all of them end. What they leave behind is checked with the rest of
-    /// the round.
+    /// checks how each ended, and that all of them end. Then Swift programs at either end: `count` after
+    /// another program, and one that prints without end and loses its reader. What they leave behind is
+    /// checked with the rest of the round.
     ///
     /// - Context: The boot thread of the Swift applications test, in each of its rounds.
     enum PipeDemonstration {
@@ -23,12 +24,16 @@
         /// How a box is to end.
         private enum Ending {
             case exitedWell
+            case exitedWithoutReader
             case stopped
             case faulted
 
             func matches(_ ending: DomainEnd) -> Bool {
                 switch (self, ending) {
-                case (.exitedWell, .exited(status: 0)), (.stopped, .stopped), (.faulted, .faulted): true
+                case (.exitedWell, .exited(status: 0)), (.stopped, .stopped), (.faulted, .faulted),
+                    (.exitedWithoutReader, .exited(status: TrapCall.readerGoneStatus)):
+                    true
+
                 default: false
                 }
             }
@@ -84,11 +89,19 @@
         /// The ticks a box gets to come to its wait, or to its end. It needs a fraction of one.
         private static let waitTickLimit: UInt64 = 50
 
+        /// How many lines `count` finds in the bytes `pipeend` sends: its `TRANSFER_SIZE` of 65536, one of them
+        /// a line feed in every `PATTERN_PERIOD` of 251, with an unfinished line at the end.
+        private static let transferLineCount = 263
+
+        /// `version` prints one line.
+        private static let versionLineCount = 1
+
         private static let microsecondsPerSecond: UInt64 = 1_000_000
 
         private static let lineStart: StaticString = "pipes: "
         private static let lateReason: StaticString = "a box at a pipe did not come to its wait or its end in time"
         private static let endingReason: StaticString = "a box at a pipe ended in another way than it should"
+        private static let countReason: StaticString = "a program counted other lines than the pipe brought"
 
         static func run(writingTo console: inout Drivers.Console) {
             check(writingTo: &console)
@@ -106,6 +119,65 @@
 
             console.writeDiagnostic(lineStart)
             console.write("every end came out the same each time\n")
+
+            count("version", expecting: versionLineCount, writingTo: &console) { end in
+                HardwareDomain.start("version", running: .version, words: record(of: ["version"]), handing: [end])
+            }
+
+            count("sender", expecting: transferLineCount, writingTo: &console) { end in
+                start(.sendAll, handing: [end])
+            }
+
+            loseReader(writingTo: &console)
+        }
+
+        /// Runs `count` at the reading end of a pipe, and at the other the box that `startWriter` starts with the
+        /// end it gets. Compares the number, and says how long both took.
+        private static func count(
+            _ name: StaticString, expecting lineCount: Int, writingTo console: inout Drivers.Console,
+            startWriter: (Capability) -> HardwareDomain
+        ) {
+            let pipe = BytePipe()
+            let output = ConsoleChannel(name: "count")
+            let start = Machine.readCounter()
+            let counter = HardwareDomain.start(
+                "count", running: .count, words: record(of: ["count"]),
+                handing: [.console(output), nil, .pipeReader(pipe)])
+            let writer = startWriter(.pipeWriter(pipe))
+            let writerEnding = writer.join()
+            let counterEnding = counter.join()
+            let elapsed = Machine.readCounter() - start
+
+            verify(writerEnding, is: .exitedWell, told: name, writingTo: &console)
+            verify(counterEnding, is: .exitedWell, told: "its lines counted", writingTo: &console)
+
+            guard output.takeReady() == Array("\(lineCount)\n".utf8) else {
+                panic(countReason)
+            }
+
+            console.writeDiagnostic(lineStart)
+            console.write("the count took ")
+            console.write(decimal: elapsed * microsecondsPerSecond / Machine.counterFrequency)
+            console.write(" us\n")
+        }
+
+        /// A Swift program prints without end while its reader never reads, then the reader is stopped. Only the
+        /// runtime can end the program: its code never looks.
+        private static func loseReader(writingTo console: inout Drivers.Console) {
+            let pipe = BytePipe()
+            let control = ConsoleInput()
+            let printer = HardwareDomain.start(
+                "reader", running: .reader, words: record(of: ["reader", "lines"]), handing: [.pipeWriter(pipe)])
+            let holder = start(.hold, handing: [nil, .input(control), .pipeReader(pipe)])
+
+            wait { printer.isWriting && control.isWanted }
+            holder.stop()
+            verify(end(of: printer), is: .exitedWithoutReader, told: "endless lines", writingTo: &console)
+            verify(end(of: holder), is: .stopped, told: "its holder", writingTo: &console)
+        }
+
+        private static func record(of words: [String]) -> BoxArguments {
+            InputDemonstration.record(of: words)
         }
 
         /// One box with both ends of one pipe.

@@ -26,7 +26,8 @@ hello_label = b"\0arch_program_hello\0"
 
 
 # What `help` lists between the interpreter's own commands.
-shipped = (("version", "Show system version"), ("greet", "Greet someone by name"))
+shipped = (("version", "Show system version"), ("greet", "Greet someone by name"),
+           ("count", "Count lines of input"))
 
 
 def help_text(commands=shipped):
@@ -158,10 +159,11 @@ def interact(port, guarded, broken):
     expect("hello Ada", unknown)
     expect("version", version_reply)
 
-    # Operands, an answer and a usage error of the second shipped program.
+    # Operands, an answer and usage errors of the other shipped programs.
     for operand, someone in (("Ada", "Ada"), ('"Ada Lovelace"', "Ada Lovelace"), ('""', "")):
         expect(f"greet {operand}", f"Hello, {someone}!{greeted}")
     expect("greet a b", "usage: greet [name]\ngreet: exited with 2")
+    expect("count a", "usage: count\ncount: exited with 2")
 
     # One paste holds a command, the answer it asks for and the next command.
     port.sendall(b"greet\r\nAda\r\nversion\r\n")

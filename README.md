@@ -28,8 +28,8 @@ I also use [deliberate breakages](docs/TESTING.md#regression-checks-with-deliber
 to check whether the tests catch specific mistakes.
 
 The project targets QEMU's AArch64 `virt` machine. Physical hardware and
-long-running workloads remain unverified. The interactive shell runs two bundled applications,
-`version` and `greet`, one at a time. The storage and driver recovery demonstrations run in a separate
+long-running workloads remain unverified. The interactive shell runs three bundled applications,
+`version`, `greet` and `count`, one at a time. The storage and driver recovery demonstrations run in a separate
 [boot profile](#boot-profiles).
 
 ## Run someOS
@@ -89,6 +89,8 @@ What is your name?
 Ada
 Hello, Ada!
 ```
+
+[count](Commands/Count/Count.swift) says how many lines you typed before Ctrl+D.
 
 The other three commands are built into the shell. [Adding a command](docs/ARCHITECTURE.md#adding-a-command)
 takes a Swift file, its declarations and a launch permission.

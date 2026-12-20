@@ -24,6 +24,10 @@
 #define TRAP_ERROR_LINE_DISCARDED 5
 #define TRAP_ERROR_READER_GONE 6
 
+/* The status a program exits with when it stops only because nobody is left to read its output:
+ * TrapCall.readerGoneStatus. The kernel gives it no meaning; a parent may. */
+#define TRAP_STATUS_READER_GONE 141
+
 #ifndef __ASSEMBLER__
 
 /* Makes the call `number` with three arguments; returns x0. Only x0 changes: the kernel restores

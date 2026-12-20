@@ -191,13 +191,23 @@ swift-input-arguments = \
 	--expect-line-start '$(SWIFT_INPUT_LINE) discard: exited with 1.' \
 	--expect-line-start '$(SWIFT_INPUT_LINE) stop, before the next step: [[one]|]' \
 	--expect-line-start '$(SWIFT_INPUT_LINE) stop: stopped by its parent.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count: [3|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count of nothing: [0|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count of nothing: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count with a lost line: exited with 1.' \
+	--reject-line-start '$(SWIFT_INPUT_LINE) count with a lost line: [' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count with an operand, diagnostics: [usage: count|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count with an operand: exited with 2.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count without input: exited with 1.' \
+	--reject-line-start '$(SWIFT_INPUT_LINE) count without input: [' \
 	--expect-line-start '$(SWIFT_INPUT_LINE) echo without input: [ended|]' \
 	--expect-line-start '$(SWIFT_INPUT_LINE) echo without input: exited with 1.' \
 	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: [unavailable|unavailable|unavailable|unavailable|]' \
 	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: exited with 0.'
 
 # How the boxes at the two ends of a pipe ended (PipeDemonstration): each checks for itself what its calls gave.
-# The kernel panics at the first that ends in another way, in either round.
+# The kernel panics at the first that ends in another way, in either round, and at a wrong number of lines.
 SWIFT_PIPE_LINE := $(SYSTEM_NAME): pipes:
 swift-pipe-arguments = \
 	--expect-line-start '$(SWIFT_PIPE_LINE) calls: exited with 0.' \
@@ -207,7 +217,10 @@ swift-pipe-arguments = \
 	--expect-line-start '$(SWIFT_PIPE_LINE) $(end) $(way): exited with 0.')) \
 	--expect-line-start '$(SWIFT_PIPE_LINE) waiting reader stopped: stopped by its parent.' \
 	--expect-line-start '$(SWIFT_PIPE_LINE) waiting writer stopped: stopped by its parent.' \
-	--expect-line-start '$(SWIFT_PIPE_LINE) every end came out the same each time'
+	--expect-line-start '$(SWIFT_PIPE_LINE) every end came out the same each time' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) version: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) its lines counted: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) endless lines: exited with 141.'
 
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 

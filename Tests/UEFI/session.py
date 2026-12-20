@@ -202,6 +202,16 @@ def interact(port, monitor, through, root):
     send("y" * 90 + "\r")
     expect("overlong answer", f"{'y' * 80}\nInput line too long.\ngreet: exited with 1\n{prompt}")
 
+    # Typed lines are counted up to Ctrl+D, an unfinished one too. After a lost line there is no number.
+    send("count\r")
+    expect("count", "count\n", "count\r\n")
+    send("one\r\rtail\x04")
+    expect("count of typed lines", f"one\n\ntail3\n{prompt}")
+    send("count\r")
+    expect("second count", "count\n", "count\r\n")
+    send("one\r" + "y" * 90 + "\r")
+    expect("count after a lost line", f"one\n{'y' * 80}\nInput line too long.\ncount: exited with 1\n{prompt}")
+
     # Ctrl+D ends the input of the program alone, after what was typed.
     ask()
     send("\x04")

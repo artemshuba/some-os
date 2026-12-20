@@ -3,8 +3,8 @@
     import Drivers
     import Support
 
-    /// Gives programs input and says what each made of it: `taker` checks the `read` call itself, and
-    /// `reader` the Swift runtime's input, diagnostics and exit.
+    /// Gives programs input and says what each made of it: `taker` checks the `read` call itself, `reader`
+    /// the Swift runtime's input, diagnostics and exit, and `count` counts lines.
     ///
     /// - Context: The boot thread of the Swift applications test, in each of its rounds.
     struct InputDemonstration {
@@ -32,24 +32,35 @@
 
         static func run(writingTo console: inout Drivers.Console) {
             run(
-                "taker", .taker, operand: nil,
+                "taker", .taker, words: [],
                 steps: takerLineByteCounts.map { .deliver(patternLine(of: $0)) } + [.discardLine, .close],
                 writingTo: &console)
 
             run(
-                "echo", .reader, operand: "echo",
+                "echo", .reader, words: ["reader", "echo"],
                 steps: [line("Ada Lovelace"), line(""), .deliver(Array("tail".utf8)), .close], writingTo: &console)
             run(
-                "typed", .reader, operand: "typed", steps: [line("four"), .discardLine, line(""), .close],
+                "typed", .reader, words: ["reader", "typed"],
+                steps: [line("four"), .discardLine, line(""), .close], writingTo: &console)
+            run("prompt", .reader, words: ["reader", "prompt"], steps: [line("Ada")], writingTo: &console)
+            run("diagnose", .reader, words: ["reader", "diagnose"], steps: [], writingTo: &console)
+            run("discard", .reader, words: ["reader", "echo"], steps: [.discardLine], writingTo: &console)
+            run("stop", .reader, words: ["reader", "echo"], steps: [line("one"), .stop], writingTo: &console)
+
+            // The last line has no line feed. After a line that was lost there is no number.
+            run(
+                "count", .count, words: ["count"],
+                steps: [line("one"), line(""), .deliver(Array("tail".utf8)), .close], writingTo: &console)
+            run("count of nothing", .count, words: ["count"], steps: [.close], writingTo: &console)
+            run(
+                "count with a lost line", .count, words: ["count"], steps: [line("one"), .discardLine],
                 writingTo: &console)
-            run("prompt", .reader, operand: "prompt", steps: [line("Ada")], writingTo: &console)
-            run("diagnose", .reader, operand: "diagnose", steps: [], writingTo: &console)
-            run("discard", .reader, operand: "echo", steps: [.discardLine], writingTo: &console)
-            run("stop", .reader, operand: "echo", steps: [line("one"), .stop], writingTo: &console)
+            run("count with an operand", .count, words: ["count", "x"], steps: [], writingTo: &console)
 
             // With no input at handle 3, a program is refused at once.
-            run("echo without input", .reader, operand: "echo", steps: nil, writingTo: &console)
-            run("typed without input", .reader, operand: "typed", steps: nil, writingTo: &console)
+            run("echo without input", .reader, words: ["reader", "echo"], steps: nil, writingTo: &console)
+            run("typed without input", .reader, words: ["reader", "typed"], steps: nil, writingTo: &console)
+            run("count without input", .count, words: ["count"], steps: nil, writingTo: &console)
         }
 
         private static func line(_ text: String) -> Step {
@@ -65,17 +76,17 @@
         /// waits; with no input at all when there are no steps. Then shows what it wrote to both, and how
         /// it ended.
         private static func run(
-            _ name: StaticString, _ program: BundledProgram, operand: String?, steps: [Step]?,
+            _ name: StaticString, _ program: BundledProgram, words: [String], steps: [Step]?,
             writingTo console: inout Drivers.Console
         ) {
             let output = ConsoleChannel(name: "output")
             let diagnostics = ConsoleChannel(name: "diagnostics", sharingReadinessWith: output)
             let input = ConsoleInput()
-            let isTaker = operand == nil
+            let isTaker = program == .taker
 
             // `taker` checks that the handle between its console and its input names nothing.
             let box = HardwareDomain.start(
-                name, running: program, words: operand.map(words(for:)),
+                name, running: program, words: isTaker ? nil : record(of: words),
                 handing: [
                     .console(output), isTaker ? nil : .console(diagnostics), steps == nil ? nil : .input(input),
                 ])
@@ -123,12 +134,13 @@
             console.write(remaining.isEmpty ? ".\n" : ", with input left.\n")
         }
 
-        private static func words(for operand: String) -> BoxArguments {
-            guard let words = BoxArguments([Array("reader".utf8), Array(operand.utf8)]) else {
+        /// The words a program starts with, its name first.
+        static func record(of words: [String]) -> BoxArguments {
+            guard let record = BoxArguments(words.map { Array($0.utf8) }) else {
                 panic(refusedWordsReason)
             }
 
-            return words
+            return record
         }
 
         private static func take(_ step: Step, with input: ConsoleInput, of box: HardwareDomain) {

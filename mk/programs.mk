@@ -131,6 +131,7 @@ $(call program,27,vector,asm,Tests/Guest/Programs/Runtime/vector.S,swift-apps,)
 $(call program,28,reader,swift,Tests/Guest/Programs/Runtime/reader.swift,swift-apps,)
 $(call program,29,taker,asm,Tests/Guest/Programs/Runtime/taker.S,swift-apps,)
 $(call program,30,pipeend,c,Tests/Guest/Programs/Runtime/pipeend.c,swift-apps,)
+$(call program,31,count,swift,Commands/Count/Count.swift,commands swift-apps,)
 
 # MARK: - Profiles
 

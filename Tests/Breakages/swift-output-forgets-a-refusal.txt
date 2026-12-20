@@ -4,5 +4,5 @@ build: build
 test: test-swift-apps
 sign: FAIL the exit after a failed line, refused: status: 0, not 1
 --- old
-            isLost = true
+                isLost = true
 --- new

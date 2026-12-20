@@ -50,9 +50,9 @@ The interactive profile grants summary, each launch target and power-off indepen
 The interpreter sends a command's words in a value of fixed size,
 [ShellLaunch](../../Protocols/ShellSession/ShellLaunch.swift), and
 [ShellRights](../../System/Sessions/ShellRights.swift) decides on it before anything is
-allocated for a child. `version` and `greet` are in the catalog of both the console and the
-[desktop's terminal window](Graphics.md). The console may launch both. The window lists
-`greet` and refuses it, because it has no input to give a program. The isolated
+allocated for a child. `version`, `greet` and `count` are in the catalog of both the console and the
+[desktop's terminal window](Graphics.md). The console may launch all three. The window lists
+`greet` and `count` and refuses them, because it has no input to give a program. The isolated
 [session tests](../../Tests/UEFI/ShellChecks.swift) grant other programs to specific
 lives so a failing, reading or blocked child exercises the same start and drain path.
 A consuming finish on the noncopyable foreground program gives the boot thread one join
@@ -67,7 +67,8 @@ even if the supervisor signals stop.
    line. It grants a console writer for output at handle 1, another for diagnostics at
    handle 2 and, to a program whose catalog entry says that it reads, the console's input at
    handle 3. The program prints through the standard library and exits with a status of its
-   own, or with 1 instead of 0 when any of its output or input was lost.
+   own, or with 1 instead of 0 when any of its output or input was lost. A program at a
+   [pipe](#hardware-domains) that lost its reader exits with 141.
 3. The boot thread drains both bounded [console channels](../../Kernel/Core/Domains/ConsoleChannel.swift)
    before joining the child. This lets a writer blocked on a full buffer resume.
    The foreground reader omits diagnostic prefixes and terminates an unfinished
@@ -166,8 +167,9 @@ and names no handle, address or trap. [Runtime/Swift](../../Runtime/Swift/) supp
   program started without words.
 - **Input.** `readLine()` of the standard library calls `swift_stdlib_readLine_stdin`, which
   [input.swift](../../Runtime/Swift/input.swift) defines, another module no program imports. It
-  writes the waiting output first, reads at most 64 bytes a call and keeps what
-  follows a line for the next one. `readLine()` returns `nil` for the end and for a failure
+  writes the waiting output first, asks for 1 KiB a call, all a pipe holds, and keeps what
+  follows a line for the next one. A console gives at most 64 bytes of it. A line comes whole, so one
+  longer than the program's heap ends the program at the failed request for memory. `readLine()` returns `nil` for the end and for a failure
   alike, so the runtime remembers the failure and the program cannot exit with 0.
   [StandardInput](../../Runtime/Swift/StandardInput.swift)`.readLine()` throws an `InputError`
   instead: no input was granted, or a line was thrown away.
@@ -181,10 +183,16 @@ and names no handle, address or trap. [Runtime/Swift](../../Runtime/Swift/) supp
   feed, and exits. `exit(_:)` does the same with a status of the program's choice. A stop or
   a fault ends the box at once, so bytes still in the buffer are lost, and those the
   channel took are shown.
-- **Failure.** `print` reports none, so the runtime keeps the first refused or short
-  write until the exit. Nothing is written after it, and a status of 0 becomes 1. A short
-  write is not continued. The kernel makes one only when it stops the box.
-
+- **Failure.** `print` reports none, so the runtime keeps the first refused
+  write until the exit. Nothing is written after it, and a status of 0 becomes 1. After a short
+  write the runtime sends only what is left, and the answer to that decides. A write that takes
+  nothing counts as refused.
+- **A lost reader.** When the output answers `readerGone`, the program ends at once with
+  status 141, from `print` or from the flush before a read. Its code cannot see
+  the loss, and one that prints without end would go on for ever. Shells report the same number for
+  a broken pipe, but here it is an ordinary status, which any program may choose: someOS has no signals. If
+  the loss shows only at the exit, a status other than 0 that the program chose stays. Diagnostics do
+  not follow this rule. The number is in [Trap.h](../../Runtime/ABI/Trap.h), for programs and their parents.
 - **Heap.** Swift allocates through `posix_memalign` and `free`, which
   [heap.swift](../../Runtime/Swift/heap.swift) defines over one
   [BoxHeap](../../Kernel/Support/Box/BoxHeap.swift). Its blocks are the
@@ -386,7 +394,7 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   program profile, the groups it carries: `direct`, `product`, `efi-test`, `swift-apps` or `empty`;
   a kernel variant is pinned to its profile, and every self-test kernel has one. A kernel carries
   each program in one of its profile's groups, once, in the order of their IDs: the direct programs
-  (IDs 0–15), the commands `version` and `greet` in the product and the desktop, both with the `hello`
+  (IDs 0–15), the commands `version`, `greet` and `count` in the product and the desktop, both with the `hello`
   probe in the instrumented EFI kernel, every program in the Swift programs' kernel and the session
   fixture, and none in the network, the other graphics and the early self-test kernels. Every program still has its build rules; a profile
   changes only what is bundled. `Tests/Programs/check-bundle.py` checks each profile's linked kernel

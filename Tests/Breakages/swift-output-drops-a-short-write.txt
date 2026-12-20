@@ -1,0 +1,9 @@
+why: What a short write leaves is never sent, and the program exits as if it had been.
+file: Runtime/Swift/output.swift
+build: build
+test: test-swift-apps
+sign: FAIL short writes: requests for a buffer taken in parts: 1, not 4
+--- old
+            written += accepted
+--- new
+            written = waiting

@@ -38,7 +38,7 @@ LAZY_OUTPUT = re.compile(r"\$[se]\d+ApplicationOutput.*_W[zZ]")
 # The programs that allocate, and those that must not carry a heap they never use.
 ALLOCATING = {
     "statistics", "objects", "copies", "exhaustion", "doublefree", "version", "identity", "greet", "arguments",
-    "reader",
+    "reader", "count",
 }
 WITHOUT_HEAP = {"printer", "longline"}
 

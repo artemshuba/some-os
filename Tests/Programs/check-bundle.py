@@ -21,12 +21,13 @@ NAMES = {
     14: "heapedge", 15: "flooder", 16: "version", 17: "printer", 18: "longline", 19: "statistics",
     20: "objects", 21: "copies", 22: "exhaustion", 23: "doublefree", 24: "identity",
     25: "greet", 26: "arguments", 27: "vector", 28: "reader", 29: "taker", 30: "pipeend",
+    31: "count",
 }
 EXPECTED = {
     "direct": tuple(range(0, 16)),
-    "product": (16, 25),
-    "efi-test": (8, 16, 25),
-    "swift-apps": tuple(range(0, 31)),
+    "product": (16, 25, 31),
+    "efi-test": (8, 16, 25, 31),
+    "swift-apps": tuple(range(0, 32)),
     "empty": (),
 }
 

@@ -118,9 +118,8 @@ enum SystemProfile {
 
     /// Programs that read, compute, write without end or write more than a line, beside the shipped ones.
     private static var interactiveCatalog: [ShellProgram] {
-        [
-            .version, .greet, .reader,
-            ShellProgram(program: .spinner, name: "spinner", description: "Compute without end"), .flooder,
+        ShellProgram.shipped + [
+            .reader, ShellProgram(program: .spinner, name: "spinner", description: "Compute without end"), .flooder,
             ShellProgram(program: .objects, name: "objects", description: "Make and drop objects"),
         ]
     }
@@ -129,7 +128,7 @@ enum SystemProfile {
     private static func catalog(for scenario: Scenario) -> [ShellProgram] {
         switch scenario {
         case .interactive: interactiveCatalog
-        case .recovery: [.version, .greet, .exhaustion]
+        case .recovery: ShellProgram.shipped + [.exhaustion]
         default: [.version]
         }
     }

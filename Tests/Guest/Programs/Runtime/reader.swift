@@ -1,8 +1,9 @@
 /// Reads its input in the way its operand names, and says what it got: `echo`, `typed`, `prompt` or
-/// `diagnose`. With `fill` it reads nothing and fills both of its streams.
+/// `diagnose`. With `fill` it reads nothing and fills both of its streams, and with `lines` it reads nothing
+/// and prints without end.
 ///
-/// `InputDemonstration` gives it the operand and the input, and the boot test compares the lines.
-/// Change all three together. The session test uses some of the operands too (`Tests/UEFI/session.py`).
+/// `InputDemonstration` and `PipeDemonstration` give it the operand and the input, and the boot test compares
+/// the lines. Change them together. The session test uses some of the operands too (`Tests/UEFI/session.py`).
 @main
 struct Reader {
     /// How many times `typed` reads.
@@ -14,6 +15,9 @@ struct Reader {
     /// How many bytes a console channel holds (`ConsoleChannel`).
     private static let channelByteCount = 256
 
+    /// The line `lines` repeats.
+    private static let repeatedLine: StaticString = "one more line"
+
     static func main() {
         let arguments = CommandLine.arguments
 
@@ -23,6 +27,7 @@ struct Reader {
         case UInt8(ascii: "t"): readTyped()
         case UInt8(ascii: "p"): prompt()
         case UInt8(ascii: "f"): fill()
+        case UInt8(ascii: "l"): printWithoutEnd()
         default: diagnose()
         }
     }
@@ -68,6 +73,13 @@ struct Reader {
         var diagnostics = StandardError()
         print(String(repeating: "o", count: channelByteCount - 1))
         print(String(repeating: "e", count: 4 * channelByteCount - 1), to: &diagnostics)
+    }
+
+    /// Prints the same line again and again and never looks whether anybody reads: `print` does not tell.
+    private static func printWithoutEnd() {
+        while true {
+            print(repeatedLine)
+        }
     }
 
     /// Writes to both streams, leaves a line of output unfinished, and exits with a status of its own.

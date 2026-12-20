@@ -59,7 +59,7 @@ and light output. The Swift bird's orange marks the active title and task button
    has a Shell channel. Shell handles editing and parsing. The
    [host](../../Tests/Guest/Boot/Graphics/DesktopHost.swift) decides on a launch with the same
    [rights](../../System/Sessions/ShellRights.swift) code as the EFI console and offers the same
-   catalog. It refuses `greet`: a window gives a program no input.
+   catalog. It refuses `greet` and `count`: a window gives a program no input.
    `about` prints the [boot snapshot](../../Domains/Services/Terminal/BootInfo.swift).
    `version` runs the granted program at EL0. `shutdown` retires the other
    client, finishes the terminal and lets the manager drain Display before

@@ -44,6 +44,10 @@ public enum TrapCall: Equatable, Sendable {
     /// How many bytes one `read` of a console's input gives at most. A pipe gives up to all it holds.
     public static let readByteLimit = 64
 
+    /// The status a program exits with when it stops only because nobody is left to read its output. Shells
+    /// report the same number for it. The kernel gives it no meaning: any program may exit with it.
+    public static let readerGoneStatus: Int64 = 141
+
     /// The request in `number`, with its arguments `x0` to `x2`.
     ///
     /// - Throws: ``TrapError/unknownCall`` for a number no call has; ``TrapError/badAddress`` for a
