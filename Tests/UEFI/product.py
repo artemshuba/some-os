@@ -93,9 +93,12 @@ def connect(vm, path):
 def interact(port, guarded, broken):
     """Require the exact response to each request before writing the next command."""
     transcript = bytearray()
+    taken = 0
 
     def until(marker, timeout=8):
-        before = len(transcript)
+        """What comes up to the marker. What follows it in the same read waits for the next call."""
+        nonlocal taken
+        before = taken
         deadline = time.monotonic() + timeout
         while marker.encode() not in transcript[before:]:
             check(time.monotonic() < deadline, f"waiting for {marker!r}: {transcript[-1500:]!r}")
@@ -107,7 +110,8 @@ def interact(port, guarded, broken):
             transcript.extend(chunk)
             if not broken:
                 check(b"PANIC:" not in transcript, transcript[-1200:].decode(errors="replace"))
-        return transcript[before:].decode(errors="replace").replace("\r\n", "\n")
+        taken = transcript.index(marker.encode(), before) + len(marker.encode())
+        return transcript[before:taken].decode(errors="replace").replace("\r\n", "\n")
 
     if broken:
         log = until(f"{name}: PANIC: invalid EFI memory handoff", 40)

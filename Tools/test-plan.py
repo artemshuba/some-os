@@ -89,7 +89,7 @@ RULES = {
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
     "Network link": DOMAIN | {"test-host", "test-net"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
-    "Product test helpers": {"test-console-host", "test-uefi-kernel", "test-desktop"},
+    "Product test helpers": {"test-harness", "test-console-host", "test-uefi-kernel", "test-desktop"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
@@ -247,7 +247,7 @@ def classify(path):
     ):
         return "Storage"
     if path in ("Tests/Boot/harness-self-test.sh", "Tests/Boot/fake-qemu.sh",
-                "Tests/Boot/unfit-disk-test.py", "Tests/Build/breakages-test.py", "Tests/Build/test-plan-test.py"):
+                "Tests/Boot/unfit-disk-test.py", "Tests/UEFI/product-test.py", "Tests/Build/breakages-test.py", "Tests/Build/test-plan-test.py"):
         return "Test harness"
     return FALLBACK
 

@@ -787,11 +787,12 @@ clean:
 # MARK: - Test steps
 
 # test-harness: checks test selection, boot outcomes with a fake QEMU, the disk trace
-# validator and the deliberate breakage tool without starting a guest.
+# validator, the product test's reader and the deliberate breakage tool without starting a guest.
 test-harness: test-selection
 	sh $(HARNESS_SELF_TEST) $(BUILD_DIR)/harness-self-test
 	python3 -I $(BREAKAGES_TEST)
 	python3 -I Tests/Boot/unfit-disk-test.py
+	python3 -I Tests/UEFI/product-test.py
 
 # Which of the host tests run: all when empty.
 FILTER :=

@@ -1,0 +1,9 @@
+why: The product test throws away a reply that arrives in one read with the one before it.
+file: Tests/UEFI/product.py
+build: check-tools
+test: test-harness
+sign: test_reply_of_a_paste_in_one_read_and_in_many
+--- old
+        taken = transcript.index(marker.encode(), before) + len(marker.encode())
+--- new
+        taken = len(transcript)
