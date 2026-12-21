@@ -212,6 +212,8 @@ def interact(port, monitor, through, root):
     send("one\r" + "y" * 90 + "\r")
     expect("count after a lost line", f"one\n{'y' * 80}\nInput line too long.\ncount: exited with 1\n{prompt}")
 
+    pipelines(send, expect, through, press)
+
     # Ctrl+D ends the input of the program alone, after what was typed.
     ask()
     send("\x04")
@@ -300,6 +302,72 @@ def interact(port, monitor, through, root):
     expect("interactive stop", "shutdown\nPowering off\n" + stopped, "session stopped\r\n")
 
 
+def pipelines(send, expect, through, press):
+    """Programs joined by bars: what passes between them, what the user types for the first, and the refusals."""
+    version = f"version\n{product['banner']}\n{prompt}"
+
+    def run(line, reply, step):
+        send(line + "\r")
+        expect(step, f"{line}\n{reply}{prompt}")
+
+    # Every stage runs at once. The output of each is the input of the next, the question of greet too.
+    run("version | count", "1\n", "two stages")
+    run("greet Ada | greet", "What is your name?\nHello, Hello, Ada!!\n", "an answer from a pipe")
+    run("version|greet|count", "2\n", "three stages without spaces")
+    run("version | greet | greet | count", "2\n", "four stages")
+    run('greet "a|b"', "Hello, a|b!\n", "a bar in quotes")
+    press(*"version", "spc", "shift-backslash", "spc", *"count", "ret")
+    expect("pipeline from the keyboard", f"version | count\n1\n{prompt}")
+
+    # A request is refused as a whole, and a refusal of one of its commands names that command.
+    run("version | nosuch", "nosuch: Unknown command. Type help for commands.\n", "unknown second stage")
+    run("version | version", "version: Takes no input from a bar.\n", "a stage that reads nothing")
+    run("help | count", "help cannot be joined with a bar.\n", "a built-in with a bar")
+    run("version |", "Missing command next to a bar.\n", "missing stage")
+    run("version" + " | count" * 4, "Too many commands.\n", "five stages")
+    run("greet a|b", "b: Unknown command. Type help for commands.\n", "a bar without quotes")
+
+    # What is typed goes to the first stage alone, Ctrl+D included.
+    send("greet | count\r")
+    expect("pipeline that asks", "greet | count\n", "count\r\n")
+    send("Artem\r")
+    expect("answer to a pipeline", f"Artem\n2\n{prompt}")
+    send("count | count\r")
+    expect("two counts", "count | count\n", "count\r\n")
+    send("a\rb\r\x04")
+    expect("end of the first stage's input", f"a\nb\n1\n{prompt}")
+
+    # Ctrl+C stops every stage, whichever end waits.
+    send("greet | count\r")
+    expect("pipeline that waits for a name", "greet | count\n", "count\r\n")
+    send("\x03")
+    expect("interrupt of waiting stages", f"^C\n{prompt}")
+    send("flooder | count\r")
+    expect("pipeline that writes without end", "flooder | count\n", "count\r\n")
+    send("\x03")
+    expect("interrupt of a writer and its reader", f"^C\n{prompt}")
+    send("greet | count\r")
+    expect("pipeline for the keyboard", "greet | count\n", "count\r\n")
+    press("ctrl-c")
+    expect("interrupt of a pipeline from the keyboard", f"^C\n{prompt}")
+
+    # A producer whose reader stopped early ends unnoticed. The same status chosen by a program is told.
+    run("reader lines | greet", "What is your name?\nHello, one more line!\n", "reader that stops early")
+    run("reader broken | count", "0\nreader: exited with 141\n", "a status of its own")
+
+    # A failure of either stage is told, with the other stage's output beside it.
+    run("version | greet a b", "usage: greet [name]\ngreet: exited with 2\n", "status of the last stage")
+    send("greet a b | count\r")
+    reply = through(prompt, "status of the first stage")
+    streams = ("usage: greet [name]\n0\n", "0\nusage: greet [name]\n")
+    check(reply in [f"greet a b | count\n{text}greet: exited with 2\n{prompt}" for text in streams], repr(reply))
+
+    # A paste holds a pipeline and the commands after it.
+    send("version | count\rversion\r")
+    expect("pasted pipeline", f"version | count\n1\n{prompt}")
+    expect("command after a pasted pipeline", version)
+
+
 def recover(port, through):
     """Nothing typed for a program or a shell that failed runs as a command, whatever is typed next does."""
     version = f"version\n{product['banner']}\n{prompt}"
@@ -330,6 +398,12 @@ def recover(port, through):
         check(re.fullmatch(status + re.escape(prompt), reply), f"failed program: {reply!r}")
         send("greet fresh\r")
         expect("command after a failed program", fresh)
+
+    # A stage that faults is told, after what the stage behind it made of its output.
+    send("exhaustion | count\r")
+    reply = through(prompt, "failed stage")
+    status = r"exhaustion \| count\n1\nexhaustion: stopped by a fault: [^\n]+\n"
+    check(re.fullmatch(status + re.escape(prompt), reply), f"failed stage: {reply!r}")
 
     # A program that ends on its own, even with a failure, leaves what follows to the commands.
     send("greet a b\rversion\r")
@@ -373,7 +447,8 @@ def check_probe(case, reply):
         "pair": product["banner"] + "\n" + prompt + version,
         "partial": "shut\n" + prompt + "down\nUnknown command. Type help for commands.\n" + prompt + version,
         "blocked": ("flooding the console\n" * 13)[:256] + "\n\n" + prompt + version,
-        "asked": "What is your name?\n\n" + prompt + version,
+        # The question went to the second program, which never got to count it.
+        "asked": "\n" + prompt + version,
         "limit": ("\n" + prompt) * 3 + prefix + "shell recovery failed: restart limit\n",
         "stop recovery": "",
         "exit": prefix + "shell session failed: interpreter exited\n",

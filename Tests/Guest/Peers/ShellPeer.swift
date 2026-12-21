@@ -45,7 +45,15 @@ public enum ExercisedShell: DomainProgram {
                 switch probe {
                 case .unlisted:
                     try await grant.output.send(.request(.launch(request("hello"))))
-                    guard case .completion(.unknown) = try await grant.input.receive() else { return }
+                    guard case .stageRefusal(.unknown, stage: 0) = try await grant.input.receive() else { return }
+
+                    // Every command of a request is checked, not only the first: none of these may start one.
+                    for (stages, refusal) in joinedRequests() {
+                        try await grant.output.send(.request(.launch(ShellLaunch(uncheckedStages: stages))))
+                        guard case .stageRefusal(let result, stage: 1) = try await grant.input.receive(),
+                            result == refusal
+                        else { return }
+                    }
                 case .malformed:
                     // Each value claims something its bytes do not say. None may start a program.
                     for forged in malformedRequests() {
@@ -56,7 +64,9 @@ public enum ExercisedShell: DomainProgram {
                     try await grant.output.send(.request(.launch(request("exhaustion"))))
                     guard case .completion(.faulted) = try await grant.input.receive() else { return }
                 case .flood, .ask:
-                    try await grant.output.send(.request(.launch(request(probe == .flood ? "flooder" : "greet"))))
+                    // The program that asks hands its question on to another, which waits for the next line.
+                    let asking = ShellLaunch(uncheckedStages: [[Array("greet".utf8)], [Array("count".utf8)]])
+                    try await grant.output.send(.request(.launch(probe == .flood ? request("flooder") : asking)))
                     // The fixture signals only after observing the blocked program.
                     _ = try await grant.input.receive()
                     _ = overflow(batch.count)
@@ -103,6 +113,17 @@ private func request(_ name: String) -> ShellLaunch {
     ShellLaunch(unchecked: [Array(name.utf8)])
 }
 
+/// Requests whose second command the session must refuse, each with its refusal, after a first one it
+/// grants: a command the session may not launch, a program that reads nothing, and a name it does not list.
+private func joinedRequests() -> [([[[UInt8]]], ShellResult)] {
+    let version = [Array("version".utf8)]
+    return [
+        ([version, [Array("count".utf8)]], .refused),
+        ([version, version], .takesNoInput),
+        ([version, [Array("hello".utf8)]], .unknown),
+    ]
+}
+
 /// Requests whose counts, names or bytes the session must refuse, all around a name it grants.
 private func malformedRequests() -> [ShellLaunch] {
     let version = Array("version".utf8)
@@ -115,6 +136,10 @@ private func malformedRequests() -> [ShellLaunch] {
         ShellLaunch(unchecked: [[], version]),
         ShellLaunch(unchecked: [version] + Array(repeating: [], count: 9)),
         ShellLaunch(unchecked: []),
+        ShellLaunch(uncheckedStages: [[version], [version]], wordCounts: [1, 2]),
+        ShellLaunch(uncheckedStages: [[version], [version]], wordCounts: [0, 2]),
+        ShellLaunch(uncheckedStages: [[version], [], [version]]),
+        ShellLaunch(uncheckedStages: Array(repeating: [version], count: 5)),
     ]
 }
 

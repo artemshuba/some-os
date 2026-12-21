@@ -15,27 +15,22 @@ public enum Command: Equatable {
     /// A built-in command followed by operands, which must not run: `shutdown now` is no shutdown.
     case misused(BuiltIn)
 
-    /// A program, by the name the session looks up.
-    case program(CommandWords)
+    /// Programs, by the names the session looks up, the output of each joined to the input of the next.
+    /// A single command is one stage.
+    case programs([CommandWords])
 
     case rejected(SyntaxProblem)
 
     /// Reads the line `bytes`, without its terminator. Names match in every byte, case included.
     public static func parse(_ bytes: [UInt8]) -> Command {
         do throws(SyntaxProblem) {
-            let words = try WordSplitter.words(of: bytes)
+            let stages = try WordSplitter.stages(of: bytes)
 
-            guard !words.isEmpty else {
-                return .empty
+            guard stages.count > 1 else {
+                return try single(stages[0])
             }
 
-            let command = try CommandWords(words)
-
-            guard let builtIn = builtIn(named: command.name) else {
-                return .program(command)
-            }
-
-            return command.operands.isEmpty ? .builtIn(builtIn) : .misused(builtIn)
+            return .programs(try joined(stages))
         } catch {
             return .rejected(error)
         }
@@ -49,5 +44,44 @@ public enum Command: Equatable {
         if name.elementsEqual("about".utf8) { return .about }
         if name.elementsEqual("shutdown".utf8) { return .shutdown }
         return nil
+    }
+
+    /// The command of a line without bars.
+    private static func single(_ words: [[UInt8]]) throws(SyntaxProblem) -> Command {
+        guard !words.isEmpty else {
+            return .empty
+        }
+
+        let command = try CommandWords(words)
+
+        guard let builtIn = builtIn(named: command.name) else {
+            return .programs([command])
+        }
+
+        return command.operands.isEmpty ? .builtIn(builtIn) : .misused(builtIn)
+    }
+
+    /// The programs of a line with bars. Each keeps the limits of a single command, and all their words
+    /// share the packed size of one launch.
+    private static func joined(_ stages: [[[UInt8]]]) throws(SyntaxProblem) -> [CommandWords] {
+        var commands: [CommandWords] = []
+        var packedByteCount = 0
+
+        for words in stages {
+            let command = try CommandWords(words)
+
+            if let builtIn = builtIn(named: command.name) {
+                throw .joinedBuiltIn(builtIn)
+            }
+
+            packedByteCount += command.packedByteCount
+            commands.append(command)
+        }
+
+        guard packedByteCount <= CommandLimits.packedByteCount else {
+            throw .tooLong
+        }
+
+        return commands
     }
 }

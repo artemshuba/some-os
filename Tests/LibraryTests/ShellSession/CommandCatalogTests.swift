@@ -50,7 +50,7 @@ struct CommandCatalogTests {
 
             #expect(ShellCatalogEntry(name: name, description: Array(command.description.utf8)) != nil)
             #expect(ShellSyntax.Command.builtIn(named: name) == nil, "\(command.name) is the interpreter's own")
-            #expect(ShellSyntax.Command.parse(name) == .program(try CommandWords([name])))
+            #expect(ShellSyntax.Command.parse(name) == .programs([try CommandWords([name])]))
         }
     }
 

@@ -1,11 +1,15 @@
-/// Splits a command line into words.
+/// Splits a command line into the words of its stages.
 ///
-/// One or more spaces outside quotes separate words. Double quotes keep the spaces between them, and
-/// `""` alone is an empty word. Fragments that touch form one word. A backslash, inside quotes or
-/// out, stands before a double quote or another backslash and makes it an ordinary character.
-/// Nothing else is special, a single quote included, and nothing is expanded.
+/// A bar outside quotes separates stages, with or without spaces around it. One or more spaces outside
+/// quotes separate words. Double quotes keep the spaces and bars between them, and `""` alone is an empty
+/// word. Fragments that touch form one word. A backslash, inside quotes or out, stands before a double
+/// quote or another backslash and makes it an ordinary character. Nothing else is special, a single
+/// quote included, and nothing is expanded.
 struct WordSplitter {
-    /// The words finished so far.
+    /// The stages finished so far.
+    private var stages: [[[UInt8]]] = []
+
+    /// The words of the stage being read, finished so far.
     private var words: [[UInt8]] = []
 
     /// The word being read; nil between words, which tells an empty word from none.
@@ -14,10 +18,11 @@ struct WordSplitter {
     private var isInQuotes = false
     private var isEscaped = false
 
-    /// The words of `line`, none for a line of spaces.
+    /// The words of each stage of `line`, in order: one stage with no words for a line of spaces.
     ///
-    /// - Throws: What makes the line unreadable; its earlier words are dropped with it.
-    static func words(of line: [UInt8]) throws(SyntaxProblem) -> [[UInt8]] {
+    /// - Throws: What makes the line unreadable; its earlier words are dropped with it. A stage without
+    ///   words next to a bar, and more stages than ``CommandLimits/stageCount``, make it unreadable too.
+    static func stages(of line: [UInt8]) throws(SyntaxProblem) -> [[[UInt8]]] {
         var splitter = WordSplitter()
 
         for byte in line {
@@ -57,12 +62,15 @@ struct WordSplitter {
         case UInt8(ascii: " ") where !isInQuotes:
             endWord()
 
+        case UInt8(ascii: "|") where !isInQuotes:
+            endStage()
+
         default:
             extendWord(with: byte)
         }
     }
 
-    private mutating func finish() throws(SyntaxProblem) -> [[UInt8]] {
+    private mutating func finish() throws(SyntaxProblem) -> [[[UInt8]]] {
         guard !isEscaped else {
             throw .danglingEscape
         }
@@ -71,8 +79,17 @@ struct WordSplitter {
             throw .unmatchedQuote
         }
 
-        endWord()
-        return words
+        endStage()
+
+        guard stages.count <= CommandLimits.stageCount else {
+            throw .tooManyStages
+        }
+
+        guard stages.count == 1 || stages.allSatisfy({ !$0.isEmpty }) else {
+            throw .missingStage
+        }
+
+        return stages
     }
 
     private mutating func extendWord(with byte: UInt8) {
@@ -88,5 +105,11 @@ struct WordSplitter {
 
         words.append(word)
         self.word = nil
+    }
+
+    private mutating func endStage() {
+        endWord()
+        stages.append(words)
+        words = []
     }
 }

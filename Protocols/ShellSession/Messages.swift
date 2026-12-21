@@ -49,8 +49,9 @@ public enum ShellOperation: BitwiseCopyable, Sendable {
 ///
 /// Each has one owner of its message. The interpreter words the refusals, for which nothing was
 /// allocated. Of a program it was told started, or tried to, the session has said on its output whatever
-/// the user must know, and the interpreter gets the kind of ending without the kernel's reasons.
-public enum ShellResult: BitwiseCopyable, Sendable {
+/// the user must know, and the interpreter gets the kind of ending without the kernel's reasons. Of
+/// several joined programs it gets the ending of the last one that failed.
+public enum ShellResult: BitwiseCopyable, Equatable, Sendable {
     /// An operation that runs no program took effect.
     case done
 
@@ -67,6 +68,9 @@ public enum ShellResult: BitwiseCopyable, Sendable {
 
     /// The command is granted, and the system's image does not carry its program.
     case unavailable
+
+    /// The command follows a bar, and its program is given no input to read.
+    case takesNoInput
 
     // MARK: Endings
 
@@ -89,6 +93,10 @@ public enum ShellResult: BitwiseCopyable, Sendable {
 public enum ShellInput: BitwiseCopyable, Sendable {
     case bytes(ShellBytes)
     case completion(ShellResult)
+
+    /// A launch refused for the command at `stage`, from 0, which nothing was allocated for. None of its
+    /// commands runs.
+    case stageRefusal(ShellResult, stage: Int)
 
     /// The command the interpreter asked for, or nil past the end of the catalog.
     case catalogEntry(ShellCatalogEntry?)

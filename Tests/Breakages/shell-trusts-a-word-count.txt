@@ -1,9 +1,9 @@
-why: The session runs a request whose word count its bytes contradict.
+why: The session runs a request whose word counts leave some of its words out.
 file: Protocols/ShellSession/ShellLaunch.swift
 build: check-tools
 test: test-console-host
-sign: Test countsThatDisagreeWithTheBytesAreRefused() recorded an issue
+sign: Test stageCountsThatDisagreeWithTheWordsAreRefused() recorded an issue
 --- old
-        guard word.isEmpty, words.count == wordCount else {
+        return next == words.count ? stages : nil
 --- new
-        guard word.isEmpty else {
+        return stages

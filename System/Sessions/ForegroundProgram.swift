@@ -6,8 +6,12 @@ import Support
 /// Runs one launch at a time on behalf of the command interpreter, and keeps the console for it.
 ///
 /// The session drives it in turns, between which it goes on reading the console: each turn gives the
-/// program a line when it waits for one, and shows what it wrote. The boxes belong to a
-/// ``ProgramGroup``, which only this value joins. A single command is a group of one.
+/// first program a line when it waits for one, and shows what was written to the console. The boxes
+/// belong to a ``ProgramGroup``, which only this value joins. A single command is a group of one.
+///
+/// Programs joined by bars each write their output to a pipe that the next one reads. Only the last one
+/// writes to the console's output. Each has diagnostics of its own on the console, and only the first
+/// may get what is typed.
 ///
 /// - Context: Boot thread, with the scheduler running.
 struct ForegroundProgram: ~Copyable {
@@ -30,10 +34,16 @@ struct ForegroundProgram: ~Copyable {
     /// The boxes of the launch.
     private let group: ProgramGroup
 
+    /// The last program's output.
     private let output: ConsoleChannel
-    private let diagnostics: ConsoleChannel
 
-    /// The program's input; nil for a program that is given none.
+    /// The diagnostics of each program, in the order of the stages.
+    private let diagnostics: [ConsoleChannel]
+
+    /// The pipe after each program but the last.
+    private let pipes: [BytePipe]
+
+    /// The first program's input; nil for a program that is given none.
     private let input: ConsoleInput?
 
     /// The line being typed for the program.
@@ -52,23 +62,33 @@ struct ForegroundProgram: ~Copyable {
     var boxes: [HardwareDomain] { group.boxes }
 
     /// Whether the boxes ended and everything they wrote was shown.
-    var isOver: Bool { output.isFinished && diagnostics.isFinished }
+    var isOver: Bool { output.isFinished && diagnostics.allSatisfy { $0.isFinished } }
 
-    /// The program receives the words of its command line, its output at handle 1, its diagnostics at
-    /// handle 2 and, when the catalog says so, its input at handle 3.
-    init(_ grant: ShellProgram, with words: BoxArguments, for endpoint: ShellEndpoint) {
-        let output = ConsoleChannel(name: grant.name)
-        let diagnostics = ConsoleChannel(name: grant.name)
-        let input = grant.readsInput ? ConsoleInput() : nil
-        let stage = ProgramGroup.Stage(
-            grant: grant, words: words,
-            capabilities: [.console(output), .console(diagnostics), input.map { .input($0) }])
+    /// Each program receives the words of its command line, its output at handle 1, its diagnostics at
+    /// handle 2 and its input at handle 3: a pipe from the program before it, or, for the first one, the
+    /// console's input when the catalog says it reads. Every pipe and channel is made before any box.
+    init(_ stages: [LaunchDecision.Stage], for endpoint: ShellEndpoint) {
+        let last = stages.count - 1
+        let output = ConsoleChannel(name: stages[last].grant.name)
+        let diagnostics = stages.map { ConsoleChannel(name: $0.grant.name) }
+        let pipes = (0..<last).map { _ in BytePipe() }
+        let input = stages[0].grant.readsInput ? ConsoleInput() : nil
+
+        let handed = stages.indices.map { position in
+            let writing: Capability = position == last ? .console(output) : .pipeWriter(pipes[position])
+            let reading: Capability? = position == 0 ? input.map { .input($0) } : .pipeReader(pipes[position - 1])
+
+            return ProgramGroup.Stage(
+                grant: stages[position].grant, words: stages[position].words,
+                capabilities: [writing, .console(diagnostics[position]), reading])
+        }
 
         self.endpoint = endpoint
         self.output = output
         self.diagnostics = diagnostics
+        self.pipes = pipes
         self.input = input
-        group = ProgramGroup(starting: [stage])
+        group = ProgramGroup(starting: handed)
         endpoint.programs = group.boxes
     }
 
@@ -83,12 +103,9 @@ struct ForegroundProgram: ~Copyable {
         // question is on the console before the echo of the answer, even when both were pasted at once.
         let isWaiting = input?.isWanted == true
 
-        // One buffer of each at most, always in this order, with nothing between them: the order of two
-        // writes to different streams is not kept, that within a stream is.
-        let hasShownOutput = show(output, on: &console)
-        let hasShownDiagnostics = show(diagnostics, on: &console)
+        let hasShown = showEach(on: &console)
         let hasFed = isWaiting && feed(from: &typeahead, on: &console)
-        return hasFed || hasShownOutput || hasShownDiagnostics
+        return hasFed || hasShown
     }
 
     /// Ctrl+C: stops the boxes, whatever they do. Once all have ended, each is left its own ending.
@@ -119,10 +136,7 @@ struct ForegroundProgram: ~Copyable {
         input?.close()
 
         while !isOver {
-            let hasShownOutput = show(output, on: &console)
-            let hasShownDiagnostics = show(diagnostics, on: &console)
-
-            if !hasShownOutput && !hasShownDiagnostics {
+            if !showEach(on: &console) {
                 Scheduler.sleep(ticks: 1)
             }
         }
@@ -131,7 +145,8 @@ struct ForegroundProgram: ~Copyable {
         let endpoint = endpoint
         let wasInterrupted = wasInterrupted
         let boxes = group.boxes
-        let endings = group.join()
+        let pipes = pipes
+        let endings = Self.excusing(group.join(), writingTo: pipes)
         endpoint.programs = []
 
         // With the life that asked for the program gone, nobody waits to hear of it.
@@ -143,6 +158,21 @@ struct ForegroundProgram: ~Copyable {
     }
 
     // MARK: - Private
+
+    /// The `endings` of the stages, with ``TrapCall/readerGoneStatus`` taken for success from a stage whose
+    /// pipe told it that nobody reads any more: the program could only end for it. The same status from
+    /// any other stage is the program's own, and stays.
+    private static func excusing(_ endings: [DomainEnd], writingTo pipes: [BytePipe]) -> [DomainEnd] {
+        endings.enumerated().map { position, ending in
+            guard pipes.indices.contains(position), pipes[position].hasRefusedAWrite,
+                case .exited(status: TrapCall.readerGoneStatus) = ending
+            else {
+                return ending
+            }
+
+            return .exited(status: 0)
+        }
+    }
 
     /// Writes a line for each box that ended in a way worth telling, in the order of the stages.
     private static func tell(_ endings: [DomainEnd], of boxes: [HardwareDomain], on console: inout BootSession) {
@@ -255,6 +285,19 @@ struct ForegroundProgram: ~Copyable {
         case .ignore, .echo, .erase, .interrupt:
             break
         }
+    }
+
+    /// Shows one buffer of each channel at most: the output, then the diagnostics in the order of the
+    /// stages, with nothing between them. The order of two writes to different streams is not kept, that
+    /// within a stream is. Returns whether any had anything.
+    private mutating func showEach(on console: inout BootSession) -> Bool {
+        var hasShown = show(output, on: &console)
+
+        for channel in diagnostics {
+            hasShown = show(channel, on: &console) || hasShown
+        }
+
+        return hasShown
     }
 
     /// Shows what `channel` has ready. Returns whether it had anything.

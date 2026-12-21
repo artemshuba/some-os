@@ -74,16 +74,16 @@ final class ShellEndpoint {
         return true
     }
 
-    /// Starts the program `request` names when this life has the right to it and the batch in hand has
+    /// Starts the programs `request` names when this life has the right to each and the batch in hand has
     /// started none.
     func start(_ request: ShellLaunch) -> ShellAdmission {
-        guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused) }
+        guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused, stage: nil) }
 
         switch rights.decision(on: request) {
-        case .refused(let reason): return .refused(reason)
-        case .granted(let command, let words):
+        case .refused(let reason, let stage): return .refused(reason, stage: stage)
+        case .granted(let stages):
             hasStartedProgram = true
-            return .started(ForegroundProgram(command, with: words, for: self))
+            return .started(ForegroundProgram(stages, for: self))
         }
     }
 

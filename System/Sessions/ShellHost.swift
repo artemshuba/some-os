@@ -331,7 +331,8 @@ struct ShellHost: ~Copyable {
         case .launch(let request):
             switch endpoint.start(request) {
             case .started(let program): begin(program, on: &console)
-            case .refused(let reason): complete(reason, for: endpoint)
+            case .refused(let reason, stage: nil): complete(reason, for: endpoint)
+            case .refused(let reason, let stage?): answer(.stageRefusal(reason, stage: stage), for: endpoint)
             }
         case .powerOff where endpoint.rights.powerOff:
             _ = endpoint.send(.completion(.done))

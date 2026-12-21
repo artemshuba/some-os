@@ -29,10 +29,14 @@ enum ShellCheck {
         if self == .failure { catalog.append(.exhaustion) }
         if self == .blocked { catalog.append(.flooder) }
         if self == .filled { catalog.append(.reader) }
-        if self == .asked { catalog.append(.greet) }
+        if self == .asked { catalog += [.greet, .count] }
+
+        // Listed, but no launch of it is granted: a request may name it only after a command that is.
+        if self == .unlisted { catalog.append(.count) }
+
         return ShellRights(
             summary: self != .noSummary, catalog: catalog,
-            launches: self == .noLaunch ? [] : catalog.map { $0.program },
+            launches: self == .noLaunch ? [] : catalog.map { $0.program }.filter { self != .unlisted || $0 != .count },
             powerOff: self != .noPower)
     }
 
@@ -200,7 +204,7 @@ enum ShellCheck {
         wait("program of the first request did not end") { child.endTick != nil }
 
         guard case .request(.launch(let second)) = receive(from: endpoint),
-            case .refused(.refused) = endpoint.start(second)
+            case .refused(.refused, stage: nil) = endpoint.start(second)
         else { panic("second launch was not refused") }
 
         program.cancel(on: &console)
@@ -240,24 +244,27 @@ enum ShellCheck {
 
     /// Let the shell fail while its program waits for an answer. The host itself must stop the program,
     /// throw away what was typed for both and greet the next life.
+    /// The program that asks hands its question on to a second one, so that both wait to read: one for what
+    /// is typed, the other for the next line from the first.
     private func stopReader(_ endpoint: ShellEndpoint, of host: inout ShellHost, on console: inout BootSession) {
         submit(.ask, to: endpoint)
         let start = InterruptPath.tickCount
-        while endpoint.programs.first?.isReading != true {
+        while endpoint.programs.count != 2 || !endpoint.programs.allSatisfy({ $0.isReading }) {
             guard InterruptPath.tickCount &- start < BootTicks.ticksPerSecond, host.advance(on: &console) else {
-                panic("program never asked")
+                panic("programs never both waited")
             }
         }
-        guard let child = endpoint.programs.first else { panic("lost the program that asks") }
+        let children = endpoint.programs
         guard endpoint.send(.completion(.faulted)) else { panic("cannot trigger shell fault") }
         let lives = host.lives
         wait("reader owner did not change") { lives.current !== endpoint }
-        wait("reader still blocked after stop") { child.endTick != nil }
+        wait("reader still blocked after stop") { children.allSatisfy { $0.endTick != nil } }
         guard idle(&host, on: &console) !== endpoint else { panic("failed shell still serves") }
     }
 
     /// Launch with no stack free, then again with one returned. The first refusal may grow a kernel table,
-    /// which stays for later use. The two after it must take nothing at all.
+    /// which stays for later use. The two after it must take nothing at all, though what the kernel kept
+    /// anyway may have moved in its heap.
     private func runOutOfStacks(_ host: inout ShellHost, on console: inout BootSession) {
         var held = HeldStacks()
         for round in 0..<3 {
@@ -273,9 +280,13 @@ enum ShellCheck {
             _ = idle(&host, on: &console)
             console.drain()
             let after = KernelHoldings.now
-            guard endpoint.programs.isEmpty, KernelHeap.boxIdentifiersInUse == identifiers,
-                after == before || (round == 0 && after.differsOnlyInHeap(from: before))
-            else { panic("a launch without a stack kept resources") }
+            guard endpoint.programs.isEmpty, KernelHeap.boxIdentifiersInUse == identifiers else {
+                panic("a launch without a stack kept a box")
+            }
+            guard after.holdsTheSame(as: before) || (round == 0 && after.differsOnlyInHeap(from: before)) else {
+                write([before, after], to: &console)
+                panic("a launch without a stack kept resources")
+            }
             guard held.returnOne() else { panic("no stack to return") }
             startTwoWithOneStack(isFirst: round == 0, on: &console)
             submit("version\r", to: endpoint)
@@ -298,19 +309,25 @@ enum ShellCheck {
         }
         guard KernelHeap.boxIdentifiersInUse == identifiers else { panic("a group without a stack kept a box") }
         guard after == before || (isFirst && after.differsOnlyInHeap(from: before)) else {
-            for sample in [before, after] {
-                for count in [
-                    sample.freePageCount, sample.bufferPagesInUse, sample.openSlotCount,
-                    sample.threadStacksInUse, sample.heap.bytesInUse, sample.heap.byteCount,
-                ] {
-                    console.write(decimal: count)
-                    console.write(" ")
-                }
-                console.write("\n")
-            }
-            console.drain()
+            write([before, after], to: &console)
             panic("a group without a stack kept resources")
         }
+    }
+
+    /// Writes what each sample holds, one line each: free pages, buffer pages, open slots, thread stacks,
+    /// heap bytes in use and the heap's capacity.
+    private func write(_ samples: [KernelHoldings], to console: inout BootSession) {
+        for sample in samples {
+            for count in [
+                sample.freePageCount, sample.bufferPagesInUse, sample.openSlotCount,
+                sample.threadStacksInUse, sample.heap.bytesInUse, sample.heap.byteCount,
+            ] {
+                console.write(decimal: count)
+                console.write(" ")
+            }
+            console.write("\n")
+        }
+        console.drain()
     }
 
     /// Whether a group of two on one stack ends with the first stage refused and the last one stopped. The

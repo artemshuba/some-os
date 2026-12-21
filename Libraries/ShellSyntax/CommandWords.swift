@@ -10,6 +10,9 @@ public struct CommandWords: Equatable, Sendable {
     /// Every word in order, the name first.
     public var all: [[UInt8]] { [name] + operands }
 
+    /// How many bytes the words take packed, each followed by the NUL that ends it.
+    public var packedByteCount: Int { all.reduce(0) { $0 + $1.count + 1 } }
+
     /// The words of a command line, the name first.
     ///
     /// - Throws: The first limit they break. No words at all break the name's.
@@ -22,22 +25,17 @@ public struct CommandWords: Equatable, Sendable {
             throw .tooManyOperands
         }
 
-        var packedByteCount = 0
-
         for word in words {
             for byte in word where !CommandLimits.isPrintable(byte) {
                 throw .invalidByte
             }
-
-            // Each word is followed by the NUL that ends it.
-            packedByteCount += word.count + 1
-        }
-
-        guard packedByteCount <= CommandLimits.packedByteCount else {
-            throw .tooLong
         }
 
         self.name = name
         operands = Array(words.dropFirst())
+
+        guard packedByteCount <= CommandLimits.packedByteCount else {
+            throw .tooLong
+        }
     }
 }

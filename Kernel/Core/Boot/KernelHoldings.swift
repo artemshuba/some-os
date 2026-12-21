@@ -28,6 +28,18 @@ struct KernelHoldings: Equatable {
             openSlotCount: DomainRegistry.openSlotCount)
     }
 
+    /// Whether the kernel holds what it held in `other`, its heap's use aside, which may differ by less than
+    /// one block: the heap counts a free tail too short to split as part of the block before it, so the same
+    /// objects in other places can take a few bytes more or less. Anything left behind takes a block at least.
+    func holdsTheSame(as other: KernelHoldings) -> Bool {
+        let heapUseChange = heap.bytesInUse - other.heap.bytesInUse
+
+        return freePageCount == other.freePageCount && bufferPagesInUse == other.bufferPagesInUse
+            && threadStacksInUse == other.threadStacksInUse && openSlotCount == other.openSlotCount
+            && heap.regionCount == other.heap.regionCount && heap.byteCount == other.heap.byteCount
+            && abs(heapUseChange) < BlockHeap.minimumBlockBytes
+    }
+
     /// Whether the kernel holds another amount of its heap than in `other`, and the same of all else.
     func differsOnlyInHeap(from other: KernelHoldings) -> Bool {
         heap != other.heap && freePageCount == other.freePageCount && bufferPagesInUse == other.bufferPagesInUse

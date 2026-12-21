@@ -1,10 +1,10 @@
 import ShellSession
 
-/// What the session made of a request to launch a program.
+/// What the session made of a request to launch programs.
 enum ShellAdmission: ~Copyable {
-    /// The program runs, and its owner finishes it.
+    /// The programs run, and their owner finishes them.
     case started(ForegroundProgram)
 
-    /// Nothing was allocated. The interpreter is told why.
-    case refused(ShellResult)
+    /// Nothing was allocated. The interpreter is told why, and, for a refusal of one command, which one.
+    case refused(ShellResult, stage: Int?)
 }

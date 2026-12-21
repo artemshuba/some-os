@@ -1,6 +1,7 @@
 /// Reads its input in the way its operand names, and says what it got: `echo`, `typed`, `prompt` or
-/// `diagnose`. With `fill` it reads nothing and fills both of its streams, and with `lines` it reads nothing
-/// and prints without end.
+/// `diagnose`. With `fill` it reads nothing and fills both of its streams, with `lines` it reads nothing
+/// and prints without end, and with `broken` it reads and writes nothing and exits with the status of a
+/// lost reader.
 ///
 /// `InputDemonstration` and `PipeDemonstration` give it the operand and the input, and the boot test compares
 /// the lines. Change them together. The session test uses some of the operands too (`Tests/UEFI/session.py`).
@@ -18,6 +19,10 @@ struct Reader {
     /// The line `lines` repeats.
     private static let repeatedLine: StaticString = "one more line"
 
+    /// The status `broken` exits with: the one the runtime gives a program whose reader is gone
+    /// (`TRAP_STATUS_READER_GONE`). Chosen here, it is the program's own, and a session must say so.
+    private static let readerGoneStatus: Int32 = 141
+
     static func main() {
         let arguments = CommandLine.arguments
 
@@ -28,6 +33,7 @@ struct Reader {
         case UInt8(ascii: "p"): prompt()
         case UInt8(ascii: "f"): fill()
         case UInt8(ascii: "l"): printWithoutEnd()
+        case UInt8(ascii: "b"): exit(readerGoneStatus)
         default: diagnose()
         }
     }

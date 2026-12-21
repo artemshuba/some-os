@@ -2,8 +2,8 @@ why: An unlisted request runs the first granted program instead of receiving a r
 file: System/Sessions/ShellRights.swift
 build: session-kernel
 test: test-session
-sign: unlisted launch was not refused
+sign: unknown second stage
 --- old
-        guard let command = catalog.first(where: { $0.isNamed(words.name) }) else {
+            guard let command = catalog.first(where: { $0.isNamed(words.name) }) else {
 --- new
-        guard let command = catalog.first(where: { $0.isNamed(words.name) }) ?? catalog.first else {
+            guard let command = catalog.first(where: { $0.isNamed(words.name) }) ?? catalog.first else {

@@ -4,8 +4,8 @@ build: selftest-kernel-console-writers
 test: test-console-writers
 sign: a session admitted a command the image does not carry
 --- old
-        guard command.program.bytes != nil else {
-            return .refused(.unavailable)
-        }
+            guard command.program.bytes != nil else {
+                return .refused(.unavailable, stage: position)
+            }
 
 --- new

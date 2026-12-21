@@ -130,8 +130,16 @@
                 result = .done
             case .launch(let request):
                 switch rights.decision(on: request) {
-                case .granted(let command, let words): result = launch(command, with: words)
-                case .refused(let reason): result = reason
+                case .granted(let stages) where stages.count == 1:
+                    result = launch(stages[0].grant, with: stages[0].words)
+                case .granted:
+                    // A window grants no program that reads, so no second stage can be granted.
+                    result = .refused
+                case .refused(let reason, let stage?):
+                    _ = replies.sendWithoutWaiting(.stageRefusal(reason, stage: stage))
+                    return
+                case .refused(let reason, nil):
+                    result = reason
                 }
             case .powerOff where rights.powerOff:
                 // The terminal exits after forwarding completion. Retire the other client even

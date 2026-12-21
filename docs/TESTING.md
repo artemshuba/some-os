@@ -176,7 +176,14 @@ The firmware can stop before loader entry for modes below 80×25 firmware cells.
 GPU. Its first session runs programs that read, compute and write without end from one
 prompt: a command pasted with its answer and the next command, line endings split between
 owners, Ctrl+D, Ctrl+C while a program waits, computes or writes, both keys from serial and from the
-keyboard, and more than 4 KiB typed ahead. Another
+keyboard, and more than 4 KiB typed ahead. The same session joins two, three and four commands by bars,
+types for the first of them, ends its input, stops them while either end waits, lets an endless writer
+lose its reader unnoticed and tells a status of 141 that a program chose itself. It is refused a joined
+command it does not know, one that reads nothing, a built-in, a missing and a fifth command, and finds a
+quoted bar in a word. It catches
+[a right checked for the first command alone](../Tests/Breakages/shell-checks-only-the-first-stage.txt) and
+[every 141 kept quiet](../Tests/Breakages/pipeline-hides-every-reader-gone-status.txt). `CommandTests`
+catches [a quoted bar that splits](../Tests/Breakages/shell-splits-at-a-quoted-bar.txt). Another
 pastes commands behind a program that fails and behind a fault of the interpreter, and requires that
 only what is typed at the next prompt runs. The
 other sessions exercise surface refusal, a silent terminal, a full stream and a stalled
@@ -193,7 +200,7 @@ child on refusal. The host checks a failing child's output and status before
 the next prompt and successful launch.
 
 The [guest](../Tests/UEFI/ShellChecks.swift) also faults with a partial line,
-a queued shutdown, a blocked foreground writer or a program that waits for an answer. A box the
+a queued shutdown, a blocked foreground writer or two joined programs that both wait to read. A box the
 session knows nothing of keeps running meanwhile. It checks an old channel
 after replacement and separately observes a queued request after sender loss.
 It exercises the actual restart window, stops before a replacement's greeting
@@ -201,7 +208,7 @@ and checks permanent exit. A fault before readiness must end the first life
 without granting a second. The final session withholds Shell readiness and checks the one-second
 budget, diagnostic and complete stop without a prompt or normal shutdown reply.
 The host checks a long line, multiple commands in one paste, real `version` replies
-and the absence of output from any command after shutdown. The guest warms fifteen
+and the absence of output from any command after shutdown. The guest warms eighteen
 reusable stack mappings and compares slots, stacks,
 child identifiers, page use and live heap at warmed stops. It checks device
 reset and IRQs before reusing the ports, then releases the ring pages and reports

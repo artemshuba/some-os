@@ -165,6 +165,11 @@ def interact(port, guarded, broken):
     expect("greet a b", "usage: greet [name]\ngreet: exited with 2")
     expect("count a", "usage: count\ncount: exited with 2")
 
+    # Programs joined by a bar, each told in its order, and a refusal that names the command it is about.
+    joined = "\nversion: exited with 0\ncount: exited with 0" if guarded else ""
+    expect("version | count", "1" + joined)
+    expect("version | missing", "missing: " + unknown)
+
     # One paste holds a command, the answer it asks for and the next command.
     port.sendall(b"greet\r\nAda\r\nversion\r\n")
     reply = until(prompt)

@@ -20,6 +20,10 @@ final class BytePipe {
 
     private var state = BytePipeState<KernelThread>(capacity: BytePipe.capacity)
 
+    /// Whether a write found the reader gone and was cut short for it: the writer was told that nobody
+    /// reads any more.
+    private(set) var hasRefusedAWrite = false
+
     // MARK: - Writing
 
     /// Adds the bytes of `chunk`, waiting for the reader whenever the buffer is full; returns how many it
@@ -33,6 +37,7 @@ final class BytePipe {
             Self.wake(step.waking)
 
             guard writtenCount < chunk.count, !state.isReaderGone, !shouldStop() else {
+                hasRefusedAWrite = hasRefusedAWrite || (writtenCount < chunk.count && state.isReaderGone)
                 return writtenCount
             }
 

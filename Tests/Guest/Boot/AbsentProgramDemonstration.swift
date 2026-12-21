@@ -52,7 +52,7 @@
             let before = Holdings.now
             let request = ShellLaunch(unchecked: [Array("version".utf8)])
 
-            guard case .refused(.unavailable) = ShellRights.interactive.decision(on: request),
+            guard case .refused(.unavailable, stage: 0) = ShellRights.interactive.decision(on: request),
                 Holdings.now == before
             else {
                 panic(admittedReason)

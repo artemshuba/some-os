@@ -3,6 +3,7 @@ import Compositor
 import Drivers
 import Screen
 import Shell
+import ShellSyntax
 import Support
 import Terminal
 import someOS
@@ -24,7 +25,8 @@ enum SystemProfile {
 
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
         // Each typed domain has a kernel stack and a separate stack for its own code.
-        // Add three watch threads, one foreground child and the box beside it in one of the shell checks.
+        // Add three watch threads, a foreground child for every command a line may join, and the box beside
+        // one in one of the shell checks.
         // Returned slots stay mapped.
         let initial = KernelHoldings.now
         let hasRoomForStacks = machine.memoryMiB >= ShellCheck.capacityMemoryMiB
@@ -33,7 +35,7 @@ enum SystemProfile {
             stacks.takeAll()
             stacks.returnAll()
         } else {
-            warmStacks(5 * 2 + 3 + 1 + 1)
+            warmStacks(5 * 2 + 3 + CommandLimits.stageCount + 1)
         }
         let cold = KernelHoldings.now
         guard initial.threadStacksInUse == cold.threadStacksInUse else { panic("stack warmup failed") }

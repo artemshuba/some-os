@@ -1,8 +1,8 @@
-why: Ctrl+C shows its mark and leaves a computing program running.
+why: Ctrl+C shows its mark and leaves the programs running, whether they wait or compute.
 file: System/Sessions/ForegroundProgram.swift
 build: session-kernel
 test: test-session
-sign: interrupt of a computation
+sign: interrupt of waiting stages
 --- old
         group.stop()
 --- new

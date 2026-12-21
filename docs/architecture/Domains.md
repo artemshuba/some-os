@@ -47,7 +47,7 @@ stop with resource accounting in the separate session composition.
 ## Foreground applications
 
 The interactive profile grants summary, each launch target and power-off independently.
-The interpreter sends a command's words in a value of fixed size,
+The interpreter sends the words of a command, or of up to four joined by bars, in a value of fixed size,
 [ShellLaunch](../../Protocols/ShellSession/ShellLaunch.swift), and
 [ShellRights](../../System/Sessions/ShellRights.swift) decides on it before anything is
 allocated for a child. `version`, `greet` and `count` are in the catalog of both the console and the
@@ -80,7 +80,8 @@ even if the supervisor signals stop.
    and the graphical terminal. Once the child has exited and its resources have
    been returned, the session reports any failure and Shell requests the next prompt.
 
-The shell runs one program at a time. Programs have no separate on-disk files yet. All
+The shell runs one launch at a time: a single command, or several
+[joined by bars](#commands-joined-by-bars). Programs have no separate on-disk files yet. All
 program images live in the read-only bundle.
 
 ### The catalog and what becomes of a launch
@@ -102,6 +103,7 @@ can stop a launch:
 | The catalog has no such name. A program the image carries for tests is no exception | `unknown` | `Unknown command. Type help for commands.` |
 | This session may not launch it, or has started a program for this batch already | `refused` | `Permission denied.` |
 | The image does not carry its program | `unavailable` | `This system does not carry the command.` |
+| It follows a bar, and reads no input | `takesNoInput` | `Takes no input from a bar.` |
 | The kernel has no thread stack for it | `noThread` | `greet: not started:` and the reason |
 | Its address space or image cannot be set up | `notStarted` | The same |
 | It exits | `exited` with the signed status | Nothing for 0, else `greet: exited with 2` |
@@ -119,6 +121,45 @@ program for it at most. An interpreter that asks for a second one is refused, al
 one has ended and was joined. It has room for one answer. The session keeps an answer that does not
 fit and reads nothing more from the interpreter until that answer is taken, so the answers come in
 the order of the requests.
+
+### Commands joined by bars
+
+`version | count` joins the output of `version` to the input of `count`. A bar outside quotes separates
+commands, with or without spaces, and stands in a word between quotes, so `greet a|b` greets `a` and
+asks for a command `b`, while `greet "a|b"` greets `a|b`. A line joins four commands at most, each with
+the limits of a single one, and all their words share the 96 bytes of one request. A missing command next
+to a bar, a fifth command and a command of the interpreter's own, such as `help | count`, refuse the
+whole line before the session hears of it.
+
+The session checks the whole request before it allocates anything. Its framing comes first, then each
+command in turn, in the order of the table above, and a command after a bar must read: nobody would hold
+the end of its pipe otherwise, and the command before it would wait for ever. The first refusal refuses
+all of it. It carries the position of its command, and the interpreter puts the name before the message
+when there are several: `nosuch: Unknown command. Type help for commands.` The right to launch both
+commands is enough to join them: both answer to the same user and write to the same console.
+
+[ForegroundProgram](../../System/Sessions/ForegroundProgram.swift) makes every pipe and channel, then
+its [ProgramGroup](../../System/Sessions/ProgramGroup.swift) starts every box, the last one first:
+
+| Command | Handle 1 | Handle 2 | Handle 3 |
+| --- | --- | --- | --- |
+| Only one | console | console | typed input if the catalog says it reads |
+| First | its pipe | console | typed input if the catalog says it reads |
+| Any other but the last | its pipe | console | the pipe before it |
+| Last | console | console | the pipe before it |
+
+What is typed, Ctrl+D and the demand for input concern the first command alone. Each turn shows the
+last command's output, then the diagnostics in the order of the commands, with nothing between them, so
+unfinished lines of two commands can meet on one line. The launch is over when every box has ended and
+every channel is empty. Each command that ended in a way worth telling has its own line, in their order,
+and the interpreter gets the ending of the last one that did not exit with 0. Ctrl+C stops them all,
+and so does the end of the shell's life.
+
+A command whose pipe told it that nobody reads any more ends with 141 unnoticed: in `reader lines | greet`
+the endless writer has nothing else to end for. The same status from a command whose pipe refused
+nothing is its own, and is told. A box that fails after it started, for memory or a bad image, fails
+on its own while the others may run: its pipes close, so the others see the end of their input or a
+lost reader.
 
 ### Input and control keys
 
@@ -613,6 +654,7 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
 | A stopped box ends at its next interrupt or call. A stop wakes a writer waiting for room. | A parent that must end a box at once, whatever it waits for. |
 | `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
 | The two ends of a pipe are handed out when its boxes are made; a box can neither make a pipe nor pass an end on. | Programs that start programs. |
+| A line joins four commands at most, with one foreground launch at a time; a box that cannot load fails while the others of its launch may run. | Background jobs, several foreground groups, a two-phase launch in the kernel. |
 | A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |
 | The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |

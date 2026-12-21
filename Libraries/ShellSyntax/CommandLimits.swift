@@ -10,7 +10,11 @@ public enum CommandLimits {
     /// How many operands may follow the name.
     public static let operandCount = 8
 
-    /// The bytes of every word of a launch together, with the NUL that ends each.
+    /// How many commands one line may join with bars.
+    public static let stageCount = 4
+
+    /// The bytes of every word of a launch together, with the NUL that ends each, in all its stages. A word
+    /// and its NUL never take more than they took on the line, so a line always fits.
     public static let packedByteCount = 96
 
     /// Whether a line or a word may hold `byte`: printable ASCII, from space to tilde.

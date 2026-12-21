@@ -79,7 +79,7 @@ Adding an executable to the bundle grants no permission to start it.
    `commands` group puts it in the `product` and `efi-test` profiles, so the EFI kernels carry it.
    The `swift-apps` group adds it to the Swift programs' self-test kernel.
 4. **Dispatch.** [ShellSyntax](../Libraries/ShellSyntax/Command.swift) splits a command line into
-   words and knows only the shell's own commands. [Shell](../Domains/Services/Shell/Shell.swift)
+   the words of up to four commands joined by bars, and knows only the shell's own commands. [Shell](../Domains/Services/Shell/Shell.swift)
    sends any other line to [ShellHost](../System/Sessions/ShellHost.swift) as a request, by name.
    [ShellRights](../System/Sessions/ShellRights.swift) looks the name up in its catalog of
    [ShellProgram](../System/Sessions/ShellProgram.swift) values, checks the launch right and that

@@ -48,7 +48,7 @@ struct WindowTerminal {
             case .bytes(let run):
                 append(run)
                 if case .launch = operation { await console.write("foreground output \(run.count) bytes") }
-            case .completion, .catalogEntry: return message
+            case .completion, .stageRefusal, .catalogEntry: return message
             }
         }
         return nil

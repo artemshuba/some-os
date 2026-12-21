@@ -20,4 +20,13 @@ public enum SyntaxProblem: Error, Equatable, Sendable {
 
     /// The words take more than ``CommandLimits/packedByteCount`` bytes with their terminators.
     case tooLong
+
+    /// A bar has no command on one of its sides.
+    case missingStage
+
+    /// More commands joined than ``CommandLimits/stageCount``.
+    case tooManyStages
+
+    /// A command of the interpreter's own is joined with a bar. Only programs can be.
+    case joinedBuiltIn(Command.BuiltIn)
 }

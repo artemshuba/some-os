@@ -29,7 +29,7 @@ to check whether the tests catch specific mistakes.
 
 The project targets QEMU's AArch64 `virt` machine. Physical hardware and
 long-running workloads remain unverified. The interactive shell runs three bundled applications,
-`version`, `greet` and `count`, one at a time. The storage and driver recovery demonstrations run in a separate
+`version`, `greet` and `count`, alone or joined by bars, each in a hardware domain of its own. The storage and driver recovery demonstrations run in a separate
 [boot profile](#boot-profiles).
 
 ## Run someOS
@@ -90,7 +90,18 @@ Ada
 Hello, Ada!
 ```
 
-[count](Commands/Count/Count.swift) says how many lines you typed before Ctrl+D.
+[count](Commands/Count/Count.swift) says how many lines you typed before Ctrl+D, or how many another
+command wrote. A bar joins the output of one command to the input of the next, up to four commands:
+
+```text
+someOS> version | count
+1
+someOS> greet Ada | greet
+What is your name?
+Hello, Hello, Ada!!
+```
+
+A bar between quotes is part of a word: `greet "a|b"` greets `a|b`, and `greet a|b` asks for a command `b`.
 
 The other three commands are built into the shell. [Adding a command](docs/ARCHITECTURE.md#adding-a-command)
 takes a Swift file, its declarations and a launch permission.

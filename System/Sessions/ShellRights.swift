@@ -31,24 +31,43 @@ struct ShellRights {
     }
 
     /// Resolves only granted names, before allocating even the writer for a child. The request comes from
-    /// the interpreter, so its framing and limits are checked here again.
+    /// the interpreter, so its framing and limits are checked here again, for the whole request first.
+    /// Then each command in turn: its name, this session's right to it, its program in the image, and,
+    /// after a bar, that it reads. The first refusal refuses the whole request.
     func decision(on request: ShellLaunch) -> LaunchDecision {
-        guard let words = request.words, let arguments = BoxArguments(words.all) else {
-            return .refused(.invalid)
+        guard let stages = request.stages else {
+            return .refused(.invalid, stage: nil)
         }
 
-        guard let command = catalog.first(where: { $0.isNamed(words.name) }) else {
-            return .refused(.unknown)
+        let arguments = stages.compactMap { BoxArguments($0.all) }
+
+        guard arguments.count == stages.count else {
+            return .refused(.invalid, stage: nil)
         }
 
-        guard launches.contains(command.program) else {
-            return .refused(.refused)
+        var granted: [LaunchDecision.Stage] = []
+
+        for (position, words) in stages.enumerated() {
+            guard let command = catalog.first(where: { $0.isNamed(words.name) }) else {
+                return .refused(.unknown, stage: position)
+            }
+
+            guard launches.contains(command.program) else {
+                return .refused(.refused, stage: position)
+            }
+
+            guard command.program.bytes != nil else {
+                return .refused(.unavailable, stage: position)
+            }
+
+            // Nobody would hold the reading end, and the command before would wait for ever.
+            guard position == 0 || command.readsInput else {
+                return .refused(.takesNoInput, stage: position)
+            }
+
+            granted.append(LaunchDecision.Stage(grant: command, words: arguments[position]))
         }
 
-        guard command.program.bytes != nil else {
-            return .refused(.unavailable)
-        }
-
-        return .granted(command, arguments)
+        return .granted(granted)
     }
 }

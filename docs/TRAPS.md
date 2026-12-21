@@ -333,6 +333,11 @@ Review the relevant sections before changing the build or the kernel.
   while an array of the result is still alive finds its bytes in the kernel heap, and reports a leak
   that is not there (observed 2026-12-21: two `DomainEnd` values, 128 bytes more). Look at the result
   in a function of its own and keep only a `Bool`, as `ShellCheck.stopsEachStageOnOneStack()` does.
+- **The kernel heap's use depends on where its objects are, not only on which.** `BlockHeap` gives a
+  block whole when what is left of it is shorter than `minimumBlockBytes`, and counts that tail as used.
+  The same live objects can count up to 31 bytes more after a launch moved one of them (observed
+  2026-12-21: 16 bytes in one round, gone in the next). A comparison after warm-up uses
+  `KernelHoldings.holdsTheSame(as:)`, which allows less than one block, so anything left behind still shows.
 - **The boot's lines are written twice: in the kernel's Swift and in what the tests expect.** The
   pass marker and the panic prefix (`Tests/Boot/boot-test.sh`), the deliberate panic's reason, the
   banner, memory, translation, timer and tick lines and the second owner's reason (`mk/boot-lines.mk`),

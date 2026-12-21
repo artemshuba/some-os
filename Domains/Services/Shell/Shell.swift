@@ -89,6 +89,7 @@ extension ShellGrant {
     /// Wait for exactly one result before examining the rest of the paste.
     fileprivate func execute(_ command: Command) async throws(ChannelError) -> Bool {
         let operation: ShellOperation
+        var stages: [CommandWords] = []
 
         switch command {
         case .empty: return true
@@ -101,16 +102,33 @@ extension ShellGrant {
         case .builtIn(.help): return try await writeHelp()
         case .builtIn(.about): operation = .summary
         case .builtIn(.shutdown): operation = .powerOff
-        case .program(let words): operation = .launch(ShellLaunch(words))
+        case .programs(let commands):
+            stages = commands
+            operation = .launch(ShellLaunch(commands))
         }
 
         try await output.send(.request(operation))
-        guard case .completion(let result) = try await input.receive() else { return false }
+        let result: ShellResult
+
+        switch try await input.receive() {
+        case .completion(let reply):
+            result = reply
+        case .stageRefusal(let reply, let stage):
+            // A single command's refusal reads as it always did. Of several, it names the one it is about.
+            if stages.count > 1, stages.indices.contains(stage) {
+                try await write(stages[stage].name + Array(": ".utf8))
+            }
+            result = reply
+        default:
+            return false
+        }
+
         switch result {
         case .refused: try await write("Permission denied.\n")
         case .unknown: try await write("Unknown command. Type help for commands.\n")
         case .invalid: try await write("Invalid command.\n")
         case .unavailable: try await write("This system does not carry the command.\n")
+        case .takesNoInput: try await write("Takes no input from a bar.\n")
         case .done:
             if case .powerOff = operation { return false }
         // The session has said how the program ended.
@@ -164,13 +182,18 @@ extension ShellGrant {
 }
 
 extension Command.BuiltIn {
+    /// What the user types for the command.
+    fileprivate var name: String {
+        switch self {
+        case .help: "help"
+        case .about: "about"
+        case .shutdown: "shutdown"
+        }
+    }
+
     /// What the user reads instead of the command's effect when it was given operands.
     fileprivate var usage: String {
-        switch self {
-        case .help: "usage: help\n"
-        case .about: "usage: about\n"
-        case .shutdown: "usage: shutdown\n"
-        }
+        "usage: \(name)\n"
     }
 }
 
@@ -184,6 +207,9 @@ extension SyntaxProblem {
         case .invalidName: "Invalid command name.\n"
         case .tooManyOperands: "Too many operands.\n"
         case .tooLong: "Command too long.\n"
+        case .missingStage: "Missing command next to a bar.\n"
+        case .tooManyStages: "Too many commands.\n"
+        case .joinedBuiltIn(let builtIn): "\(builtIn.name) cannot be joined with a bar.\n"
         }
     }
 }
