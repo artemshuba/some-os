@@ -18,7 +18,8 @@ FULL_BOOTS = sum(planner["GUESTS"][name] for name in planner["FULL"])
 
 class SelectionTests(unittest.TestCase):
     def test_session_profile(self):
-        for path in ("Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift", "Tests/UEFI/session.py"):
+        for path in ("Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift",
+                     "Tests/UEFI/ShellProgram+Session.swift", "Tests/UEFI/session.py"):
             self.assertEqual(plan([path])[1:], (["lint", "test-session"], 2))
         self.assertIn("test-session", plan(["Domains/Services/Terminal/Terminal.swift"])[1])
 

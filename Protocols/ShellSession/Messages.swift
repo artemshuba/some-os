@@ -74,7 +74,8 @@ public enum ShellResult: BitwiseCopyable, Equatable, Sendable {
 
     // MARK: Endings
 
-    /// The kernel had no thread for the program, which never ran. It may have one later.
+    /// The kernel had no thread for the program, which never ran. It may have one later. Of several, none
+    /// ran: the others were stopped before they could.
     case noThread
 
     /// The program could not be loaded, and never ran.

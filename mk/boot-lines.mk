@@ -220,7 +220,8 @@ swift-pipe-arguments = \
 	--expect-line-start '$(SWIFT_PIPE_LINE) every end came out the same each time' \
 	--expect-line-start '$(SWIFT_PIPE_LINE) version: exited with 0.' \
 	--expect-line-start '$(SWIFT_PIPE_LINE) its lines counted: exited with 0.' \
-	--expect-line-start '$(SWIFT_PIPE_LINE) endless lines: exited with 141.'
+	--expect-line-start '$(SWIFT_PIPE_LINE) endless lines: exited with 141.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) writer stopped before room: stopped by its parent.'
 
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 

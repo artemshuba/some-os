@@ -152,8 +152,9 @@ What is typed, Ctrl+D and the demand for input concern the first command alone. 
 last command's output, then the diagnostics in the order of the commands, with nothing between them, so
 unfinished lines of two commands can meet on one line. The launch is over when every box has ended and
 every channel is empty. Each command that ended in a way worth telling has its own line, in their order,
-and the interpreter gets the ending of the last one that did not exit with 0. Ctrl+C stops them all,
-and so does the end of the shell's life.
+and the interpreter gets the ending of the last one that did not exit with 0. When a box got no thread,
+the others were stopped before any ran, and the interpreter gets `noThread` for the whole launch: those
+stops are no cancellation. Ctrl+C stops them all, and so does the end of the shell's life.
 
 A command whose pipe told it that nobody reads any more ends with 141 unnoticed: in `reader lines | greet`
 the endless writer has nothing else to end for. The same status from a command whose pipe refused
@@ -381,7 +382,8 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   the pipe hands out the ends and then has no part in it. The pipe knows no lines: what was written can be
   read at once, and one read gives up to all the pipe holds.
   - A write waits until all its bytes are in. If the reader's box ends meanwhile, the write returns how
-    many the pipe took, and every later one answers `readerGone`. What nobody read is dropped.
+    many the pipe took, and every later one answers `readerGone`. What nobody read is dropped. A writer
+    stopped while it waits adds nothing more, even when the reader makes room before it ends.
   - A read waits while the pipe is empty and its writer lives. Once the writer's box has ended, the reader gets
     what is left and then 0 for good. It looks the same whether the writer finished, failed or was
     stopped: only their parent can tell.

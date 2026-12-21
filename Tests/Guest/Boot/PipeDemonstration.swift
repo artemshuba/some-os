@@ -129,6 +129,7 @@
             }
 
             loseReader(writingTo: &console)
+            stopBeforeRoom(writingTo: &console)
         }
 
         /// Runs `count` at the reading end of a pipe, and at the other the box that `startWriter` starts with the
@@ -174,6 +175,27 @@
             holder.stop()
             verify(end(of: printer), is: .exitedWithoutReader, told: "endless lines", writingTo: &console)
             verify(end(of: holder), is: .stopped, told: "its holder", writingTo: &console)
+        }
+
+        /// A writer waits with the pipe full and is stopped, and then the parent takes all the pipe holds, which
+        /// wakes it to room. It must end without adding a byte: what it had not got in before the stop is not
+        /// sent. `stopWaiting` leaves the pipe full until the writer has ended, so it cannot tell.
+        private static func stopBeforeRoom(writingTo console: inout Drivers.Console) {
+            let pipe = BytePipe()
+            pipe.openReader()
+            defer { pipe.closeReader() }
+
+            let writer = start(.sendForever, handing: [.pipeWriter(pipe)])
+            wait { writer.isWriting }
+            writer.stop()
+
+            let before = pipe.read(upTo: BytePipe.capacity, stoppingWhen: { false })
+            verify(end(of: writer), is: .stopped, told: "writer stopped before room", writingTo: &console)
+            let after = pipe.read(upTo: BytePipe.capacity, stoppingWhen: { false })
+
+            guard before?.count == BytePipe.capacity, after?.isEmpty == true else {
+                panic("a stopped writer added bytes after its stop")
+            }
         }
 
         private static func record(of words: [String]) -> BoxArguments {

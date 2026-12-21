@@ -1,0 +1,19 @@
+why: A writer stopped while it waits for room adds the rest of its request once the reader makes room.
+file: Kernel/Core/Domains/BytePipe.swift
+build: build
+test: test-swift-apps
+sign: a stopped writer added bytes after its stop
+--- old
+        while !shouldStop() {
+            let step = state.write(chunk, from: writtenCount)
+            writtenCount += step.count
+            Self.wake(step.waking)
+
+            guard writtenCount < chunk.count, !state.isReaderGone else {
+--- new
+        while writtenCount >= 0 {
+            let step = state.write(chunk, from: writtenCount)
+            writtenCount += step.count
+            Self.wake(step.waking)
+
+            guard writtenCount < chunk.count, !state.isReaderGone, !shouldStop() else {

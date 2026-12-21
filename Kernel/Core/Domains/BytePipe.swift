@@ -27,16 +27,17 @@ final class BytePipe {
     // MARK: - Writing
 
     /// Adds the bytes of `chunk`, waiting for the reader whenever the buffer is full; returns how many it
-    /// added. Fewer than all only when the reading end is gone, or when `shouldStop` says so before a wait.
+    /// added. Fewer than all only when the reading end is gone, or when `shouldStop` says so. It is asked
+    /// before any byte goes in, so a writer stopped while it waited adds nothing to the room it wakes to.
     func write(_ chunk: Span<UInt8>, stoppingWhen shouldStop: () -> Bool) -> Int {
         var writtenCount = 0
 
-        while true {
+        while !shouldStop() {
             let step = state.write(chunk, from: writtenCount)
             writtenCount += step.count
             Self.wake(step.waking)
 
-            guard writtenCount < chunk.count, !state.isReaderGone, !shouldStop() else {
+            guard writtenCount < chunk.count, !state.isReaderGone else {
                 hasRefusedAWrite = hasRefusedAWrite || (writtenCount < chunk.count && state.isReaderGone)
                 return writtenCount
             }
@@ -48,6 +49,8 @@ final class BytePipe {
             state.waitForRoom(writer)
             Scheduler.block()
         }
+
+        return writtenCount
     }
 
     /// Lets every writer check whether to stop.

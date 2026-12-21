@@ -149,7 +149,7 @@ def classify(path):
         return "Shell"
     if path.startswith("Tests/Guest/Peers/") or path in (
             "Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift",
-            "Tests/UEFI/session.py"):
+            "Tests/UEFI/ShellProgram+Session.swift", "Tests/UEFI/session.py"):
         return "Session lifetime"
     if path == "System/Profiles/Direct.swift":
         return "Direct profile"

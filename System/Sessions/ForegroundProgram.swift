@@ -184,8 +184,15 @@ struct ForegroundProgram: ~Copyable {
         }
     }
 
-    /// What the interpreter is told: the ending of the last box that did not exit with 0, or success.
+    /// What the interpreter is told: the ending of the last box that did not exit with 0, or success. A box
+    /// without a thread is the exception: the group stopped the others before any ran, so their stop is part
+    /// of that refusal and no cancellation, and the launch as a whole had no thread.
     private static func outcome(of endings: [DomainEnd], wasInterrupted: Bool) -> Outcome {
+        // What was typed meanwhile is thrown away, as after any failure, unless Ctrl+C came.
+        guard !endings.contains(where: { ShellResult($0) == .noThread }) else {
+            return Outcome(reply: .noThread, leavesInput: wasInterrupted)
+        }
+
         var reply = ShellResult.exited(status: 0)
         var hasExitedEach = true
 

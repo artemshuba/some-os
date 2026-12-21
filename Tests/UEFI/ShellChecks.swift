@@ -29,7 +29,7 @@ enum ShellCheck {
         if self == .failure { catalog.append(.exhaustion) }
         if self == .blocked { catalog.append(.flooder) }
         if self == .filled { catalog.append(.reader) }
-        if self == .asked { catalog += [.greet, .count] }
+        if self == .asked || self == .capacity { catalog += [.greet, .count] }
 
         // Listed, but no launch of it is granted: a request may name it only after a command that is.
         if self == .unlisted { catalog.append(.count) }
@@ -292,6 +292,14 @@ enum ShellCheck {
             submit("version\r", to: endpoint)
             _ = idle(&host, on: &console)
         }
+
+        // Two commands with the one stack left, which the second takes, and then with none.
+        let endpoint = idle(&host, on: &console)
+        submit(.starveGroup, to: endpoint)
+        _ = idle(&host, on: &console)
+        held.takeAll()
+        submit(.starveGroup, to: endpoint)
+        _ = idle(&host, on: &console)
         held.returnAll()
     }
 
@@ -374,23 +382,5 @@ enum ShellCheck {
         wait("a shell fault held up another box") { bystander.interruptionCount > interruptions }
         bystander.stop()
         guard case .stopped = bystander.join() else { panic("a shell fault ended another box") }
-    }
-}
-
-/// Commands of the session fixture alone.
-extension ShellProgram {
-    /// Takes memory until it is stopped for it.
-    static var exhaustion: ShellProgram {
-        ShellProgram(program: .exhaustion, name: "exhaustion", description: "Fill the memory")
-    }
-
-    /// Reads, or fills its streams, as its operand says.
-    static var reader: ShellProgram {
-        ShellProgram(program: .reader, name: "reader", description: "Say what was read", readsInput: true)
-    }
-
-    /// Writes without end.
-    static var flooder: ShellProgram {
-        ShellProgram(program: .flooder, name: "flooder", description: "Write without end")
     }
 }

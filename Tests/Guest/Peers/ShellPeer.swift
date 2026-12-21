@@ -25,6 +25,7 @@ public enum ShellProbe: UInt8 {
 
     /// Past the line feed, 10, which is what an empty line sends.
     case fill = 11
+    case starveGroup
 }
 
 /// Keep the real editor and command loop for all ordinary batches.
@@ -72,6 +73,12 @@ public enum ExercisedShell: DomainProgram {
                     _ = overflow(batch.count)
                 case .starve:
                     try await grant.output.send(.request(.launch(request("version"))))
+                    guard case .completion(.noThread) = try await grant.input.receive() else { return }
+                case .starveGroup:
+                    // Whether the stage that got a thread was stopped for the other or none got one, the
+                    // launch had no thread: the stop is no cancellation.
+                    let group = ShellLaunch(uncheckedStages: [[Array("version".utf8)], [Array("count".utf8)]])
+                    try await grant.output.send(.request(.launch(group)))
                     guard case .completion(.noThread) = try await grant.input.receive() else { return }
                 case .pair:
                     // Both requests wait in the outbox before either is answered.

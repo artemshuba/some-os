@@ -1,0 +1,9 @@
+why: A launch whose last command got the only stack tells the interpreter it was cancelled, not refused.
+file: System/Sessions/ForegroundProgram.swift
+build: session-kernel
+test: test-session
+sign: shell probe lost its live peer
+--- old
+        guard !endings.contains(where: { ShellResult($0) == .noThread }) else {
+--- new
+        guard !endings.contains(where: { _ in false }) else {

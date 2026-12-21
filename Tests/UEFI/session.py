@@ -56,14 +56,17 @@ def finish(through):
 
 
 def run_out_of_stacks(port, monitor, root):
-    """Three times a command finds no thread stack free, and runs once one is returned."""
+    """Three times a command finds no thread stack free, and runs once one is returned. Then two commands."""
     through = reader(port)
     log = through(prompt, "capacity", 90)
     check("Memory: 768 MiB\n" in log, log[-1200:])
     reply = through("session stopped\r\n", "capacity stop", 30)
     version = f"version\n{product['banner']}\n{prompt}"
     refusal = f"version: not started: every thread stack slot is in use\n{prompt}"
-    check(reply == (refusal + version) * 3 + version + stopped, repr(reply))
+    # A group of two is refused as a whole: with one stack, which the second command took, and with none.
+    missing = ": not started: every thread stack slot is in use\n"
+    groups = f"version{missing}{prompt}" + f"version{missing}count{missing}{prompt}"
+    check(reply == (refusal + version) * 3 + groups + version + stopped, repr(reply))
     finish(through)
 
 
@@ -336,6 +339,10 @@ def pipelines(send, expect, through, press):
     expect("two counts", "count | count\n", "count\r\n")
     send("a\rb\r\x04")
     expect("end of the first stage's input", f"a\nb\n1\n{prompt}")
+    send("count | count\r")
+    expect("two counts for the keyboard", "count | count\n", "count\r\n")
+    press("a", "ctrl-d")
+    expect("end of the first stage's input from the keyboard", f"a1\n{prompt}")
 
     # Ctrl+C stops every stage, whichever end waits.
     send("greet | count\r")
@@ -354,6 +361,7 @@ def pipelines(send, expect, through, press):
     # A producer whose reader stopped early ends unnoticed. The same status chosen by a program is told.
     run("reader lines | greet", "What is your name?\nHello, one more line!\n", "reader that stops early")
     run("reader broken | count", "0\nreader: exited with 141\n", "a status of its own")
+    run("reader broken | count x", "usage: count\nreader: exited with 141\ncount: exited with 2\n", "both failed")
 
     # A failure of either stage is told, with the other stage's output beside it.
     run("version | greet a b", "usage: greet [name]\ngreet: exited with 2\n", "status of the last stage")
@@ -404,6 +412,14 @@ def recover(port, through):
     reply = through(prompt, "failed stage")
     status = r"exhaustion \| count\n1\nexhaustion: stopped by a fault: [^\n]+\n"
     check(re.fullmatch(status + re.escape(prompt), reply), f"failed stage: {reply!r}")
+
+    # The same after a bar. What was pasted behind it was meant for the failed launch and never runs.
+    send("version | exhaustion\rversion\r")
+    reply = through(prompt, "failed second stage")
+    status = r"version \| exhaustion\nfilling\nexhaustion: stopped by a fault: [^\n]+\n"
+    check(re.fullmatch(status + re.escape(prompt), reply), f"failed second stage: {reply!r}")
+    send("greet fresh\r")
+    expect("command after a failed second stage", fresh)
 
     # A program that ends on its own, even with a failure, leaves what follows to the commands.
     send("greet a b\rversion\r")
