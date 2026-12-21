@@ -413,7 +413,7 @@ arch_boot_tables_used_by_stub:
     .size   arch_boot_tables_used_by_stub, . - arch_boot_tables_used_by_stub
 
 #ifdef EFI_KERNEL
-    /* Handoff v1. Keep this note distinct from the direct kernel, even at the same entry. */
+    /* Handoff v2. Keep this note distinct from the direct kernel, even at the same entry. */
     .section .note.someOS,"a",%note
     .balign 4
     .global arch_efi_contract
@@ -421,5 +421,5 @@ arch_efi_contract:
     .long 7, 12, 1
     .asciz "someOS"
     .balign 4
-    .long 1, HEADER_OFFSET, IMAGE_SLOT_SIZE
+    .long 2, HEADER_OFFSET, IMAGE_SLOT_SIZE
 #endif

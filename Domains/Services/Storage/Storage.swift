@@ -43,11 +43,13 @@ public enum Storage: DomainProgram {
         do throws(StorageRefusal) {
             engine = try await open(grant, watchedBy: watch)
         } catch {
+            try? await grant.findings.send(error.finding)
             await grant.console.write("opened no store: \(error.reason)")
             return
         }
 
         let mebibytes = engine.blockCount / blocksPerMebibyte
+        try? await grant.findings.send(.store(mebibytes: mebibytes))
         await grant.console.write(
             engine.publicationCount == 1
                 ? "opened an empty store of \(mebibytes) MiB"

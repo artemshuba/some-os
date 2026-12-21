@@ -140,6 +140,7 @@ and the loader's contract with the kernel.
 | `make test-graphics` | Compare the QEMU sample sheet with an independent renderer and check four refusal paths |
 | `make test-terminal` | Screenshots, console interaction and serial fallback |
 | `make test-session` | EFI startup failures, serial fallback and resource return after shutdown |
+| `make test-data-disk` | A second disk beside the boot disk: recognized, opened and never confused with it |
 | `make test-uefi-kernel` | Firmware memory map, persistent kernel, serial commands, keyboard and terminal |
 | `make test-uefi` | Disk layout, loader and firmware handoff |
 | `make lint` | Swift formatting, source rules and boot diagnostics |

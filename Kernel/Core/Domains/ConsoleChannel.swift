@@ -82,20 +82,40 @@ final class ConsoleChannel {
         var unfinished: ConsoleChannel?
 
         while !open.isEmpty {
-            var showed = false
-
-            for channel in open where channel.show(into: &console, lineStart: lineStart, unfinished: &unfinished) {
-                showed = true
-            }
-
-            open.removeAll { $0.state.isFinished }
+            let hasShown = showReady(&open, into: &console, lineStart: lineStart, unfinished: &unfinished)
 
             // Nothing was ready: wait for a writer. Writers are kernel code, never preempted, so none
             // can add bytes between the look above and the wait.
-            if !showed && !open.isEmpty {
+            if !hasShown && !open.isEmpty {
                 first.filled.wait()
             }
         }
+    }
+
+    /// As ``drain(_:into:lineStart:)``, for an owner that cannot wait for ever: looks once a tick while
+    /// nothing is ready, and gives up once the tick `limit` has come. Returns whether every channel is closed
+    /// and empty; one that is not keeps what it holds for the next drain, and a line it left open is ended.
+    static func drain<Sink: ByteSink & ~Copyable>(
+        _ channels: [ConsoleChannel],
+        into console: inout Sink,
+        lineStart: StaticString?,
+        untilTick limit: UInt64
+    ) -> Bool {
+        var open = channels
+        var unfinished: ConsoleChannel?
+
+        while !open.isEmpty && InterruptPath.tickCount < limit {
+            if !showReady(&open, into: &console, lineStart: lineStart, unfinished: &unfinished) && !open.isEmpty {
+                Scheduler.sleep(ticks: 1)
+            }
+        }
+
+        if let unfinished {
+            console.write(lineFeed)
+            unfinished.atLineStart = true
+        }
+
+        return open.isEmpty
     }
 
     /// Writes everything written to the channel to `console` until it is closed and empty, as
@@ -175,6 +195,24 @@ final class ConsoleChannel {
     }
 
     // MARK: - Private
+
+    /// Shows what is ready in each of `channels`, and leaves in it those that are still open. Returns whether
+    /// there was anything.
+    private static func showReady<Sink: ByteSink & ~Copyable>(
+        _ channels: inout [ConsoleChannel],
+        into console: inout Sink,
+        lineStart: StaticString?,
+        unfinished: inout ConsoleChannel?
+    ) -> Bool {
+        var hasShown = false
+
+        for channel in channels where channel.show(into: &console, lineStart: lineStart, unfinished: &unfinished) {
+            hasShown = true
+        }
+
+        channels.removeAll { $0.state.isFinished }
+        return hasShown
+    }
 
     /// Makes each of `writers` ready to run.
     private static func wake(_ writers: [KernelThread]) {

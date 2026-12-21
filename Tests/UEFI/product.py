@@ -42,7 +42,7 @@ def verify_memory(root, symbols, ram, output, guarded):
     base = symbols["DEVICE_TREE_BASE"]
     header = symbols["HEADER_OFFSET"]
     magic, abi, length, size, revision, stride, count = struct.unpack_from("<8s6I", window, header)
-    check((magic, abi, length, revision) == (b"SOMEBOOT", 1, page, 1), "handoff header")
+    check((magic, abi, length, revision) == (b"SOMEBOOT", 2, page, 1), "handoff header")
     check(size == struct.unpack_from(">I", window, 4)[0] <= header, "tree size")
     check(stride >= 40 and stride % 8 == 0 and count and count % stride == 0, "descriptor layout")
     bank = range(base // page, (base + (ram << 20)) // page)
@@ -122,6 +122,7 @@ def interact(port, guarded, broken):
     log = until(prompt, 45)
     markers = [fixture["APPLICATION"], fixture["LOADED"], f"{name}: running on aarch64 at EL1",
                f"{name}: translation on:", f"{name}: page frames:", f"{name}: timer interrupt",
+               "block at none, gpu at", ", boot disk at 0x",
                f"{name}: cpus: 2 started, each ticking on its own timer", f"{name}: scheduler online"]
     if guarded:
         markers.extend(f"{name}: heartbeat {i}\n" for i in range(1, 4))

@@ -15,6 +15,7 @@ GUEST_MODULES = "/modules/Domains/Guest"
 PRODUCT_MODULES = ("/modules/Domains/Drivers", "/modules/Domains/Services")
 INTERACTIVE = {
     "System/Profiles/Interactive.swift",
+    "System/Startup/DataDisk.swift",
     "System/Startup/DisplayLives.swift",
     "System/Startup/GraphicalOutput.swift",
     "System/Sessions/BootSession.swift",
@@ -28,6 +29,10 @@ INTERACTIVE = {
     "System/Sessions/ShellProgram.swift",
     "System/Sessions/ShellResult+DomainEnd.swift",
     "System/Sessions/ShellRights.swift",
+    "System/Storage/InspectionRight.swift",
+    "System/Storage/StorageDomains.swift",
+    "System/Storage/StorageLives.swift",
+    "System/Storage/StoreRight.swift",
 }
 DIRECT = {
     "System/Profiles/Direct.swift",
@@ -36,6 +41,10 @@ DIRECT = {
     "System/Sessions/ShellProgram.swift",
     "System/Sessions/ShellResult+DomainEnd.swift",
     "System/Sessions/ShellRights.swift",
+    "System/Storage/InspectionRight.swift",
+    "System/Storage/StorageDomains.swift",
+    "System/Storage/StorageLives.swift",
+    "System/Storage/StoreRight.swift",
 }
 
 
@@ -58,7 +67,7 @@ def problems(profile, folder):
     session = profile == "session"
     expected = DIRECT if direct else INTERACTIVE
     if session:
-        expected = expected - {"System/Profiles/Interactive.swift"}
+        expected = expected - {"System/Profiles/Interactive.swift", "System/Startup/DataDisk.swift"}
     for label, paths in (("argument", arguments), ("dependency", inputs)):
         actual = {item for item in paths if item.startswith("System/")}
         for source in sorted(expected - actual):

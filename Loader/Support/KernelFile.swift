@@ -150,6 +150,6 @@ enum KernelFile {
         }
 
         return field(0) == 7 && field(4) == 12 && field(8) == 1 && word(file, at + 12) == 0x534f656d6f73
-            && field(20) == 1 && field(24) == layout.headerOffset && field(28) == layout.slotBytes
+            && field(20) == 2 && field(24) == layout.headerOffset && field(28) == layout.slotBytes
     }
 }

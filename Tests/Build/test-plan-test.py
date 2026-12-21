@@ -23,6 +23,13 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(plan([path])[1:], (["lint", "test-session"], 2))
         self.assertIn("test-session", plan(["Domains/Services/Terminal/Terminal.swift"])[1])
 
+    def test_data_disk_runs_for_its_setup_and_the_shared_storage(self):
+        self.assertEqual(plan(["Tests/UEFI/data-disk.py"])[1:], (["lint", "test-hosted-seam", "test-data-disk"], 6))
+        self.assertIn("test-data-disk", plan(["System/Startup/DataDisk.swift"])[1])
+        for name in ("InspectionRight", "StorageDomains", "StorageLives", "StoreRight"):
+            self.assertTrue({"test-store", "test-storage-limits", "test-data-disk"}
+                            <= set(plan([f"System/Storage/{name}.swift"])[1]), name)
+
     def test_shell_modules(self):
         for path in ("Libraries/ShellSyntax/Command.swift", "Protocols/ShellSession/Messages.swift",
                      "Domains/Services/Shell/Shell.swift", "System/Sessions/ShellEndpoint.swift",
@@ -91,7 +98,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_font_and_its_packaged_license(self):
         self.assertEqual(plan(["Fonts/SwiftBird.txt"])[1:], (["lint", "test-console-host", "test-terminal"], 8))
-        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 36)
+        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 42)
 
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
@@ -103,15 +110,15 @@ class SelectionTests(unittest.TestCase):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
         self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 24)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 30)
+        self.assertEqual(count, 36)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 68)
+        self.assertEqual(count, 74)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
     def test_aggregate_must_invoke_the_changed_rule(self):
-        extra = {"test-console-host", "test-terminal", "test-keyboard", "test-session"}
+        extra = {"test-console-host", "test-terminal", "test-keyboard", "test-session", "test-data-disk"}
         edits = {"test-store"} | extra
         _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
         self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
@@ -150,19 +157,19 @@ class SelectionTests(unittest.TestCase):
 
     def test_storage_and_disk_cover_their_consumers(self):
         _, storage, count = plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])
-        self.assertEqual(count, 28)
+        self.assertEqual(count, 34)
         self.assertTrue(set(planner["STORAGE"]) <= set(storage))
-        self.assertEqual(plan(["Protocols/Block/BlockRequest.swift"])[2], 30)
+        self.assertEqual(plan(["Protocols/Block/BlockRequest.swift"])[2], 36)
         self.assertEqual(plan(["Libraries/StoreTrace/TraceGenerator.swift"])[2], 1)
 
     def test_firmware_and_application_changes(self):
-        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 36)
+        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 42)
         _, targets, count = plan(["Runtime/Swift/output.swift"])
-        self.assertEqual(count, 22)
+        self.assertEqual(count, 28)
         self.assertIn("test-swift-apps", targets)
-        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 22)
-        self.assertEqual(plan(["Commands/Greet/Greet.swift"])[2], 22)
-        self.assertEqual(plan(["Commands/Count/Count.swift"])[2], 22)
+        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 28)
+        self.assertEqual(plan(["Commands/Greet/Greet.swift"])[2], 28)
+        self.assertEqual(plan(["Commands/Count/Count.swift"])[2], 28)
         # Only the Swift programs' kernel carries the Swift test programs.
         self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
         # The bundle's check runs in every profile's boot, as shared code.

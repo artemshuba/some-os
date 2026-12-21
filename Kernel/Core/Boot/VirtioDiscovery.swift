@@ -9,21 +9,22 @@ import Support
 enum VirtioDiscovery {
     /// The start of the virtio line, which says where each virtio device the kernel drives sits:
     /// `virtio: entropy at 0x000000000a003e00, block at …, gpu at …`, `VIRTIO_LINE` in the
-    /// Makefile.
+    /// Makefile. With a firmware loader it ends with the boot disk, which is in no other place of it.
     private static let lineStart: StaticString = "virtio: "
 
     /// Every virtio device the kernel drives, found in one pass over the virtio slots of `devices`,
-    /// their registers mapped into `memory`; writes the virtio line. Panics when a slot cannot be
-    /// taken.
+    /// their registers mapped into `memory`; writes the virtio line. The disk the system was loaded from,
+    /// `bootDisk`, is not among them. Panics when a slot cannot be taken.
     static func discover(
         in devices: inout DeviceInventory<DeviceTreeBlob>,
         mappingInto memory: inout KernelMemory,
+        loadedFrom bootDisk: BootDisk,
         writingTo console: inout Console
     ) -> VirtioInventory {
         let virtio: VirtioInventory
 
         do {
-            virtio = try VirtioInventory(discoveredIn: &devices, mappingInto: &memory)
+            virtio = try VirtioInventory(discoveredIn: &devices, mappingInto: &memory, loadedFrom: bootDisk)
         } catch {
             panic(error.reason)
         }
@@ -35,6 +36,12 @@ enum VirtioDiscovery {
         write(.block, of: virtio, to: &console)
         console.write(", ")
         write(.gpu, of: virtio, to: &console)
+
+        if bootDisk != .none {
+            console.write(", boot disk at ")
+            write(virtio.bootDiskAddress, to: &console)
+        }
+
         console.write("\n")
         return virtio
     }
@@ -54,8 +61,12 @@ enum VirtioDiscovery {
     {
         console.write(type.name)
         console.write(" at ")
+        write(virtio.address(of: type), to: &console)
+    }
 
-        if let address = virtio.address(of: type) {
+    /// Writes `address`, or that there is none.
+    private static func write(_ address: PhysicalAddress?, to console: inout Console) {
+        if let address {
             console.write(hex: address.rawValue)
         } else {
             console.write("none")

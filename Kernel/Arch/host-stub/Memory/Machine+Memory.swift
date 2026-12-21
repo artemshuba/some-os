@@ -13,4 +13,8 @@ extension Machine {
     ) throws(MemoryError) -> KernelMemory {
         notHosted()
     }
+
+    public static func bootDisk(ram: Range<PhysicalAddress>?) -> BootDisk {
+        notHosted()
+    }
 }

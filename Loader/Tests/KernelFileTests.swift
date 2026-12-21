@@ -33,7 +33,7 @@ struct KernelFileTests {
         write(0xc00000007, at: 288, in: &bytes)
         write(1, at: 296, in: &bytes)
         write(0x534f656d6f73, at: 300, in: &bytes)
-        write(1, at: 308, in: &bytes)
+        write(2, at: 308, in: &bytes)
         write(board.headerOffset | (board.slotBytes << 32), at: 312, in: &bytes)
         return bytes
     }

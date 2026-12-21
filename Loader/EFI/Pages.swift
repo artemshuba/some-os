@@ -40,7 +40,7 @@ struct Pages: ByteSource {
         unsafe pointer.initializeMemory(as: UInt8.self, repeating: value, count: byteCount)
     }
 
-    /// Stores one little-endian v1 header field in the reserved page.
+    /// Stores one little-endian header field in the reserved page.
     func set(_ offset: Int, _ value: UInt32) {
         precondition(offset >= 0 && offset <= byteCount - MemoryLayout<UInt32>.size)
         // All header fields are four-byte aligned within the page.

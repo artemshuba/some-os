@@ -107,7 +107,7 @@ def main():
     if profile == "efi":
         # The former slot would fit this image. A mismatched note alone must prevent entry.
         image = bytearray(original.read_bytes())
-        note = struct.pack("<III8sIII", 7, 12, 1, b"someOS", 1, normal["HEADER_OFFSET"], slot)
+        note = struct.pack("<III8sIII", 7, 12, 1, b"someOS", 2, normal["HEADER_OFFSET"], slot)
         struct.pack_into("<I", image, image.index(note) + len(note) - 4, leaf)
         old = out / "old-note.elf"
         old.write_bytes(image)

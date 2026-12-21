@@ -15,6 +15,14 @@ enum StorageRefusal: Error {
     /// There is no store this domain may open or make.
     case store(StoreFailure)
 
+    /// What the refusal says of the disk, for the kernel.
+    var finding: StorageFinding {
+        switch self {
+        case .store(.notProvisioned): .nothing
+        case .noDisk, .readOnly, .forgetful, .store: .unusable
+        }
+    }
+
     /// The reason, for the domain's line.
     var reason: String {
         switch self {

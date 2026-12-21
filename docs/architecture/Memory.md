@@ -20,7 +20,7 @@ Read [the board layout](../../Kernel/Platforms/QEMUVirt/memory-map.ld),
 linked. Together they decide every address. `Machine/MemoryMap.swift` is the only
 Swift file that reads them, through the 64-bit words that `Machine/cpu.S` stores as data. The
 kernel maps everything at its own address, so every address below is both physical and virtual,
-and nothing is relocated. This diagram shows direct boot. The [EFI profile](Boot.md#firmware-handoff-v1)
+and nothing is relocated. This diagram shows direct boot. The [EFI profile](Boot.md#firmware-handoff)
 keeps the whole image slot and derives free ranges and bitmap placement from the firmware map.
 
 ```

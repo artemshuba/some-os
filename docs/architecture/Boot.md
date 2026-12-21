@@ -7,7 +7,7 @@ demonstrations and self-tests. Both enter [boot.S](../../Kernel/Arch/aarch64/Boo
 and then [KernelMain.swift](../../Kernel/Core/Boot/KernelMain.swift). Their contracts
 for memory ownership differ.
 
-- [UEFI disk boot](#uefi-disk-boot) and [handoff format](Boot.md#firmware-handoff-v1)
+- [UEFI disk boot](#uefi-disk-boot) and [handoff format](Boot.md#firmware-handoff)
 - [Direct boot](#direct-boot) and [early board assumptions](#early-board-assumptions)
 - [Faults](#faults) and terminal diagnostics
 
@@ -15,7 +15,8 @@ for memory ownership differ.
 
 `make image` builds the persistent kernel and packages it in `build/uefi/someOS.img`.
 `make run-uefi` uses the current build on a fresh disposable disk with private firmware
-variables. An existing image stays as it was. The direct profile uses a separate data disk.
+variables. An existing image stays as it was. `DATA_DISK=<image>` attaches a second disk, which
+the system may write. The direct profile uses a data disk of its own.
 
 1. `Tools/uefi-image.py` creates a sparse, 1 GiB raw GPT disk with a 64 MiB FAT32 EFI System
    Partition at 1 MiB. The rest of the usable space is unassigned. On a fresh QEMU virt VM,
@@ -37,20 +38,27 @@ variables. An existing image stays as it was. The direct profile uses a separate
    to the checked entry. Both profiles enter the same `boot.S`. Only the EFI kernel has
    the handoff note. The independent ASM recipient remains a fixture for loader tests.
 
-### Firmware handoff v1
+### Firmware handoff
 
 The EFI profile requires one PT_NOTE with type 1, seven name bytes (`someOS` and NUL), padded
-to eight, and three little-endian 32-bit words. They are the version 1, header offset from
+to eight, and three little-endian 32-bit words. They are the version 2, header offset from
 the FDT base, and image slot length. The loader and the note use `IMAGE_SLOT_SIZE` from
 `kernel.ld`. A loader built for a different slot refuses the kernel even when its segments
 would fit. A direct kernel without this contract is refused.
 
 The read-only window begins at 0x40000000. Its first 1792 KiB hold the big-endian FDT.
 At offset 0x1C0000 a 4 KiB page begins with ASCII `SOMEBOOT`, then six little-endian UInt32
-fields at offsets 8 through 28. They give version 1, header page size, FDT byte count,
-descriptor version 1, stride and map byte count. The remainder is zero. The following
+fields at offsets 8 through 28. They give version 2, header page size, FDT byte count,
+descriptor version 1, stride and map byte count. A little-endian UInt64 at offset 32 holds
+the address of the boot disk's VirtIO MMIO registers, or zero when the loader could not tell.
+The remainder is zero. The following
 252 KiB hold the final descriptors at firmware stride. There are no input registers to
 preserve. The image begins at 0x40200000.
+
+The boot disk's address comes from the firmware's device path for the device the loader was read
+from. `DevicePathNode` accepts only the vendor node EDK II uses for a VirtIO MMIO transport, with its
+exact type, length and GUID. The path of a disk behind PCI or anything else yields no address.
+Version 2 differs from version 1 in this field alone. Each side refuses the other's version.
 
 `Machine.adoptMemory` in the EFI profile requires `FirmwareMemory` to validate the header and
 every descriptor, including non-RAM descriptors. LoaderData must cover both reservations
@@ -69,12 +77,19 @@ holds a bitmap covering the full RAM bank. Every other page of those runs is rel
 After adopting the map the kernel discovers the console, interrupt controller and timer.
 The EFI path clears inherited peripheral interrupt lines and resets the discovered VirtIO
 transports before unmasking interrupts. EDK II disables the PL031 in the FDT. The scheduler
-uses the architectural timer on each core. The clock demonstration, disk clients and display
-demonstrations stay in the direct profile. No component receives a grant for the boot disk.
+uses the architectural timer on each core. The clock demonstration, the store's clients and display
+demonstrations stay in the direct profile.
+
+No component receives a grant for the boot disk. Neither the FDT nor a VirtIO block device says
+which disk that is, so the kernel relies on the handoff ([BootDisk](../../Kernel/Support/Virtio/BootDisk.swift)).
+`VirtioInventory` resets every device, drops the block device at the handoff's address and keeps
+the first other one. It keeps none when the handoff names no disk, or names an address
+without a block device: any of the disks could then be the boot disk. The `virtio:` line shows both addresses.
 
 `KernelMain` starts the heap, scheduler, executor and domain services and checks that every
 started CPU ticks. The [interactive profile](../../System/Profiles/Interactive.swift)
-takes the serial console, starts the optional keyboard, then connects the display,
+takes the serial console, starts the optional keyboard, looks at the
+[data disk](Storage.md#the-data-disk-of-the-interactive-system), then connects the display,
 compositor and terminal if a GPU is present. The guarded image emits its three
 heartbeats before display startup. [BootSession](../../System/Sessions/BootSession.swift)
 captures the result for both outputs. Its initializer starts no driver.

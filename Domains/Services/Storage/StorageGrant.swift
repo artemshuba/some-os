@@ -3,7 +3,8 @@ import Store
 import someOS
 
 /// What the storage domain is started with: its console, the disk, where on it the store starts and whether
-/// it may be made, its allowance of pages, its clients and inspectors, and where it faults on purpose, if it does.
+/// it may be made, its allowance of pages, its clients and inspectors, where it says what it found, and where it
+/// faults on purpose, if it does.
 public struct StorageGrant: ~Copyable, Sendable {
     /// The domain's console.
     public let console: Console
@@ -30,6 +31,9 @@ public struct StorageGrant: ~Copyable, Sendable {
     /// right, and none gives one.
     public let inspectors: Receiver<Receiver<InspectionRequest>>
 
+    /// Where it says what it found on the disk, once, before it serves anybody.
+    public let findings: Sender<StorageFinding>
+
     /// Where in its first commit, or in making room, it faults on purpose; nil for a life that does not.
     public let fault: StorageFault?
 
@@ -41,6 +45,7 @@ public struct StorageGrant: ~Copyable, Sendable {
         allowance: consuming PageAllowance,
         clients: consuming Receiver<StoreClient>,
         inspectors: consuming Receiver<Receiver<InspectionRequest>>,
+        findings: consuming Sender<StorageFinding>,
         fault: StorageFault?
     ) {
         self.console = console
@@ -50,6 +55,7 @@ public struct StorageGrant: ~Copyable, Sendable {
         self.allowance = allowance
         self.clients = clients
         self.inspectors = inspectors
+        self.findings = findings
         self.fault = fault
     }
 }

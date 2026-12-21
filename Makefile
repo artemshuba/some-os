@@ -202,12 +202,13 @@ CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
 COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) \
 	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
 	System/Sessions/ShellProgram.swift System/Sessions/ShellResult+DomainEnd.swift \
-	System/Sessions/ShellRights.swift
+	System/Sessions/ShellRights.swift System/Storage/InspectionRight.swift System/Storage/StorageDomains.swift \
+	System/Storage/StorageLives.swift System/Storage/StoreRight.swift
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
 		$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
-EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/HeldStacks.swift Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift Tests/UEFI/ShellProgram+Session.swift,System/Profiles/Interactive.swift)
+EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/HeldStacks.swift Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift Tests/UEFI/ShellProgram+Session.swift,System/Profiles/Interactive.swift System/Startup/DataDisk.swift)
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
@@ -496,6 +497,7 @@ image: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # run-uefi: boots a fresh disk to the interactive serial console. Type shutdown to exit: Ctrl+C is the guest's.
+# `DATA_DISK=<image>` attaches a raw image as a second disk, here and in run-keyboard.
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
@@ -511,11 +513,22 @@ session-kernel:
 	python3 -I $(BUNDLE_CHECK) swift-apps build/session
 	python3 -I $(CORE_INPUTS_CHECK) session build/session
 
-test-uefi-kernel: session-kernel
+test-uefi-kernel: session-kernel data-disk-store
 
 # test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
 # stack, and launches a command with none free.
 test-session: session-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: data-disk-store test-data-disk
+# data-disk-store: has the store library write an empty store to a disk image.
+data-disk-store: check-tools
+	@rm -rf build/data-disk
+	@mkdir -p build/data-disk
+	SOMEOS_STORE_IMAGES=$(abspath build/data-disk) $(HOST_TESTS) --filter StoreImageTests.anEmptyStore
+
+# test-data-disk: boots the interactive kernel with a second disk, before and after the boot disk.
+test-data-disk: efi-kernel data-disk-store
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 .PHONY: test-terminal

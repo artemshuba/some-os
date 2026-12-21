@@ -30,10 +30,10 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2,
+    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2, "test-data-disk": 6,
     "test-uefi": 15, "test-uefi-direct": 1,
 }
-PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session"}
+PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
 
@@ -55,16 +55,17 @@ def register_leaves(guests, folder):
 DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Build/guests")
 # Preserve direct-before-firmware execution order.
 GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
-          **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session",
+          **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session", "test-data-disk",
                                     "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
 # Five boots per entry path and one incompatible note. Neither aggregate runs this mixed suite.
 GUESTS["test-image-extent"] = 11
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
-RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-uefi", "test-uefi-direct"}
+RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-data-disk",
+                                         "test-uefi", "test-uefi-direct"}
 DOMAIN = {"test-fixture", "test-hosted-seam"}
 CONSOLE = {"test-console-host", "test-terminal"}
-STORE = DOMAIN | {"test-host", "test-store-images", "test-boot", *STORAGE}
+STORE = DOMAIN | {"test-host", "test-store-images", "test-boot", "test-data-disk", *STORAGE}
 DISPLAY = DOMAIN | {"test-boot", "test-display", "test-display-refused", "test-short-replies"}
 FALLBACK = "Shared code or unknown path"
 
@@ -99,6 +100,7 @@ RULES = {
     "Image extent fixtures": {"test-image-extent"},
     "Storage": STORE,
     "Block device and storage": STORE | {"test-disk-departures", "test-short-replies"},
+    "Data disk": {"test-hosted-seam", "test-data-disk"},
     "Disk refusal checks": {"test-harness", "test-unfit-disks"},
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
     "Wake latency": {"test-wake-latency"},
@@ -230,14 +232,16 @@ def classify(path):
         return "Block device and storage"
     if path.startswith(("Libraries/StoreTrace/", "Tests/Guest/Domains/Replayer/")):
         return "Storage traces"
-    if path.startswith(("Domains/Services/Storage/", "Tests/Guest/Domains/Author/", "Tests/Guest/Domains/Reader/",
+    if path in ("System/Startup/DataDisk.swift", "Tests/UEFI/data-disk.py"):
+        return "Data disk"
+    if path.startswith(("Domains/Services/Storage/", "System/Storage/",
+                        "Tests/Guest/Domains/Author/", "Tests/Guest/Domains/Reader/",
                         "Tests/Guest/Domains/Hoarder/", "Tests/Guest/Domains/Inspector/",
                         "Tests/Guest/Domains/Churner/", "Tests/Guest/Domains/Streamer/", "Protocols/Store/",
                         "Libraries/StoreFormat/", "Tests/LibraryTests/StoreFormat/")) or path in (
         "Tests/Guest/Boot/Storage/StorageTest.swift", "Tests/Guest/Boot/Storage/StorageDemonstration.swift",
-        "Tests/Guest/Boot/Storage/StorageRound.swift", "Tests/Guest/Boot/Storage/StorageLives.swift",
-        "Tests/Guest/Boot/Storage/StoreRight.swift", "Tests/Guest/Boot/Storage/StoreInspection.swift",
-        "Tests/Guest/Boot/Storage/InspectionRight.swift", "Tests/Guest/Boot/Storage/StorageLimitsDemonstration.swift",
+        "Tests/Guest/Boot/Storage/StorageRound.swift", "Tests/Guest/Boot/Storage/StoreInspection.swift",
+        "Tests/Guest/Boot/Storage/StorageLimitsDemonstration.swift",
         "Tests/Guest/Boot/Storage/StorageSpaceDemonstration.swift",
         "Tests/Guest/Boot/Storage/LargeValuesDemonstration.swift",
         "Tests/Guest/Boot/Storage/StorageReplayDemonstration.swift", "Tests/Boot/check-store.py",
@@ -437,7 +441,7 @@ def plan(paths, recipes=frozenset(), covered=frozenset()):
         selected -= PRODUCT
     # The loader runs its own keyboard and terminal rules. Likewise the
     # unfiltered host suite never executes the console filter in the root file.
-    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-console-host"})
+    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-console-host"})
     ordered = [target for target in GUESTS if target in selected]
     if set(ordered) != selected:
         raise ValueError("a selected target has no entry in the test inventory")

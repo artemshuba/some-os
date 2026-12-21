@@ -226,7 +226,7 @@ refusal and the first group may grow the kernel heap, for a table the kernel kee
 [a started stage left running](../Tests/Breakages/program-group-runs-on-after-a-refusal.txt).
 
 Run `make test-uefi-kernel` separately from the direct suite. It includes
-`test-keyboard`, `test-terminal` and `test-session`.
+`test-keyboard`, `test-terminal`, `test-session` and `test-data-disk`.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
 record beside each `Core` object. Both the compiler arguments and the hashed dependencies
@@ -254,6 +254,16 @@ An invalid header must stop the kernel during adoption. `make test-breakages ONL
 checks that ignoring holes in RAM fails `test-uefi-memory`. Host tests exercise synthetic map strides,
 fragments, exclusions, bad fields, partial pages and the line editor.
 
+`make test-data-disk` boots the interactive kernel six times with a second disk. A disk of zeros and one
+with the mark of a new store must show `No store`, and a read-only store `Unusable`. A store that the
+library's host tests wrote must open with the disk attached after the boot disk and before it. The two
+addresses in the `virtio:` line must then change places. A loader built to leave the boot disk unnamed must leave
+the kernel with no disk. Both disks' digests must stay the same in every boot. It catches
+[a granted boot disk](../Tests/Breakages/boot-disk-is-granted.txt),
+[a disk granted beside an unnamed one](../Tests/Breakages/unnamed-boot-disk-is-granted.txt) and
+[a store made unasked](../Tests/Breakages/data-disk-is-formatted.txt). Host tests cover the loader's reading of the
+device path (`DevicePathNodeTests`, in `make test-uefi`).
+
 Run `make test-image-extent` when changing the early image mapping or the EFI slot.
 It relinks the same objects into disposable kernels for direct and EFI entry. Each profile
 boots below and exactly at 2 MiB, with executable code crossing the boundary, with a guard
@@ -276,8 +286,9 @@ more byte must make the image writer refuse the file before publishing the disk.
 The guest tests use fresh EDK II variables, a disposable disk and a deadline for each boot.
 The normal runs require ordered loader and kernel diagnostics, PSCI shutdown and the copied
 FDT's device and memory properties. The complete disk digest must stay the same after each
-boot, read-only at 128 MiB of RAM and writable at 256 MiB. The fixture checks the gap after
-code, all bytes following its data word to the end of the image slot, and all 4064 reserved
+boot, read-only at 128 MiB of RAM and writable at 256 MiB. The fixture reads the registers at the boot
+disk's address and requires a VirtIO block device there. It checks the gap after
+code, all bytes following its data word to the end of the image slot, and all 4056 reserved
 header bytes. Run `make test-breakages ONLY="uefi-header-padding uefi-partial-zero"` to
 prove that the fixture catches a nonzero reserved word and a partially cleared slot.
 

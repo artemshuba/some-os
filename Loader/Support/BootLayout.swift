@@ -12,7 +12,7 @@ struct BootLayout {
     /// Number of bytes reserved for the image, including its zeroed tail.
     let slotBytes: UInt
 
-    /// Offset in the tree block of the someOS v1 header.
+    /// Offset in the tree block of the someOS handoff header.
     let headerOffset: UInt
 
     /// One header page precedes the final descriptor array.

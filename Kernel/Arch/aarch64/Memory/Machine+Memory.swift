@@ -72,7 +72,30 @@ extension Machine {
         #endif
     }
 
+    /// The disk the system was loaded from. Without a firmware loader there is none; with one, its handoff
+    /// says which, or that it could not tell.
+    ///
+    /// - Context: Early boot, after ``adoptMemory(_:ram:)`` accepted the same `ram` and handoff.
+    public static func bootDisk(ram: Range<PhysicalAddress>?) -> BootDisk {
+        #if EFI_KERNEL
+            guard let usable = try? checkedRAM(ram), let device = firmwarePlan(for: usable)?.bootDevice else {
+                return .unnamed
+            }
+
+            return .at(device)
+        #else
+            return .none
+        #endif
+    }
+
     #if EFI_KERNEL
+        /// The loader's handoff for `ram`, checked whole; nil when anything in it is wrong.
+        private static func firmwarePlan(for ram: Range<PhysicalAddress>) -> FirmwareMemory<DeviceTreeBlob>? {
+            FirmwareMemory(
+                DeviceTreeBlob(), header: MemoryMap.firmwareHeaderOffset, ram: ram,
+                imageBytes: MemoryMap.imageSlotBytes)
+        }
+
         /// Map only the runs that can become free. No frame or bitmap writes until the entire
         /// handoff is valid, the bitmap has a home and every required mapping succeeded.
         private static func adoptFirmwareMemory(
@@ -80,9 +103,7 @@ extension Machine {
         ) throws(MemoryError) -> KernelMemory {
             let window = MemoryMap.deviceTree
             guard ram.lowerBound == window.lowerBound, window.upperBound == MemoryMap.kernelImage.lowerBound,
-                let plan = FirmwareMemory(
-                    DeviceTreeBlob(), header: MemoryMap.firmwareHeaderOffset, ram: ram,
-                    imageBytes: MemoryMap.imageSlotBytes)
+                let plan = firmwarePlan(for: ram)
             else { throw .invalidFirmwareMemory }
 
             let words = PageFrameAllocator.bitmapWordCount(managing: ram)

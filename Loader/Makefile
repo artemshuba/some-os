@@ -35,12 +35,15 @@ IMAGE := $(OUT)/$(SYSTEM_NAME).img
 image: $(APP) $(PRODUCT)
 	python3 -I Tools/uefi-image.py $(APP) $(PRODUCT) $(IMAGE)
 
+# DATA_DISK names a raw image to attach as a second disk.
+DATA_DISK_FLAGS = $(if $(DATA_DISK),--data-disk "$(DATA_DISK)")
+
 # Run the current build on a fresh isolated disk.
 run-uefi: $(APP) $(PRODUCT)
-	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT)
+	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) $(DATA_DISK_FLAGS)
 
 run-keyboard: $(APP) $(PRODUCT)
-	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) --keyboard
+	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) --keyboard $(DATA_DISK_FLAGS)
 
 .PHONY: test-terminal
 test-terminal: $(APP) $(PRODUCT)
@@ -50,11 +53,16 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk
 
 .PHONY: test-session
 test-session: $(APP)
 	python3 -I Tests/UEFI/session.py $(APP) build/session/kernel.elf
+
+.PHONY: test-data-disk
+# A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.
+test-data-disk: $(APP) $(OUT)/UNNAMED_DISK/BOOTAA64.EFI
+	python3 -I Tests/UEFI/data-disk.py $(OUT) $(PRODUCT) build/data-disk/empty.img
 
 # Exercise the product on two RAM sizes, a reserved page and a broken handoff.
 test-uefi-memory: uefi-files $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI

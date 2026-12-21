@@ -1,0 +1,9 @@
+why: A loader that cannot name the boot disk leaves the kernel free to grant any disk, that one among them.
+file: Kernel/Support/Virtio/BootDisk.swift
+build: efi-kernel
+test: test-data-disk
+sign: data disk: granted one beside an unnamed boot disk
+--- old
+        case .unnamed: false
+--- new
+        case .unnamed: true

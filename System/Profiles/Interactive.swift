@@ -43,9 +43,11 @@ enum SystemProfile {
             }
         #endif
 
+        let dataDisk = DataDisk.inspect(machine.dataDisk, serial: &port)
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
         var session = BootSession(
-            port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display)
+            port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display,
+            dataDisk: dataDisk)
         ShellHost.run(Shell.self, rights: .interactive, on: &session)
         _ = session.finish()
         powerOff()

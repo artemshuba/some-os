@@ -1,7 +1,7 @@
 import Support
 import Testing
 
-/// A small two-slot board with a real FDT, a v1 handoff page and padded EFI descriptors.
+/// A small two-slot board with a real FDT, a v2 handoff page and padded EFI descriptors.
 struct FirmwareMemoryTests {
     private typealias Blob = DeviceTreeBlobBuilder.Blob
     private typealias Plan = FirmwareMemory<Blob>
@@ -47,7 +47,7 @@ struct FirmwareMemoryTests {
         let size = blob.bytes.count
         blob.bytes += Array(repeating: 0, count: slotPages * page - size)
         put(0x544f_4f42_454d_4f53, at: header, in: &blob)
-        let fields = [1, page, size, 1, stride, 6 * stride]
+        let fields = [2, page, size, 1, stride, 6 * stride]
         for (index, field) in fields.enumerated() {
             put(UInt64(field), at: header + 8 + index * 4, in: &blob, size: 4)
         }
@@ -68,6 +68,23 @@ struct FirmwareMemoryTests {
         for index in 0..<size {
             blob.bytes[at + index] = UInt8(truncatingIfNeeded: value >> (index * 8))
         }
+    }
+
+    /// The word at byte 32: nothing, an address outside RAM, or damage. The page before v2 had none.
+    @Test func readsTheBootDeviceOutsideRAM() throws {
+        var blob = Self.window()
+        func plan() -> Plan? {
+            Plan(blob, header: Self.header, ram: Self.ram, imageBytes: Self.imageBytes)
+        }
+
+        #expect(try #require(plan()).bootDevice == nil)
+        Self.put(0x0a00_3c00, at: Self.header + 32, in: &blob)
+        #expect(try #require(plan()).bootDevice == PhysicalAddress(0x0a00_3c00))
+        Self.put(1, at: Self.header + 8, in: &blob, size: 4)
+        #expect(plan() == nil)
+        Self.put(2, at: Self.header + 8, in: &blob, size: 4)
+        Self.put(Self.address(20).rawValue, at: Self.header + 32, in: &blob)
+        #expect(plan() == nil)
     }
 
     @Test func requiresCoverageOfTheEntireImageReservation() throws {
@@ -104,9 +121,9 @@ struct FirmwareMemoryTests {
         let header = Self.header
         let map = Self.map
         let changes: [(Int, UInt64, Int)] = [
-            (header, 0, 8), (header + 8, 2, 4), (header + 12, 0, 4), (header + 16, 1, 4),
+            (header, 0, 8), (header + 8, 1, 4), (header + 8, 3, 4), (header + 12, 0, 4), (header + 16, 1, 4),
             (header + 20, 2, 4), (header + 24, 32, 4), (header + 24, 41, 4),
-            (header + 28, 0, 4), (header + 28, 49, 4), (header + 28, 16320, 4), (header + 32, 1, 4),
+            (header + 28, 0, 4), (header + 28, 49, 4), (header + 28, 16320, 4), (header + 40, 1, 4),
             (map, 7, 4), (map + 8, 1, 8), (map + 24, 0, 8), (map + 24, 2, 8),
             (map + 24, 4, 8), (map + 24, UInt64.max, 8), (map + 96 + 8, 1 << 48, 8),
         ]
