@@ -18,6 +18,9 @@ actor ProbeSession {
     /// How many pages `SLOW` writes: more than the connection's buffer holds.
     private static let slowPageCount = 4
 
+    /// How long KEEP retains the handle after both ends, across the next connections.
+    private static let keepNanoseconds: UInt64 = 5_000_000_000
+
     /// The pattern's length: a prime, so that no page repeats another.
     private static let patternLength = 251
 
@@ -53,6 +56,13 @@ actor ProbeSession {
 
             case .slow?:
                 try await slow(&stream)
+
+            case .keep?:
+                try await echo(&stream)
+                try? await tools.clock.sleep(until: tools.deadline(after: Self.keepNanoseconds))
+                if try await stream.read(using: tools.allowance) != nil {
+                    await tools.note(.unexpected)
+                }
 
             case .hold?:
                 await hold(&stream)

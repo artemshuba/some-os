@@ -31,7 +31,7 @@ public struct StreamListener: ~Copyable, Transferable {
 
     /// The next connection of the port.
     public mutating func accept() async throws(StreamError) -> ByteStream {
-        var ends = try await standingOffer()
+        let ends = try await standingOffer()
         let reply: StreamReply
 
         do throws(ChannelError) {
@@ -48,7 +48,7 @@ public struct StreamListener: ~Copyable, Transferable {
     public mutating func accept(
         until deadline: ClockInstant, on clock: borrowing MonotonicClock
     ) async throws(StreamError) -> ByteStream {
-        var ends = try await standingOffer()
+        let ends = try await standingOffer()
         let reply: StreamReply?
 
         do throws(ChannelError) {

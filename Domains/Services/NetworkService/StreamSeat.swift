@@ -18,6 +18,9 @@ final class StreamSeat {
     var writeCount = 0
     var writtenCount = 0
 
+    /// Whether the server has been told that the peer's last byte was read.
+    var hasReadEnd = false
+
     /// Whether the server has ended its bytes.
     var isFinished = false
 

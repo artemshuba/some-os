@@ -147,7 +147,7 @@ struct ListenerTests {
 
         try accepted.send(.acknowledge, [1])
         #expect(bench.read(id) == [1])
-        var late = TableClient(bench, address: 5)
+        let late = TableClient(bench, address: 5)
         try late.send(.synchronize, at: -1)
         #expect(late.received().map(\.bits) == [[.reset, .acknowledge]], "nobody listens there")
     }

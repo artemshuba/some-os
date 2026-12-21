@@ -36,6 +36,7 @@ ECHO_PAGE = 4096
 
 # How many connections may wait at the port whose server never accepts.
 SILENT_LIMIT = 2
+PROBE_LIMIT = 4
 
 # What the probe writes: the byte at offset n of a stream is n modulo this prime.
 PATTERN = 251
@@ -492,6 +493,17 @@ def close(client):
           f"the end is not acknowledged: {segment}")
 
 
+def retained_streams(host):
+    """Finished streams kept by the server leave room at its port for the next client."""
+    for _ in range(PROBE_LIMIT):
+        client = Client(host, to=PROBE).connect()
+        client.send(ACK | PSH | FIN, b"KEEP")
+        client.next = (client.next + len(b"KEEP") + 1) % 2**32
+        collect(client, 0, closes=True)
+    host.quiet(SETTLED, "a segment after the retained streams ended")
+    Client(host, to=PROBE).connect().reset()
+
+
 def late_read(host):
     """A read that ran out of time leaves what comes later to the next read, whole and in order."""
     client = Client(host, to=PROBE).connect()
@@ -627,6 +639,8 @@ def converse(process, socket, guest, mac, folder):
     closed_port(host)
     exhaustion(host, client)
     ending(host)
+    retained_streams(host)
+    line.mark("tcp: probe: finish resumed", 3)
     late_read(host)
     slow_write(host)
     silent_port(host, client)

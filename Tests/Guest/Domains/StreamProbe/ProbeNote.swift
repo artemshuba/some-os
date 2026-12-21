@@ -2,6 +2,9 @@ import someOS
 
 /// What the stream probe saw, for the boot thread to write.
 public enum ProbeNote: UInt8, Transferable, BitwiseCopyable {
+    /// The answer to a cancelled finish reached the next caller.
+    case finishResumed
+
     /// A read ran out of time before anything came.
     case readTimedOut
 

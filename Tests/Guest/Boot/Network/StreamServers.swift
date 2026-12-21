@@ -125,6 +125,7 @@
         /// What the console says for `note`.
         private static func text(of note: ProbeNote) -> StaticString {
             switch note {
+            case .finishResumed: "finish resumed"
             case .readTimedOut: "read timed out"
             case .writeTimedOut: "write timed out"
             case .bytesKept: "write timed out, bytes kept"

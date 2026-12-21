@@ -245,7 +245,10 @@ when the service ends, the server's next `accept` fails, and it waits for the ne
   the next operation there takes it first. A write waits for the one before it. If that wait is
   interrupted, the stream keeps the new bytes, `hasUnsentBytes` says so, and `flush()` sends them. No
   write may come before, since the stream holds one page of them at most.
-- **End.** `finish()` sends a FIN once every byte is out. A stream dropped without it, a reply that finds
+- **End.** `finish()` sends a FIN once every byte is out. After cancellation a retry collects the
+  pending answer without sending another finish request. Once the service has replied to both the
+  final read and the finish, it releases the stream even if the server still holds its handle.
+  TCP retains the connection until it is done. A stream dropped without a finish, a reply that finds
   the server's channel full, or a request out of turn resets that connection alone. A server that fails
   drops its streams, so its peers get a reset, never an end that looks whole.
 - **Restarts.** A grant for a port that has a listener replaces it, so a server that starts again gets a
@@ -290,6 +293,8 @@ in each life: StreamEcho on port 7, and on port 2007
 [StreamProbe](../../Tests/Guest/Domains/StreamProbe/StreamProbe.swift), which does what the first four
 bytes of a stream ask and writes what it saw in notes for the boot thread. With them the peer checks that:
 
+- retaining finished streams up to the port limit still lets the next client connect;
+- cancelling a finish while a controlled service holds its reply lets the next caller take that reply;
 - a read that ran out of time leaves the bytes that came later to the next read, whole and in order;
 - writes to a closed window that run out of time, after their bytes went and before, lose none of them and
   send none twice;

@@ -37,6 +37,9 @@ public struct ByteStream: ~Copyable, Transferable {
     /// Whether the network service said that the stream is over.
     var isBroken = false
 
+    /// Whether the service has acknowledged the end of our bytes.
+    var hasFinished = false
+
     /// Whether the peer has ended its bytes, and all were read.
     var hasEnded = false
 
@@ -147,8 +150,11 @@ public struct ByteStream: ~Copyable, Transferable {
     }
 
     /// Ends the bytes to the peer after those written. The peer's bytes can still be read.
+    /// Retrying after cancellation waits for the same end if it was already sent.
     public mutating func finish() async throws(StreamError) {
         try await flush()
+        guard !hasFinished else { return }
+
         try await send(.finish)
         try finishWrite(try await reply(on: .write))
     }
@@ -217,7 +223,12 @@ public struct ByteStream: ~Copyable, Transferable {
         var reply = reply
         keep(reply.page.take())
 
-        guard reply.kind == .written || reply.kind == .finished else {
+        if reply.kind == .finished {
+            hasFinished = true
+            return
+        }
+
+        guard reply.kind == .written else {
             isBroken = true
             throw .broken
         }

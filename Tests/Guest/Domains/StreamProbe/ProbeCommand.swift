@@ -9,6 +9,9 @@ enum ProbeCommand {
     /// Write a known pattern, a page at a time, each until a short deadline, and end.
     case slow
 
+    /// Finish both directions and keep the stream after its last byte.
+    case keep
+
     /// Read until the service is gone.
     case hold
 
@@ -31,6 +34,7 @@ enum ProbeCommand {
         case (0x45, 0x43, 0x48, 0x4f): self = .echo  // "ECHO"
         case (0x4c, 0x41, 0x54, 0x45): self = .late  // "LATE"
         case (0x53, 0x4c, 0x4f, 0x57): self = .slow  // "SLOW"
+        case (0x4b, 0x45, 0x45, 0x50): self = .keep  // "KEEP"
         case (0x48, 0x4f, 0x4c, 0x44): self = .hold  // "HOLD"
         case (0x46, 0x49, 0x4c, 0x4c): self = .fill  // "FILL"
         case (0x44, 0x52, 0x4f, 0x50): self = .drop  // "DROP"

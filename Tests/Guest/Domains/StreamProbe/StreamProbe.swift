@@ -16,6 +16,8 @@ public enum StreamProbe: DomainProgram {
             return
         }
 
+        await tools.note(await InterruptedFinish.canResume() ? .finishResumed : .unexpected)
+
         while var listener = try? await grant.listeners.receive() {
             await serve(&listener, tools: tools)
         }

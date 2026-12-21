@@ -136,8 +136,18 @@ extension Streams {
 
     /// Answers the server of `seat`, whose stream ends if the answer finds no room.
     private mutating func reply(_ kind: StreamReplyKind, page: consuming PageBuffer? = nil, to seat: StreamSeat) {
-        if !seat.replies.offer(StreamReply(kind, page: page)) {
-            tearDown(seat, resetting: true)
+        guard seat.replies.offer(StreamReply(kind, page: page)) else {
+            return tearDown(seat, resetting: true)
+        }
+
+        if kind == .ended {
+            seat.hasReadEnd = true
+        }
+
+        // Both replies are now in the server's channel. TCP can finish acknowledging the
+        // connection without waiting for the server to discard its handle.
+        if seat.hasReadEnd && seat.isFinished {
+            close(seat, resetting: false)
         }
     }
 
