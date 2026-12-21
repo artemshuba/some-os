@@ -134,7 +134,8 @@ class SelectionTests(unittest.TestCase):
                      "Domains/Drivers/NetworkDevice/Adapter.swift",
                      "Domains/Services/NetworkService/NetworkService.swift",
                      "Tests/Guest/Domains/NetworkProbe/NetworkProbe.swift", "Protocols/NetworkLink/LinkFrame.swift",
-                     "Protocols/Transport/ByteStream.swift", "Tests/Guest/Domains/StreamEcho/StreamEcho.swift"):
+                     "Protocols/Transport/ByteStream.swift", "Tests/Guest/Domains/StreamEcho/StreamEcho.swift",
+                     "Tests/Guest/Domains/StreamProbe/StreamProbe.swift"):
             _, targets, count = plan([path])
             self.assertEqual(count, 4)
             self.assertTrue({"test-net", "test-tcp", "test-host", "test-hosted-seam"} <= set(targets))

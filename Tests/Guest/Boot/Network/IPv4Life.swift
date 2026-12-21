@@ -12,6 +12,10 @@
         /// How many ticks the service has for the answer to a question.
         private static let answerTicks = 2 * BootTicks.ticksPerSecond
 
+        /// How many grants of listeners can wait for the service: one for each port, and one for a server
+        /// that started again.
+        private static let grantCapacity = 8
+
         let client = TypedDomain(name: NetworkService.name)
 
         private let dma = PageAccount(pageLimit: NetworkDevice.receiveCount + 1)
@@ -19,8 +23,9 @@
         private let outgoing = PageAccount(pageLimit: NetworkService.transmitCount)
         private let clock: DomainClock
         private let transport: TransportSettings?
-        private let server: StreamServerLink?
+        private let sources: [ListenerSource]
         private var questions: Sender<Bool>?
+        private var grants: Sender<ListenerGrant>?
         private var progress: Receiver<NetworkProgress>?
 
         /// Both driver copies and all service messages have been released, and no wait is left.
@@ -31,12 +36,12 @@
         /// Whether the service has ended, or never began.
         var isOver: Bool { progress?.isAbandoned != false }
 
-        /// A life whose service lives by `clock`, and takes TCP connections if `transport` is there, for
-        /// `server` if that is there too.
-        init(clock: DomainClock, transport: TransportSettings? = nil, server: StreamServerLink? = nil) {
+        /// A life whose service lives by `clock`, and takes TCP connections if `transport` is there, on the
+        /// ports of `sources`.
+        init(clock: DomainClock, transport: TransportSettings? = nil, sources: [ListenerSource] = []) {
             self.clock = clock
             self.transport = transport
-            self.server = server
+            self.sources = sources
         }
 
         /// Starts the consumer first so its link endpoints have a live owner at driver startup.
@@ -55,9 +60,12 @@
             let inquiry = DomainServices.makeChannel(
                 of: Bool.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
             let grants = DomainServices.makeChannel(
-                of: ListenerGrant.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
-            if let grant = server?.nextGrant(), !grants.first.sendWithoutWaiting(grant) {
-                panic("net: listener transfer failed")
+                of: ListenerGrant.self, capacity: Self.grantCapacity, senderHeldBy: .kernel,
+                receiverHeldBy: .kernel)
+            for source in sources {
+                if let grant = source.nextGrant(), !grants.first.sendWithoutWaiting(grant) {
+                    panic("net: listener transfer failed")
+                }
             }
 
             let ports = DomainServices.makeChannel(
@@ -73,6 +81,7 @@
             let feedback = DomainServices.makeChannel(
                 of: NetworkProgress.self, capacity: 1, senderHeldBy: client.holder, receiverHeldBy: .kernel)
             questions = consume inquiry.first
+            self.grants = consume grants.first
             progress = consume feedback.second
 
             client.start(
@@ -88,6 +97,19 @@
                 device: device.second, dma: DomainServices.mintAllowance(over: dma, heldBy: driver.holder),
                 delivery: DomainServices.mintAllowance(over: delivery, heldBy: driver.holder),
                 input: tx.second, output: rx.first, reports: receipts.first)
+        }
+
+        /// Has the service listen on the port of `source` in place of the listener it has there, for a
+        /// server that started again; returns false when the service is gone.
+        ///
+        /// - Context: Thread, under the kernel lock.
+        @discardableResult
+        func listen(to source: ListenerSource) -> Bool {
+            guard let grant = source.nextGrant() else {
+                return false
+            }
+
+            return grants?.sendWithoutWaiting(grant) == true
         }
 
         /// Asks the service for its counts and sleeps until they come; nil when they do not.

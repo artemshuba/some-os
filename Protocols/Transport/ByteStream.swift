@@ -5,7 +5,8 @@ import someOS
 ///
 /// One task uses it at a time. Each lane, reading and writing, has at most one request under way. A wait
 /// that is cancelled or runs out leaves its request under way, and the next operation of that lane takes
-/// its outcome: no byte is lost or sent twice.
+/// its outcome: no byte is lost or sent twice. A write interrupted while the one before was still under
+/// way keeps its bytes in the stream, and ``flush()`` sends them.
 ///
 /// A stream let go after ``finish()`` closes once the peer has what was written. One let go before is
 /// reset, so that its peer cannot take a cut stream for a whole one. Bytes that came and were not read
@@ -24,6 +25,11 @@ public struct ByteStream: ~Copyable, Transferable {
     var earlyRead: StreamReply?
     var earlyWrite: StreamReply?
 
+    /// The page of a write that was interrupted before its bytes could go, since the one before was
+    /// under way, and how many bytes it holds.
+    var unsent: PageBuffer?
+    var unsentCount = 0
+
     /// Whether a request of each lane is under way.
     var isReading = false
     var isWriting = false
@@ -40,6 +46,7 @@ public struct ByteStream: ~Copyable, Transferable {
         self.requests = requests
         self.replies = replies
         spare = nil
+        unsent = nil
         earlyRead = nil
         earlyWrite = nil
     }
@@ -50,6 +57,7 @@ public struct ByteStream: ~Copyable, Transferable {
             Sender<StreamRequest>.transferWitness.visitSlots(stream.requests, visit)
             Receiver<StreamReply>.transferWitness.visitSlots(stream.replies, visit)
             PageBuffer?.transferWitness.visitSlots(stream.spare, visit)
+            PageBuffer?.transferWitness.visitSlots(stream.unsent, visit)
             StreamReply?.transferWitness.visitSlots(stream.earlyRead, visit)
             StreamReply?.transferWitness.visitSlots(stream.earlyWrite, visit)
         }
@@ -83,37 +91,73 @@ public struct ByteStream: ~Copyable, Transferable {
 
     // MARK: - Writing
 
+    /// Whether an interrupted write left its bytes in the stream: ``flush()`` sends them, and no write
+    /// may come before.
+    public var hasUnsentBytes: Bool { unsent != nil }
+
     /// Sends `bytes` after those written before, and returns once the connection has taken every one.
     /// Their page is kept for the next read.
+    ///
+    /// - Precondition: ``hasUnsentBytes`` is false.
     public mutating func write(_ bytes: consuming StreamBytes) async throws(StreamError) {
+        take(bytes)
+        try await flush()
+    }
+
+    /// ``write(_:)``, or ``StreamError/timedOut`` once `deadline` has come on `clock`. The bytes go on:
+    /// those that could not go yet stay in the stream, and ``hasUnsentBytes`` says so.
+    ///
+    /// - Precondition: ``hasUnsentBytes`` is false.
+    public mutating func write(
+        _ bytes: consuming StreamBytes, until deadline: ClockInstant, on clock: borrowing MonotonicClock
+    ) async throws(StreamError) {
+        take(bytes)
+        try await flush(until: deadline, on: clock)
+    }
+
+    /// Returns once the connection has taken every byte written, those an interrupted write left in the
+    /// stream too.
+    public mutating func flush() async throws(StreamError) {
         if isWriting {
             try finishWrite(try await reply(on: .write))
         }
 
-        try await send(.write(bytes.count), page: bytes.page)
+        guard let page = unsent.take() else {
+            return
+        }
+
+        try await send(.write(unsentCount), page: page)
         try finishWrite(try await reply(on: .write))
     }
 
-    /// ``write(_:)``, or ``StreamError/timedOut`` once `deadline` has come on `clock`. The bytes go on.
-    public mutating func write(
-        _ bytes: consuming StreamBytes, until deadline: ClockInstant, on clock: borrowing MonotonicClock
+    /// ``flush()``, or ``StreamError/timedOut`` once `deadline` has come on `clock`.
+    public mutating func flush(
+        until deadline: ClockInstant, on clock: borrowing MonotonicClock
     ) async throws(StreamError) {
         if isWriting {
             try finishWrite(try await reply(on: .write, until: deadline, on: clock))
         }
 
-        try await send(.write(bytes.count), page: bytes.page)
+        guard let page = unsent.take() else {
+            return
+        }
+
+        try await send(.write(unsentCount), page: page)
         try finishWrite(try await reply(on: .write, until: deadline, on: clock))
     }
 
     /// Ends the bytes to the peer after those written. The peer's bytes can still be read.
     public mutating func finish() async throws(StreamError) {
-        if isWriting {
-            try finishWrite(try await reply(on: .write))
-        }
-
+        try await flush()
         try await send(.finish)
         try finishWrite(try await reply(on: .write))
+    }
+
+    /// Keeps `bytes` until they can go.
+    private mutating func take(_ bytes: consuming StreamBytes) {
+        precondition(unsent == nil, "a write before the bytes of an interrupted one went")
+        unsentCount = bytes.count
+        unsent = .some(bytes.page)
     }
 
     // MARK: - Requests and answers

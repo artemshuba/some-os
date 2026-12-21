@@ -1,0 +1,9 @@
+why: A stream that its server let go would keep its connection and its place, and its peer would wait for an end that never comes.
+file: Domains/Services/NetworkService/Streams+Requests.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: no end of the stream of a failed server
+--- old
+            close(seat, resetting: !seat.isFinished)
+--- new
+            _ = seat

@@ -3,34 +3,35 @@
     import Transport
     import someOS
 
-    /// The way to a server of TCP streams: each life of the network service gets a grant for the
-    /// server's port, and the server a new listener for it, so that no stream outlives its service.
-    final class StreamServerLink {
-        /// The port the server listens on.
-        let port: UInt16
+    /// The way to a server of TCP streams in a domain: each life of the network service gets a grant for
+    /// the server's port, and the server a new listener for it.
+    final class StreamServerLink: ListenerSource {
+        /// Where the server's listeners go: those of its current life, when it has lives of its own.
+        private var listeners: Sender<StreamListener>?
 
-        /// How many connections the port may have at once.
-        let connectionLimit: Int
-
-        /// Where the server's listeners go.
-        private let listeners: Sender<StreamListener>
-
-        init(port: UInt16, connectionLimit: Int, listeners: consuming Sender<StreamListener>) {
-            self.port = port
-            self.connectionLimit = connectionLimit
+        /// A link to the server whose listeners go to `listeners`; with none, to no server until
+        /// ``reconnect(to:)``.
+        init(port: UInt16, connectionLimit: Int, listeners: consuming Sender<StreamListener>? = nil) {
             self.listeners = listeners
+            super.init(port: port, connectionLimit: connectionLimit)
+        }
+
+        /// Sends the next listeners to `listeners`, those of a new life of the server.
+        func reconnect(to listeners: consuming Sender<StreamListener>) {
+            self.listeners = .some(listeners)
+        }
+
+        /// Lets the server go: it gets no more listeners, and ends once it served its last.
+        func disconnect() {
+            listeners = nil
         }
 
         /// Sends the server a new listener, and returns the grant for the service it listens to; nil when
         /// the server takes no more.
-        ///
-        /// - Context: Boot thread.
-        func nextGrant() -> ListenerGrant? {
-            // Both ends travel in messages, which make them their receivers' own.
-            let offers = DomainServices.makeChannel(
-                of: StreamOffer.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
+        override func nextGrant() -> ListenerGrant? {
+            let offers = makeOffers()
 
-            guard listeners.sendWithoutWaiting(StreamListener(offers: offers.first)) else {
+            guard listeners?.sendWithoutWaiting(StreamListener(offers: offers.first)) == true else {
                 return nil
             }
 

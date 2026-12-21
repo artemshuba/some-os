@@ -468,6 +468,9 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
   deadline leaves its waker in the channel alone. The clock keeps the wait's id
   and the channel's slot, and ends the wait there as a cancellation does, so the task wakes once. A
   task that a message woke takes its deadline back from the clock.
+- **Streams.** The [Transport](../../Protocols/Transport/) protocol gives a server in a domain the
+  connections of a TCP port: a listener and a byte stream for each connection, whose channels and pages
+  the server pays for. See [streams to servers](Networking.md#streams-to-servers).
 - **Its console.** `Console.write` reaches `DomainServices` with the slot name; the line goes
   through the slot's console channel as a box's does, and a closed slot writes nothing. A console
   channel counts its slots, a capability handed on included, and closes when the last closes. The

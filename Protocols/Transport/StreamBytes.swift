@@ -1,7 +1,7 @@
 import someOS
 
 /// Bytes of a stream at the start of a page: what a read gives, and what a write takes.
-public struct StreamBytes: ~Copyable {
+public struct StreamBytes: ~Copyable, Sendable {
     /// How many bytes there are.
     public let count: Int
 

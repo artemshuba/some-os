@@ -168,6 +168,7 @@ def classify(path):
     if path.startswith(("Domains/Drivers/NetworkDevice/", "Tests/Guest/Domains/NetworkProbe/",
                         "Domains/Services/NetworkService/",
                         "Protocols/NetworkLink/", "Protocols/Transport/", "Tests/Guest/Domains/StreamEcho/",
+                        "Tests/Guest/Domains/StreamProbe/",
                         "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/TCP/", "Tests/LibraryTests/TCP/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/",

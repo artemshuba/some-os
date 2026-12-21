@@ -1,0 +1,9 @@
+why: A server that never accepts would fill every place of the service, not only those of its port.
+file: Domains/Services/NetworkService/Streams.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: a place beyond the limit of a port
+--- old
+        let limit = min(max(grant.connectionLimit, 0), table.limits.connectionCount)
+--- new
+        let limit = table.limits.connectionCount

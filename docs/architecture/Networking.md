@@ -242,9 +242,15 @@ when the service ends, the server's next `accept` fails, and it waits for the ne
   page per lane and gives every page back. A read waits until the write before it has gone, so a peer that
   does not read stops its own stream and no other.
 - **Interruption.** Cancellation and a deadline end only the wait. The answer stays on its lane, and
-  the next operation there takes it first.
+  the next operation there takes it first. A write waits for the one before it. If that wait is
+  interrupted, the stream keeps the new bytes, `hasUnsentBytes` says so, and `flush()` sends them. No
+  write may come before, since the stream holds one page of them at most.
 - **End.** `finish()` sends a FIN once every byte is out. A stream dropped without it, a reply that finds
-  the server's channel full, or a request out of turn resets that connection alone.
+  the server's channel full, or a request out of turn resets that connection alone. A server that fails
+  drops its streams, so its peers get a reset, never an end that looks whole.
+- **Restarts.** A grant for a port that has a listener replaces it, so a server that starts again gets a
+  new listener in the same life of the service. The old listener's end may come after the new grant,
+  and closes nothing of the new one.
 
 [StreamEcho](../../Tests/Guest/Domains/StreamEcho/StreamEcho.swift) is the echo service (RFC 862) on
 these streams. It runs in a typed domain of its own and serves one stream per task, with a page each.
@@ -278,24 +284,39 @@ packet. In the first life it checks that:
 - with the table full and no progress queries, the first SYN after a timeout takes the freed place;
 - the stream ends in order after the peer's FIN.
 
-The answers come from StreamEcho, which [TransportDemonstration](../../Tests/Guest/Boot/Network/TransportDemonstration.swift)
-starts once and hands a new listener for port 7 in each life. The boot thread then has the driver
-fault on its next transmission with a connection open. The second life gets a new key, asks for the peer
-twice before it is answered, resets the old connection and carries a new one. After a planned stop the
-echo must end by itself with all its pages back, and all pages, slots, stacks and waits must be back. The guest also checks that the settings reject a configured
-TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot thread sees
-in the service's counts. The echo closes only after its peer, so TIME-WAIT is covered by the host tests
-alone, as is the expiry of a neighbor during a stream.
+The answers come from servers in domains of their own, which
+[StreamServers](../../Tests/Guest/Boot/Network/StreamServers.swift) starts once and hands a new listener
+in each life: StreamEcho on port 7, and on port 2007
+[StreamProbe](../../Tests/Guest/Domains/StreamProbe/StreamProbe.swift), which does what the first four
+bytes of a stream ask and writes what it saw in notes for the boot thread. With them the peer checks that:
 
-In the second boot the clients are [ordinary sockets of the host](../../Tests/Network/host-client.py). QEMU's
-user network forwards one loopback port to port 7 of the guest, and with `restrict=on` nothing else
-passes. QEMU accepts the host's connection itself and opens another one to the guest, so the guest's peer
-is the TCP of libslirp. A successful `connect` proves nothing. The verdict rests on the bytes that come
-back and on the end of the stream:
+- a read that ran out of time leaves the bytes that came later to the next read, whole and in order;
+- writes to a closed window that run out of time, after their bytes went and before, lose none of them and
+  send none twice;
+- a port whose server never accepts takes connections up to its own limit only, and other ports go on;
+- a server that breaks the rules has that connection reset, and nothing else;
+- a server that fails in the middle of a stream has it reset, not ended, and its next life listens
+  on the same port in the same life of the service;
+- an accept, a read and a write that wait when the driver faults all end, and a stream of the old life
+  gets nothing more.
+
+The boot thread then has the driver fault on its next transmission with connections open. The second
+life gets a new key, asks for the peer twice before it is answered, resets the old connection and
+carries a new one. After a planned stop the servers must end by themselves with all their pages back,
+and all pages, slots, stacks and waits must be back. The guest also checks that the settings reject a
+configured TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot
+thread sees in the service's counts. The probe's stream to a closed window enters TIME-WAIT, but only
+the host tests see it end, and the expiry of a neighbor during a stream.
+
+In the second boot the clients are [ordinary sockets of the host](../../Tests/Network/host-client.py).
+QEMU's user network forwards one loopback port to port 7 of the guest and another to the probe's port,
+and with `restrict=on` nothing else passes. QEMU accepts the host's connection itself and opens another
+one to the guest, so the guest's peer is the TCP of libslirp. A successful `connect` proves nothing. The
+verdict rests on the bytes that come back and on the end of the stream:
 
 - a client writes and reads 1 MiB at the same time, closes its writing side and gets every byte and the end;
-- a client that does not read stops its own stream. Another one exchanges 1 MiB meanwhile, and the first
-  loses nothing once it reads;
+- a client that does not read stops its own stream. Another one exchanges 1 MiB meanwhile with the same
+  server and a third with the probe, and the first loses nothing once it reads;
 - four connections opened at once each get their own stream back;
 - a connection that is open when the driver faults ends in the next life, and a new one works.
 

@@ -2,15 +2,13 @@
     import Drivers
     import NetworkDevice
     import NetworkService
-    import StreamEcho
     import Support
     import TCP
-    import Transport
     import someOS
 
-    /// TCP connections to the echo server, through the network service, over two lives of the driver: the
-    /// first faults while a connection is open, and the second is stopped. The peer on the host checks
-    /// every segment. The server lives through both, with a new listener for each.
+    /// TCP connections to the servers of ``StreamServers``, through the network service, over two lives of
+    /// the driver: the first faults while connections are open, and the second is stopped. The peer on the
+    /// host checks every segment. The servers live through both, with a new listener for each.
     ///
     /// The peer ends each life with a UDP datagram, since the serial line goes one way only.
     ///
@@ -28,13 +26,6 @@
 
         /// How long the peer may leave what it was sent unanswered, short enough for it to see the end.
         private static let answerTimeoutNanoseconds: UInt64 = 3_000_000_000
-
-        /// The port of the echo server (RFC 862).
-        private static let echoPort: UInt16 = 7
-
-        /// How many listeners can wait for the echo server: the next life's comes while the server may
-        /// still end the streams of the last.
-        private static let listenerCapacity = 2
 
         /// Runs both lives, and writes whether everything came back.
         static func run(
@@ -81,8 +72,8 @@
             console.writeDiagnostic("tcp: faulted, restarted, stopped, all pages, slots, stacks and waits returned\n")
         }
 
-        /// Runs the echo server, and the service with each of `secrets` under one supervisor of the driver.
-        /// Returns whether every life went as it should, and the server ended with every page back.
+        /// Runs the servers, and the service with each of `secrets` under one supervisor of the driver.
+        /// Returns whether every life went as it should, and the servers ended with every page back.
         private static func serve(
             over port: VirtioPort, secrets: [HashKey], console: inout Drivers.Console
         ) -> Bool {
@@ -100,33 +91,18 @@
                 transports.append(transport)
             }
 
-            // A page for each stream, and as many for those of the life before, which may still be ending.
-            let echoPages = PageAccount(pageLimit: 2 * limits.connectionCount)
-            let echo = TypedDomain(name: StreamEcho.name)
-            let listeners = DomainServices.makeChannel(
-                of: StreamListener.self, capacity: listenerCapacity, senderHeldBy: .kernel,
-                receiverHeldBy: echo.holder)
-            echo.start(
-                StreamEcho.self,
-                granting: StreamEchoGrant(
-                    listeners: listeners.second,
-                    allowance: DomainServices.mintAllowance(over: echoPages, heldBy: echo.holder)))
+            let servers = StreamServers(clock: clock, connectionCount: limits.connectionCount)
+            var lives = transports.map { IPv4Life(clock: clock, transport: $0, sources: servers.sources) }
 
-            var server: StreamServerLink? = StreamServerLink(
-                port: echoPort, connectionLimit: limits.connectionCount, listeners: listeners.first)
-            var lives = transports.map { IPv4Life(clock: clock, transport: $0, server: server) }
+            let lived = runLives(lives, with: servers, over: port, console: &console)
 
-            let lived = runLives(lives, over: port, console: &console)
-
-            // Without a way to the server it has no more listeners, and ends.
             lives.removeAll()
-            server = nil
-            return echo.join().isFinish && echoPages.pagesInUse == 0 && lived
+            return servers.end(writingTo: &console) && lived
         }
 
         /// Runs the service of each of `lives`, under one supervisor of the driver.
         private static func runLives(
-            _ lives: [IPv4Life], over port: VirtioPort, console: inout Drivers.Console
+            _ lives: [IPv4Life], with servers: StreamServers, over port: VirtioPort, console: inout Drivers.Console
         ) -> Bool {
             let supervisor = Supervisor(TypedDomain(name: NetworkDevice.name))
             var started = 0
@@ -135,13 +111,14 @@
             supervisor.start(NetworkDevice.self) { driver in
                 port.faultOnTransmit = false
                 started += 1
+                servers.currentLife = lives[started - 1]
                 return lives[started - 1].start(driver, port: port)
             }
 
             for (index, life) in lives.enumerated() {
                 let number = index + 1
 
-                guard peerIsDone(with: life, number: number, console: &console) else {
+                guard peerIsDone(with: life, number: number, servers: servers, console: &console) else {
                     supervisor.stop()
                     supervisor.join()
                     mark("tcp: stalled in life ", number, console: &console)
@@ -172,7 +149,7 @@
 
         /// Says that the life is ready, and waits for the peer's datagram.
         private static func peerIsDone(
-            with life: IPv4Life, number: Int, console: inout Drivers.Console
+            with life: IPv4Life, number: Int, servers: StreamServers, console: inout Drivers.Console
         ) -> Bool {
             guard life.counts() != nil else { return false }
             mark("tcp: ready ", number, console: &console)
@@ -186,6 +163,7 @@
 
             for _ in 0..<((lifeSeconds - quietSeconds) * BootTicks.ticksPerSecond / questionTicks) {
                 Scheduler.sleep(ticks: questionTicks)
+                servers.writeNotes(to: &console)
                 guard let counts = life.counts() else { return false }
 
                 if counts.echoedDatagrams > 0 {
