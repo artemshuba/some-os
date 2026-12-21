@@ -56,6 +56,11 @@ enum StarvationDemonstration {
     private static let keptReason: StaticString = "typed domains that never started kept thread stacks or capabilities"
     private static let noStackHeldReason: StaticString = "no thread stack was free to hold"
 
+    #if SELFTEST_STACK_STARVATION
+        /// The most pages the copy of a program may take: the frames of one box.
+        private static let stagedPageLimit = 64
+    #endif
+
     /// Starts the three without stacks, writes how each ended, and checks what came back.
     static func run(writingTo console: inout Drivers.Console) {
         if readDeviceTree().bootArguments?.isString("test=launch-slots") == true {
@@ -122,6 +127,14 @@ enum StarvationDemonstration {
             panic("refused box kept resources")
         }
 
+        #if SELFTEST_STACK_STARVATION
+            refuseStagedLaunch()
+
+            guard KernelHoldings.now.holdsTheSame(as: full) else {
+                panic("refused box of a staged image kept resources")
+            }
+        #endif
+
         let interruptions = spinner.interruptionCount
         freeOne(of: &held)
         let beforeRetry = KernelHoldings.now
@@ -154,6 +167,30 @@ enum StarvationDemonstration {
 
         console.writeDiagnostic("boxes: full stack region refused a launch, one returned slot sufficed, peer ran\n")
     }
+
+    #if SELFTEST_STACK_STARVATION
+        /// The pages of a staged image are back before the caller hears of the refusal, whoever still has the box.
+        @inline(never)
+        private static func refuseStagedLaunch() {
+            let account = PageAccount(pageLimit: stagedPageLimit)
+            let buffer = ImageStaging.copy(of: .first, paidBy: account)
+            let byteCount = buffer.byteCount
+
+            guard let image = StagedImage(buffer, byteCount: byteCount) else {
+                panic("a whole buffer was refused as an image")
+            }
+
+            let child = HardwareDomain.start("staged", loading: .staged(image), handing: [])
+
+            guard account.pagesInUse == 0 else {
+                panic("a box refused a thread kept the pages of its image")
+            }
+
+            guard case .threadUnavailable(.noFreeThreadStackSlot) = child.join() else {
+                panic("box of a staged image did not report thread slot exhaustion")
+            }
+        }
+    #endif
 
     /// Use the foreground caller's order. A retained writer would block the drain.
     @inline(never)

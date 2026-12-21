@@ -6,11 +6,11 @@ sign: BOOT TEST: hang (expected pass)
 --- old
         defer { DomainRegistry.end(holder) }
 
-        guard let bytes = program.bytes else {
+        guard let image = image.take(), let bytes = image.bytes else {
             return .notStarted(reason: Self.absentProgramReason)
         }
 --- new
-        guard let bytes = program.bytes else {
+        guard let image = image.take(), let bytes = image.bytes else {
             return .notStarted(reason: Self.absentProgramReason)
         }
 

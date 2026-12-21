@@ -10,6 +10,10 @@ public struct MappedBytes: ByteSource {
         notHosted()
     }
 
+    public init(addresses: Range<PhysicalAddress>) {
+        notHosted()
+    }
+
     public func byte(at offset: Int) -> UInt8 {
         notHosted()
     }

@@ -50,8 +50,8 @@ final class HardwareDomain {
         private(set) var heapRefusalCount = 0
     #endif
 
-    /// What the box runs.
-    private let program: BundledProgram
+    /// What the box runs, until it has loaded it or was refused a thread.
+    private var image: ProgramImage?
 
     /// The word the box starts with in x0.
     private let argument: UInt64
@@ -94,46 +94,35 @@ final class HardwareDomain {
     var hasThread: Bool { thread != nil }
 
     private init(
-        name: StaticString, program: BundledProgram, argument: UInt64, words: BoxArguments?,
+        name: StaticString, image: consuming ProgramImage, argument: UInt64, words: BoxArguments?,
         capabilities: [Capability?]
     ) {
         let holder = DomainRegistry.newHolder()
         self.name = name
-        self.program = program
+        self.image = .some(image)
         self.argument = argument
         self.words = words
         self.holder = holder
         handles = BoxHandles(handing: capabilities, to: holder)
     }
 
-    /// Checks the table of the programs the image carries, once, before any box can start one of
-    /// them, and panics with what is wrong otherwise: the image was linked wrong.
+    /// A box named `name` that runs the program in `image` with `capabilities` and nothing else, started on a
+    /// thread of its own with `argument` in x0. With `words`, it starts with them on its stack, their count
+    /// in x1 and their list's address in x2; without, both registers are zero. A nil among `capabilities`
+    /// leaves its handle naming nothing. If there is no stack, its writers close before return and joining
+    /// reports the refusal.
     ///
-    /// - Context: Boot, once the kernel heap is up: the list of programs the table is checked against
-    ///   is made there.
-    static func verifyBundle() {
-        do {
-            try BundledProgram.verifyTable()
-        } catch {
-            panic(error.reason)
-        }
-    }
-
-    /// A box named `name` that runs `program` with `capabilities` and nothing else, started on a
-    /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`). With
-    /// `words`, it starts with them on its stack, their count in x1 and their list's address in x2;
-    /// without, both registers are zero. A nil among `capabilities` leaves its handle naming nothing.
-    /// If there is no stack, its writers close before return and joining reports the refusal.
+    /// The box lets go of `image` once it has loaded it, before the program runs, or before this returns when
+    /// there is no stack.
     static func start(
         _ name: StaticString,
-        running program: BundledProgram,
-        argument: UInt64? = nil,
+        loading image: consuming ProgramImage,
+        argument: UInt64 = 0,
         words: BoxArguments? = nil,
         handing capabilities: [Capability?]
     ) -> HardwareDomain {
         let domain = HardwareDomain(
-            name: name, program: program, argument: argument ?? program.argument, words: words,
-            capabilities: capabilities)
+            name: name, image: image, argument: argument, words: words, capabilities: capabilities)
 
         do {
             domain.thread = try Scheduler.spawnIfStackFree(name) { domain.ending = domain.live() }
@@ -141,6 +130,7 @@ final class HardwareDomain {
             // No thread will enter live() to close the grants. A parent draining a console before
             // joining must see its writer close even when the child never ran.
             DomainRegistry.end(domain.holder)
+            domain.image = nil
             domain.ending = .threadUnavailable(error)
         }
 
@@ -175,7 +165,7 @@ final class HardwareDomain {
     private func live() -> DomainEnd {
         defer { DomainRegistry.end(holder) }
 
-        guard let bytes = program.bytes else {
+        guard let image = image.take(), let bytes = image.bytes else {
             return .notStarted(reason: Self.absentProgramReason)
         }
 
@@ -190,8 +180,11 @@ final class HardwareDomain {
         let ending: DomainEnd
 
         do throws(BoxError) {
-            let image = try load(bytes, into: &space)
-            ending = serve(&space, startingAt: image)
+            let program = try load(bytes, into: &space)
+
+            // The box has a copy of its own now. A staged image's pages must not wait for the box's end.
+            _ = consume image
+            ending = serve(&space, startingAt: program)
         } catch {
             ending = .notStarted(reason: error.reason)
         }

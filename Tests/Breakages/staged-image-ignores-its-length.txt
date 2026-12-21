@@ -1,0 +1,9 @@
+why: An image in a page buffer is as long as the buffer, so a file cut short runs with the bytes behind its end.
+file: Kernel/Core/Domains/StagedImage.swift
+build: build
+test: test-swift-apps
+sign: staged: shortened: exited with 0
+--- old
+        bytes = MappedBytes(addresses: start..<start.advanced(by: UInt64(byteCount)))
+--- new
+        bytes = MappedBytes(addresses: start..<start.advanced(by: UInt64(frames.byteCount)))

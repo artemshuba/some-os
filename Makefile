@@ -1638,7 +1638,7 @@ test-swift-apps:
 		$(patsubst %,$(BUILD_DIR)/selftest-swift-apps/programs/%.elf,$(SWIFT_APPS_SWIFT_PROGRAMS))
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) $(swift-words-arguments) \
-		$(swift-input-arguments) $(swift-pipe-arguments) \
+		$(swift-input-arguments) $(swift-pipe-arguments) $(swift-staged-arguments) \
 		--expect-line-start '$(SWIFT_APPS_END_LINE)' \
 		$(BUILD_DIR)/selftest-swift-apps/kernel.elf $(BUILD_DIR)/boot-test/swift-apps
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \

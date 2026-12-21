@@ -1,14 +1,15 @@
 import Support
 
 /// Bytes of RAM the kernel maps at their own addresses, behind a checked surface: a box's page
-/// frames, which the kernel fills and reads for the box, and the bundle's programs in the kernel's
-/// constants, which it only reads.
+/// frames, which the kernel fills and reads for the box, and the programs it loads, in the kernel's
+/// constants or in a page buffer the kernel holds, which it only reads.
 ///
-/// The one place a box's memory or a bundled program becomes a pointer. Every access is checked
+/// The one place a box's memory or a program's file becomes a pointer. Every access is checked
 /// against the byte count, so code that holds one reads and writes only these bytes.
 ///
 /// - Important: The memory must stay mapped and the holder's while the value is used: a box's frames
-///   until the box ends, the constants for good. Writing the constants faults.
+///   until the box ends, a buffer until it is dropped, the constants for good. Writing the constants
+///   faults.
 /// - Context: Any. Allocates nothing.
 @safe
 public struct MappedBytes: ByteSource {
@@ -21,7 +22,7 @@ public struct MappedBytes: ByteSource {
     }
 
     /// The bytes of `addresses`, which the kernel maps at their own addresses and never at zero.
-    init(addresses: Range<PhysicalAddress>) {
+    public init(addresses: Range<PhysicalAddress>) {
         precondition(addresses.lowerBound.rawValue != 0, "mapped bytes never start at address zero")
         self.addresses = addresses
     }

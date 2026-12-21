@@ -223,6 +223,15 @@ swift-pipe-arguments = \
 	--expect-line-start '$(SWIFT_PIPE_LINE) endless lines: exited with 141.' \
 	--expect-line-start '$(SWIFT_PIPE_LINE) writer stopped before room: stopped by its parent.'
 
+# How the boxes of images in page buffers ended (StagedImageDemonstration), in each round. The kernel panics
+# when pages stay behind or `version` prints other bytes than the bundled one.
+SWIFT_STAGED_LINE := $(SYSTEM_NAME): staged:
+swift-staged-arguments = \
+	--expect-line-start '$(SWIFT_STAGED_LINE) version: exited with 0.' \
+	--expect-line-start '$(SWIFT_STAGED_LINE) shortened: not started: the program is shorter than its headers say.' \
+	--expect-line-start '$(SWIFT_STAGED_LINE) damaged: not started: not an ELF file.' \
+	--expect-line-start '$(SWIFT_STAGED_LINE) waiting: stopped by its parent.'
+
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
 # The lines of the sweeps that end a typed domain at each of its kernel entries or waits (test-domain-stops),

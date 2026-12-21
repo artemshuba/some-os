@@ -175,6 +175,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/Programs/swift-input-test.c"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Guest/Boot/InputDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/Guest/Boot/PipeDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
+        self.assertEqual(
+            plan(["Tests/Guest/Boot/StagedImageDemonstration.swift"])[1:], (["lint", "test-swift-apps"], 1))
         self.assertEqual(plan(["Tests/UEFI/keyboard.py"])[2], 24)
         self.assertEqual(plan(["Tests/Boot/unfit-disk.py"])[2], 11)
 
@@ -437,8 +439,10 @@ class DaytimeTests(unittest.TestCase):
         self.assertTrue({"test-boot", "test-swift-apps", "test-console-writers"} <= set(targets))
 
     def test_box_launch_boots_both_stack_limits(self):
-        targets, _ = self.choose({"Kernel/Core/Domains/HardwareDomain.swift"})
-        self.assertIn("test-stack-starvation", targets)
+        for name in ("HardwareDomain", "HardwareDomain+Bundle", "ProgramImage", "StagedImage"):
+            targets, _ = self.choose({f"Kernel/Core/Domains/{name}.swift"})
+            self.assertTrue({"test-stack-starvation", "test-swift-apps"} <= set(targets), name)
+            self.assertNotIn("test", targets, name)
         self.assertEqual(self.inv["GUESTS"]["test-stack-starvation"], 2)
 
     def test_the_bitmap_check_runs_with_the_build_checks(self):

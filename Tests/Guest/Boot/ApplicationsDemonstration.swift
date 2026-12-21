@@ -144,6 +144,7 @@
             ArgumentsDemonstration.run(writingTo: &console)
             InputDemonstration.run(writingTo: &console)
             PipeDemonstration.run(writingTo: &console)
+            StagedImageDemonstration.run(writingTo: &console)
             printAndEcho("identity", running: .identity, writingTo: &console)
             printAndRead(
                 "version, after the rest", running: .version, expecting: Self.versionLine(), writingTo: &console)
