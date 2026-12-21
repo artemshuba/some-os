@@ -111,6 +111,8 @@ def check_files(port):
     check(status == 200 and content == index, "the root is not the index")
     status, fields, content = exchange(port, [b"GET http://someos/site.css HTTP/1.1\r\nHost: x\r\n\r\n"])
     check(status == 200 and fields["Content-Type"].startswith("text/css"), "absolute-form target")
+    status, _, content = exchange(port, [request("GET", "http://someos?next=/site.css")])
+    check(status == 200 and content == index, "the query selected a different file")
     print("site: every file and HEAD", flush=True)
 
 
@@ -145,6 +147,10 @@ def check_refusals(port):
         status, fields, content = exchange(port, [data])
         check(status == expected, f"{data[:40]!r}: {status} for {expected}")
         check(fields["Content-Length"] == str(len(content)), f"{expected}: wrong length")
+        if data.startswith(b"GET "):
+            head = exchange(port, [b"HEAD" + data[3:]])
+            check(head == (status, fields, b""),
+                  f"HEAD error {expected}: got {head[0]}, {len(head[2])} body bytes, fields {head[1]}")
         if expected == 405:
             check(fields.get("Allow") == "GET, HEAD", "405 without Allow")
     print(f"site: {len(cases)} refusals", flush=True)
@@ -153,20 +159,24 @@ def check_refusals(port):
 def check_silent_client(port):
     """A client that sends nothing gets 408 after the server's wait, and holds nobody else up meanwhile."""
     started = time.monotonic()
-    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
         silent = pool.submit(exchange, port, [])
+        # Space out connects to QEMU's forwarded port, keeping both requests open together.
+        time.sleep(0.25)
+        incomplete = pool.submit(exchange, port, [b"HEAD / HTTP/1.1\r\nHost: test\r\n"])
         time.sleep(0.5)
         for _ in range(8):
             check(exchange(port, [request("GET", "/site.css")])[0] == 200, "a client waited for the silent one")
         check(not silent.done(), "the silent client was answered early")
         try:
-            status = silent.result()[0]
+            status, fields, _ = silent.result()
         except TimeoutError:
-            status = "no answer"
-    waited = time.monotonic() - started
-    check(status == 408 and HEAD_WAIT - 1 <= waited <= HEAD_WAIT + MARGIN,
-          f"silent client: {status} after {waited:.1f} s")
-    print(f"site: silent client timed out after {waited:.1f} s", flush=True)
+            raise RuntimeError("silent client: no answer") from None
+        waited = time.monotonic() - started
+        check(status == 408 and HEAD_WAIT - 1 <= waited <= HEAD_WAIT + MARGIN,
+              f"silent client: {status} after {waited:.1f} s")
+        check(incomplete.result() == (408, fields, b""), "HEAD timeout: expected only 408 headers")
+    print(f"site: silent client timed out after {waited:.1f} s, HEAD returned 408 without a body", flush=True)
 
 
 def served_again(port, step):

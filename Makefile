@@ -520,7 +520,7 @@ test-session: session-kernel
 site-kernel:
 	@$(MAKE) --no-print-directory build BUILD_DIR=build/site VARIANT_DEFINES="-DEFI_KERNEL -DSITE_TEST" \
 		PROGRAM_PROFILE=product
-	python3 -I $(CORE_INPUTS_CHECK) product build/site
+	python3 -I $(CORE_INPUTS_CHECK) site build/site
 
 # test-site: serves the built-in site to a host client over QEMU's user network, through faults of the web
 # server and the network driver, and stops it with the guest.

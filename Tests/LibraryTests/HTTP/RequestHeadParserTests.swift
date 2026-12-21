@@ -45,6 +45,16 @@ struct RequestHeadParserTests {
         #expect(parser.receive(contentsOf: "garbage\r\n".utf8) == head(.get, "/site.css"))
     }
 
+    @Test func anAbsoluteTargetWithoutAPathIgnoresSlashesInTheQuery() {
+        #expect(outcome("GET http://someos?next=/site.css HTTP/1.1\r\nHost: someos\r\n\r\n") == head(.get, "/"))
+    }
+
+    @Test func absoluteTargetsNeedAnAuthority() {
+        for target in ["http://", "http:///site.css", "https://?q=/bird.png"] {
+            #expect(outcome("GET \(target) HTTP/1.1\r\nHost: someos\r\n\r\n") == .rejected(.badRequest))
+        }
+    }
+
     @Test func absoluteTargetsGiveTheirPath() {
         #expect(outcome("GET http://example.test/a?b HTTP/1.1\r\nHost: x\r\n\r\n") == head(.get, "/a"))
         #expect(outcome("GET HTTPS://example.test HTTP/1.1\r\nHost: x\r\n\r\n") == head(.get, "/"))

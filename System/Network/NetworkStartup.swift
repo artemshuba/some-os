@@ -71,9 +71,33 @@
             return startup
         }
 
-        /// Stops the driver, and with it the service, and lets the web server end. Writes how many lives each
-        /// had, and whether everything came back.
-        func stop(writingTo console: inout Drivers.Console) {
+        /// The result of stopping the network, without references to its ports or channels.
+        struct Shutdown {
+            let serverLives: Int
+            let driverLives: Int
+            let balanced: Bool
+
+            /// Compares the machine with its state before the interactive services started.
+            func report(from before: KernelHoldings, writingTo console: inout Drivers.Console) {
+                let after = KernelHoldings.now
+                console.writeDiagnostic("network stopped after ")
+                console.write(decimal: serverLives)
+                console.write(" lives of the web server and ")
+                console.write(decimal: driverLives)
+                console.write(" of the driver, ")
+
+                if balanced, after.bufferPagesInUse == before.bufferPagesInUse,
+                    after.openSlotCount == before.openSlotCount, after.threadStacksInUse == before.threadStacksInUse
+                {
+                    console.write("all pages returned\n")
+                } else {
+                    console.write("resources held\n")
+                }
+            }
+        }
+
+        /// Stops the driver, and with it the service, and lets the web server end.
+        func stop() -> Shutdown {
             site.currentLife = nil
             site.link.disconnect()
             driver.stop()
@@ -86,18 +110,10 @@
                 breaker?.join()
             #endif
 
-            console.writeDiagnostic("network stopped after ")
-            console.write(decimal: server.endedLifeCount)
-            console.write(" lives of the web server and ")
-            console.write(decimal: driver.endedLifeCount)
-            console.write(" of the driver, ")
-
             let serverFinished = server.recentEndings.last?.isFinish == true
-            if serviceEnded && serverFinished && site.pages.pagesInUse == 0 {
-                console.write("all pages returned\n")
-            } else {
-                console.write("pages held\n")
-            }
+            return Shutdown(
+                serverLives: server.endedLifeCount, driverLives: driver.endedLifeCount,
+                balanced: serviceEnded && serverFinished && site.pages.pagesInUse == 0)
         }
 
         #if SITE_TEST

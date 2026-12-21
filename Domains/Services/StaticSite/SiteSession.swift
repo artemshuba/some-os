@@ -35,8 +35,10 @@ actor SiteSession {
             return
         }
 
+        guard let limits = RequestLimits() else { return }
+        var parser = RequestHeadParser(limits: limits)
         do throws(StreamError) {
-            guard let outcome = try await readHead(of: &stream) else {
+            guard let outcome = try await readHead(of: &stream, into: &parser) else {
                 try await stream.finish()
                 return
             }
@@ -45,7 +47,7 @@ actor SiteSession {
             // its client therefore never gets.
             let answer = SiteAnswer(to: outcome, from: tools.site)
             await act(on: answer.action)
-            try await send(answer, on: &stream)
+            try await send(answer.encoded(headersOnly: parser.isHeadRequest), on: &stream)
             try await stream.finish()
             await drain(&stream)
         } catch {
@@ -57,10 +59,9 @@ actor SiteSession {
 
     /// Reads the request's head until it is complete or refused, or its time runs out; nil when the
     /// client ends before.
-    private func readHead(of stream: inout ByteStream) async throws(StreamError) -> HeadOutcome? {
-        guard let limits = RequestLimits() else { return .rejected(.fieldsTooLarge) }
-
-        var parser = RequestHeadParser(limits: limits)
+    private func readHead(
+        of stream: inout ByteStream, into parser: inout RequestHeadParser
+    ) async throws(StreamError) -> HeadOutcome? {
         let deadline = tools.deadline(after: Self.headWaitNanoseconds)
         while true {
             let bytes: StreamBytes?
@@ -90,11 +91,8 @@ actor SiteSession {
 
     // MARK: - Response
 
-    /// Writes the head and content of `answer`, a page at a time.
-    private func send(_ answer: SiteAnswer, on stream: inout ByteStream) async throws(StreamError) {
-        var bytes = answer.head.encoded()
-        bytes.append(contentsOf: answer.content)
-
+    /// Writes the encoded response a page at a time.
+    private func send(_ bytes: [UInt8], on stream: inout ByteStream) async throws(StreamError) {
         var start = 0
         while start < bytes.count {
             let count = min(PageBuffer.pageByteCount, bytes.count - start)

@@ -22,6 +22,13 @@ public struct RequestHeadParser {
         self.limits = limits
     }
 
+    /// Whether the method was HEAD, even when the request times out or is refused. Until the
+    /// request line parses, its bytes still include the method and its separating space.
+    public var isHeadRequest: Bool {
+        if let requestLine { return requestLine.method == .head }
+        return line.starts(with: "HEAD ".utf8)
+    }
+
     /// Takes the next byte of the request, and says where the head stands.
     public mutating func receive(_ byte: UInt8) -> HeadOutcome {
         guard outcome == .needsMore else { return outcome }

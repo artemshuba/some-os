@@ -44,19 +44,19 @@ struct RequestLine {
     private static func path(_ target: ArraySlice<UInt8>) throws(RequestRejection) -> [UInt8] {
         guard target.allSatisfy(HTTPSyntax.isTarget) else { throw RequestRejection(status: .badRequest) }
 
-        var rest = target
+        // A slash in the query cannot start the path of an absolute target.
+        var rest = target.prefix { $0 != HTTPSyntax.questionMark }
         if rest.first != HTTPSyntax.slash {
             let named = [plainScheme, secureScheme].first { HTTPSyntax.matches(rest.prefix($0.utf8.count), $0) }
             guard let scheme = named else { throw RequestRejection(status: .badRequest) }
 
-            // The authority runs to the path; a target with none asks for the root.
+            // An absolute target needs an authority, but an absent path asks for the root.
             rest = rest.dropFirst(scheme.utf8.count)
+            guard !rest.isEmpty, rest.first != HTTPSyntax.slash else {
+                throw RequestRejection(status: .badRequest)
+            }
             guard let start = rest.firstIndex(of: HTTPSyntax.slash) else { return [HTTPSyntax.slash] }
             rest = rest[start...]
-        }
-
-        if let query = rest.firstIndex(of: HTTPSyntax.questionMark) {
-            rest = rest[..<query]
         }
 
         return Array(rest)

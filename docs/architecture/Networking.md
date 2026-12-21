@@ -374,7 +374,8 @@ nothing. Two supervisors run the rest:
 The server reads each request's head with the [HTTP library](#http-library), in a task of its own, and
 waits 10 seconds for it: a client that sends less gets `408 Request Timeout`. It answers `GET` and `HEAD`
 for the site's files, `404` for any other path, `405` for other methods and the library's status for a
-refused head. Each response has its length and closes the connection, so the server never reads a
+refused head. A HEAD response omits the body even on errors and timeouts, preserving the length of
+the corresponding GET. Each response closes the connection, so the server never reads a
 second request on one. It then reads what the client still sends for two seconds, or 64 KiB, before it
 lets the stream go, so that the client sees the whole response and not a reset.
 
@@ -384,8 +385,9 @@ bird of the boot panel as a PNG. A domain cannot hold an array literal in a glob
 is the body of a function.
 
 `shutdown` stops the network after the shell: the driver stops, the service ends with it, the server's
-listener ends and the server finishes its connections. The kernel then prints how many lives each had and
-whether all of the server's pages came back, before it powers off.
+listener ends and the server finishes its connections. After releasing the supervisors and the network
+port, the kernel checks buffer pages, slots and thread stacks against their counts before the interactive
+services started. It reports the result together with the service and server checks and the life counts.
 
 ### Checks of the site
 
@@ -395,10 +397,10 @@ transmission and waits until it is armed. Either breaks before the response, so 
 the next request goes to the new life. Its [host client](../../Tests/UEFI/site.py) talks to the forwarded
 port and checks that:
 
-- each file comes whole, with its type and length, and `HEAD` gives the same fields without content;
+- each file comes whole, with its type and length, and HEAD omits content on success and refusal;
 - a request split anywhere, one byte at a time included, gets the same answer;
 - each refused request gets its status: 400, 404, 405, 413, 414, 431, 501 and 505;
-- a client that sends nothing gets 408 after 10 seconds, while eight others are served meanwhile;
+- a silent client and an incomplete HEAD each get 408 while eight other requests complete;
 - neither request that breaks something gets a response, and after each the site answers again and the
   shell still does;
 - `shutdown` reports two lives of each and all pages back, and the port then refuses connections.

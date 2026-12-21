@@ -4,6 +4,6 @@ build: site-kernel
 test: test-site
 sign: HEAD /
 --- old
-        let content = request.method == .head ? [] : resource.bytes
+        if !headersOnly { bytes.append(contentsOf: content) }
 --- new
-        let content = resource.bytes
+        bytes.append(contentsOf: content)

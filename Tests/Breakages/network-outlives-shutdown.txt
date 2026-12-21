@@ -4,6 +4,7 @@ build: site-kernel
 test: test-site
 sign: at shutdown:
 --- old
-        network?.stop(writingTo: &console)
+        let stopped = network?.stop()
 --- new
         _ = network
+        let stopped: NetworkStartup.Shutdown? = nil
