@@ -193,7 +193,7 @@ def classify(path):
         return "Product test helpers"
     if path in ("System/Profiles/Interactive.swift",
                 "System/Sessions/BootSession.swift", "System/Startup/GraphicalOutput.swift",
-                "System/Sessions/ForegroundProgram.swift"):
+                "System/Sessions/ForegroundProgram.swift", "System/Sessions/ProgramGroup.swift"):
         return "Console session"
     # Commands and the Swift runtime run in the product. Only the Swift programs' kernel carries the Swift
     # test programs.

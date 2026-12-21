@@ -1,0 +1,9 @@
+why: A stage that got a thread runs on while another stage of its group got none.
+file: System/Sessions/ProgramGroup.swift
+build: session-kernel
+test: test-session
+sign: a stage ran without the others
+--- old
+        if boxes.contains(where: { !$0.hasThread }) {
+--- new
+        if boxes.isEmpty {

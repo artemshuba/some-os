@@ -4,6 +4,6 @@ build: session-kernel
 test: test-session
 sign: busy:
 --- old
-        guard !isCancelled, child.endTick == nil else {
+        guard !isCancelled, !group.hasEnded else {
 --- new
         guard !isCancelled else {

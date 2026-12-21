@@ -3,10 +3,11 @@ import ShellSession
 import ShellSyntax
 import Support
 
-/// Runs one application at a time on behalf of the command interpreter.
+/// Runs one launch at a time on behalf of the command interpreter, and keeps the console for it.
 ///
 /// The session drives it in turns, between which it goes on reading the console: each turn gives the
-/// child a line when it waits for one, and shows what it wrote. Only this value joins the child.
+/// program a line when it waits for one, and shows what it wrote. The boxes belong to a
+/// ``ProgramGroup``, which only this value joins. A single command is a group of one.
 ///
 /// - Context: Boot thread, with the scheduler running.
 struct ForegroundProgram: ~Copyable {
@@ -25,42 +26,50 @@ struct ForegroundProgram: ~Copyable {
 
     /// The life that asked for the program, and the only one that gets its result.
     let endpoint: ShellEndpoint
-    let child: HardwareDomain
 
-    private let name: StaticString
+    /// The boxes of the launch.
+    private let group: ProgramGroup
+
     private let output: ConsoleChannel
     private let diagnostics: ConsoleChannel
 
-    /// The child's input; nil for a program that is given none.
+    /// The program's input; nil for a program that is given none.
     private let input: ConsoleInput?
 
-    /// The line being typed for the child.
+    /// The line being typed for the program.
     private var line = ConsoleLine()
 
     /// Whether the console shows an unfinished line.
     private var isMidLine = false
 
-    /// Whether Ctrl+C asked the child to stop.
+    /// Whether Ctrl+C asked the boxes to stop.
     private var isCancelled = false
 
-    /// Whether Ctrl+C came at all, even too late to stop the child: what waits was typed after it.
+    /// Whether Ctrl+C came at all, even too late to stop the boxes: what waits was typed after it.
     private var wasInterrupted = false
 
-    /// Whether the child ended and everything it wrote was shown.
+    /// The boxes, in the order of their stages.
+    var boxes: [HardwareDomain] { group.boxes }
+
+    /// Whether the boxes ended and everything they wrote was shown.
     var isOver: Bool { output.isFinished && diagnostics.isFinished }
 
-    /// The child receives the words of its command line, its output at handle 1, its diagnostics at
+    /// The program receives the words of its command line, its output at handle 1, its diagnostics at
     /// handle 2 and, when the catalog says so, its input at handle 3.
     init(_ grant: ShellProgram, with words: BoxArguments, for endpoint: ShellEndpoint) {
+        let output = ConsoleChannel(name: grant.name)
+        let diagnostics = ConsoleChannel(name: grant.name)
+        let input = grant.readsInput ? ConsoleInput() : nil
+        let stage = ProgramGroup.Stage(
+            grant: grant, words: words,
+            capabilities: [.console(output), .console(diagnostics), input.map { .input($0) }])
+
         self.endpoint = endpoint
-        name = grant.name
-        output = ConsoleChannel(name: grant.name)
-        diagnostics = ConsoleChannel(name: grant.name)
-        input = grant.readsInput ? ConsoleInput() : nil
-        child = HardwareDomain.start(
-            grant.name, running: grant.program, words: words,
-            handing: [.console(output), .console(diagnostics), input.map { .input($0) }])
-        endpoint.child = child
+        self.output = output
+        self.diagnostics = diagnostics
+        self.input = input
+        group = ProgramGroup(starting: [stage])
+        endpoint.programs = group.boxes
     }
 
     /// One turn. Returns whether anything moved, so that the caller knows whether to wait.
@@ -70,7 +79,7 @@ struct ForegroundProgram: ~Copyable {
             return false
         }
 
-        // Asked before anything is shown. A child that waits has written its question by now, so the
+        // Asked before anything is shown. A program that waits has written its question by now, so the
         // question is on the console before the echo of the answer, even when both were pasted at once.
         let isWaiting = input?.isWanted == true
 
@@ -82,11 +91,11 @@ struct ForegroundProgram: ~Copyable {
         return hasFed || hasShownOutput || hasShownDiagnostics
     }
 
-    /// Ctrl+C: stops the child, whatever it does. One that already ended is left its own ending.
+    /// Ctrl+C: stops the boxes, whatever they do. Once all have ended, each is left its own ending.
     mutating func cancel(on console: inout BootSession) {
         wasInterrupted = true
 
-        guard !isCancelled, child.endTick == nil else {
+        guard !isCancelled, !group.hasEnded else {
             return
         }
 
@@ -94,7 +103,7 @@ struct ForegroundProgram: ~Copyable {
         line = ConsoleLine()
         console.write("^C")
         isMidLine = true
-        child.stop()
+        group.stop()
         input?.close()
     }
 
@@ -105,7 +114,7 @@ struct ForegroundProgram: ~Copyable {
         console.write("\n")
     }
 
-    /// Shows what is left, waiting for the child to end, joins it and says how it ended.
+    /// Shows what is left, waiting for the boxes to end, joins them and says how they ended.
     consuming func finish(on console: inout BootSession) -> Outcome {
         input?.close()
 
@@ -119,33 +128,60 @@ struct ForegroundProgram: ~Copyable {
         }
 
         endLine(on: &console)
-        let ending = child.join()
-        endpoint.child = nil
-
-        let reply = ShellResult(ending)
-        let leavesInput: Bool
-
-        switch reply {
-        case .exited: leavesInput = true
-        default: leavesInput = wasInterrupted
-        }
+        let endpoint = endpoint
+        let wasInterrupted = wasInterrupted
+        let boxes = group.boxes
+        let endings = group.join()
+        endpoint.programs = []
 
         // With the life that asked for the program gone, nobody waits to hear of it.
-        if endpoint.isLive, isWorthTelling(reply) {
-            console.write(name)
-            console.write(": ")
-            ending.write(to: &console)
-            console.write("\n")
+        if endpoint.isLive {
+            Self.tell(endings, of: boxes, on: &console)
         }
 
-        return Outcome(reply: reply, leavesInput: leavesInput)
+        return Self.outcome(of: endings, wasInterrupted: wasInterrupted)
     }
 
     // MARK: - Private
 
-    /// Whether the user is told how the program ended. The instrumented image reports every ending to the
+    /// Writes a line for each box that ended in a way worth telling, in the order of the stages.
+    private static func tell(_ endings: [DomainEnd], of boxes: [HardwareDomain], on console: inout BootSession) {
+        for (box, ending) in zip(boxes, endings) where isWorthTelling(ShellResult(ending)) {
+            console.write(box.name)
+            console.write(": ")
+            ending.write(to: &console)
+            console.write("\n")
+        }
+    }
+
+    /// What the interpreter is told: the ending of the last box that did not exit with 0, or success.
+    private static func outcome(of endings: [DomainEnd], wasInterrupted: Bool) -> Outcome {
+        var reply = ShellResult.exited(status: 0)
+        var hasExitedEach = true
+
+        for ending in endings {
+            let result = ShellResult(ending)
+
+            switch result {
+            case .exited(status: 0):
+                break
+
+            case .exited:
+                reply = result
+
+            default:
+                reply = result
+                hasExitedEach = false
+            }
+        }
+
+        // What follows a launch whose box failed on its own may be answers meant for it.
+        return Outcome(reply: reply, leavesInput: hasExitedEach || wasInterrupted)
+    }
+
+    /// Whether the user is told how a box ended. The instrumented image reports every ending to the
     /// EFI test.
-    private func isWorthTelling(_ result: ShellResult) -> Bool {
+    private static func isWorthTelling(_ result: ShellResult) -> Bool {
         #if EFI_TEST
             true
         #else
@@ -153,7 +189,7 @@ struct ForegroundProgram: ~Copyable {
         #endif
     }
 
-    /// Gives the child what was typed while it waits for a line. Returns whether anything was taken.
+    /// Gives the program what was typed while it waits for a line. Returns whether anything was taken.
     private mutating func feed(from typeahead: inout Typeahead, on console: inout BootSession) -> Bool {
         guard let input, !isCancelled else {
             return false
@@ -176,7 +212,7 @@ struct ForegroundProgram: ~Copyable {
         return takenCount > 0
     }
 
-    /// Edits the child's line with `byte`, and delivers the line once it is complete.
+    /// Edits the program's line with `byte`, and delivers the line once it is complete.
     private mutating func take(_ byte: UInt8, for input: ConsoleInput, on console: inout BootSession) {
         let action = line.receive(byte)
 
@@ -198,14 +234,14 @@ struct ForegroundProgram: ~Copyable {
         }
     }
 
-    /// Hands a finished line to the child, or tells it, and the user, that the line was thrown away.
+    /// Hands a finished line to the program, or tells it, and the user, that the line was thrown away.
     private mutating func deliver(
         _ action: ConsoleLine.Action, endingWith ending: [UInt8], to input: ConsoleInput,
         on console: inout BootSession
     ) {
         switch action {
         case .submit(let bytes):
-            // The child waits, so its input is empty and has room for the longest line.
+            // The program waits, so its input is empty and has room for the longest line.
             _ = input.deliver(bytes + ending)
 
         case .tooLong:

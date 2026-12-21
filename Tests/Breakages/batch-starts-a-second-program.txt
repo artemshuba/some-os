@@ -6,4 +6,4 @@ sign: shell probe lost its live peer
 --- old
         guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused) }
 --- new
-        guard phase == .processing, isLive, child == nil else { return .refused(.refused) }
+        guard phase == .processing, isLive, programs.isEmpty else { return .refused(.refused) }

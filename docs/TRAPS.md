@@ -329,6 +329,10 @@ Review the relevant sections before changing the build or the kernel.
   rather than trust the order (`StorageService.claimSession(for:isWriting:)`).
 - **`CheckedContinuation` is not in the embedded concurrency module,** and a domain may not write the
   unsafe one. A domain's task waits for another by a channel (`Domains/Services/Storage/Turnstile.swift`).
+- **A comparison of what the kernel holds counts the test's own values.** `KernelHoldings.now` taken
+  while an array of the result is still alive finds its bytes in the kernel heap, and reports a leak
+  that is not there (observed 2026-12-21: two `DomainEnd` values, 128 bytes more). Look at the result
+  in a function of its own and keep only a `Bool`, as `ShellCheck.stopsEachStageOnOneStack()` does.
 - **The boot's lines are written twice: in the kernel's Swift and in what the tests expect.** The
   pass marker and the panic prefix (`Tests/Boot/boot-test.sh`), the deliberate panic's reason, the
   banner, memory, translation, timer and tick lines and the second owner's reason (`mk/boot-lines.mk`),

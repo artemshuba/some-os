@@ -98,7 +98,7 @@ enum ShellCheck {
                 guard DomainRegistry.newHolder() == .domain(expected) else { panic("wrong shell launch count") }
                 guard KernelHoldings.now == before else { panic("shell effect changed live holdings") }
             }
-            guard first.child == nil, KernelHeap.boxIdentifiersInUse == identifiers else {
+            guard first.programs.isEmpty, KernelHeap.boxIdentifiersInUse == identifiers else {
                 panic("foreground child retained")
             }
             submit(self == .noLaunch ? "help\r" : "version\r", to: next)
@@ -196,7 +196,7 @@ enum ShellCheck {
         guard case .request(.launch(let launch)) = receive(from: endpoint),
             case .started(var program) = endpoint.start(launch)
         else { panic("cannot start the first of two programs") }
-        let child = program.child
+        let child = program.boxes[0]
         wait("program of the first request did not end") { child.endTick != nil }
 
         guard case .request(.launch(let second)) = receive(from: endpoint),
@@ -205,7 +205,7 @@ enum ShellCheck {
 
         program.cancel(on: &console)
         let outcome = program.finish(on: &console)
-        guard case .exited(status: 0) = outcome.reply, endpoint.child == nil else {
+        guard case .exited(status: 0) = outcome.reply, endpoint.programs.isEmpty else {
             panic("a late interrupt changed an ending")
         }
 
@@ -223,7 +223,7 @@ enum ShellCheck {
             guard case .request(.launch(let launch)) = receive(from: endpoint),
                 case .started(var program) = endpoint.start(launch)
             else { panic("cannot start a program with two streams") }
-            let child = program.child
+            let child = program.boxes[0]
             wait("program never filled its streams") { child.isWriting }
 
             if isStopped { program.cancel(on: &console) }
@@ -243,12 +243,12 @@ enum ShellCheck {
     private func stopReader(_ endpoint: ShellEndpoint, of host: inout ShellHost, on console: inout BootSession) {
         submit(.ask, to: endpoint)
         let start = InterruptPath.tickCount
-        while endpoint.child?.isReading != true {
+        while endpoint.programs.first?.isReading != true {
             guard InterruptPath.tickCount &- start < BootTicks.ticksPerSecond, host.advance(on: &console) else {
                 panic("program never asked")
             }
         }
-        guard let child = endpoint.child else { panic("lost the program that asks") }
+        guard let child = endpoint.programs.first else { panic("lost the program that asks") }
         guard endpoint.send(.completion(.faulted)) else { panic("cannot trigger shell fault") }
         let lives = host.lives
         wait("reader owner did not change") { lives.current !== endpoint }
@@ -273,14 +273,66 @@ enum ShellCheck {
             _ = idle(&host, on: &console)
             console.drain()
             let after = KernelHoldings.now
-            guard endpoint.child == nil, KernelHeap.boxIdentifiersInUse == identifiers,
+            guard endpoint.programs.isEmpty, KernelHeap.boxIdentifiersInUse == identifiers,
                 after == before || (round == 0 && after.differsOnlyInHeap(from: before))
             else { panic("a launch without a stack kept resources") }
             guard held.returnOne() else { panic("no stack to return") }
+            startTwoWithOneStack(isFirst: round == 0, on: &console)
             submit("version\r", to: endpoint)
             _ = idle(&host, on: &console)
         }
         held.returnAll()
+    }
+
+    /// Starts a group of two with one stack free: the last stage takes it, the first finds none. The box
+    /// that got a thread must be stopped before it runs, and the group must give back all it took. The
+    /// first attempt may grow a kernel table.
+    private func startTwoWithOneStack(isFirst: Bool, on console: inout BootSession) {
+        let before = KernelHoldings.now
+        let identifiers = KernelHeap.boxIdentifiersInUse
+        let hasStoppedEach = stopsEachStageOnOneStack()
+        let after = KernelHoldings.now
+
+        guard hasStoppedEach else {
+            panic("a stage ran without the others")
+        }
+        guard KernelHeap.boxIdentifiersInUse == identifiers else { panic("a group without a stack kept a box") }
+        guard after == before || (isFirst && after.differsOnlyInHeap(from: before)) else {
+            for sample in [before, after] {
+                for count in [
+                    sample.freePageCount, sample.bufferPagesInUse, sample.openSlotCount,
+                    sample.threadStacksInUse, sample.heap.bytesInUse, sample.heap.byteCount,
+                ] {
+                    console.write(decimal: count)
+                    console.write(" ")
+                }
+                console.write("\n")
+            }
+            console.drain()
+            panic("a group without a stack kept resources")
+        }
+    }
+
+    /// Whether a group of two on one stack ends with the first stage refused and the last one stopped. The
+    /// endings are gone on return, so that what the kernel holds can be compared.
+    private func stopsEachStageOnOneStack() -> Bool {
+        let endings = startGroup(of: [.version, .count])
+
+        guard endings.count == 2, case .threadUnavailable = endings[0], case .stopped = endings[1] else {
+            return false
+        }
+
+        return true
+    }
+
+    /// Starts `grants` as one group, each with its own console streams and no input, and joins it.
+    private func startGroup(of grants: [ShellProgram]) -> [DomainEnd] {
+        let stages = grants.map { grant in
+            guard let words = BoxArguments([grant.entry.name]) else { panic("no words for a stage") }
+            let streams = [ConsoleChannel(name: grant.name), ConsoleChannel(name: grant.name)]
+            return ProgramGroup.Stage(grant: grant, words: words, capabilities: streams.map { .console($0) })
+        }
+        return ProgramGroup(starting: stages).join()
     }
 
     /// Pause the sole reader until the writer blocks, then let the supervisor revoke the grant. A box the
@@ -292,13 +344,13 @@ enum ShellCheck {
         guard case .request(.launch(let launch)) = request, case .started(let program) = endpoint.start(launch) else {
             panic("cannot start foreground writer")
         }
-        let child = program.child
+        let child = program.boxes[0]
         wait("writer never blocked") { child.isWriting }
         guard endpoint.send(.completion(.faulted)) else { panic("cannot trigger shell fault") }
         wait("writer owner did not change") { lives.current !== endpoint }
         guard child.wasWritingWhenStopped else { panic("shell left blocked writer running") }
         wait("writer still blocked after stop") { child.endTick != nil }
-        guard case .cancelled = program.finish(on: &console).reply, endpoint.child == nil else {
+        guard case .cancelled = program.finish(on: &console).reply, endpoint.programs.isEmpty else {
             panic("writer escaped old grant")
         }
         let interruptions = bystander.interruptionCount

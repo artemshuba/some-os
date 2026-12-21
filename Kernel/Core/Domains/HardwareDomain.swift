@@ -90,6 +90,9 @@ final class HardwareDomain {
     /// Whether the box is in a read.
     var isReading: Bool { readingFrom != nil }
 
+    /// Whether the box got a thread. One that did not has ended already, and closed its slots.
+    var hasThread: Bool { thread != nil }
+
     private init(
         name: StaticString, program: BundledProgram, argument: UInt64, words: BoxArguments?,
         capabilities: [Capability?]

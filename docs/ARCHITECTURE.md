@@ -85,7 +85,8 @@ Adding an executable to the bundle grants no permission to start it.
    [ShellProgram](../System/Sessions/ShellProgram.swift) values, checks the launch right and that
    the image carries the program. Only then does the
    [endpoint](../System/Sessions/ShellEndpoint.swift) start a
-   [ForegroundProgram](../System/Sessions/ForegroundProgram.swift). `help` asks for the same
+   [ForegroundProgram](../System/Sessions/ForegroundProgram.swift), whose
+   [ProgramGroup](../System/Sessions/ProgramGroup.swift) holds the boxes. `help` asks for the same
    catalog, so the description sits beside the name.
 5. **Tests.** `BundleListTests` compares the declaration with both enums.
    [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.

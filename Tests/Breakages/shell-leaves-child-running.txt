@@ -4,6 +4,6 @@ build: session-kernel
 test: test-session
 sign: shell left blocked writer running
 --- old
-        child?.stop()
+        for program in programs { program.stop() }
 --- new
-        child = nil
+        programs = []

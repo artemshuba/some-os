@@ -62,10 +62,14 @@ even if the supervisor signals stop.
    with the [Swift application runtime](#swift-application-runtime), whose `ProcessInfo` reads
    [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift). The linker makes a standalone ELF
    of it. The same build supplies the identity to the boot banner and the executable.
-2. [ForegroundProgram](../../System/Sessions/ForegroundProgram.swift) starts a new
+2. [ForegroundProgram](../../System/Sessions/ForegroundProgram.swift) keeps the console for a
+   launch. Its [ProgramGroup](../../System/Sessions/ProgramGroup.swift) starts a new
    [hardware domain](#hardware-domains) for every invocation, with the words of its command
-   line. It grants a console writer for output at handle 1, another for diagnostics at
-   handle 2 and, to a program whose catalog entry says that it reads, the console's input at
+   line. A single command is a group of one. The group starts its boxes, the last one
+   first and without giving way, stops them all if one gets no thread, and joins each exactly
+   once. It knows nothing of the console. The end of the shell's life stops every box of the
+   group in front. The console's side grants a console writer for output at handle 1, another
+   for diagnostics at handle 2 and, to a program whose catalog entry says that it reads, the console's input at
    handle 3. The program prints through the standard library and exits with a status of its
    own, or with 1 instead of 0 when any of its output or input was lost. A program at a
    [pipe](#hardware-domains) that lost its reader exits with 141.

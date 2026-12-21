@@ -209,8 +209,11 @@ retained heap growth separately.
 
 A second boot of the same image has 768 MiB, enough to back all 32,768 thread stacks. The
 fixture holds every one, asks for `version` and requires the typed refusal with no change in live
-holdings, then returns one stack and runs the command, three times over. Only the first
-refusal may grow the kernel heap, for a table the kernel keeps.
+holdings, then returns one stack and runs the command, three times over. Before each run it
+starts a group of two stages on that one stack: the last stage takes it and the first finds none,
+so the group must stop the started box before it runs, and give back all it took. Only the first
+refusal and the first group may grow the kernel heap, for a table the kernel keeps. The check catches
+[a started stage left running](../Tests/Breakages/program-group-runs-on-after-a-refusal.txt).
 
 Run `make test-uefi-kernel` separately from the direct suite. It includes
 `test-keyboard`, `test-terminal` and `test-session`.

@@ -12,7 +12,10 @@ final class ShellEndpoint {
     let rights: ShellRights
     let started = InterruptPath.tickCount
     var phase = Phase.starting
-    var child: HardwareDomain?
+
+    /// The boxes of the launch in front, until they are joined. The end of this life stops them all.
+    var programs: [HardwareDomain] = []
+
     private(set) var input: Sender<ShellInput>?
     private(set) var output: Receiver<ShellOutput>?
 
@@ -84,14 +87,14 @@ final class ShellEndpoint {
         }
     }
 
-    /// The boot thread may be draining the child while the supervisor revokes this life.
-    /// Only that reader joins the child, before it can admit another life.
+    /// The boot thread may be draining the programs while the supervisor revokes this life.
+    /// Only that reader joins them, before it can admit another life.
     func end() {
         phase = .ended
         input = nil
         output = nil
         owedAnswer = nil
-        child?.stop()
+        for program in programs { program.stop() }
     }
 }
 

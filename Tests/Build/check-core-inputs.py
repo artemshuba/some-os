@@ -21,6 +21,7 @@ INTERACTIVE = {
     "System/Sessions/ForegroundProgram.swift",
     "System/Sessions/KeyboardInput.swift",
     "System/Sessions/LaunchDecision.swift",
+    "System/Sessions/ProgramGroup.swift",
     "System/Sessions/ShellAdmission.swift",
     "System/Sessions/ShellEndpoint.swift",
     "System/Sessions/ShellHost.swift",

@@ -446,7 +446,7 @@ class DaytimeTests(unittest.TestCase):
     def test_system_profiles_cover_their_own_consumers(self):
         for path in ("System/Profiles/Interactive.swift", "System/Startup/GraphicalOutput.swift",
                      "System/Sessions/BootSession.swift", "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift",
-                     "System/Sessions/ForegroundProgram.swift"):
+                     "System/Sessions/ForegroundProgram.swift", "System/Sessions/ProgramGroup.swift"):
             targets, _ = self.choose([path])
             self.assertTrue({"test-boot", "test-uefi-kernel"} <= set(targets), path)
             self.assertNotIn("test", targets, path)

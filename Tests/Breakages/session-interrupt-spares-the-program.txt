@@ -4,5 +4,5 @@ build: session-kernel
 test: test-session
 sign: interrupt of a computation
 --- old
-        child.stop()
+        group.stop()
 --- new

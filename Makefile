@@ -211,8 +211,8 @@ EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/HeldS
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
-	System/Sessions/KeyboardInput.swift System/Sessions/ShellAdmission.swift System/Sessions/ShellEndpoint.swift \
-	System/Sessions/ShellHost.swift
+	System/Sessions/KeyboardInput.swift System/Sessions/ProgramGroup.swift System/Sessions/ShellAdmission.swift \
+	System/Sessions/ShellEndpoint.swift System/Sessions/ShellHost.swift
 CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \

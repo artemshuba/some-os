@@ -4,6 +4,6 @@ build: session-kernel
 test: test-session
 sign: command after a failed program
 --- old
-        default: leavesInput = wasInterrupted
+        return Outcome(reply: reply, leavesInput: hasExitedEach || wasInterrupted)
 --- new
-        default: leavesInput = true
+        return Outcome(reply: reply, leavesInput: true)
