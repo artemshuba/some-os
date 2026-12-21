@@ -17,6 +17,31 @@
     ///
     /// - Context: Boot thread.
     final class NetworkStartup {
+        /// The result of stopping the network, without references to its ports or channels.
+        struct Shutdown {
+            let serverLives: Int
+            let driverLives: Int
+            let balanced: Bool
+
+            /// Compares the machine with its state before the interactive services started.
+            func report(from before: KernelHoldings, writingTo console: inout Drivers.Console) {
+                let after = KernelHoldings.now
+                console.writeDiagnostic("network stopped after ")
+                console.write(decimal: serverLives)
+                console.write(" lives of the web server and ")
+                console.write(decimal: driverLives)
+                console.write(" of the driver, ")
+
+                if balanced, after.bufferPagesInUse == before.bufferPagesInUse,
+                    after.openSlotCount == before.openSlotCount, after.threadStacksInUse == before.threadStacksInUse
+                {
+                    console.write("all pages returned\n")
+                } else {
+                    console.write("resources held\n")
+                }
+            }
+        }
+
         private let driver = Supervisor(TypedDomain(name: NetworkDevice.name))
         private let server = Supervisor(TypedDomain(name: StaticSite.name))
         private let site: SiteLives
@@ -69,31 +94,6 @@
             console.write(decimal: SiteLives.port)
             console.write("\n")
             return startup
-        }
-
-        /// The result of stopping the network, without references to its ports or channels.
-        struct Shutdown {
-            let serverLives: Int
-            let driverLives: Int
-            let balanced: Bool
-
-            /// Compares the machine with its state before the interactive services started.
-            func report(from before: KernelHoldings, writingTo console: inout Drivers.Console) {
-                let after = KernelHoldings.now
-                console.writeDiagnostic("network stopped after ")
-                console.write(decimal: serverLives)
-                console.write(" lives of the web server and ")
-                console.write(decimal: driverLives)
-                console.write(" of the driver, ")
-
-                if balanced, after.bufferPagesInUse == before.bufferPagesInUse,
-                    after.openSlotCount == before.openSlotCount, after.threadStacksInUse == before.threadStacksInUse
-                {
-                    console.write("all pages returned\n")
-                } else {
-                    console.write("resources held\n")
-                }
-            }
         }
 
         /// Stops the driver, and with it the service, and lets the web server end.

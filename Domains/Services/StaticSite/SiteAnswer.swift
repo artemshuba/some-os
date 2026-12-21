@@ -11,15 +11,8 @@ struct SiteAnswer {
     /// The content whose length the head gives, even for HEAD.
     private let content: [UInt8]
 
-    /// What the server does once the response is out, in the test build.
+    /// What the server does before the response, in the test build.
     let action: SiteAction
-
-    /// The bytes to send. HEAD omits the content for every status (RFC 9110, section 9.3.2).
-    func encoded(headersOnly: Bool) -> [UInt8] {
-        var bytes = head.encoded()
-        if !headersOnly { bytes.append(contentsOf: content) }
-        return bytes
-    }
 
     /// The response to a request whose head ended in `outcome`, from the files of `site`.
     init(to outcome: HeadOutcome, from site: SiteResources) {
@@ -72,5 +65,13 @@ struct SiteAnswer {
         head = ResponseHead(status: status, contentType: type, contentLength: content.count)
         self.content = content
         self.action = action
+    }
+
+    /// The bytes to send. HEAD omits the content for every status (RFC 9110, section 9.3.2).
+    func encoded(headersOnly: Bool) -> [UInt8] {
+        var bytes = head.encoded()
+        if !headersOnly { bytes.append(contentsOf: content) }
+
+        return bytes
     }
 }
