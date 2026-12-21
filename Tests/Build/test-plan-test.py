@@ -142,6 +142,11 @@ class SelectionTests(unittest.TestCase):
         for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
             self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
 
+    def test_http_library_runs_its_host_tests_and_the_embedded_build(self):
+        _, targets, count = plan(["Libraries/HTTP/RequestHeadParser.swift"])
+        self.assertEqual((set(targets), count), ({"lint", "test-host", "test-fixture", "test-hosted-seam"}, 0))
+        self.assertEqual(plan(["Tests/LibraryTests/HTTP/ResponseHeadTests.swift"])[1:], (["lint", "test-host"], 0))
+
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])

@@ -103,6 +103,8 @@ RULES = {
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
     "Wake latency": {"test-wake-latency"},
     "Host unit tests": {"test-host"},
+    # The kernels compile every library, so the embedded build and the host seam check it as well.
+    "HTTP": DOMAIN | {"test-host"},
     "Test harness": {"test-harness"},
     **{f"Recipe for {target}": {target} for target in RECIPES},
     # The four-core run invokes the ordinary boot recipe with different flags.
@@ -151,8 +153,10 @@ def classify(path):
         return "Direct profile"
     if path == "System/Startup/DisplayLives.swift":
         return "Display lives"
-    if path.startswith("Tests/LibraryTests/SomeGraphics/"):
+    if path.startswith(("Tests/LibraryTests/SomeGraphics/", "Tests/LibraryTests/HTTP/")):
         return "Host unit tests"
+    if path.startswith("Libraries/HTTP/"):
+        return "HTTP"
     if path == "Tests/Boot/check-graphics.py":
         return "Graphics capture"
     if path in ("Tests/Boot/check-display.py", "Tests/Guest/Boot/Graphics/ScreenHold.swift",

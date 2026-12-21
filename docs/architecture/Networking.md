@@ -184,6 +184,26 @@ segments are lost, repeated and reordered, the same way for the same seed. In th
 the sequence numbers pass 2³² in every exchange. Several cases follow the conformance tests of
 [gVisor](https://github.com/google/gvisor/tree/master/test/packetimpact/tests) (Apache License 2.0).
 
+## HTTP library
+
+[RequestHeadParser](../../Libraries/HTTP/RequestHeadParser.swift) reads the head of one request a byte at
+a time, as the bytes of a stream come, and keeps one line at most. It checks the head against
+[RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html) before anything it asks for is done, and refuses
+it with a status:
+
+- 400 for a malformed request line or field line, a bare CR, a folded line, whitespace before a colon,
+  a missing or repeated `Host` in HTTP/1.1, and `Content-Length` together with `Transfer-Encoding`.
+  The last could let a peer smuggle a second request past a proxy that frames the content differently.
+- 413 for content, 501 for a transfer coding, 505 for a major version other than 1.
+- 414 for a request line and 431 for a head longer than its
+  [RequestLimits](../../Libraries/HTTP/RequestLimits.swift), 2 KiB and 8 KiB by default.
+
+A complete [RequestHead](../../Libraries/HTTP/RequestHead.swift) gives the method, the path without its
+query, and the version. An absolute-form target is reduced to its path, as a server must accept it.
+[ResponseHead](../../Libraries/HTTP/ResponseHead.swift) writes the status line, the type and the length
+of the content in bytes, `Allow` for 405 and `Connection: close`: a server of this library answers one
+request per connection. Run `make test-host FILTER=HTTPTests` for the tests.
+
 ## IPv4 service
 
 [NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) owns the addresses of one
