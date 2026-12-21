@@ -15,6 +15,9 @@ PEER = bytes.fromhex("025400123401")
 TYPE = bytes.fromhex("88b5")
 TIMEOUT = 50
 
+# How many ports are tried, since another program may take one before QEMU does.
+ATTEMPTS = 3
+
 
 def packet(mac, number, reply=False):
     """The guest must swap addresses and transform the entire variable-length payload."""
@@ -119,55 +122,78 @@ def exchange(process, wire, guest, mac, folder, ipv4=None):
     print(f"NET: host verified {expected} frames from {mac.hex(':')}, sent {len(sent)}")
 
 
-def run(qemu, kernel, point, flags, order):
-    folder = Path(kernel).parent / f"wire-{order}"
-    folder.mkdir(parents=True, exist_ok=True)
-    mac = bytes.fromhex("52540012") + bytes([order]) + secrets.token_bytes(1)
+def converse(process, wire, guest, mac, folder):
+    """Check the link itself, and then the IPv4 service on it."""
+    peer = runpy.run_path(str(Path(__file__).with_name("ipv4.py")))["IPv4Peer"]
+    exchange(process, wire, guest, mac, folder, peer(PEER, mac, lambda data: wire.sendto(data, guest)))
+
+
+def run(qemu, kernel, point, flags, order, talk=converse):
+    """Boot the kernel with its interface on a loopback socket, and have `talk` hold the conversation."""
+    folder, mac = prepare(kernel, f"wire-{order}", order)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as wire:
         wire.bind((HOST, 0))
-        for attempt in range(3):
+        for attempt in range(ATTEMPTS):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
                 reservation.bind((HOST, 0))
                 guest = reservation.getsockname()
             backend = (f"dgram,id=wire,local.type=inet,local.host={HOST},local.port={guest[1]},"
                        f"remote.type=inet,remote.host={HOST},remote.port={wire.getsockname()[1]}")
-            hardware = flags.copy()
-            pos = hardware.index("-device") if order else len(hardware)
-            hardware[pos:pos] = ["-device", f"virtio-net-device,netdev=wire,mac={mac.hex(':')}"]
-            log = folder / "qemu.log"
-            command = [qemu, "-netdev", backend, *hardware, "-serial", "stdio", "-kernel", kernel,
-                       "-d", "int,guest_errors", "-D", str(log)]
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT)
             try:
-                peer = runpy.run_path(str(Path(__file__).with_name("ipv4.py")))["IPv4Peer"]
-                ipv4 = peer(PEER, mac, lambda data: wire.sendto(data, guest))
-                exchange(process, wire, guest, mac, folder, ipv4)
+                boot(qemu, kernel, point, flags, order, backend, mac, folder,
+                     lambda process: talk(process, wire, guest, mac, folder))
             except FileExistsError:
-                if attempt == 2:
+                if attempt == ATTEMPTS - 1:
                     raise
                 wire.setblocking(True)
                 continue
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                process.wait()
-                process.stdout.close()
-            subprocess.run(["sh", "Tests/Boot/check-exception-log.sh", "--cores", flags[flags.index("-smp") + 1],
-                            "--expect", "power-off", "--interrupts", "3", "--domain-faults", "1",
-                            "--preemption-point", point, str(log)], check=True)
             return
+
+
+def prepare(kernel, name, order):
+    """A folder for the logs of one boot, and an address for its interface."""
+    folder = Path(kernel).parent / name
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder, bytes.fromhex("52540012") + bytes([order]) + secrets.token_bytes(1)
+
+
+def boot(qemu, kernel, point, flags, order, backend, mac, folder, talk):
+    """Boot the kernel with its interface on `backend`, which is called "wire", for as long as `talk`
+    takes. Then check the log of its exceptions."""
+    hardware = flags.copy()
+    pos = hardware.index("-device") if order else len(hardware)
+    hardware[pos:pos] = ["-device", f"virtio-net-device,netdev=wire,mac={mac.hex(':')}"]
+    log = folder / "qemu.log"
+    command = [qemu, "-netdev", backend, *hardware, "-serial", "stdio", "-kernel", kernel,
+               "-d", "int,guest_errors", "-D", str(log)]
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+    try:
+        talk(process)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        process.stdout.close()
+    subprocess.run(["sh", "Tests/Boot/check-exception-log.sh", "--cores", flags[flags.index("-smp") + 1],
+                    "--expect", "power-off", "--interrupts", "3", "--domain-faults", "1",
+                    "--preemption-point", point, str(log)], check=True)
 
 
 def terminate(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-if __name__ == "__main__":
+def main(orders, talk=converse, run=run):
+    """Have `run` do one boot for each place of the interface among the devices."""
     signal.signal(signal.SIGTERM, terminate)
     qemu, kernel, option, point, *flags = sys.argv[1:]
     if option != "--preemption-point" or not point:
         raise SystemExit("missing preemption point")
     subprocess.run([qemu, "--version"], check=True, timeout=5)
-    for order in range(2):
-        run(qemu, kernel, point, flags, order)
+    for order in orders:
+        run(qemu, kernel, point, flags, order, talk)
+
+
+if __name__ == "__main__":
+    main(range(2))

@@ -1,9 +1,11 @@
-why: The service keeps waiting for clock samples after the driver has closed the link.
+why: The service would go on waiting for events after the driver has closed the link.
 file: Domains/Services/NetworkService/NetworkService.swift
 build: selftest-kernel-net
 test: test-net
 sign: ip: service outlived link
 --- old
-                guard sample >= now.nanoseconds, !grant.input.isAbandoned else { return }
+                case .closed:
+                    return
 --- new
-                guard sample >= now.nanoseconds else { return }
+                case .closed:
+                    break

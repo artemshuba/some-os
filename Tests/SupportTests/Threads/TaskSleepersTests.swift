@@ -46,6 +46,41 @@ import Testing
         #expect(removedAgain == nil)
     }
 
+    @Test func everyNamedEntryLeavesAndTheRestStayInOrder() {
+        var sleepers = TaskSleepers<String>()
+        sleepers.file("b late", until: 9)
+        sleepers.file("a late", until: 8)
+        sleepers.file("b early", until: 2)
+        sleepers.file("a early", until: 3)
+
+        let left = sleepers.removeAll { $0.hasPrefix("b") }
+        #expect(left == ["b early", "b late"])
+        #expect(sleepers.nextDue == 3)
+
+        let leftAgain = sleepers.removeAll { $0.hasPrefix("b") }
+        #expect(leftAgain.isEmpty)
+        let due = sleepers.takeDue(at: 100)
+        #expect(due == ["a early", "a late"])
+    }
+
+    @Test func takingOneMatchingWaitLeavesOnlyTheOthers() {
+        var sleepers = TaskSleepers<Int>()
+        sleepers.file(2, until: 20)
+        sleepers.file(1, until: 10)
+        sleepers.file(3, until: 20)
+        var budget = 1
+
+        let taken = sleepers.removeAll { _ in
+            guard budget > 0 else { return false }
+            budget -= 1
+            return true
+        }
+
+        #expect(taken == [1])
+        let due = sleepers.takeDue(at: 20)
+        #expect(due == [2, 3])
+    }
+
     @Test func identitiesAreNotReused() {
         var sleepers = TaskSleepers<String>()
         let first = sleepers.file("first", until: 1)

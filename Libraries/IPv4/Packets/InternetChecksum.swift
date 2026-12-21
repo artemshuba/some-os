@@ -1,4 +1,4 @@
-/// The checksum IPv4, ICMP and UDP share: the ones' complement of the ones' complement sum of
+/// The checksum IPv4, ICMP, TCP and UDP share: the ones' complement of the ones' complement sum of
 /// 16-bit words (RFC 1071, section 1).
 ///
 /// Parts of a packet are added one after another. Over bytes that include a right checksum, the

@@ -8,7 +8,7 @@ struct NeighborTable {
         /// Ask for it again.
         case request(IPv4Address)
 
-        /// Every request went unanswered. The neighbor is forgotten.
+        /// Every request went unanswered. The neighbor counts as absent for a while.
         case giveUp(IPv4Address)
     }
 
@@ -19,6 +19,18 @@ struct NeighborTable {
 
         /// Its address, for use before `expiresAt`.
         case resolved(HardwareAddress, expiresAt: MonotonicInstant)
+
+        /// Nothing, after every request: it counts as absent before `retryAt`.
+        case absent(retryAt: MonotonicInstant)
+
+        /// When the table may as well forget the neighbor, or nil while it is asked for.
+        var endOfUse: MonotonicInstant? {
+            switch self {
+            case .unresolved: nil
+            case .resolved(_, let expiresAt): expiresAt
+            case .absent(let retryAt): retryAt
+            }
+        }
     }
 
     /// One neighbor.
@@ -47,6 +59,11 @@ struct NeighborTable {
         return earliest
     }
 
+    /// How many neighbors are asked for.
+    private var questionCount: Int {
+        neighbors.reduce(0) { $0 + ($1.state.endOfUse == nil ? 1 : 0) }
+    }
+
     /// An empty table with room for the neighbors `limits` allow.
     init(limits: InterfaceLimits) {
         self.limits = limits
@@ -68,8 +85,8 @@ struct NeighborTable {
     /// Starts asking for the neighbor at `address`, the first request due at once. Changes nothing
     /// when it is asked for already.
     ///
-    /// - Precondition: the neighbor's address is not known, and fewer are asked for than there is
-    ///   room for.
+    /// - Precondition: the neighbor's address is not known, and a place to hold a datagram for it was
+    ///   free, or ``prepare(_:now:)`` found room for the question.
     mutating func resolve(_ address: IPv4Address, now: MonotonicInstant) {
         let state = State.unresolved(requestCount: 0, nextStepAt: now)
 
@@ -78,8 +95,46 @@ struct NeighborTable {
             return
         }
 
-        if case .resolved = neighbors[index].state {
+        if neighbors[index].state.endOfUse != nil {
             neighbors[index].state = state
+        }
+    }
+
+    /// Whether a packet can go to the neighbor at `address`. Starts asking for one that is not known,
+    /// unless it has just failed to answer.
+    ///
+    /// Nothing is held for such a question, so it must leave room for those of the held datagrams, and
+    /// for one neighbor that is known.
+    mutating func prepare(_ address: IPv4Address, now: MonotonicInstant) -> RouteReadiness {
+        if let index = index(of: address) {
+            switch neighbors[index].state {
+            case .unresolved:
+                return .resolving
+
+            case .resolved(_, let expiresAt) where now < expiresAt:
+                return .ready
+
+            case .absent(let retryAt) where now < retryAt:
+                return .unreachable
+
+            case .resolved, .absent:
+                break
+            }
+        }
+
+        guard questionCount + 1 < limits.neighborCount - limits.heldDatagramCount else {
+            return .unreachable
+        }
+
+        resolve(address, now: now)
+
+        return .resolving
+    }
+
+    /// Has the neighbor at `address` be asked for before anything else goes to it, if it is known.
+    mutating func doubt(_ address: IPv4Address, now: MonotonicInstant) {
+        if let index = index(of: address), case .resolved(let hardwareAddress, _) = neighbors[index].state {
+            neighbors[index].state = .resolved(hardwareAddress, expiresAt: now)
         }
     }
 
@@ -96,9 +151,11 @@ struct NeighborTable {
         let state = State.resolved(hardwareAddress, expiresAt: expiresAt)
 
         if let index = index(of: address) {
-            // Expired entries still occupy table slots, but no longer count as known neighbors.
-            if !addsNeighbor, case .resolved(_, let expiresAt) = neighbors[index].state, now >= expiresAt {
-                return false
+            // Expired and absent entries still occupy table slots, but do not count as known neighbors.
+            switch neighbors[index].state {
+            case .resolved(_, let expiresAt) where !addsNeighbor && now >= expiresAt: return false
+            case .absent where !addsNeighbor: return false
+            default: break
             }
 
             neighbors[index].state = state
@@ -121,12 +178,13 @@ struct NeighborTable {
 
             let address = neighbors[index].address
 
+            let answerDue = now.advanced(byNanoseconds: limits.requestIntervalNanoseconds)
+
             guard requestCount < limits.requestCount else {
-                neighbors.remove(at: index)
+                neighbors[index].state = .absent(retryAt: answerDue)
                 return .giveUp(address)
             }
 
-            let answerDue = now.advanced(byNanoseconds: limits.requestIntervalNanoseconds)
             neighbors[index].state = .unresolved(requestCount: requestCount + 1, nextStepAt: answerDue)
             return .request(address)
         }
@@ -138,23 +196,23 @@ struct NeighborTable {
         neighbors.firstIndex { $0.address == address }
     }
 
-    /// Adds a neighbor, in place of the known one that expires first when the table is full. The
-    /// neighbors asked for stay, as a datagram waits for each.
+    /// Adds a neighbor, in place of the one of least use when the table is full. The neighbors asked
+    /// for stay, as something waits for each.
     private mutating func add(_ neighbor: Neighbor) {
         guard neighbors.count == limits.neighborCount else {
             neighbors.append(neighbor)
             return
         }
 
-        var oldest: (index: Int, expiresAt: MonotonicInstant)?
+        var oldest: (index: Int, endOfUse: MonotonicInstant)?
 
         for index in neighbors.indices {
-            guard case .resolved(_, let expiresAt) = neighbors[index].state else {
+            guard let endOfUse = neighbors[index].state.endOfUse else {
                 continue
             }
 
-            if oldest.map({ expiresAt < $0.expiresAt }) ?? true {
-                oldest = (index, expiresAt)
+            if oldest.map({ endOfUse < $0.endOfUse }) ?? true {
+                oldest = (index, endOfUse)
             }
         }
 

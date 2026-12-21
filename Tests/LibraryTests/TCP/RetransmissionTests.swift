@@ -202,6 +202,43 @@ struct RetransmissionTests {
         #expect(bench.nanosecondsToDeadline == Self.second, "a probe says nothing about the network")
     }
 
+    /// Between an answer and the next probe the peer owes nothing, however long that is (RFC 9293, MUST-37).
+    @Test func onlyAnUnansweredProbeCountsAsSilence() throws {
+        let limits = ConnectionLimits(answerTimeoutNanoseconds: 3 * Self.second)
+        let bench = try ConnectionBench.established(peerWindow: 0, limits: limits)
+        _ = bench.write([1, 2])
+        #expect(bench.drain().isEmpty)
+
+        for seconds: UInt64 in [1, 2, 4, 8] {
+            let probe = try #require(bench.drainAtDeadline())
+            #expect(probe.nanoseconds == seconds * Self.second)
+            #expect(probe.segments == [.init(payload: [1])], "the peer answered every probe before")
+            bench.receive(window: 0)
+        }
+
+        // The last one before the peer goes away.
+        #expect(bench.drainAtDeadline()?.segments == [.init(payload: [1])])
+        #expect(bench.drainAtDeadline()?.segments.isEmpty == true)
+        #expect(bench.connection.ending == .unanswered)
+    }
+
+    @Test func aWindowThatOpensAnswersTheProbe() throws {
+        let limits = ConnectionLimits(answerTimeoutNanoseconds: 4 * Self.second)
+        let bench = try ConnectionBench.established(peerWindow: 0, limits: limits)
+        _ = bench.write([1, 2])
+        _ = bench.drain()
+        #expect(bench.drainAtDeadline()?.segments == [.init(payload: [1])])
+
+        bench.wait(nanoseconds: 3 * Self.second / 2)
+        bench.receive(window: 8000)
+        let data = bench.drain()
+        #expect(data == [.init(bits: [.acknowledge, .push], payload: [1, 2])])
+
+        // Counted from the probe, the peer would be out of time at the second of these.
+        #expect(bench.drainAtDeadline()?.segments == data)
+        #expect(bench.drainAtDeadline()?.segments == data)
+    }
+
     @Test func aProbeThatIsTakenMovesTheStream() throws {
         let bench = try ConnectionBench.established(peerWindow: 0)
         _ = bench.write([7, 8])

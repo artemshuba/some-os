@@ -25,15 +25,18 @@ public struct Connection {
     /// How the connection ended, or nil while it has not.
     public private(set) var ending: ConnectionEnding?
 
-    private let limits: ConnectionLimits
-    private(set) var outgoing: SendStream
-    private(set) var incoming: ReceiveStream
+    let limits: ConnectionLimits
+    var outgoing: SendStream
+    var incoming: ReceiveStream
 
     /// Whether the answer to the peer's SYN is to be sent.
-    private var owesSynchronize = true
+    var owesSynchronize = true
 
     /// Whether the peer is to be told that this side gave up.
-    private var owesReset = false
+    var owesReset = false
+
+    /// Whether the peer has left so much unanswered that the way to it is in doubt, and nobody knows yet.
+    var doubtsRoute = false
 
     /// When the connection ends by itself, while it is in ``ConnectionState/finishWait2`` or
     /// ``ConnectionState/timeWait``.
@@ -85,14 +88,14 @@ public struct Connection {
 
     // MARK: - Using the connection
 
-    /// Moves the next bytes that have come to the start of `output`.
+    /// Moves the next bytes that have come to the start of `output`, no more than `limit`.
     ///
-    /// - Precondition: `output` is not empty.
-    public mutating func read(into output: inout MutableSpan<UInt8>) -> ReadOutcome {
-        precondition(!output.isEmpty, "a read needs room for a byte")
+    /// - Precondition: `output` is not empty, and `limit` is at least 1.
+    public mutating func read(atMost limit: Int = .max, into output: inout MutableSpan<UInt8>) -> ReadOutcome {
+        precondition(!output.isEmpty && limit > 0, "a read needs room for a byte")
 
         guard incoming.isEmpty else {
-            return .bytes(incoming.read(into: &output))
+            return .bytes(incoming.read(atMost: limit, into: &output))
         }
 
         if state == .closed, ending != .finished {
@@ -278,7 +281,7 @@ public struct Connection {
     }
 
     /// Ends the connection. Only one that finished leaves something to read.
-    private mutating func end(_ ending: ConnectionEnding) {
+    mutating func end(_ ending: ConnectionEnding) {
         state = .closed
         self.ending = ending
         waitEnd = nil
@@ -291,107 +294,5 @@ public struct Connection {
     /// The reset for a segment that does not fit the connection.
     private func refusal(of header: SegmentHeader) -> SegmentOutcome {
         header.refusal().map { .refused($0) } ?? .dropped
-    }
-
-    // MARK: - Sending
-
-    /// Leaves the next segment to send at the start of `output`, its checksum zero, and returns its
-    /// length. Returns nil when there is none now.
-    ///
-    /// The segment counts as sent, so it has to go.
-    ///
-    /// - Precondition: `output` holds ``ConnectionLimits/outputByteCount`` bytes.
-    public mutating func nextSegment(into output: inout MutableSpan<UInt8>, now: TransportInstant) -> Int? {
-        precondition(output.count >= limits.outputByteCount, "a segment needs a whole output buffer")
-
-        noteTime(now)
-
-        if owesReset {
-            owesReset = false
-            return store(segment(.reset, window: 0), into: &output)
-        }
-
-        if state == .synchronizeReceived, owesSynchronize {
-            return storeSynchronize(into: &output, now: now)
-        }
-
-        // Only data and the FIN wait for the peer's answer. An acknowledgment does not.
-        if state != .synchronizeReceived, state != .closed,
-            let portion = outgoing.nextPortion(delaysSmallSegments: delaysSmallSegments, now: now)
-        {
-            return store(portion, into: &output, now: now)
-        }
-
-        guard state != .closed, incoming.owesAcknowledgment(now: now) else {
-            return nil
-        }
-
-        return store(segment(window: incoming.acknowledge()), into: &output)
-    }
-
-    /// Does what has been waiting for this moment.
-    private mutating func noteTime(_ now: TransportInstant) {
-        if let waitEnd, waitEnd <= now {
-            // A peer that never closes holds a place for nothing, and hears that it is gone.
-            owesReset = state == .finishWait2
-            end(state == .timeWait ? .finished : .unanswered)
-        }
-
-        guard state != .closed else {
-            return
-        }
-
-        switch outgoing.expire(now: now) {
-        case .none: break
-        case .retry: owesSynchronize = state == .synchronizeReceived
-        case .giveUp: end(.unanswered)
-        }
-    }
-
-    /// Stores the answer to the peer's SYN.
-    private mutating func storeSynchronize(into output: inout MutableSpan<UInt8>, now: TransportInstant) -> Int {
-        let header = SegmentHeader(
-            from: localPort, to: remotePort, sequence: outgoing.unacknowledged, acknowledgment: incoming.next,
-            flags: .synchronize, window: incoming.acknowledge(),
-            maximumSegmentSize: UInt16(limits.segmentByteCount))
-
-        owesSynchronize = false
-        outgoing.didSendSynchronize(now: now)
-
-        return store(header, into: &output)
-    }
-
-    /// Stores a segment with data, the FIN or both. It acknowledges what has come as well.
-    private mutating func store(
-        _ portion: SendStream.Portion, into output: inout MutableSpan<UInt8>, now: TransportInstant
-    ) -> Int {
-        var flags: SegmentFlags = portion.finishes ? .finish : []
-
-        if portion.isLast, portion.byteCount > 0 {
-            flags.insert(.push)
-        }
-
-        let header = segment(
-            flags, at: outgoing.number(of: portion), window: incoming.acknowledge(),
-            payloadByteCount: portion.byteCount)
-        outgoing.send(portion, into: &output, at: header.payload.lowerBound, now: now)
-
-        return store(header, into: &output)
-    }
-
-    /// The header of a segment at `sequence`, or at the first number never sent, which acknowledges all
-    /// that has come.
-    private func segment(
-        _ flags: SegmentFlags = [], at sequence: SequenceNumber? = nil, window: UInt16, payloadByteCount: Int = 0
-    ) -> SegmentHeader {
-        SegmentHeader(
-            from: localPort, to: remotePort, sequence: sequence ?? outgoing.end, acknowledgment: incoming.next,
-            flags: flags, window: window, payloadByteCount: payloadByteCount)
-    }
-
-    /// Stores `header`. Returns the length of its segment.
-    private func store(_ header: SegmentHeader, into output: inout MutableSpan<UInt8>) -> Int {
-        header.store(into: &output)
-        return header.payload.upperBound
     }
 }

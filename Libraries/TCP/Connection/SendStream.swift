@@ -56,6 +56,10 @@ struct SendStream {
     /// (RFC 9293, 3.8.6.2.1, `Fs`).
     private static let worthwhileWindowDivisor = 2
 
+    /// After how many waits without an answer the peer counts as silent, and the way to it as suspect
+    /// (RFC 9293, 3.8.3, `R1`; RFC 1122, 4.2.3.5, asks for three at least).
+    private static let silentExpiryCount = 3
+
     /// The bytes from ``unacknowledged`` on.
     private(set) var queue: ByteQueue
 
@@ -96,6 +100,9 @@ struct SendStream {
 
     /// When ``expire(now:)`` has something to do, or nil while nothing waits for an answer.
     var deadline: TransportInstant? { timer.deadline }
+
+    /// Whether the peer has left several segments in a row unanswered.
+    var isPeerSilent: Bool { timer.expiryCount >= Self.silentExpiryCount }
 
     /// How many numbers are under way, as far as this side knows, `FlightSize`.
     private var flight: Int { next.offset(from: unacknowledged) }
@@ -162,12 +169,16 @@ struct SendStream {
             return
         }
 
+        let wasClosed = window.byteCount == 0
         window.update(header, acknowledgment: acknowledgment)
+
+        if wasClosed || window.byteCount == 0 {
+            timer.noteAnswer()
+        }
 
         guard window.byteCount > 0 else {
             // Only a probe goes there.
             demand = nil
-            timer.noteAnswer(now: now)
             return
         }
 
@@ -236,6 +247,7 @@ struct SendStream {
             timer.beginMeasurement(until: end, now: now)
         }
 
+        timer.noteSilence(now: now)
         timer.start(isProbing: false, now: now)
     }
 
@@ -374,6 +386,7 @@ struct SendStream {
             end = portionEnd
         }
 
+        timer.noteSilence(now: now)
         timer.start(isProbing: window.byteCount == 0, now: now)
         demand = nil
         lastSend = now

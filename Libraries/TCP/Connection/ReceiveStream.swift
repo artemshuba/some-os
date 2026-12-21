@@ -210,9 +210,10 @@ struct ReceiveStream {
 
     // MARK: - Reading
 
-    /// Moves the first bytes to the start of `output`, as many as fit. Returns how many.
-    mutating func read(into output: inout MutableSpan<UInt8>) -> Int {
-        let byteCount = min(queue.count, output.count)
+    /// Moves the first bytes to the start of `output`, as many as fit and no more than `limit`. Returns
+    /// how many.
+    mutating func read(atMost limit: Int, into output: inout MutableSpan<UInt8>) -> Int {
+        let byteCount = min(queue.count, output.count, limit)
         queue.copy(from: 0, count: byteCount, into: &output, at: 0)
         queue.removeFirst(byteCount)
 

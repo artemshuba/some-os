@@ -1,0 +1,10 @@
+why: a peer that keeps its window closed and answers every probe would be given up, as if it were gone.
+file: Libraries/TCP/Connection/RetransmissionTimer.swift
+build: build-host-tests
+test: test-host FILTER=TCPTests
+sign: Test onlyAnUnansweredProbeCountsAsSilence() recorded an issue
+--- old
+    mutating func noteAnswer() {
+        silenceStart = nil
+--- new
+    mutating func noteAnswer() {

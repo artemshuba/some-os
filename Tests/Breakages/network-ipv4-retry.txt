@@ -1,9 +1,9 @@
-why: Skipping the exact retry deadline strands a held UDP reply on a silent link.
-file: Domains/Services/NetworkService/NetworkStack.swift
+why: A service that sleeps without a deadline never asks again for a neighbor on a silent link.
+file: Domains/Services/NetworkService/NetworkService.swift
 build: selftest-kernel-net
 test: test-net
 sign: ip: stalled after TX 6
 --- old
-        return now >= deadline
+            var next = try await events.receive(until: deadline, on: grant.clock)
 --- new
-        return now > deadline
+            var next = try await events.receive(until: transmitting < 0 ? deadline : nil, on: grant.clock)

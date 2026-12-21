@@ -1,4 +1,4 @@
-#if SELFTEST_NET
+#if SELFTEST_NET || SELFTEST_TCP
     import Ethernet
 
     /// A single DMA account allocates TX first and then the eight RX slots. Record only

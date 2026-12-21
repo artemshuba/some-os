@@ -25,7 +25,10 @@ public enum DropReason: Equatable, Sendable {
     /// The datagram is longer than a frame may carry.
     case oversized
 
-    /// The datagram carries neither ICMP nor UDP.
+    /// The TCP segment is for many hosts, and a connection has two ends (RFC 9293, MUST-57).
+    case groupSegment
+
+    /// The datagram carries neither ICMP, TCP nor UDP.
     case unsupportedProtocol
 
     /// The ICMP message is no Echo Request for this host alone.

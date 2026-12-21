@@ -5,7 +5,8 @@
 The direct network self-test starts one optional interface and a test peer. It checks
 the Ethernet link and then connects the IPv4 service. Regular direct and EFI profiles
 require no network device.
-Run `make test-net` to boot twice with different device orders and MAC addresses.
+Run `make test-net` to boot twice with different device orders and MAC addresses, and
+`make test-tcp` for TCP connections to the service.
 
 ## From the device tree to a frame
 
@@ -92,7 +93,8 @@ access, offload, link-state control, or support for noncoherent physical hardwar
 
 [IPv4Interface](../../Libraries/IPv4/IPv4Interface.swift) is a noncopyable value for one
 statically configured interface. It accepts ARP and IPv4 payloads through a span,
-answers ICMP Echo and receives and sends UDP. The caller supplies monotonic time
+answers ICMP Echo, receives and sends UDP, and carries TCP segments, whose checksum it
+verifies and fills in. The caller supplies monotonic time
 and a 1500-byte output span. The library rejects fragments and ignores IP options.
 It neither owns the link nor reads the clock.
 
@@ -108,6 +110,11 @@ and schedule the next wake-up from `nextDeadline`. Unresolved neighbors hold one
 packet each, the latest. An expired address can be learned again from a request
 to this interface or during a new resolution. An unsolicited reply cannot revive it.
 
+TCP segments are never held, since TCP repeats them itself and times their answers. Ask
+`prepareRoute` first. If it is `resolving`, keep the segment unmade until `takeRouteChange`
+says that a neighbor has answered or been given up. `doubtRoute` has a neighbor asked for again.
+Questions for segments leave room in the table for those of held packets.
+
 Run `make test-host FILTER=IPv4Tests` for controlled time and packet tests, including
 the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swift).
 
@@ -115,7 +122,7 @@ the [Ethernet boundary](../../Tests/LibraryTests/IPv4/EthernetBoundaryTests.swif
 
 [ConnectionTable](../../Libraries/TCP/Table/ConnectionTable.swift) holds the TCP connections of one
 address, without a clock or a link. It finds the connection of a segment, opens one for a SYN to a
-listening port and answers what belongs to none with a reset. No service uses the library yet.
+listening port and answers what belongs to none with a reset. The [IPv4 service](#ipv4-service) uses it.
 
 Each [Connection](../../Libraries/TCP/Connection/Connection.swift) goes through the states of RFC 9293
 from the answer to a SYN to TIME-WAIT. Its
@@ -127,8 +134,10 @@ until it is read and decides what the peer has to be told.
 The layer below verifies the checksum, which covers the IP addresses, before it parses a
 [SegmentHeader](../../Libraries/TCP/Segments/SegmentHeader.swift), and fills it in after a segment
 leaves. Give the table every segment that has come, then take `nextSegment` until it returns nil and
-schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent. `nextChange`
-names the connections that need their owner, and each is the owner's until `release`.
+schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent. So ask
+`nextDestination` first, and `postponeNext` while the way there is unknown: the connection waits without
+losing time until `resumePostponed`. `nextChange` names the connections that need their owner, and each is
+the owner's until `release`.
 
 - **Losses.** The wait for an answer follows RFC 6298: one second at least, doubled each time up to 60.
   Three duplicate acknowledgments repair a loss sooner (RFC 5681 and 6582). The first retry deadline
@@ -138,7 +147,7 @@ names the connections that need their owner, and each is the owner's until `rele
 - **Congestion.** With a 1460-byte MSS a connection begins with three full segments under way
   and grows by slow start and congestion avoidance. There is no selective acknowledgment and no window scaling.
 - **Closed windows.** A probe goes after the same growing waits. A peer that answers may keep its window
-  closed for as long as it likes.
+  closed for as long as it likes: silence is counted from a probe without an answer, not between probes.
 - **Places.** A connection takes its buffers with its place, since a window once offered is not taken
   back. A SYN without a place is dropped. At most half of the places wait for an answer to the SYN by
   default, and one that gets none after five retries is free again. A released connection in TIME-WAIT
@@ -148,7 +157,7 @@ names the connections that need their owner, and each is the owner's until `rele
 - **Cost.** A keyed hash finds a connection and a heap the next deadline, so neither grows with the
   number of connections as a search would. Connections take turns to send, one segment each.
 - **Initial numbers.** They follow a clock of 4 µs and SipHash-2-4 over both ends (RFC 6528). The
-  16-byte key comes from outside and must be random. The library has no source for one.
+  16-byte key comes from outside and must be random.
 - **Segment size.** The smaller of the peer's MSS and the local limit caps every data segment. A missing
   or zero MSS selects the 536-byte IPv4 default.
 - **Windows.** The receive window never shrinks and grows by a full segment or half the buffer.
@@ -173,36 +182,93 @@ the sequence numbers pass 2³² in every exchange. Several cases follow the conf
 
 ## IPv4 service
 
-[IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wires a fresh driver to
-[NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) on the same
-two queues after the Ethernet tests. The grant supplies 10.0.2.15/24 with gateway
-10.0.2.2. The driver's first report supplies the MAC. The service receives four
-message pages at most and owns an allowance for one TX page. It waits for the
-driver's receipt before sending again. Only the driver has the device capability.
+[NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) owns the addresses of one
+link: ARP, ICMP Echo, UDP Echo, and TCP Echo when its grant has
+[TransportSettings](../../Domains/Services/NetworkService/TransportSettings.swift). The settings reject
+a TCP payload limit above 1460 bytes so that both headers and the payload fit the 1500-byte MTU.
+Only the driver has the device capability. Normal boots have no network service.
 
-A capacity-one channel supplies nondecreasing nanosecond samples. The service
-sleeps waiting for a sample, handles due retries even without input, processes up
-to four queued frames and acknowledges the batch with cumulative counters. The
-next sample can then be sent. This bounds the work per wake and adds up to one
-sampling interval of input latency on an idle link. The test profile wakes the
-publisher once per scheduler tick. It controls protocol time independently of
-the rate at which QEMU runs. Normal boots have no clock publisher or network service.
+One task changes the interface and the connections. Three relay tasks pass the driver's frames, its
+receipts and the owner's questions into one [event](../../Domains/Services/NetworkService/NetworkEvent.swift)
+channel. The main task sends what there is to send, then waits for an event until the nearest deadline
+of a request or a connection, on the [clock](Domains.md) of its grant. An idle service does not wake.
+It takes up to eight events before it sends again, so that one acknowledgment answers a burst.
 
-[NetworkStack](../../Domains/Services/NetworkService/NetworkStack.swift) accepts Ethernet
-broadcasts and frames for its own station. UDP Echo on port 7 requires a local
-unicast destination and a nonzero source port. A single reusable output buffer
-holds one packet. The input span ends before a send can suspend. The interface
-tracks 32 neighbors, holds four packets, and allows three ARP attempts one
-second apart. No sockets, TCP, DHCP, DNS or IPv4 fragment reassembly are provided.
+- **Sending.** Four frames may be with the driver, each in a page of the service's own allowance, and a
+  receipt gives a place back. Segments take three of them at most, so that a busy stream cannot hold up
+  an ARP reply. The service never waits for room. An answer without a place is dropped and counted.
+- **Receiving.** Eight frames may wait for the service, as many as the driver has buffers posted. With four,
+  a full window and the acknowledgments that came with it overran them, and one frame in nine was lost in
+  a stream of one connection. The driver drops what comes beyond, and the counts tell how much.
+  The driver's eight receive tasks do not keep the order of a burst: about one frame in ten came after a
+  later one. TCP puts the stream in order, at the cost of extra acknowledgments.
+- **Unknown neighbors.** A segment is made only once its next hop is known. Until then its connection
+  waits and none of its timers run, while the others go on. A neighbor that did not answer three
+  requests is asked again after a second, and segments to it count as lost until then. After three waits
+  without an answer from the peer its next hop is asked for anew (RFC 1122, 4.2.3.5).
+- **Keys.** The 16-byte secret behind the initial numbers comes from the entropy device and is new in each
+  life. [Entropy](../../Domains/Drivers/Entropy/Entropy.swift) sends one
+  [seed](../../Domains/Drivers/Entropy/EntropySeed.swift) and clears the page it came in.
+- **Echo.** [ConnectionTable+Echo](../../Domains/Services/NetworkService/ConnectionTable+Echo.swift)
+  reads only as much as can be written back. A peer that takes nothing finds the window closed.
+  A datagram from port 7 gets no answer, since two echo services would answer each other for ever.
+- **End.** A closed link ends the service, and with it every connection. The next life knows none of them
+  and answers their segments with a reset.
+- **Counts.** The owner asks on a channel and gets one
+  [NetworkProgress](../../Domains/Services/NetworkService/NetworkProgress.swift) for each question.
 
-The [independent peer](../../Tests/Network/ipv4.py) sends UDP before any ARP to
-prove that each life starts cold. It answers the resulting query, requests the
-guest's address, sends a bad UDP checksum, then checks an odd-length ping and
-a 1472-byte UDP echo. [IPv4Demonstration](../../Tests/Guest/Boot/Network/IPv4Demonstration.swift)
-advances the clock by 60 seconds. A new UDP echo must wait for resolution.
-The peer ignores the first request and answers the retry one virtual second
-later. It checks the held reply and another ping. The boot thread stops the
-driver and sends one more tick. The service must notice the closed link and
-exit while the clock is still open. The boot thread repeats the exchange
-with fresh grants. Each boot checks 18 outgoing frames byte for byte, including
+[NetworkStack](../../Domains/Services/NetworkService/NetworkStack.swift) accepts Ethernet broadcasts and
+frames for its own station. The interface tracks 32 neighbors and holds four UDP or ICMP packets. No
+sockets, active opens, DHCP, DNS or IPv4 fragment reassembly are provided.
+
+### Checks over a set clock
+
+`make test-net` runs the service after the Ethernet tests, on a
+[clock](../../Tests/Guest/Boot/Network/IPv4Demonstration.swift) the boot thread sets, with
+10.0.2.15/24 and gateway 10.0.2.2. [IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wires a
+fresh driver to it. The [independent peer](../../Tests/Network/ipv4.py) sends UDP before any ARP to
+prove that each life starts cold. It answers the resulting query, requests the guest's address, sends
+a bad UDP checksum, then checks an odd-length ping and a 1472-byte UDP echo. The boot thread advances
+the clock by 60 seconds. A new UDP echo must wait for resolution. The peer ignores the first request
+and answers the retry one virtual second later, which only a deadline can prompt. It checks the held
+reply and another ping. The driver then stops, and the service must end by itself. The boot thread
+repeats the exchange with fresh grants. Each boot checks 18 outgoing frames byte for byte, including
 padding, and requires the original resource balance after both lives.
+
+### Checks of TCP
+
+`make test-tcp` boots the same kernel twice, on the hardware clock, each time with another peer. The
+[scripted peer](../../Tests/Network/tcp.py) shares no code with the guest's TCP and verifies every
+packet. In the first life it checks that:
+
+- the answer to a cold SYN waits for ARP and goes at once when the address is known;
+- 60,000 bytes come back whole, though the peer reorders and repeats segments and ignores two of the
+  guest's;
+- an unanswered segment comes again after a second and no sooner;
+- a closed window is probed, bounds what the guest takes, and loses nothing once it opens;
+- a closed port refuses, and a SYN without a place is dropped while the connections there go on;
+- with the table full and no progress queries, the first SYN after a timeout takes the freed place;
+- the stream ends in order after the peer's FIN.
+
+[TransportDemonstration](../../Tests/Guest/Boot/Network/TransportDemonstration.swift) then has the driver
+fault on its next transmission with a connection open. The second life gets a new key, asks for the peer
+twice before it is answered, resets the old connection and carries a new one. After a planned stop all
+pages, slots, stacks and waits must be back. The guest also checks that the settings reject a configured
+TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot thread sees
+in the service's counts. The echo closes only after its peer, so TIME-WAIT is covered by the host tests
+alone, as is the expiry of a neighbor during a stream.
+
+In the second boot the clients are [ordinary sockets of the host](../../Tests/Network/host-client.py). QEMU's
+user network forwards one loopback port to port 7 of the guest, and with `restrict=on` nothing else
+passes. QEMU accepts the host's connection itself and opens another one to the guest, so the guest's peer
+is the TCP of libslirp. A successful `connect` proves nothing. The verdict rests on the bytes that come
+back and on the end of the stream:
+
+- a client writes and reads 1 MiB at the same time, closes its writing side and gets every byte and the end;
+- a client that does not read stops its own stream. Another one exchanges 1 MiB meanwhile, and the first
+  loses nothing once it reads;
+- four connections opened at once each get their own stream back;
+- a connection that is open when the driver faults ends in the next life, and a new one works.
+
+This boot does not see the segments, so it cannot tell a retransmission from a slow answer. Nor does it
+measure speed: both ends and the emulated machine share the host's processors.

@@ -58,6 +58,15 @@ enum SamplePackets {
         return ports + length + (sum == [0, 0] ? [0xff, 0xff] : sum) + data
     }
 
+    /// A TCP segment between these hosts: a header of 20 bytes with nothing but its checksum set, and data.
+    static func segment(from source: [UInt8], to destination: [UInt8], _ data: [UInt8] = []) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0x5a, count: 20) + data
+        bytes.replaceSubrange(16..<18, with: [0, 0])
+        bytes.replaceSubrange(
+            16..<18, with: checksum(source + destination + [0, tcp] + bigEndian(bytes.count) + bytes))
+        return bytes
+    }
+
     /// `count` bytes that differ from their neighbors.
     static func data(_ count: Int) -> [UInt8] {
         (0..<count).map { UInt8(truncatingIfNeeded: $0 &* 37 &+ 11) }

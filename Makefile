@@ -474,7 +474,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-fault-null test-fault-write test-fault-execute test-fault-overflow test-thread-overflow
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
-.PHONY: test-net test-task-switch test-stack-starvation test-console-writers test-swift-apps test-domain-stops
+.PHONY: test-net test-tcp test-task-switch test-stack-starvation test-console-writers test-swift-apps test-domain-stops
 .PHONY: test-memory test-heap-retention
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
@@ -580,9 +580,10 @@ run-display:
 
 # The self-test kernels: each is built in $(BUILD_DIR)/selftest-<name> with its own compile-time
 # conditions, below, and booted by its test, test-<name>.
-SELFTEST_KERNELS := net heap-retention panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers swift-apps domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
+SELFTEST_KERNELS := net tcp heap-retention panic hang trap fault fault-null fault-write fault-execute fault-overflow core-fault thread-overflow domain-kernel-trap stack-starvation console-writers swift-apps domain-stops task-switch second-owner early-allocation interrupt-allocation exception-migration disk-departures short-replies storage-faults storage-limits storage-space large-values storage-recovery storage-replay
 SELFTEST_KERNEL_DEFINES_heap-retention := -DSELFTEST_HEAP_RETENTION
 SELFTEST_KERNEL_DEFINES_net := -DSELFTEST_NET
+SELFTEST_KERNEL_DEFINES_tcp := -DSELFTEST_TCP
 SELFTEST_KERNEL_DEFINES_panic := -DSELFTEST_PANIC
 SELFTEST_KERNEL_DEFINES_hang := -DSELFTEST_HANG
 SELFTEST_KERNEL_DEFINES_trap := -DSELFTEST_TRAP
@@ -616,7 +617,7 @@ SELFTEST_KERNEL_DEFINES_storage-replay := -DSELFTEST_STORAGE_REPLAY
 # before any program starts, or take a path of their own; swift-apps: the Swift applications' test, after
 # the ordinary sequence; direct: the rest, which run the ordinary sequence, or the part of it a boot
 # argument picks. Every self-test kernel is in exactly one list, or make stops.
-SELFTEST_KERNELS_EMPTY := net domain-stops heap-retention hang trap fault fault-null fault-write fault-execute fault-overflow \
+SELFTEST_KERNELS_EMPTY := net tcp domain-stops heap-retention hang trap fault fault-null fault-write fault-execute fault-overflow \
 	second-owner early-allocation interrupt-allocation
 SELFTEST_KERNELS_SWIFT_APPS := swift-apps
 SELFTEST_KERNELS_DIRECT := panic core-fault thread-overflow domain-kernel-trap stack-starvation console-writers \
@@ -715,6 +716,7 @@ test:
 	@$(MAKE) --no-print-directory test-display-refused
 	@$(MAKE) --no-print-directory test-disk-departures
 	@$(MAKE) --no-print-directory test-net
+	@$(MAKE) --no-print-directory test-tcp
 	@$(MAKE) --no-print-directory test-short-replies
 	@$(MAKE) --no-print-directory test-boot-max
 	@$(MAKE) --no-print-directory test-panic
@@ -1411,6 +1413,16 @@ test-net:
 	python3 -I Tests/Network/wire.py "$(QEMU)" $(BUILD_DIR)/selftest-net/kernel.elf \
 		$(call preemption-point,$(BUILD_DIR)/selftest-net/kernel.elf) $(QEMU_MACHINE_FLAGS)
 
+# test-tcp: a scripted peer opens TCP connections to the network service, across a crash of its driver.
+# Then the host's own sockets do the same through QEMU's user network.
+test-tcp:
+	@$(MAKE) --no-print-directory selftest-kernel-tcp
+	python3 -I $(BUNDLE_CHECK) empty $(BUILD_DIR)/selftest-tcp
+	python3 -I Tests/Network/tcp.py "$(QEMU)" $(BUILD_DIR)/selftest-tcp/kernel.elf \
+		$(call preemption-point,$(BUILD_DIR)/selftest-tcp/kernel.elf) $(QEMU_MACHINE_FLAGS)
+	python3 -I Tests/Network/host-client.py "$(QEMU)" $(BUILD_DIR)/selftest-tcp/kernel.elf \
+		$(call preemption-point,$(BUILD_DIR)/selftest-tcp/kernel.elf) $(QEMU_MACHINE_FLAGS)
+
 # test-short-replies: boots a kernel whose virtio devices say they wrote a byte less than they did.
 # Each driver must read only what its device says it wrote: the entropy domain finds its page short,
 # the disk trusts no status, and the display, its screen's information long enough, finds its next
@@ -1643,6 +1655,7 @@ test-domain-stops:
 		--expect-line-start '$(STOPS_CHECKER_LINE)' --expect-line-start '$(STOPS_CHECKER_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_PING_LINE)' --expect-line-start '$(STOPS_PING_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_PONG_LINE)' --expect-line-start '$(STOPS_PONG_WAIT_LINE)' \
+		--expect-line-start '$(STOPS_SLEEPER_LINE)' --expect-line-start '$(STOPS_SLEEPER_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_ENTROPY_LINE)' --expect-line-start '$(STOPS_ENTROPY_WAIT_LINE)' \
 		--expect-line-start '$(STOPS_RESTART_LINE)' --expect-line-start '$(STOPS_ASKED_LINE)' \
 		--expect-line-start '$(STOPS_ASKED_WAIT_LINE)' --expect-line-start '$(STOPS_CONSOLE_LINE)' \

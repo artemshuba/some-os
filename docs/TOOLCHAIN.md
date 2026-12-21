@@ -11,7 +11,7 @@ require prior approval with the package name, source and download size.
 | --- | --- |
 | Swift | swift.org 6.4.3 release toolchain in `~/Library/Developer/Toolchains/swift-6.4.3-RELEASE.xctoolchain` |
 | Xcode | macOS SDK, `xcrun` and LLDB. The host test package targets macOS 26. |
-| QEMU | Homebrew 11.1.4 with `qemu-system-aarch64`, EDK II and device tree tools (`dtc` and `fdtget`) |
+| QEMU | Homebrew 11.1.4 with `qemu-system-aarch64`, EDK II, device tree tools (`dtc` and `fdtget`) and the user network of libslirp for `make test-tcp` |
 | CMake | Homebrew 4.5.1 with the Makefile generator for picolibc |
 | Python | Python 3 standard library for the build and test harnesses |
 
