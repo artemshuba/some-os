@@ -167,7 +167,8 @@ def classify(path):
         return "Console unit tests"
     if path.startswith(("Domains/Drivers/NetworkDevice/", "Tests/Guest/Domains/NetworkProbe/",
                         "Domains/Services/NetworkService/",
-                        "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
+                        "Protocols/NetworkLink/", "Protocols/Transport/", "Tests/Guest/Domains/StreamEcho/",
+                        "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/TCP/", "Tests/LibraryTests/TCP/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/",
                         "Tests/Guest/Boot/Network/")) or path in (

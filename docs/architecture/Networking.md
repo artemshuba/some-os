@@ -187,14 +187,14 @@ the sequence numbers pass 2³² in every exchange. Several cases follow the conf
 ## IPv4 service
 
 [NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) owns the addresses of one
-link: ARP, ICMP Echo, UDP Echo, and TCP Echo when its grant has
+link: ARP, ICMP Echo, UDP Echo, and TCP streams for servers in other domains when its grant has
 [TransportSettings](../../Domains/Services/NetworkService/TransportSettings.swift). The settings reject
 a TCP payload limit above 1460 bytes so that both headers and the payload fit the 1500-byte MTU.
 Only the driver has the device capability. Normal boots have no network service.
 
-One task changes the interface and the connections. Three relay tasks pass the driver's frames, its
-receipts and the owner's questions into one [event](../../Domains/Services/NetworkService/NetworkEvent.swift)
-channel. The main task sends what there is to send, then waits for an event until the nearest deadline
+One task changes the interface and the connections. Relay tasks pass the driver's frames, its
+receipts, the owner's questions and listeners, and what servers ask of their streams into one
+[event](../../Domains/Services/NetworkService/NetworkEvent.swift) channel. The main task sends what there is to send, then waits for an event until the nearest deadline
 of a request or a connection, on the [clock](Domains.md) of its grant. An idle service does not wake.
 It takes up to eight events before it sends again, so that one acknowledgment answers a burst.
 
@@ -213,9 +213,8 @@ It takes up to eight events before it sends again, so that one acknowledgment an
 - **Keys.** The 16-byte secret behind the initial numbers comes from the entropy device and is new in each
   life. [Entropy](../../Domains/Drivers/Entropy/Entropy.swift) sends one
   [seed](../../Domains/Drivers/Entropy/EntropySeed.swift) and clears the page it came in.
-- **Echo.** [ConnectionTable+Echo](../../Domains/Services/NetworkService/ConnectionTable+Echo.swift)
-  reads only as much as can be written back. A peer that takes nothing finds the window closed.
-  A datagram from port 7 gets no answer, since two echo services would answer each other for ever.
+- **Streams.** Servers reach their connections through [streams](#streams-to-servers). A datagram
+  from port 7 gets no answer, since two echo services would answer each other for ever.
 - **End.** A closed link ends the service, and with it every connection. The next life knows none of them
   and answers their segments with a reset.
 - **Counts.** The owner asks on a channel and gets one
@@ -223,7 +222,32 @@ It takes up to eight events before it sends again, so that one acknowledgment an
 
 [NetworkStack](../../Domains/Services/NetworkService/NetworkStack.swift) accepts Ethernet broadcasts and
 frames for its own station. The interface tracks 32 neighbors and holds four UDP or ICMP packets. No
-sockets, active opens, DHCP, DNS or IPv4 fragment reassembly are provided.
+active opens, DHCP, DNS or IPv4 fragment reassembly are provided.
+
+### Streams to servers
+
+A server in another domain listens through the [Transport](../../Protocols/Transport/) protocol. The owner
+of the service makes a channel of offers, sends the server a
+[StreamListener](../../Protocols/Transport/StreamListener.swift) on it and the service a
+[ListenerGrant](../../Protocols/Transport/ListenerGrant.swift) with the port and its connection limit.
+The service clamps the limit to its table. Both are new in each life, so no stream outlives its service:
+when the service ends, the server's next `accept` fails, and it waits for the next listener.
+
+- **Offers.** The server pays for its streams. A waiting `accept` makes two channels and offers their ends
+  to the service: requests with room for one per lane and replies with room for four. The service binds
+  an offer to the next accepted connection and answers with the peer's address. The offer stands across
+  a cancelled or timed-out `accept`.
+- **Pages.** A [ByteStream](../../Protocols/Transport/ByteStream.swift) reads by sending an empty page
+  of its own and getting it back filled, and writes by lending a full one. The service holds at most one
+  page per lane and gives every page back. A read waits until the write before it has gone, so a peer that
+  does not read stops its own stream and no other.
+- **Interruption.** Cancellation and a deadline end only the wait. The answer stays on its lane, and
+  the next operation there takes it first.
+- **End.** `finish()` sends a FIN once every byte is out. A stream dropped without it, a reply that finds
+  the server's channel full, or a request out of turn resets that connection alone.
+
+[StreamEcho](../../Tests/Guest/Domains/StreamEcho/StreamEcho.swift) is the echo service (RFC 862) on
+these streams. It runs in a typed domain of its own and serves one stream per task, with a page each.
 
 ### Checks over a set clock
 
@@ -254,10 +278,11 @@ packet. In the first life it checks that:
 - with the table full and no progress queries, the first SYN after a timeout takes the freed place;
 - the stream ends in order after the peer's FIN.
 
-[TransportDemonstration](../../Tests/Guest/Boot/Network/TransportDemonstration.swift) then has the driver
+The answers come from StreamEcho, which [TransportDemonstration](../../Tests/Guest/Boot/Network/TransportDemonstration.swift)
+starts once and hands a new listener for port 7 in each life. The boot thread then has the driver
 fault on its next transmission with a connection open. The second life gets a new key, asks for the peer
-twice before it is answered, resets the old connection and carries a new one. After a planned stop all
-pages, slots, stacks and waits must be back. The guest also checks that the settings reject a configured
+twice before it is answered, resets the old connection and carries a new one. After a planned stop the
+echo must end by itself with all its pages back, and all pages, slots, stacks and waits must be back. The guest also checks that the settings reject a configured
 TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot thread sees
 in the service's counts. The echo closes only after its peer, so TIME-WAIT is covered by the host tests
 alone, as is the expiry of a neighbor during a stream.

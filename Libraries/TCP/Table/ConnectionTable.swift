@@ -51,7 +51,8 @@ public struct ConnectionTable {
         let header: SegmentHeader
     }
 
-    let limits: TableLimits
+    /// How many connections the table holds, and what each holds.
+    public let limits: TableLimits
     private let initialSequence: InitialSequence
 
     /// The ports that take connections.
@@ -141,6 +142,9 @@ public struct ConnectionTable {
 
     /// Where the connection is.
     public func state(of id: ConnectionID) -> ConnectionState { places[checked(id)].connection?.state ?? .closed }
+
+    /// How the connection ended, or nil while it has not.
+    public func ending(of id: ConnectionID) -> ConnectionEnding? { places[checked(id)].connection?.ending }
 
     /// How many more bytes may be written now.
     public func writableByteCount(of id: ConnectionID) -> Int {

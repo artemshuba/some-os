@@ -29,6 +29,9 @@ SETTLED = 0.4
 # How often a closed window is asked before it opens.
 PROBES = 3
 
+# The page the echo server reads into. What it holds waits there until the guest takes it to send back.
+ECHO_PAGE = 4096
+
 Segment = namedtuple("Segment", "source port sequence acknowledgment flags window options data")
 
 
@@ -337,7 +340,7 @@ def closed_window(client):
             probes.append(time.monotonic())
             client.window = 0 if len(probes) < PROBES else 65535
             client.send(ACK, at=out + sent)
-        check(sent <= 2 * BUFFER, "the guest takes more than its buffers hold")
+        check(sent <= 2 * BUFFER + ECHO_PAGE, "the guest takes more than its buffers and the echo's page hold")
 
     # The last pause is longer than the guest waits for an answer. Between probes it waits for none.
     for number, (one, other) in enumerate(zip(probes, probes[1:]), start=1):

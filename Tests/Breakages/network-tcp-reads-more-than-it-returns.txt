@@ -1,9 +1,9 @@
-why: Bytes read without room to send them back would be gone, and the stream would go on without them.
-file: Domains/Services/NetworkService/ConnectionTable+Echo.swift
+why: A write that the connection took only in part would count as done, and the rest of its bytes would be gone.
+file: Domains/Services/NetworkService/Streams+Requests.swift
 build: selftest-kernel-tcp
 test: test-tcp
 sign: tcp: wrong bytes
 --- old
-            switch read(from: connection, atMost: room, into: &buffer) {
+            if seat.writtenCount == seat.writeCount {
 --- new
-            switch read(from: connection, into: &buffer) {
+            if count < seat.writeCount || seat.writtenCount == seat.writeCount {

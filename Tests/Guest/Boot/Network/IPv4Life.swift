@@ -4,6 +4,7 @@
     import NetworkLink
     import NetworkService
     import Support
+    import Transport
     import someOS
 
     /// A new service and new channel endpoints accompany each driver life.
@@ -18,6 +19,7 @@
         private let outgoing = PageAccount(pageLimit: NetworkService.transmitCount)
         private let clock: DomainClock
         private let transport: TransportSettings?
+        private let server: StreamServerLink?
         private var questions: Sender<Bool>?
         private var progress: Receiver<NetworkProgress>?
 
@@ -29,10 +31,12 @@
         /// Whether the service has ended, or never began.
         var isOver: Bool { progress?.isAbandoned != false }
 
-        /// A life whose service lives by `clock`, and takes TCP connections if `transport` is there.
-        init(clock: DomainClock, transport: TransportSettings? = nil) {
+        /// A life whose service lives by `clock`, and takes TCP connections if `transport` is there, for
+        /// `server` if that is there too.
+        init(clock: DomainClock, transport: TransportSettings? = nil, server: StreamServerLink? = nil) {
             self.clock = clock
             self.transport = transport
+            self.server = server
         }
 
         /// Starts the consumer first so its link endpoints have a live owner at driver startup.
@@ -50,9 +54,16 @@
                 of: LinkReport.self, capacity: 1, senderHeldBy: driver.holder, receiverHeldBy: .kernel)
             let inquiry = DomainServices.makeChannel(
                 of: Bool.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
+            let grants = DomainServices.makeChannel(
+                of: ListenerGrant.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
+            if let grant = server?.nextGrant(), !grants.first.sendWithoutWaiting(grant) {
+                panic("net: listener transfer failed")
+            }
+
             let ports = DomainServices.makeChannel(
                 of: ServicePorts.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: client.holder)
-            guard ports.first.sendWithoutWaiting(Pair(Pair(rx.second, receipts.second), inquiry.second)) else {
+            let owner = Pair(inquiry.second, grants.second)
+            guard ports.first.sendWithoutWaiting(Pair(Pair(rx.second, receipts.second), owner)) else {
                 panic("net: ports transfer failed")
             }
 

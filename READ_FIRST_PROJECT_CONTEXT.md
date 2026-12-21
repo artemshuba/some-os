@@ -262,7 +262,7 @@ dedicated direct boot. A typed driver and its client exchange Ethernet frames on
 bounded channels. N2 connects the [IPv4 service](docs/architecture/Networking.md#ipv4-service)
 to this link with a controlled monotonic clock. The host checks ARP, ICMP Echo
 and UDP Echo on both sides of a driver restart. The service waits for events and deadlines and also
-takes TCP connections, which `make test-tcp` checks on the hardware clock with a scripted peer
+takes TCP connections for servers in other domains, through the Transport protocol. `make test-tcp` checks them on the hardware clock with a scripted peer
 and with ordinary sockets of the host.
 
 ### Software graphics
