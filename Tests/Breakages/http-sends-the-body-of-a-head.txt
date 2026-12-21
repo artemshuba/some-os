@@ -1,0 +1,9 @@
+why: A response to HEAD that carries the content would be read by the client as the start of another response.
+file: Domains/Services/StaticSite/SiteAnswer.swift
+build: site-kernel
+test: test-site
+sign: HEAD /
+--- old
+        let content = request.method == .head ? [] : resource.bytes
+--- new
+        let content = resource.bytes

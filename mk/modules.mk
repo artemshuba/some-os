@@ -38,7 +38,7 @@ PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOL
 # libraries alone (DOMAIN_CHECK).
 DRIVER_DOMAINS := Clock Entropy Disk Display Keyboard NetworkDevice
 DRIVER_DOMAINS_FOLDER := Domains/Drivers
-SERVICE_DOMAINS := Storage Compositor Terminal NetworkService Shell
+SERVICE_DOMAINS := Storage Compositor Terminal NetworkService StaticSite Shell
 SERVICE_DOMAINS_FOLDER := Domains/Services
 GUEST_DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Filler Checker Scribe Author Reader \
 	Hoarder Churner Streamer Inspector Replayer NetworkProbe StreamEcho StreamProbe Painter GraphicsDemo WakeLoad Sleeper
@@ -76,12 +76,13 @@ PRODUCT_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(PRODUCT_DOMAIN_GROUP
 DOMAIN_CHECK := Tools/check-domain.sh
 
 # domain-sources: the sources of the domain $(1). The terminal, compositor and graphics demonstration also
-# draw the console's glyphs, which the build generates.
+# draw the console's glyphs, and the web server serves the site's files, both of which the build generates.
 # Test peers compile under their own service's domain restrictions, outside Core.
 SESSION_PEERS := Terminal Compositor Shell
 session-peer = $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),$(if $(filter $(1),$(SESSION_PEERS)),Tests/Guest/Peers/$(1)Peer.swift))
 domain-sources = $(call session-peer,$(1)) $(sort $(wildcard $(DOMAIN_FOLDER_$(1))/*.swift)) \
-	$(if $(filter Terminal GraphicsDemo Compositor,$(1)),$(CONSOLE_BITMAP))
+	$(if $(filter Terminal GraphicsDemo Compositor,$(1)),$(CONSOLE_BITMAP)) \
+	$(if $(filter StaticSite,$(1)),$(SITE_CONTENT))
 
 # MARK: - Checks
 

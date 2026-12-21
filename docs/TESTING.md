@@ -196,8 +196,12 @@ child identifiers, page use and live heap at warmed stops. It checks device
 reset and IRQs before reusing the ports, then releases the ring pages and reports
 retained heap growth separately.
 
+`make test-site` boots the product's test build with a network card and checks its
+[web site](architecture/Networking.md#checks-of-the-site) from the host, through faults of the
+web server and the network driver, to the stop at `shutdown`.
+
 Run `make test-uefi-kernel` separately from the direct suite. It includes
-`test-keyboard`, `test-terminal` and `test-session`.
+`test-keyboard`, `test-terminal`, `test-session` and `test-site`.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
 record beside each `Core` object. Both the compiler arguments and the hashed dependencies

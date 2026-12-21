@@ -90,7 +90,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_font_and_its_packaged_license(self):
         self.assertEqual(plan(["Fonts/SwiftBird.txt"])[1:], (["lint", "test-console-host", "test-terminal"], 8))
-        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 34)
+        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 35)
 
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
@@ -102,10 +102,10 @@ class SelectionTests(unittest.TestCase):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
         self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 23)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 28)
+        self.assertEqual(count, 29)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 66)
+        self.assertEqual(count, 67)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -129,7 +129,7 @@ class SelectionTests(unittest.TestCase):
                      "Libraries/TCP/Connection/Connection.swift", "Tests/LibraryTests/TCP/ClosingTests.swift",
                      "Libraries/Ethernet/EthernetFrame.swift", "Tests/Network/wire.py",
                      "Tests/Guest/Boot/Network/NetworkLife.swift", "Tests/Guest/Boot/Network/NetworkObservations.swift",
-                     "Tests/Guest/Boot/Network/IPv4Demonstration.swift", "Tests/Guest/Boot/Network/IPv4Life.swift",
+                     "Tests/Guest/Boot/Network/IPv4Demonstration.swift",
                      "Tests/Guest/Boot/Network/TransportDemonstration.swift", "Tests/Network/tcp.py",
                      "Domains/Drivers/NetworkDevice/Adapter.swift",
                      "Domains/Services/NetworkService/NetworkService.swift",
@@ -137,20 +137,29 @@ class SelectionTests(unittest.TestCase):
                      "Protocols/Transport/ByteStream.swift", "Tests/Guest/Domains/StreamEcho/StreamEcho.swift",
                      "Tests/Guest/Domains/StreamProbe/StreamProbe.swift"):
             _, targets, count = plan([path])
-            self.assertEqual(count, 4)
-            self.assertTrue({"test-net", "test-tcp", "test-host", "test-hosted-seam"} <= set(targets))
+            self.assertEqual(count, 5)
+            self.assertTrue({"test-net", "test-tcp", "test-site", "test-host", "test-hosted-seam"} <= set(targets))
         for path in ("Kernel/Core/Devices/VirtioPort.swift", "Kernel/Drivers/Virtio/VirtioTransport.swift"):
             self.assertEqual(set(plan([path])[1]), planner["FULL"] | {"lint"})
 
-    def test_http_library_runs_its_host_tests_and_the_embedded_build(self):
+    def test_http_library_runs_its_host_tests_the_embedded_build_and_the_site(self):
         _, targets, count = plan(["Libraries/HTTP/RequestHeadParser.swift"])
-        self.assertEqual((set(targets), count), ({"lint", "test-host", "test-fixture", "test-hosted-seam"}, 0))
+        self.assertEqual((set(targets), count),
+                         ({"lint", "test-host", "test-fixture", "test-hosted-seam", "test-site"}, 1))
         self.assertEqual(plan(["Tests/LibraryTests/HTTP/ResponseHeadTests.swift"])[1:], (["lint", "test-host"], 0))
+
+    def test_the_site_and_the_lives_of_the_network_keep_their_consumers(self):
+        for path in ("Domains/Services/StaticSite/SiteSession.swift", "Site/index.html", "Tools/site-content.py"):
+            self.assertEqual(set(plan([path])[1]), {"lint", "test-fixture", "test-hosted-seam", "test-site"}, path)
+        self.assertEqual(plan(["Tests/UEFI/site.py"])[1:], (["lint", "test-site"], 1))
+        _, targets, count = plan(["System/Network/IPv4Life.swift"])
+        self.assertEqual((set(targets), count),
+                         ({"lint", "test-fixture", "test-hosted-seam", "test-net", "test-tcp", "test-site"}, 5))
 
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
                                   "Libraries/SomeGraphics/Path.swift", "Tools/LayerViewer/Canvas.swift"])
-        self.assertEqual(count, 21)
+        self.assertEqual(count, 22)
         for target in ("test-host", "test-hosted-seam", "test-net", "test-tcp", "test-graphics", "test-layers"):
             self.assertEqual(targets.count(target), 1)
 
@@ -162,11 +171,11 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Libraries/StoreTrace/TraceGenerator.swift"])[2], 1)
 
     def test_firmware_and_application_changes(self):
-        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 34)
+        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 35)
         _, targets, count = plan(["Runtime/Swift/output.c"])
-        self.assertEqual(count, 20)
+        self.assertEqual(count, 21)
         self.assertIn("test-swift-apps", targets)
-        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 20)
+        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 21)
         # Only the Swift programs' kernel carries the Swift test programs.
         self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
         # The bundle's check runs in every profile's boot, as shared code.

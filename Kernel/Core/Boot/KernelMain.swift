@@ -204,6 +204,13 @@ private func discoverMachine(
         } else {
             keyboard = nil
         }
+
+        #if EFI_KERNEL
+            // Both are optional: a machine without a network card has no network, and one without
+            // entropy no secrets for its connections.
+            let network = try? virtio.take(.network)
+            let entropy = try? virtio.take(.entropy)
+        #endif
     #else
         let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
         var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
@@ -216,7 +223,11 @@ private func discoverMachine(
     // Every device is claimed, so the memory, mapper and all, moves into the heap's state for good.
     KernelHeap.start(with: memory)
     BootTicks.start(tickDevices)
-    #if EFI_KERNEL || GRAPHICS_DEMO
+    #if EFI_KERNEL
+        return DiscoveredMachine(
+            console: console, memoryMiB: memoryMiB, keyboard: keyboard,
+            pointer: virtio.takePointer(), gpu: gpu, network: network, entropy: entropy)
+    #elseif GRAPHICS_DEMO
         return DiscoveredMachine(
             console: console, memoryMiB: memoryMiB, keyboard: keyboard,
             pointer: virtio.takePointer(), gpu: gpu)

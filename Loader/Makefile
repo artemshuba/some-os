@@ -35,12 +35,17 @@ IMAGE := $(OUT)/$(SYSTEM_NAME).img
 image: $(APP) $(PRODUCT)
 	python3 -I Tools/uefi-image.py $(APP) $(PRODUCT) $(IMAGE)
 
+# The host's loopback port for the guest's web site, and NETWORK=off for a machine without a network card.
+SITE_PORT ?= 8080
+NETWORK ?= on
+NETWORK_FLAGS := --site-port $(SITE_PORT) $(if $(filter off,$(NETWORK)),--no-network)
+
 # Run the current build on a fresh isolated disk.
 run-uefi: $(APP) $(PRODUCT)
-	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT)
+	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) $(NETWORK_FLAGS)
 
 run-keyboard: $(APP) $(PRODUCT)
-	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) --keyboard
+	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) --keyboard $(NETWORK_FLAGS)
 
 .PHONY: test-terminal
 test-terminal: $(APP) $(PRODUCT)
@@ -50,11 +55,16 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-site
 
 .PHONY: test-session
 test-session: $(APP)
 	python3 -I Tests/UEFI/session.py $(APP) build/session/kernel.elf
+
+# The web site of the product's test build, over QEMU's user network.
+.PHONY: test-site
+test-site: $(APP)
+	python3 -I Tests/UEFI/site.py $(APP) build/site/kernel.elf
 
 # Exercise the product on two RAM sizes, a reserved page and a broken handoff.
 test-uefi-memory: uefi-files $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI

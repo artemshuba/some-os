@@ -24,7 +24,19 @@ INTERACTIVE = {
     "System/Sessions/ShellHost.swift",
     "System/Sessions/ShellRights.swift",
 }
-DIRECT = {"System/Profiles/Direct.swift", "System/Startup/DisplayLives.swift", "System/Sessions/ShellRights.swift"}
+# Both compositions compile the lives of the network: the product starts them, and the network tests do.
+NETWORK = {
+    "System/Network/IPv4Life.swift",
+    "System/Network/ListenerSource.swift",
+    "System/Network/NetworkLives.swift",
+    "System/Network/NetworkStartup.swift",
+    "System/Network/ServiceSeeds.swift",
+    "System/Network/SiteLives.swift",
+    "System/Network/StreamServerLink.swift",
+}
+INTERACTIVE |= NETWORK
+DIRECT = {"System/Profiles/Direct.swift", "System/Startup/DisplayLives.swift", "System/Sessions/ShellRights.swift",
+          *NETWORK}
 
 
 def read(record):

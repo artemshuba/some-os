@@ -1,0 +1,10 @@
+why: A web server that started again after a fault would wait on a listener no service ever fills.
+file: System/Network/SiteLives.swift
+build: site-kernel
+test: test-site
+sign: web server: the site did not come back
+--- old
+            if count > 1 {
+                currentLife?.listen(to: link)
+            }
+--- new

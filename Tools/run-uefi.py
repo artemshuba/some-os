@@ -9,9 +9,16 @@ import tempfile
 
 FIRMWARE = Path("/opt/homebrew/share/qemu")
 
+# Where the guest serves its web site; the host forwards a port of its loopback interface alone to it.
+GUEST_SITE_PORT = 8080
+HOST = "127.0.0.1"
 
-def machine(root, disk, ram, *, serial, monitor, writable=False, keyboard=False, window=False, resolution=(1280, 720)):
-    """The same board and EFI variable template for interactive boots and integration tests."""
+
+def machine(root, disk, ram, *, serial, monitor, writable=False, keyboard=False, window=False, resolution=(1280, 720),
+            site_port=None):
+    """The same board and EFI variable template for interactive boots and integration tests. With `site_port`,
+    a network card on QEMU's user network, which reaches nothing outside and forwards that port of the host's
+    loopback interface to the guest's web site."""
     shutil.copyfile(FIRMWARE / "edk2-arm-vars.fd", root / "vars.fd")
     cmd = [
         "qemu-system-aarch64", "-machine", "virt,gic-version=2,acpi=off",
@@ -29,6 +36,10 @@ def machine(root, disk, ram, *, serial, monitor, writable=False, keyboard=False,
         cmd.extend(["-device", f"virtio-gpu-device,xres={width},yres={height}"])
     if keyboard:
         cmd.extend(["-device", "virtio-keyboard-device"])
+    if site_port is not None:
+        forward = f"hostfwd=tcp:{HOST}:{site_port}-:{GUEST_SITE_PORT}"
+        cmd.extend(["-netdev", f"user,id=net,restrict=on,ipv6=off,{forward}",
+                    "-device", "virtio-net-device,netdev=net"])
     return cmd
 
 
@@ -38,6 +49,9 @@ def main():
     parser.add_argument("kernel")
     parser.add_argument("--keyboard", action="store_true", help="capture keys in the QEMU window")
     parser.add_argument("--resolution", default=os.environ.get("RESOLUTION", "1280x720"), help="initial scanout in WIDTHxHEIGHT pixels")
+    parser.add_argument("--site-port", type=int, default=GUEST_SITE_PORT,
+                        help="the host's loopback port for the web site")
+    parser.add_argument("--no-network", action="store_true", help="boot without a network card")
     args = parser.parse_args()
     try:
         width, height = map(int, args.resolution.split("x"))
@@ -49,10 +63,13 @@ def main():
         root = Path(work)
         disk = root / "boot.img"
         subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", args.loader, args.kernel, disk], check=True)
+        site_port = None if args.no_network else args.site_port
         cmd = machine(root, disk, 256, serial="stdio", monitor="none", keyboard=args.keyboard, window=args.keyboard,
-                      resolution=(width, height))
+                      resolution=(width, height), site_port=site_port)
         if args.keyboard:
             print("Type in the QEMU window. Serial output is mirrored here.", flush=True)
+        if site_port is not None:
+            print(f"The site is at http://{HOST}:{site_port}/ once the guest says it is online.", flush=True)
         return subprocess.call(cmd, cwd=root)
 
 

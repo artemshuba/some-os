@@ -61,7 +61,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | Command | What it does |
 |---|---|
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
-| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. |
+| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. The guest's web site is at http://127.0.0.1:8080/; `NETWORK=off` boots without a network card. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
 | `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
 | `make run-desktop` | Opens Terminal and System at 1280×720. Override with `RESOLUTION=1920x1080`. Try `about` and `version`, drag a title or a lower right corner, and use the bottom strip to restore windows. |
@@ -82,6 +82,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make run-display` | As `make run`, with QEMU's screen in a window and a kernel built to keep the last frame, the Swift bird and its full bar, on it for thirty seconds instead of one; resize the window to see the whole screen (docs/TRAPS.md); it closes when the kernel powers off. |
 | `make test-net` | Checks VirtIO Net, ARP, ICMP and UDP over loopback, including overload, expiry and restart. |
 | `make test-tcp` | Checks TCP connections to the network service with a scripted peer and with sockets of the host, across a driver fault. |
+| `make test-site` | Serves the product's web site to a host client, through faults of the web server and the network driver, and stops it at `shutdown`. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected PHASE=dev` | Run development checks for the changed areas. Add `BASE=HEAD` for uncommitted edits only. |
@@ -263,7 +264,8 @@ bounded channels. N2 connects the [IPv4 service](docs/architecture/Networking.md
 to this link with a controlled monotonic clock. The host checks ARP, ICMP Echo
 and UDP Echo on both sides of a driver restart. The service waits for events and deadlines and also
 takes TCP connections for servers in other domains, through the Transport protocol. `make test-tcp` checks them on the hardware clock with a scripted peer
-and with ordinary sockets of the host.
+and with ordinary sockets of the host. The interactive product serves a [web site](docs/architecture/Networking.md#web-site)
+on port 8080 when the machine has a network card, and `make test-site` checks it through faults.
 
 ### Software graphics
 

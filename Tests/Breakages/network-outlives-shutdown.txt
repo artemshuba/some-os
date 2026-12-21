@@ -1,0 +1,9 @@
+why: A machine that powers off with the network running gives back nothing its domains hold, and nobody would know.
+file: System/Profiles/Interactive.swift
+build: site-kernel
+test: test-site
+sign: at shutdown:
+--- old
+        network?.stop(writingTo: &console)
+--- new
+        _ = network

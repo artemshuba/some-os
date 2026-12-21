@@ -18,6 +18,14 @@ struct DiscoveredMachine: ~Copyable {
 
         /// Optional monitor for the persistent console.
         let gpu: VirtioDomainDevice?
+
+        #if EFI_KERNEL
+            /// The network card, when present: the system then serves its web site.
+            let network: VirtioDomainDevice?
+
+            /// The entropy device, which the network's secrets come from; without it there is no network.
+            let entropy: VirtioDomainDevice?
+        #endif
     #else
         /// Only the dedicated network profile starts a driver.
         let network: VirtioDomainDevice?

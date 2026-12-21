@@ -43,10 +43,15 @@ enum SystemProfile {
         #endif
 
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
+        let network = NetworkStartup.start(network: machine.network, entropy: machine.entropy, writingTo: &port)
         var session = BootSession(
             port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display)
         ShellHost.run(Shell.self, rights: .interactive, on: &session)
-        _ = session.finish()
+
+        // The network ends before the machine: its domains give back what they hold, and the site's port
+        // stops answering.
+        var console = session.finish()
+        network?.stop(writingTo: &console)
         powerOff()
     }
 }

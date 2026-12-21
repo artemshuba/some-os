@@ -1,4 +1,4 @@
-#if SELFTEST_NET || SELFTEST_TCP
+#if EFI_KERNEL || SELFTEST_NET || SELFTEST_TCP
     import IPv4
     import NetworkDevice
     import NetworkLink

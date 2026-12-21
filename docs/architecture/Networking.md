@@ -3,10 +3,10 @@
 [Architecture](../ARCHITECTURE.md) · [Drivers](Drivers.md) · [Domains](Domains.md)
 
 The direct network self-test starts one optional interface and a test peer. It checks
-the Ethernet link and then connects the IPv4 service. Regular direct and EFI profiles
-require no network device.
-Run `make test-net` to boot twice with different device orders and MAC addresses, and
-`make test-tcp` for TCP connections to the service.
+the Ethernet link and then connects the IPv4 service. The interactive EFI product starts the same
+service and a [web site](#web-site) when the machine has a network card; no profile requires one.
+Run `make test-net` to boot twice with different device orders and MAC addresses,
+`make test-tcp` for TCP connections to the service, and `make test-site` for the site.
 
 ## From the device tree to a frame
 
@@ -210,7 +210,8 @@ request per connection. Run `make test-host FILTER=HTTPTests` for the tests.
 link: ARP, ICMP Echo, UDP Echo, and TCP streams for servers in other domains when its grant has
 [TransportSettings](../../Domains/Services/NetworkService/TransportSettings.swift). The settings reject
 a TCP payload limit above 1460 bytes so that both headers and the payload fit the 1500-byte MTU.
-Only the driver has the device capability. Normal boots have no network service.
+Only the driver has the device capability. Of the normal boots, only the interactive EFI product starts a
+network service, and only when the machine has a network card.
 
 One task changes the interface and the connections. Relay tasks pass the driver's frames, its
 receipts, the owner's questions and listeners, and what servers ask of their streams into one
@@ -282,7 +283,7 @@ these streams. It runs in a typed domain of its own and serves one stream per ta
 
 `make test-net` runs the service after the Ethernet tests, on a
 [clock](../../Tests/Guest/Boot/Network/IPv4Demonstration.swift) the boot thread sets, with
-10.0.2.15/24 and gateway 10.0.2.2. [IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wires a
+10.0.2.15/24 and gateway 10.0.2.2. [IPv4Life](../../System/Network/IPv4Life.swift) wires a
 fresh driver to it. The [independent peer](../../Tests/Network/ipv4.py) sends UDP before any ARP to
 prove that each life starts cold. It answers the resulting query, requests the guest's address, sends
 a bad UDP checksum, then checks an odd-length ping and a 1472-byte UDP echo. The boot thread advances
@@ -347,3 +348,59 @@ verdict rests on the bytes that come back and on the end of the stream:
 
 This boot does not see the segments, so it cannot tell a retransmission from a slow answer. Nor does it
 measure speed: both ends and the emulated machine share the host's processors.
+
+## Web site
+
+When the machine has a network card, the interactive EFI product serves a small site on TCP port 8080
+beside the shell. `make run-uefi` and `make run-keyboard` give QEMU a card on its user network, with
+`restrict=on`, which reaches nothing outside, and forward port 8080 of the host's loopback interface to
+the guest: the site is at <http://127.0.0.1:8080/>. `SITE_PORT=` picks another port of the host, and
+`NETWORK=off` boots without a card, as before.
+
+[NetworkStartup](../../System/Network/NetworkStartup.swift) starts it on the boot thread after the display.
+It takes the network card and the entropy device, whose [seed](../../System/Network/ServiceSeeds.swift)
+becomes the machine's key, and prints `network online` or `network unavailable`; without a card it prints
+nothing. Two supervisors run the rest:
+
+- The **network driver** gets a new [service](../../System/Network/NetworkLives.swift) in each life, at
+  10.0.2.15/24 with gateway 10.0.2.2, on the hardware clock. Each life's TCP secret is SipHash of the
+  life's number under the machine's key, so no two lives share one.
+- The **web server**, [StaticSite](../../Domains/Services/StaticSite/StaticSite.swift), runs in a domain
+  of its own. [SiteLives](../../System/Network/SiteLives.swift) hands each of its lives a new listener on
+  port 8080 in the service under way, a clock and an account of four pages per connection. A server that
+  starts again listens in the same life of the service; a service that starts again takes the server's
+  listener with it.
+
+The server reads each request's head with the [HTTP library](#http-library), in a task of its own, and
+waits 10 seconds for it: a client that sends less gets `408 Request Timeout`. It answers `GET` and `HEAD`
+for the site's files, `404` for any other path, `405` for other methods and the library's status for a
+refused head. Each response has its length and closes the connection, so the server never reads a
+second request on one. It then reads what the client still sends for two seconds, or 64 KiB, before it
+lets the stream go, so that the client sees the whole response and not a reset.
+
+The site is part of the server's code. [Tools/site-content.py](../../Tools/site-content.py) compiles the
+files of [Site/](../../Site/) into a Swift function the server's domain builds with, and draws the Swift
+bird of the boot panel as a PNG. A domain cannot hold an array literal in a global constant, so each file
+is the body of a function.
+
+`shutdown` stops the network after the shell: the driver stops, the service ends with it, the server's
+listener ends and the server finishes its connections. The kernel then prints how many lives each had and
+whether all of the server's pages came back, before it powers off.
+
+### Checks of the site
+
+`make test-site` boots a test build of the product, whose server also takes `/test/fault-site`, which
+faults the server, and `/test/fault-link`, which has the kernel arm a fault of the driver at its next
+transmission and waits until it is armed. Either breaks before the response, so the client knows that
+the next request goes to the new life. Its [host client](../../Tests/UEFI/site.py) talks to the forwarded
+port and checks that:
+
+- each file comes whole, with its type and length, and `HEAD` gives the same fields without content;
+- a request split anywhere, one byte at a time included, gets the same answer;
+- each refused request gets its status: 400, 404, 405, 413, 414, 431, 501 and 505;
+- a client that sends nothing gets 408 after 10 seconds, while eight others are served meanwhile;
+- neither request that breaks something gets a response, and after each the site answers again and the
+  shell still does;
+- `shutdown` reports two lives of each and all pages back, and the port then refuses connections.
+
+The other EFI tests boot without a network card, and check that the product behaves as before.
