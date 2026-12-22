@@ -14,11 +14,13 @@ final class FrameRelay: Sendable {
     /// Runs until the driver or the main task is gone.
     func listen() async {
         while let frame = try? await frames.receive() {
-            guard (try? await events.send(Pair(.frame, consume frame))) != nil else {
+            let range = frame.first
+
+            guard (try? await events.send(NetworkEventKind.frame(range).event(page: frame.second))) != nil else {
                 return
             }
         }
 
-        try? await events.send(Pair(.closed, nil))
+        try? await events.send(NetworkEventKind.closed.event())
     }
 }

@@ -1,0 +1,12 @@
+why: A client that never ends its request would hold a connection of the server, and its pages, for good.
+file: Domains/Services/StaticSite/SiteSession.swift
+build: site-kernel
+test: test-site
+sign: silent client: no answer
+--- old
+                bytes = try await stream.read(using: tools.allowance, until: deadline, on: tools.clock)
+            } catch .timedOut {
+--- new
+                bytes = try await stream.read(using: tools.allowance)
+                _ = deadline
+            } catch .timedOut {

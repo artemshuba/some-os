@@ -1,4 +1,4 @@
-#if SELFTEST_TCP
+#if EFI_KERNEL || SELFTEST_TCP
     import Entropy
     import Support
     import TCP

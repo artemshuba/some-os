@@ -1,0 +1,9 @@
+why: A request that gives both a length and a transfer coding could carry a second request the server would read as content, or the reverse.
+file: Libraries/HTTP/FieldSummary.swift
+build: build-host-tests
+test: test-host FILTER=HTTPTests
+sign: Test contentIsRefusedBeforeTheRequestIsServed() recorded an issue
+--- old
+        if hasTransferCoding { return contentLength == nil ? .notImplemented : .badRequest }
+--- new
+        if hasTransferCoding, contentLength == nil { return .notImplemented }

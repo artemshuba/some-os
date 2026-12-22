@@ -3,10 +3,10 @@
 [Architecture](../ARCHITECTURE.md) · [Drivers](Drivers.md) · [Domains](Domains.md)
 
 The direct network self-test starts one optional interface and a test peer. It checks
-the Ethernet link and then connects the IPv4 service. Regular direct and EFI profiles
-require no network device.
-Run `make test-net` to boot twice with different device orders and MAC addresses, and
-`make test-tcp` for TCP connections to the service.
+the Ethernet link and then connects the IPv4 service. The interactive EFI product starts the same
+service and a [web site](#web-site) when the machine has a network card; no profile requires one.
+Run `make test-net` to boot twice with different device orders and MAC addresses,
+`make test-tcp` for TCP connections to the service, and `make test-site` for the site.
 
 ## From the device tree to a frame
 
@@ -136,8 +136,8 @@ The layer below verifies the checksum, which covers the IP addresses, before it 
 leaves. Give the table every segment that has come, then take `nextSegment` until it returns nil and
 schedule the next wake-up from `nextDeadline`. A segment that was taken counts as sent. So ask
 `nextDestination` first, and `postponeNext` while the way there is unknown: the connection waits without
-losing time until `resumePostponed`. `nextChange` names the connections that need their owner, and each is
-the owner's until `release`.
+losing time until `resumePostponed`. A connection whose peer has answered waits until `accept` gives it to
+an owner, who has it until `release`. `nextChange` names the accepted connections that need their owner.
 
 - **Losses.** The wait for an answer follows RFC 6298: one second at least, doubled each time up to 60.
   Three duplicate acknowledgments repair a loss sooner (RFC 5681 and 6582). The first retry deadline
@@ -154,6 +154,10 @@ the owner's until `release`.
   gives its buffers back and leaves a record. The oldest record makes room for a new one.
   Expiry precedes lookup even when a receive batch runs before the timer. Only a repeat of the
   original FIN extends the wait. Releasing unread data sends a reset even if the data carried FIN.
+- **Ports.** Each listening port has a limit of its own for the places its connections hold, accepted or
+  not. So an owner that accepts nothing fills its own port, as long as the limits together fit the table.
+  The places for half-open connections are shared by all ports. A port that stops listening resets what
+  nobody has accepted, and the accepted connections go on.
 - **Cost.** A keyed hash finds a connection and a heap the next deadline, so neither grows with the
   number of connections as a search would. Connections take turns to send, one segment each.
 - **Initial numbers.** They follow a clock of 4 µs and SipHash-2-4 over both ends (RFC 6528). The
@@ -180,17 +184,38 @@ segments are lost, repeated and reordered, the same way for the same seed. In th
 the sequence numbers pass 2³² in every exchange. Several cases follow the conformance tests of
 [gVisor](https://github.com/google/gvisor/tree/master/test/packetimpact/tests) (Apache License 2.0).
 
+## HTTP library
+
+[RequestHeadParser](../../Libraries/HTTP/RequestHeadParser.swift) reads the head of one request a byte at
+a time, as the bytes of a stream come, and keeps one line at most. It checks the head against
+[RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html) before anything it asks for is done, and refuses
+it with a status:
+
+- 400 for a malformed request line or field line, a bare CR, a folded line, whitespace before a colon,
+  a missing or repeated `Host` in HTTP/1.1, and `Content-Length` together with `Transfer-Encoding`.
+  The last could let a peer smuggle a second request past a proxy that frames the content differently.
+- 413 for content, 501 for a transfer coding, 505 for a major version other than 1.
+- 414 for a request line and 431 for a head longer than its
+  [RequestLimits](../../Libraries/HTTP/RequestLimits.swift), 2 KiB and 8 KiB by default.
+
+A complete [RequestHead](../../Libraries/HTTP/RequestHead.swift) gives the method, the path without its
+query, and the version. An absolute-form target is reduced to its path, as a server must accept it.
+[ResponseHead](../../Libraries/HTTP/ResponseHead.swift) writes the status line, the type and the length
+of the content in bytes, `Allow` for 405 and `Connection: close`: a server of this library answers one
+request per connection. Run `make test-host FILTER=HTTPTests` for the tests.
+
 ## IPv4 service
 
 [NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) owns the addresses of one
-link: ARP, ICMP Echo, UDP Echo, and TCP Echo when its grant has
+link: ARP, ICMP Echo, UDP Echo, and TCP streams for servers in other domains when its grant has
 [TransportSettings](../../Domains/Services/NetworkService/TransportSettings.swift). The settings reject
 a TCP payload limit above 1460 bytes so that both headers and the payload fit the 1500-byte MTU.
-Only the driver has the device capability. Normal boots have no network service.
+Only the driver has the device capability. Of the normal boots, only the interactive EFI product starts a
+network service, and only when the machine has a network card.
 
-One task changes the interface and the connections. Three relay tasks pass the driver's frames, its
-receipts and the owner's questions into one [event](../../Domains/Services/NetworkService/NetworkEvent.swift)
-channel. The main task sends what there is to send, then waits for an event until the nearest deadline
+One task changes the interface and the connections. Relay tasks pass the driver's frames, its
+receipts, the owner's questions and listeners, and what servers ask of their streams into one
+[event](../../Domains/Services/NetworkService/NetworkEvent.swift) channel. The main task sends what there is to send, then waits for an event until the nearest deadline
 of a request or a connection, on the [clock](Domains.md) of its grant. An idle service does not wake.
 It takes up to eight events before it sends again, so that one acknowledgment answers a burst.
 
@@ -209,9 +234,8 @@ It takes up to eight events before it sends again, so that one acknowledgment an
 - **Keys.** The 16-byte secret behind the initial numbers comes from the entropy device and is new in each
   life. [Entropy](../../Domains/Drivers/Entropy/Entropy.swift) sends one
   [seed](../../Domains/Drivers/Entropy/EntropySeed.swift) and clears the page it came in.
-- **Echo.** [ConnectionTable+Echo](../../Domains/Services/NetworkService/ConnectionTable+Echo.swift)
-  reads only as much as can be written back. A peer that takes nothing finds the window closed.
-  A datagram from port 7 gets no answer, since two echo services would answer each other for ever.
+- **Streams.** Servers reach their connections through [streams](#streams-to-servers). A datagram
+  from port 7 gets no answer, since two echo services would answer each other for ever.
 - **End.** A closed link ends the service, and with it every connection. The next life knows none of them
   and answers their segments with a reset.
 - **Counts.** The owner asks on a channel and gets one
@@ -219,13 +243,47 @@ It takes up to eight events before it sends again, so that one acknowledgment an
 
 [NetworkStack](../../Domains/Services/NetworkService/NetworkStack.swift) accepts Ethernet broadcasts and
 frames for its own station. The interface tracks 32 neighbors and holds four UDP or ICMP packets. No
-sockets, active opens, DHCP, DNS or IPv4 fragment reassembly are provided.
+active opens, DHCP, DNS or IPv4 fragment reassembly are provided.
+
+### Streams to servers
+
+A server in another domain listens through the [Transport](../../Protocols/Transport/) protocol. The owner
+of the service makes a channel of offers, sends the server a
+[StreamListener](../../Protocols/Transport/StreamListener.swift) on it and the service a
+[ListenerGrant](../../Protocols/Transport/ListenerGrant.swift) with the port and its connection limit.
+The service clamps the limit to its table. Both are new in each life, so no stream outlives its service:
+when the service ends, the server's next `accept` fails, and it waits for the next listener.
+
+- **Offers.** The server pays for its streams. A waiting `accept` makes two channels and offers their ends
+  to the service: requests with room for one per lane and replies with room for four. The service binds
+  an offer to the next accepted connection and answers with the peer's address. The offer stands across
+  a cancelled or timed-out `accept`.
+- **Pages.** A [ByteStream](../../Protocols/Transport/ByteStream.swift) reads by sending an empty page
+  of its own and getting it back filled, and writes by lending a full one. The service holds at most one
+  page per lane and gives every page back. A read waits until the write before it has gone, so a peer that
+  does not read stops its own stream and no other.
+- **Interruption.** Cancellation and a deadline end only the wait. The answer stays on its lane, and
+  the next operation there takes it first. A write waits for the one before it. If that wait is
+  interrupted, the stream keeps the new bytes, `hasUnsentBytes` says so, and `flush()` sends them. No
+  write may come before, since the stream holds one page of them at most.
+- **End.** `finish()` sends a FIN once every byte is out. After cancellation a retry collects the
+  pending answer without sending another finish request. Once the service has replied to both the
+  final read and the finish, it releases the stream even if the server still holds its handle.
+  TCP retains the connection until it is done. A stream dropped without a finish, a reply that finds
+  the server's channel full, or a request out of turn resets that connection alone. A server that fails
+  drops its streams, so its peers get a reset, never an end that looks whole.
+- **Restarts.** A grant for a port that has a listener replaces it, so a server that starts again gets a
+  new listener in the same life of the service. The old listener's end may come after the new grant,
+  and closes nothing of the new one.
+
+[StreamEcho](../../Tests/Guest/Domains/StreamEcho/StreamEcho.swift) is the echo service (RFC 862) on
+these streams. It runs in a typed domain of its own and serves one stream per task, with a page each.
 
 ### Checks over a set clock
 
 `make test-net` runs the service after the Ethernet tests, on a
 [clock](../../Tests/Guest/Boot/Network/IPv4Demonstration.swift) the boot thread sets, with
-10.0.2.15/24 and gateway 10.0.2.2. [IPv4Life](../../Tests/Guest/Boot/Network/IPv4Life.swift) wires a
+10.0.2.15/24 and gateway 10.0.2.2. [IPv4Life](../../System/Network/IPv4Life.swift) wires a
 fresh driver to it. The [independent peer](../../Tests/Network/ipv4.py) sends UDP before any ARP to
 prove that each life starts cold. It answers the resulting query, requests the guest's address, sends
 a bad UDP checksum, then checks an odd-length ping and a 1472-byte UDP echo. The boot thread advances
@@ -250,25 +308,101 @@ packet. In the first life it checks that:
 - with the table full and no progress queries, the first SYN after a timeout takes the freed place;
 - the stream ends in order after the peer's FIN.
 
-[TransportDemonstration](../../Tests/Guest/Boot/Network/TransportDemonstration.swift) then has the driver
-fault on its next transmission with a connection open. The second life gets a new key, asks for the peer
-twice before it is answered, resets the old connection and carries a new one. After a planned stop all
-pages, slots, stacks and waits must be back. The guest also checks that the settings reject a configured
-TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot thread sees
-in the service's counts. The echo closes only after its peer, so TIME-WAIT is covered by the host tests
-alone, as is the expiry of a neighbor during a stream.
+The answers come from servers in domains of their own, which
+[StreamServers](../../Tests/Guest/Boot/Network/StreamServers.swift) starts once and hands a new listener
+in each life: StreamEcho on port 7, and on port 2007
+[StreamProbe](../../Tests/Guest/Domains/StreamProbe/StreamProbe.swift), which does what the first four
+bytes of a stream ask and writes what it saw in notes for the boot thread. With them the peer checks that:
 
-In the second boot the clients are [ordinary sockets of the host](../../Tests/Network/host-client.py). QEMU's
-user network forwards one loopback port to port 7 of the guest, and with `restrict=on` nothing else
-passes. QEMU accepts the host's connection itself and opens another one to the guest, so the guest's peer
-is the TCP of libslirp. A successful `connect` proves nothing. The verdict rests on the bytes that come
-back and on the end of the stream:
+- retaining finished streams up to the port limit still lets the next client connect;
+- cancelling a finish while a controlled service holds its reply lets the next caller take that reply;
+- a read that ran out of time leaves the bytes that came later to the next read, whole and in order;
+- writes to a closed window that run out of time, after their bytes went and before, lose none of them and
+  send none twice;
+- a port whose server never accepts takes connections up to its own limit only, and other ports go on;
+- a server that breaks the rules has that connection reset, and nothing else;
+- a server that fails in the middle of a stream has it reset, not ended, and its next life listens
+  on the same port in the same life of the service;
+- an accept, a read and a write that wait when the driver faults all end, and a stream of the old life
+  gets nothing more.
+
+The boot thread then has the driver fault on its next transmission with connections open. The second
+life gets a new key, asks for the peer twice before it is answered, resets the old connection and
+carries a new one. After a planned stop the servers must end by themselves with all their pages back,
+and all pages, slots, stacks and waits must be back. The guest also checks that the settings reject a
+configured TCP payload limit of 1461 bytes. The peer ends each life with a UDP datagram, which the boot
+thread sees in the service's counts. The probe's stream to a closed window enters TIME-WAIT, but only
+the host tests see it end, and the expiry of a neighbor during a stream.
+
+In the second boot the clients are [ordinary sockets of the host](../../Tests/Network/host-client.py).
+QEMU's user network forwards one loopback port to port 7 of the guest and another to the probe's port,
+and with `restrict=on` nothing else passes. QEMU accepts the host's connection itself and opens another
+one to the guest, so the guest's peer is the TCP of libslirp. A successful `connect` proves nothing. The
+verdict rests on the bytes that come back and on the end of the stream:
 
 - a client writes and reads 1 MiB at the same time, closes its writing side and gets every byte and the end;
-- a client that does not read stops its own stream. Another one exchanges 1 MiB meanwhile, and the first
-  loses nothing once it reads;
+- a client that does not read stops its own stream. Another one exchanges 1 MiB meanwhile with the same
+  server and a third with the probe, and the first loses nothing once it reads;
 - four connections opened at once each get their own stream back;
 - a connection that is open when the driver faults ends in the next life, and a new one works.
 
 This boot does not see the segments, so it cannot tell a retransmission from a slow answer. Nor does it
 measure speed: both ends and the emulated machine share the host's processors.
+
+## Web site
+
+When the machine has a network card, the interactive EFI product serves a small site on TCP port 8080
+beside the shell. `make run-uefi` and `make run-keyboard` give QEMU a card on its user network, with
+`restrict=on`, which reaches nothing outside, and forward port 8080 of the host's loopback interface to
+the guest: the site is at <http://127.0.0.1:8080/>. `SITE_PORT=` picks another port of the host, and
+`NETWORK=off` boots without a card, as before.
+
+[NetworkStartup](../../System/Network/NetworkStartup.swift) starts it on the boot thread after the display.
+It takes the network card and the entropy device, whose [seed](../../System/Network/ServiceSeeds.swift)
+becomes the machine's key, and prints `network online` or `network unavailable`; without a card it prints
+nothing. Two supervisors run the rest:
+
+- The **network driver** gets a new [service](../../System/Network/NetworkLives.swift) in each life, at
+  10.0.2.15/24 with gateway 10.0.2.2, on the hardware clock. Each life's TCP secret is SipHash of the
+  life's number under the machine's key, so no two lives share one.
+- The **web server**, [StaticSite](../../Domains/Services/StaticSite/StaticSite.swift), runs in a domain
+  of its own. [SiteLives](../../System/Network/SiteLives.swift) hands each of its lives a new listener on
+  port 8080 in the service under way, a clock and an account of four pages per connection. A server that
+  starts again listens in the same life of the service; a service that starts again takes the server's
+  listener with it.
+
+The server reads each request's head with the [HTTP library](#http-library), in a task of its own, and
+waits 10 seconds for it: a client that sends less gets `408 Request Timeout`. It answers `GET` and `HEAD`
+for the site's files, `404` for any other path, `405` for other methods and the library's status for a
+refused head. A HEAD response omits the body even on errors and timeouts, preserving the length of
+the corresponding GET. Each response closes the connection, so the server never reads a
+second request on one. It then reads what the client still sends for two seconds, or 64 KiB, before it
+lets the stream go, so that the client sees the whole response and not a reset.
+
+The site is part of the server's code. [Tools/site-content.py](../../Tools/site-content.py) compiles the
+files of [Site/](../../Site/) into a Swift function the server's domain builds with, and draws the Swift
+bird of the boot panel as a PNG. A domain cannot hold an array literal in a global constant, so each file
+is the body of a function.
+
+`shutdown` stops the network after the shell: the driver stops, the service ends with it, the server's
+listener ends and the server finishes its connections. After releasing the supervisors and the network
+port, the kernel checks buffer pages, slots and thread stacks against their counts before the interactive
+services started. It reports the result together with the service and server checks and the life counts.
+
+### Checks of the site
+
+`make test-site` boots a test build of the product, whose server also takes `/test/fault-site`, which
+faults the server, and `/test/fault-link`, which has the kernel arm a fault of the driver at its next
+transmission and waits until it is armed. Either breaks before the response, so the client knows that
+the next request goes to the new life. Its [host client](../../Tests/UEFI/site.py) talks to the forwarded
+port and checks that:
+
+- each file comes whole, with its type and length, and HEAD omits content on success and refusal;
+- a request split anywhere, one byte at a time included, gets the same answer;
+- each refused request gets its status: 400, 404, 405, 413, 414, 431, 501 and 505;
+- a silent client and an incomplete HEAD each get 408 while eight other requests complete;
+- neither request that breaks something gets a response, and after each the site answers again and the
+  shell still does;
+- `shutdown` reports two lives of each and all pages back, and the port then refuses connections.
+
+The other EFI tests boot without a network card, and check that the product behaves as before.

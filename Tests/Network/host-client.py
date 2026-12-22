@@ -15,8 +15,10 @@ wire = runpy.run_path(str(here.with_name("wire.py")))
 scenario = runpy.run_path(str(here.with_name("scenario.py")))
 check, HOST = scenario["check"], wire["HOST"]
 
-# The service's address and port in the user network, whose own host is 10.0.2.2.
-GUEST, ECHO = "10.0.2.15", 7
+# The service's address and the ports of its two servers in the user network, whose own host is 10.0.2.2.
+GUEST, ECHO, PROBE = "10.0.2.15", 7, 2007
+# What has the stream probe send back every byte.
+PROBE_ECHO = b"ECHO"
 
 # A stream far longer than the guest's window of 5,840 bytes and all buffers on its way.
 LONG, SHORT = 1 << 20, 1 << 16
@@ -139,12 +141,15 @@ def long_stream(machine, port):
     check(client.sent_at_first_echo < LONG, "nothing came back before all was written")
 
 
-def idle_reader(machine, port):
-    """A client that does not read stops its own stream, and no other. It loses nothing of it."""
+def idle_reader(machine, port, probe):
+    """A client that does not read stops its own stream, and no other of its server or of another one. It
+    loses nothing of it."""
     idle = Client(machine, port, secrets.token_bytes(ENDLESS), reads=False)
     wait(machine, lambda: time.monotonic() - idle.moved > STOPPED, "the stop of a stream that nobody reads")
     check(0 < idle.sent < ENDLESS, f"the stream that nobody reads took {idle.sent} bytes")
     complete(machine, [Client(machine, port, secrets.token_bytes(LONG))], "a stream beside an idle reader")
+    complete(machine, [Client(machine, probe, PROBE_ECHO + secrets.token_bytes(LONG))],
+             "a stream to another server beside an idle reader")
     idle.resume()
     complete(machine, [idle], "the stream of the idle reader")
 
@@ -155,10 +160,11 @@ def end_life(port):
         sender.sendto(b"done", (HOST, port))
 
 
-def converse(machine, port):
+def converse(machine, ports):
+    port, probe = ports
     machine.mark("tcp: ready 1")
     long_stream(machine, port)
-    idle_reader(machine, port)
+    idle_reader(machine, port, probe)
     complete(machine, [Client(machine, port, secrets.token_bytes(LONG // TOGETHER)) for _ in range(TOGETHER)],
              f"{TOGETHER} streams at once")
 
@@ -193,15 +199,21 @@ def free_port():
         return stream.getsockname()[1]
 
 
-def run(qemu, kernel, point, flags, order, talk):
-    """Boot the kernel with its interface on QEMU's user network, where only the echo port can be reached."""
+def run(qemu, kernel, point, flags, order, talk, domain_faults):
+    """Boot the kernel with its interface on QEMU's user network, where only the ports of the echo and of
+    the probe can be reached."""
     folder, mac = wire["prepare"](kernel, "host-client", order)
     for attempt in range(wire["ATTEMPTS"]):
         try:
-            port = free_port()
-            forwards = ",".join(f"hostfwd={kind}:{HOST}:{port}-{GUEST}:{ECHO}" for kind in ("tcp", "udp"))
-            wire["boot"](qemu, kernel, point, flags, order, f"user,id=wire,restrict=on,ipv6=off,{forwards}", mac,
-                         folder, lambda process: talk(scenario["Scenario"](process, folder), port))
+            port, probe = free_port(), free_port()
+            if port == probe:
+                raise FileExistsError("the same port twice")
+            forwards = [f"hostfwd={kind}:{HOST}:{port}-{GUEST}:{ECHO}" for kind in ("tcp", "udp")]
+            forwards.append(f"hostfwd=tcp:{HOST}:{probe}-{GUEST}:{PROBE}")
+            wire["boot"](qemu, kernel, point, flags, order,
+                         f"user,id=wire,restrict=on,ipv6=off,{','.join(forwards)}", mac,
+                         folder, lambda process: talk(scenario["Scenario"](process, folder), (port, probe)),
+                         domain_faults)
         except FileExistsError:
             if attempt == wire["ATTEMPTS"] - 1:
                 raise

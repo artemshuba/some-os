@@ -4,6 +4,6 @@ build: selftest-kernel-tcp
 test: test-tcp
 sign: tcp: no answer to a SYN
 --- old
-            connections?.resumePostponed()
+            streams?.table.resumePostponed()
 --- new
-            _ = connections?.nextDeadline
+            _ = streams?.table.nextDeadline

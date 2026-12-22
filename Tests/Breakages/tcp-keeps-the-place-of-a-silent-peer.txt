@@ -4,6 +4,7 @@ build: build-host-tests
 test: test-host FILTER=TCPTests
 sign: Test aPlaceComesBackWhenNobodyAnswers() recorded an issue
 --- old
-            places[slot].isReleased = connection.state == .closed
+            // One that ended before it was accepted was never anybody's.
+            abandonUnlessAccepted(slot)
 --- new
-            places[slot].isReleased = false
+            if places[slot].stage == .arrived { abandonUnlessAccepted(slot) }

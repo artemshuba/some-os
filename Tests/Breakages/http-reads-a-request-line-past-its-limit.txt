@@ -1,0 +1,9 @@
+why: A server that reads a request line past its limit lets one peer take the whole head for its target, and a longer target than any proxy in front of it passes.
+file: Libraries/HTTP/RequestHeadParser.swift
+build: build-host-tests
+test: test-host FILTER=HTTPTests
+sign: Test aRequestLineLongerThanItsLimitIsTooLong() recorded an issue
+--- old
+            if requestLine == nil, length > limits.requestLineByteCount {
+--- new
+            if requestLine == nil, length > limits.headByteCount {

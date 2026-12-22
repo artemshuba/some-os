@@ -1,0 +1,10 @@
+why: A machine that powers off with the network running gives back nothing its domains hold, and nobody would know.
+file: System/Profiles/Interactive.swift
+build: site-kernel
+test: test-site
+sign: at shutdown:
+--- old
+        let stopped = network?.stop()
+--- new
+        _ = network
+        let stopped: NetworkStartup.Shutdown? = nil

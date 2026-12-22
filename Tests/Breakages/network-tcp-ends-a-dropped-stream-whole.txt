@@ -1,0 +1,10 @@
+why: A stream whose server failed in the middle would end with a FIN, and its peer would take the cut stream for a whole one.
+file: Domains/Services/NetworkService/Streams+Requests.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: a failed server ended its stream as if whole
+--- old
+            close(seat, resetting: !seat.isFinished)
+--- new
+            table.close(seat.connection)
+            close(seat, resetting: false)

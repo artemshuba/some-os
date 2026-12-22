@@ -1,15 +1,20 @@
-#if SELFTEST_NET || SELFTEST_TCP
+#if EFI_KERNEL || SELFTEST_NET || SELFTEST_TCP
     import IPv4
     import NetworkDevice
     import NetworkLink
     import NetworkService
     import Support
+    import Transport
     import someOS
 
     /// A new service and new channel endpoints accompany each driver life.
     final class IPv4Life {
         /// How many ticks the service has for the answer to a question.
         private static let answerTicks = 2 * BootTicks.ticksPerSecond
+
+        /// How many grants of listeners can wait for the service: one for each port, and one for a server
+        /// that started again.
+        private static let grantCapacity = 8
 
         let client = TypedDomain(name: NetworkService.name)
 
@@ -18,7 +23,9 @@
         private let outgoing = PageAccount(pageLimit: NetworkService.transmitCount)
         private let clock: DomainClock
         private let transport: TransportSettings?
+        private let sources: [ListenerSource]
         private var questions: Sender<Bool>?
+        private var grants: Sender<ListenerGrant>?
         private var progress: Receiver<NetworkProgress>?
 
         /// Both driver copies and all service messages have been released, and no wait is left.
@@ -29,10 +36,12 @@
         /// Whether the service has ended, or never began.
         var isOver: Bool { progress?.isAbandoned != false }
 
-        /// A life whose service lives by `clock`, and takes TCP connections if `transport` is there.
-        init(clock: DomainClock, transport: TransportSettings? = nil) {
+        /// A life whose service lives by `clock`, and takes TCP connections if `transport` is there, on the
+        /// ports of `sources`.
+        init(clock: DomainClock, transport: TransportSettings? = nil, sources: [ListenerSource] = []) {
             self.clock = clock
             self.transport = transport
+            self.sources = sources
         }
 
         /// Starts the consumer first so its link endpoints have a live owner at driver startup.
@@ -50,9 +59,19 @@
                 of: LinkReport.self, capacity: 1, senderHeldBy: driver.holder, receiverHeldBy: .kernel)
             let inquiry = DomainServices.makeChannel(
                 of: Bool.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: .kernel)
+            let grants = DomainServices.makeChannel(
+                of: ListenerGrant.self, capacity: Self.grantCapacity, senderHeldBy: .kernel,
+                receiverHeldBy: .kernel)
+            for source in sources {
+                if let grant = source.nextGrant(), !grants.first.sendWithoutWaiting(grant) {
+                    panic("net: listener transfer failed")
+                }
+            }
+
             let ports = DomainServices.makeChannel(
                 of: ServicePorts.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: client.holder)
-            guard ports.first.sendWithoutWaiting(Pair(Pair(rx.second, receipts.second), inquiry.second)) else {
+            let owner = Pair(inquiry.second, grants.second)
+            guard ports.first.sendWithoutWaiting(Pair(Pair(rx.second, receipts.second), owner)) else {
                 panic("net: ports transfer failed")
             }
 
@@ -62,6 +81,7 @@
             let feedback = DomainServices.makeChannel(
                 of: NetworkProgress.self, capacity: 1, senderHeldBy: client.holder, receiverHeldBy: .kernel)
             questions = consume inquiry.first
+            self.grants = consume grants.first
             progress = consume feedback.second
 
             client.start(
@@ -77,6 +97,19 @@
                 device: device.second, dma: DomainServices.mintAllowance(over: dma, heldBy: driver.holder),
                 delivery: DomainServices.mintAllowance(over: delivery, heldBy: driver.holder),
                 input: tx.second, output: rx.first, reports: receipts.first)
+        }
+
+        /// Has the service listen on the port of `source` in place of the listener it has there, for a
+        /// server that started again; returns false when the service is gone.
+        ///
+        /// - Context: Thread, under the kernel lock.
+        @discardableResult
+        func listen(to source: ListenerSource) -> Bool {
+            guard let grant = source.nextGrant() else {
+                return false
+            }
+
+            return grants?.sendWithoutWaiting(grant) == true
         }
 
         /// Asks the service for its counts and sleeps until they come; nil when they do not.

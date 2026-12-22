@@ -1,0 +1,19 @@
+why: A write that ran out of time while the one before was still under way would drop its own bytes, and the stream would go on without them.
+file: Protocols/Transport/ByteStream.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: an end after
+--- old
+        if isWriting {
+            try finishWrite(try await reply(on: .write, until: deadline, on: clock))
+        }
+
+        guard let page = unsent.take() else {
+--- new
+        let kept = unsent.take()
+
+        if isWriting {
+            try finishWrite(try await reply(on: .write, until: deadline, on: clock))
+        }
+
+        guard let page = kept else {

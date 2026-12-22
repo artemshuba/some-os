@@ -1,0 +1,13 @@
+why: A stream whose both ends were over would keep its place until its server let it go, and a server that keeps its streams would fill its port.
+file: Domains/Services/NetworkService/Streams+Requests.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: no answer to a SYN
+--- old
+        if seat.hasReadEnd && seat.isFinished {
+            close(seat, resetting: false)
+        }
+--- new
+        if seat.hasReadEnd && seat.isFinished {
+            _ = seat
+        }

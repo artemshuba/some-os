@@ -57,6 +57,9 @@ build() {
     if [ "$name" = Terminal ] || [ "$name" = GraphicsDemo ] || [ "$name" = Compositor ]; then
         extra="$build/ConsoleBitmap.swift"
         python3 -I Tools/console-font.py "$extra"
+    elif [ "$name" = StaticSite ]; then
+        extra="$build/SiteContent.swift"
+        python3 -I Tools/site-content.py "$extra"
     fi
 
     # Word splitting of the flags and paths is meant: each is a list of arguments.

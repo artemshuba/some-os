@@ -1,0 +1,23 @@
+body {
+  margin: 0;
+  background: #101418;
+  color: #e8e6e3;
+  font: 17px/1.55 -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+
+main {
+  max-width: 40rem;
+  margin: 4rem auto;
+  padding: 0 1.5rem;
+}
+
+img {
+  display: block;
+  image-rendering: pixelated;
+}
+
+h1 {
+  color: #f05138;
+  font-size: 2.4rem;
+  margin: 1.5rem 0 1rem;
+}

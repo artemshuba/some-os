@@ -202,7 +202,7 @@ CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
 COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) \
 	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
 	System/Sessions/ShellProgram.swift System/Sessions/ShellResult+DomainEnd.swift \
-	System/Sessions/ShellRights.swift
+	System/Sessions/ShellRights.swift $(sort $(wildcard System/Network/*.swift))
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
@@ -495,7 +495,9 @@ efi-kernel:
 image: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
-# run-uefi: boots a fresh disk to the interactive serial console. Type shutdown to exit: Ctrl+C is the guest's.
+# run-uefi boots the serial console and serves the site at http://127.0.0.1:8080/.
+# Set SITE_PORT to change the host port or NETWORK=off to omit the network card.
+# Ctrl+C goes to the guest. Type shutdown to exit.
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
@@ -511,11 +513,23 @@ session-kernel:
 	python3 -I $(BUNDLE_CHECK) swift-apps build/session
 	python3 -I $(CORE_INPUTS_CHECK) session build/session
 
-test-uefi-kernel: session-kernel
+test-uefi-kernel: session-kernel site-kernel
 
 # test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
 # stack, and launches a command with none free.
 test-session: session-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: site-kernel test-site
+# site-kernel: the product with the web server's test requests, which fault it and the network driver.
+site-kernel:
+	@$(MAKE) --no-print-directory build BUILD_DIR=build/site VARIANT_DEFINES="-DEFI_KERNEL -DSITE_TEST" \
+		PROGRAM_PROFILE=product
+	python3 -I $(CORE_INPUTS_CHECK) site build/site
+
+# test-site: serves the built-in site to a host client over QEMU's user network, through faults of the web
+# server and the network driver, and stops it with the guest.
+test-site: site-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 .PHONY: test-terminal
@@ -1907,6 +1921,12 @@ CONSOLE_BITMAP := $(BUILD_DIR)/generated/ConsoleBitmap.swift
 CONSOLE_STRIKES := $(foreach height,16 20 24 32,Fonts/Terminus/ter-u$(height)n.bdf.gz)
 $(CONSOLE_BITMAP): Tools/console-font.py Fonts/SwiftBird.txt $(CONSOLE_STRIKES) FORCE
 	@$(BUILD_STEP) python3 -I Tools/console-font.py $@
+
+# The web server's files: the pages of Site/ and the Swift bird as a PNG.
+SITE_CONTENT := $(BUILD_DIR)/generated/SiteContent.swift
+$(SITE_CONTENT): Tools/site-content.py Site/index.html Site/site.css Fonts/SwiftBird.txt \
+		Kernel/someOS/SystemIdentity.swift FORCE
+	@$(BUILD_STEP) python3 -I Tools/site-content.py $@
 
 # Each domain: its sources must pass the domain rules, importing someOS, the protocols and the
 # libraries alone, then compile without the kernel's package name. One step does both, so a refused source never

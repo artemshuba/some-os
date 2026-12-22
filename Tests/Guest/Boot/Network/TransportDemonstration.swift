@@ -6,8 +6,9 @@
     import TCP
     import someOS
 
-    /// TCP connections to the network service, over two lives of the driver: the first faults while a
-    /// connection is open, and the second is stopped. The peer on the host checks every segment.
+    /// TCP connections to the servers of ``StreamServers``, through the network service, over two lives of
+    /// the driver: the first faults while connections are open, and the second is stopped. The peer on the
+    /// host checks every segment. The servers live through both, with a new listener for each.
     ///
     /// The peer ends each life with a UDP datagram, since the serial line goes one way only.
     ///
@@ -40,7 +41,7 @@
             let before = KernelHoldings.now
 
             guard let first = seeds.next(), let second = seeds.next(),
-                runLives(over: port, secrets: [first, second], console: &console)
+                serve(over: port, secrets: [first, second], console: &console)
             else {
                 console.writeDiagnostic("tcp: failed\n")
                 return
@@ -71,8 +72,9 @@
             console.writeDiagnostic("tcp: faulted, restarted, stopped, all pages, slots, stacks and waits returned\n")
         }
 
-        /// Runs the service with each of `secrets`, under one supervisor of the driver.
-        private static func runLives(
+        /// Runs the servers, and the service with each of `secrets` under one supervisor of the driver.
+        /// Returns whether every life went as it should, and the servers ended with every page back.
+        private static func serve(
             over port: VirtioPort, secrets: [HashKey], console: inout Drivers.Console
         ) -> Bool {
             let clock = DomainClock.overSystemCounter()
@@ -83,12 +85,25 @@
                 return false
             }
 
-            var lives: [IPv4Life] = []
+            var transports: [TransportSettings] = []
             for secret in secrets {
                 guard let transport = TransportSettings(secret: secret, limits: limits) else { return false }
-                lives.append(IPv4Life(clock: clock, transport: transport))
+                transports.append(transport)
             }
 
+            let servers = StreamServers(clock: clock, connectionCount: limits.connectionCount)
+            var lives = transports.map { IPv4Life(clock: clock, transport: $0, sources: servers.sources) }
+
+            let lived = runLives(lives, with: servers, over: port, console: &console)
+
+            lives.removeAll()
+            return servers.end(writingTo: &console) && lived
+        }
+
+        /// Runs the service of each of `lives`, under one supervisor of the driver.
+        private static func runLives(
+            _ lives: [IPv4Life], with servers: StreamServers, over port: VirtioPort, console: inout Drivers.Console
+        ) -> Bool {
             let supervisor = Supervisor(TypedDomain(name: NetworkDevice.name))
             var started = 0
 
@@ -96,13 +111,14 @@
             supervisor.start(NetworkDevice.self) { driver in
                 port.faultOnTransmit = false
                 started += 1
+                servers.currentLife = lives[started - 1]
                 return lives[started - 1].start(driver, port: port)
             }
 
             for (index, life) in lives.enumerated() {
                 let number = index + 1
 
-                guard peerIsDone(with: life, number: number, console: &console) else {
+                guard peerIsDone(with: life, number: number, servers: servers, console: &console) else {
                     supervisor.stop()
                     supervisor.join()
                     mark("tcp: stalled in life ", number, console: &console)
@@ -133,7 +149,7 @@
 
         /// Says that the life is ready, and waits for the peer's datagram.
         private static func peerIsDone(
-            with life: IPv4Life, number: Int, console: inout Drivers.Console
+            with life: IPv4Life, number: Int, servers: StreamServers, console: inout Drivers.Console
         ) -> Bool {
             guard life.counts() != nil else { return false }
             mark("tcp: ready ", number, console: &console)
@@ -147,6 +163,7 @@
 
             for _ in 0..<((lifeSeconds - quietSeconds) * BootTicks.ticksPerSecond / questionTicks) {
                 Scheduler.sleep(ticks: questionTicks)
+                servers.writeNotes(to: &console)
                 guard let counts = life.counts() else { return false }
 
                 if counts.echoedDatagrams > 0 {
