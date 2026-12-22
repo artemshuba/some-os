@@ -176,7 +176,7 @@ final class Supervisor {
             return
         }
 
-        let next = TypedDomain(name: domain.name)
+        let next = TypedDomain(name: domain.name, slotLimit: domain.slotLimit)
         domain = next
         startOnFreshGrant(next)
     }

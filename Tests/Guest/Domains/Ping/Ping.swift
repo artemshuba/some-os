@@ -66,10 +66,13 @@ public enum Ping: DomainProgram {
                 : "a woken sender cancelled before it sent kept the next one waiting")
 
         let nested = await nestedChannelsBeforeRefusal()
+        let limit = grant.slotLimit
+
+        // Each costs one slot; ping holds a few others.
         await grant.console.write(
-            nested < maximumChannelCapacity
-                ? "channels sent away inside messages still counted against it: refused after \(nested)"
-                : "channels sent away inside messages were never counted against it")
+            nested > limit / 2 && nested < limit
+                ? "channels sent away inside messages still counted against its \(limit) slots: refused after \(nested)"
+                : "channels sent away inside messages did not count against its \(limit) slots: \(nested) went")
         await leaveATaskWaiting()
     }
 

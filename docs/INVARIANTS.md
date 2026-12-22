@@ -122,8 +122,8 @@ for the corresponding implementations.
     closed slot's name never finds a later one (its generation moves on). Sending a message moves
     the slots it carries to the kernel, receiving it moves them to the receiver, and a domain's end
     closes all it holds. A slot is charged to whoever minted it until it
-    closes, wherever it travels, and a domain may be charged at most 64, so what the kernel holds
-    for a domain is bounded.
+    closes, wherever it travels, and a domain may be charged at most as many as the kernel's code that made
+    it says, so what the kernel holds for a domain is bounded.
 19. **What a typed domain's fault ends.** A failed run-time check or an overflow of its stack in a
     domain's own code, or its arena running out, ends that domain alone: its job is abandoned to the
     resume point its thread saved, and the domain ends as any end does. A fault in kernel code, one

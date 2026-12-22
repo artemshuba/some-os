@@ -34,14 +34,6 @@ enum DomainRegistry {
         var clocksWaitedOn: [DomainClock] = []
     }
 
-    /// The most open slots a domain may be charged for, those it minted wherever they are now: what
-    /// its capabilities cost the kernel is bounded, even when it hands them on in messages.
-    ///
-    /// Every channel hangs from an open slot of one of its ends, and a message's type is finite, so
-    /// no channel keeps itself alive: a domain keeps at most this many channels in the kernel, each
-    /// with at most `someOS.maximumChannelCapacity` messages.
-    static let maximumSlotsPerHolder = 64
-
     /// The registry's state.
     ///
     /// The fourth variable the compiler cannot see is safe, exempted by hand. Its discipline:
@@ -113,12 +105,12 @@ enum DomainRegistry {
     }
 
     /// Opens a slot reaching `content`, held by `holder` and charged to it, for a domain's own
-    /// operation; returns nil when the domain is already charged for ``maximumSlotsPerHolder``.
+    /// operation; returns nil when the domain is already charged for its ``TypedDomain/slotLimit``.
     static func mint(_ content: SlotContent, heldBy holder: SlotHolder) -> SlotID? {
         // Valid by the discipline on `state`: a read in thread context.
         let charged = unsafe state.slots.count(chargedTo: holder)
 
-        guard holder == .kernel || charged < maximumSlotsPerHolder else {
+        guard holder == .kernel || charged < slotLimit(of: holder) else {
             return nil
         }
 
@@ -234,6 +226,13 @@ enum DomainRegistry {
         // Valid by the discipline on `state`: thread context, in kernel code.
         defer { unsafe state.nextWaitID += 1 }
         return unsafe state.nextWaitID
+    }
+
+    /// How many slots `holder` may be charged for: what its typed domain was made with. A domain whose
+    /// arena does not exist runs no code, so it mints none.
+    private static func slotLimit(of holder: SlotHolder) -> Int {
+        // Valid by the discipline on `state`: a read in thread context.
+        unsafe state.live.first { $0.holder == holder }?.slotLimit ?? 0
     }
 
     /// Opens a slot and tells what it reaches that it has one more end.

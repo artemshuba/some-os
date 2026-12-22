@@ -1,0 +1,9 @@
+why: A domain made with a limit of its own is held to the common one: a server of many connections runs short.
+file: Kernel/Core/Domains/DomainRegistry.swift
+build: build
+test: test-boot
+sign: no line starts with "someOS: domain ping: channels sent away inside messages
+--- old
+        guard holder == .kernel || charged < slotLimit(of: holder) else {
+--- new
+        guard holder == .kernel || charged < TypedDomain.standardSlotLimit else {
