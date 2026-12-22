@@ -176,7 +176,7 @@ enum StarvationDemonstration {
             let buffer = ImageStaging.copy(of: .first, paidBy: account)
             let byteCount = buffer.byteCount
 
-            guard let image = StagedImage(buffer, byteCount: byteCount) else {
+            guard let image = try? StagedImage(buffer, byteCount: byteCount) else {
                 panic("a whole buffer was refused as an image")
             }
 

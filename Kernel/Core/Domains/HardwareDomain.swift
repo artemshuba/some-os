@@ -177,7 +177,7 @@ final class HardwareDomain {
         let ending: DomainEnd
 
         do throws(BoxError) {
-            let program = try load(bytes, into: &space)
+            let program = try load(bytes, of: image, into: &space)
 
             // The box has a copy of its own now. A staged image's pages must not wait for the box's end.
             _ = consume image
@@ -190,23 +190,25 @@ final class HardwareDomain {
         return ending
     }
 
-    /// Reads the program's bytes as an ELF executable, maps each of its segments for its use with its
-    /// file bytes first and zeroes after, and a stack at the top of the region, empty but for the
-    /// box's words; returns the image, which says where the program starts. The heap starts empty, on
-    /// the page above the last segment.
+    /// Reads the headers in `bytes`, those of `image`, maps each segment for its use with its file bytes
+    /// first and zeroes after, and a stack at the top of the region, empty but for the box's words;
+    /// returns what the headers say, with where the program starts. The heap starts empty, on the page
+    /// above the last segment.
     ///
     /// - Throws: ``BoxError/invalidProgram(_:)`` when the bytes are not an executable a box can run;
     ///   any error of mapping.
-    private func load(_ bytes: MappedBytes, into space: inout BoxAddressSpace) throws(BoxError) -> ELFImage {
-        let image: ELFImage
+    private func load(
+        _ bytes: MappedBytes, of image: borrowing ProgramImage, into space: inout BoxAddressSpace
+    ) throws(BoxError) -> ELFImage {
+        let program: ELFImage
 
         do {
-            image = try ELFImage(reading: bytes, within: BoxLayout.programArea)
+            program = try image.readHeaders(in: bytes)
         } catch {
             throw .invalidProgram(error)
         }
 
-        for segment in image.segments {
+        for segment in program.segments {
             try space.load(
                 ByteSlice(of: bytes, at: segment.fileBytes), at: segment.addresses.lowerBound,
                 pageCount: segment.pageCount, for: segment.use)
@@ -220,8 +222,8 @@ final class HardwareDomain {
             throw .outsideRegion
         }
 
-        heapEnd = image.end
-        return image
+        heapEnd = program.end
+        return program
     }
 
     /// Runs the box from the entry of `image` until it exits, faults or is stopped, serving its calls

@@ -1,0 +1,9 @@
+why: While the data disk is asked, the session reads only what fits before a full batch, so a Ctrl+C behind it stays in the port.
+file: System/Sessions/ShellHost+DataDisk.swift
+build: efi-kernel
+test: test-installed-programs
+sign: installed programs: waiting for
+--- old
+        let hasRead = readConsole(upTo: Self.inputBatch, on: &console)
+--- new
+        let hasRead = readConsole(upTo: max(0, Self.inputBatch - typeahead.count), on: &console)

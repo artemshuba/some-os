@@ -7,9 +7,10 @@ import someOS
 /// A launch with a name the system does not ship: finds out what the data disk has under it, decides on the whole
 /// request, and fetches the images.
 ///
-/// Every image is there before the first box is made, so that all of a line's programs start or none. It never
-/// waits: the session asks it once a turn (``advance()``) and goes on reading the console. Dropping it gives back
-/// the images it has, and the one that may be on its way.
+/// Every image is there, and is a program a box can run, before the first box is made. So a line with a program
+/// that is missing or broken starts none of the others. It never waits: the session asks it once a turn
+/// (``advance()``) and goes on reading the console. Dropping it gives back the images it has, and the one that may
+/// be on its way.
 ///
 /// - Context: Boot thread.
 final class InstalledLaunch {
@@ -24,8 +25,8 @@ final class InstalledLaunch {
         /// The session refuses the request, as ``LaunchDecision`` says.
         case refused(ShellResult, stage: Int?)
 
-        /// The program called `name` may run, and its image cannot be had.
-        case unavailable(ProgramRefusal, name: [UInt8])
+        /// The program called `name` may run, and there is no image of it to run, for this reason.
+        case unavailable(StaticString, name: [UInt8])
 
         /// Every stage may run, and its image is there.
         case ready([PreparedStage])
@@ -85,7 +86,7 @@ final class InstalledLaunch {
 
         // A name the disk does not have is the session's to refuse. That the disk cannot be asked is no answer.
         if let refusal = reply.refusal, refusal != .noSuchProgram {
-            return .unavailable(refusal, name: Array(name.text.utf8))
+            return .unavailable(refusal.reason, name: Array(name.text.utf8))
         }
 
         entries[position] = reply.entry
@@ -141,10 +142,8 @@ final class InstalledLaunch {
         let position = prepared.count
         let stage = stages[position]
 
-        guard let entry = reply.entry, let buffer = reply.image.take(),
-            let image = StagedImage(buffer, byteCount: reply.imageByteCount)
-        else {
-            return .unavailable(reply.refusal ?? .incomplete, name: stage.name)
+        guard let entry = reply.entry, let buffer = reply.image.take() else {
+            return .unavailable((reply.refusal ?? .incomplete).reason, name: stage.name)
         }
 
         // The image is of the newest revision, which may be another than the name was found in.
@@ -152,8 +151,17 @@ final class InstalledLaunch {
             return .refused(reason, stage: position)
         }
 
-        prepared.append(
-            PreparedStage(installed: image, readsInput: entry.readsInput, name: stage.name, words: stage.words))
+        do throws(ELFError) {
+            guard let image = try StagedImage(buffer, byteCount: reply.imageByteCount) else {
+                return .unavailable(ProgramRefusal.incomplete.reason, name: stage.name)
+            }
+
+            prepared.append(
+                PreparedStage(installed: image, readsInput: entry.readsInput, name: stage.name, words: stage.words))
+        } catch {
+            return .unavailable(error.reason, name: stage.name)
+        }
+
         return prepareNext(of: stages)
     }
 }

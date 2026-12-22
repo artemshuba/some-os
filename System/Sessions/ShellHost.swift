@@ -28,9 +28,10 @@ struct ShellHost: ~Copyable {
         case failure(StaticString)
     }
 
-    /// How many bytes one turn reads from the console, and how many may wait for the interpreter. What
-    /// does not fit stays in the port, so that a paste of any length reaches the interpreter whole. More
-    /// than the longest command line, so that a whole line can be thrown away with its owner.
+    /// How many bytes one turn reads from the console, and how many may wait for the interpreter while it
+    /// takes them. What does not fit stays in the port, so that a paste of any length reaches the
+    /// interpreter whole. More than the longest command line, so that a whole line can be thrown away with
+    /// its owner.
     static let inputBatch = 128
 
     /// How long the console is silent once a paste is over. The sender's gaps are far shorter, and a
@@ -39,6 +40,9 @@ struct ShellHost: ~Copyable {
 
     /// How long input is thrown away at most, so that a sender that never stops cannot hold the prompt.
     private static let discardTicks = BootTicks.ticksPerSecond / 2
+
+    /// What the user reads when typed lines did not fit.
+    private static let lossMessage: StaticString = "Too much typed ahead. Lines were lost."
 
     let lives: ShellLives
     let supervisor: Supervisor
@@ -190,11 +194,17 @@ struct ShellHost: ~Copyable {
         }
     }
 
-    /// Only a program that does not read lets the typeahead fill.
+    /// Only a program that does not read, or a request that waits for the data disk, lets the typeahead fill.
     private mutating func reportLoss(on console: inout BootSession) {
         guard !hasReportedLoss else { return }
         hasReportedLoss = true
-        foreground?.report("Too much typed ahead. Lines were lost.", on: &console)
+
+        if foreground == nil {
+            console.write(Self.lossMessage)
+            console.write("\n")
+        } else {
+            foreground?.report(Self.lossMessage, on: &console)
+        }
     }
 
     /// The next bytes for the interpreter, no further than the end of a line: the rest may belong to the
@@ -272,6 +282,7 @@ struct ShellHost: ~Copyable {
 
         let batch = nextBatch()
         guard batch.count > 0 else { return hasMoved }
+        hasReportedLoss = false
         if !endpoint.submit(batch) { result = .failure("shell input failed: channel closed\n") }
         return true
     }

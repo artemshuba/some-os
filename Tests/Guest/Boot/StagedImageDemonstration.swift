@@ -63,7 +63,7 @@
         /// Leaves out the last byte the loader needs. The buffer still holds it, so only the length tells.
         private static func refuseShortened(paidBy account: PageAccount, writingTo console: inout Drivers.Console) {
             let buffer = ImageStaging.copy(of: .version, paidBy: account)
-            let ending = output(of: image(in: buffer, byteCount: loadedByteCount(of: .version) - 1)).ending
+            let ending = launchEnd(of: buffer, byteCount: loadedByteCount(of: .version) - 1)
             checkPages(of: account)
             report("shortened", endedAs: ending, to: &console)
         }
@@ -71,7 +71,7 @@
         private static func refuseDamaged(paidBy account: PageAccount, writingTo console: inout Drivers.Console) {
             var buffer = ImageStaging.copy(of: .version, paidBy: account)
             buffer.withMutableBytes { $0[0] = damagedByte }
-            let ending = output(of: image(in: buffer, byteCount: byteCount(of: .version))).ending
+            let ending = launchEnd(of: buffer, byteCount: byteCount(of: .version))
             checkPages(of: account)
             report("damaged", endedAs: ending, to: &console)
         }
@@ -81,7 +81,12 @@
             let buffer = ImageStaging.copy(of: .version, paidBy: account)
             let byteCount = buffer.byteCount + 1
 
-            guard StagedImage(buffer, byteCount: byteCount) == nil else {
+            // Taken or refused for its headers, its length was believed.
+            do throws(ELFError) {
+                guard try StagedImage(buffer, byteCount: byteCount) == nil else {
+                    panic(oversizedReason)
+                }
+            } catch {
                 panic(oversizedReason)
             }
 
@@ -128,11 +133,28 @@
         }
 
         private static func image(in buffer: consuming PageBuffer, byteCount: Int) -> ProgramImage {
-            guard let image = StagedImage(buffer, byteCount: byteCount) else {
+            do throws(ELFError) {
+                guard let image = try StagedImage(buffer, byteCount: byteCount) else {
+                    panic(refusedReason)
+                }
+
+                return .staged(image)
+            } catch {
                 panic(refusedReason)
             }
+        }
 
-            return .staged(image)
+        /// How a launch of a file no box can run ends: without a box, unless the file is taken for an image.
+        private static func launchEnd(of buffer: consuming PageBuffer, byteCount: Int) -> DomainEnd {
+            do throws(ELFError) {
+                guard let image = try StagedImage(buffer, byteCount: byteCount) else {
+                    panic(refusedReason)
+                }
+
+                return output(of: .staged(image)).ending
+            } catch {
+                return .notStarted(reason: error.reason)
+            }
         }
 
         private static func byteCount(of program: BundledProgram) -> Int {

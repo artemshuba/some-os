@@ -102,16 +102,21 @@ Installing a program thus gives nobody a right to run it. The store right finds 
 2. For the other names it asks the programs domain over [ProgramLibrary](../../Protocols/ProgramLibrary/).
    [InstalledLaunch](../../System/Sessions/InstalledLaunch.swift) then decides on the whole request, with the rules
    of the table below.
-3. It fetches the image of every installed stage before the first box is made. All programs of a line start, or none.
-   The programs domain reads the list and the image from one snapshot of the store. An image
+3. It fetches the image of every installed stage, and has the kernel check it, before the first box is made. If one
+   is missing or is no program, nothing of the line starts. The programs domain reads the list and the image from one snapshot of the store. An image
    whose listed size is above 256 KiB, the page frames of a box, is refused before a byte is read. After
    reading, the size and the SHA-256 must be the listed ones.
-4. The image's pages move to the session and from there to the kernel, uncopied. The kernel parses them as
-   it parses a bundled ELF file, copies the segments into the box and gives the pages back before the program runs.
+4. The image's pages move to the session and from there to the kernel, uncopied. The kernel reads their headers as
+   it reads a bundled ELF file's, once: a [StagedImage](../../Kernel/Core/Domains/StagedImage.swift) exists only of a
+   file a box can run. It copies the segments into the box and gives the pages back before the program runs.
+
+Memory for the boxes is not set aside for the whole line. A box that gets none for its address space or
+its segments fails on its own, as [below](#commands-joined-by-bars).
 
 The session never waits for the disk. It takes one [step](../../System/Sessions/ShellHost+DataDisk.swift) per turn
-and reads the console in between, so Ctrl+C ends a launch from a disk that stopped answering. The late answer
-finds its channel closed, and its pages go back.
+and reads the console in between, so Ctrl+C ends a launch from a disk that stopped answering, however much was
+typed before it. The late answer finds its channel closed, and its pages go back. Questions given up on a
+stopped disk wait in a queue of four. When it is full, a launch is refused at once.
 
 | What is wrong | What the user reads |
 | --- | --- |
@@ -119,7 +124,7 @@ finds its channel closed, and its pages go back.
 | No box could hold it | `stamp: not started: image is too large` |
 | The program was removed between the decision and the reading | `stamp: not started: not installed` |
 | There are no pages for it | `stamp: not started: no memory for the image` |
-| The store or its domains are gone | `stamp: not started: the data disk cannot be read` |
+| The store or its domains are gone, or too many questions wait for them | `stamp: not started: the data disk cannot be read` |
 | The bytes are the listed ones and no program | `stamp: not started: not an ELF file`, or another reason of the ELF reader |
 
 The allowance has room for four of the largest images, one for each command a line may join, and for one
@@ -205,8 +210,8 @@ stops are no cancellation. Ctrl+C stops them all, and so does the end of the she
 
 A command whose pipe told it that nobody reads any more ends with 141 unnoticed: in `reader lines | greet`
 the endless writer has nothing else to end for. The same status from a command whose pipe refused
-nothing is its own, and is told. A box that fails after it started, for memory or a bad image, fails
-on its own while the others may run: its pipes close, so the others see the end of their input or a
+nothing is its own, and is told. A box that fails after it started, for memory or for a bad image of the
+kernel's own, fails on its own while the others may run: its pipes close, so the others see the end of their input or a
 lost reader.
 
 ### Input and control keys
@@ -233,9 +238,9 @@ sleep.
   the console has been silent for two ticks, for half a second at most. A paste that goes on longer,
   or pauses for longer, cannot be told from new typing. An exit with any status keeps what follows,
   and so does Ctrl+C.
-- **Too much at once.** While a program runs, the session goes on reading to see Ctrl+C. What
-  does not fit in the ring is lost, whole lines at a time, and the user is told once. With no
-  program in front the session leaves bytes in the port instead, and nothing is lost.
+- **Too much at once.** While a program runs or a request waits for the data disk, the session goes
+  on reading to see Ctrl+C. What does not fit in the ring is lost, whole lines at a time, and the user
+  is told once. At any other time the session leaves bytes in the port instead, and nothing is lost.
 - **Ctrl+C** stops the program, whether it computes, reads or waits to write, and shows `^C`.
   Everything typed before it and not yet taken is thrown away, from both sources, and what comes
   after it is kept. At the prompt it clears the line being edited. The key travels with the
@@ -384,9 +389,10 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
 - **Where a program's file is.** A box starts from a [ProgramImage](../../Kernel/Core/Domains/ProgramImage.swift):
   a program in the kernel's constants, by its ID, or a [StagedImage](../../Kernel/Core/Domains/StagedImage.swift),
   a file in a page buffer that the kernel holds, with its length. Both go through the same checks and the
-  same copy into the box's frames. The box lets the image go once it has loaded it, before the program
+  same copy into the box's frames. A bundled file is checked by its box, a staged one when the kernel takes its
+  pages, so a launch learns of a bad one before it starts anything. The box lets the image go once it has loaded it, before the program
   runs, so the pages of a staged file go back to the allowance they came from and do not wait for the
-  program's end. When no thread is free, they go back before `start` returns. So far only tests stage files.
+  program's end. When no thread is free, they go back before `start` returns.
 - **A mapping is whole or nothing.** `BoxAddressSpace.load` checks everything before it takes a
   frame or writes an entry: that the pages lie in the region (`BoxLayout.pages`, which refuses a
   count or an address before any arithmetic on it could overflow), that none is mapped, and that

@@ -4,7 +4,7 @@ import Support
 /// The executable file a box runs, wherever its bytes are.
 ///
 /// Loading copies what the box needs into the box's own frames, so the image is needed only until then.
-/// The checks of the file are the same for every case (``ELFImage``).
+/// The checks of the file are the same for every case (``ELFImage``), and each file is checked once.
 ///
 /// - Context: Thread.
 enum ProgramImage: ~Copyable {
@@ -19,6 +19,17 @@ enum ProgramImage: ~Copyable {
         switch self {
         case .bundled(let program): program.bytes
         case .staged(let image): image.bytes
+        }
+    }
+
+    /// What the headers in `bytes`, the image's own ``bytes``, say. A bundled program's are read now, a staged
+    /// image's were when it was made.
+    ///
+    /// - Throws: the ``ELFError`` that says what about the bytes a box cannot run.
+    func readHeaders(in bytes: MappedBytes) throws(ELFError) -> ELFImage {
+        switch self {
+        case .bundled: try ELFImage(reading: bytes, within: BoxLayout.programArea)
+        case .staged(let image): image.program
         }
     }
 }

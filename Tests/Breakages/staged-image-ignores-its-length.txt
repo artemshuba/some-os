@@ -4,6 +4,6 @@ build: build
 test: test-swift-apps
 sign: staged: shortened: exited with 0
 --- old
-        bytes = MappedBytes(addresses: start..<start.advanced(by: UInt64(byteCount)))
+        let bytes = MappedBytes(addresses: start..<start.advanced(by: UInt64(byteCount)))
 --- new
-        bytes = MappedBytes(addresses: start..<start.advanced(by: UInt64(frames.byteCount)))
+        let bytes = MappedBytes(addresses: start..<start.advanced(by: UInt64(frames.byteCount)))

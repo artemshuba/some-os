@@ -25,6 +25,7 @@ banner = product["banner"]
 MEBIBYTE = 1 << 20
 UNKNOWN = "Unknown command. Type help for commands."
 INCOMPLETE = "not started: image is incomplete"
+UNREADABLE = "not started: the data disk cannot be read"
 STOPPED = f"{name}: data disk stopped, all pages returned\n"
 
 # What the makefile says of every program it installs.
@@ -45,6 +46,15 @@ ROUNDS = 32
 
 # One byte a second: after the first request the disk does not answer for longer than any test runs.
 STALLED_RATE = 1
+
+# How much is typed before Ctrl+C while the disk does not answer: nothing, a turn's reading of the console less one
+# byte and whole, all that may wait for an owner, and more than that. Each time a request is given up.
+TYPED_AHEAD = (0, 127, 128, 4096, 5000)
+CAPACITY = 4096
+LOST = "Too much typed ahead. Lines were lost.\n"
+
+# More commands pasted behind a launch than a turn reads, and fewer than may wait.
+PASTED = 40
 
 
 class Session:
@@ -80,10 +90,14 @@ class Session:
         self.pending += text
         check("PANIC:" not in self.transcript, self.transcript[-1500:])
 
-    def interrupt(self):
-        """Requires that the system says nothing for a second, waiting for its disk, and types Ctrl+C."""
+    def require_silence(self):
+        """Requires that the system says nothing for a second, waiting for its disk."""
         self.receive()
         check(not self.pending, f"installed programs: a stalled disk held up nothing: {self.pending!r}")
+
+    def interrupt(self):
+        """Types Ctrl+C at a system that waits for its disk."""
+        self.require_silence()
         self.port.sendall(b"\x03")
 
     def expect(self, command, response):
@@ -171,6 +185,10 @@ def refuse(session):
     session.expect("stamp a | absent", f"absent: {UNKNOWN}")
     session.expect("version | wrong", f"wrong: {INCOMPLETE}")
     session.expect("wrong | sink a", f"wrong: {INCOMPLETE}")
+    # Its bytes are the listed ones, and only the kernel sees that they are no program.
+    session.expect("damaged | sink b | sink c", f"damaged: {REFUSALS['damaged']}")
+    session.expect("damaged | count", f"damaged: {REFUSALS['damaged']}")
+    session.expect("stamp after a damaged one", "stamp 1: after a damaged one")
     # The session says so without the image, which is broken too.
     session.expect("version | short", "short: Takes no input from a bar.")
     session.expect("stamp a | missing-too | count", f"missing-too: {UNKNOWN}")
@@ -193,6 +211,7 @@ def stall(session):
     session.throttle(STALLED_RATE)
     session.port.sendall(b"help\r")
     session.until(product["shipped"][-1][1] + "\n")
+    session.port.sendall(b"a" * 2 * TYPED_AHEAD[2])
     session.interrupt()
     # Ctrl+C ends the list. At the prompt after it the line is empty, and there is nothing to throw away.
     reply = session.until(prompt)
@@ -202,22 +221,54 @@ def stall(session):
     session.expect("stamp a", "stamp 1: a")
     session.throttle(STALLED_RATE)
 
-    for _ in range(2):
+    for size in TYPED_AHEAD:
         session.port.sendall(b"stamp b\r")
         session.until("stamp b\n")
+        session.port.sendall(b"a" * size)
+        if size > CAPACITY:
+            session.until(LOST)
         session.interrupt()
         reply = session.until(prompt)
-        check(reply == f"^C\n{prompt}", f"installed programs: a stalled disk: {reply!r}")
+        check(reply == f"^C\n{prompt}", f"installed programs: a stalled disk, {size} bytes typed: {reply!r}")
         # The shell waits for no disk.
         session.expect("version", banner)
 
+    # One of the questions given up is at the disk, and the others are all that may wait for it.
+    session.expect("stamp b", f"stamp: {UNREADABLE}")
+    session.expect("version", banner)
     session.throttle(0)
-    session.expect("stamp c", "stamp 1: c")
+    recover(session)
+
+    # What is typed behind a launch waits for it, and then runs in its order.
+    session.throttle(STALLED_RATE)
+    session.port.sendall(b"stamp c\r")
+    session.until("stamp c\n")
+    session.port.sendall(b"version\r" * PASTED)
+    session.require_silence()
+    session.throttle(0)
+    reply = session.until(prompt)
+    check(reply == f"stamp 1: c\n{prompt}", f"installed programs: a disk that came back: {reply!r}")
+    for _ in range(PASTED):
+        reply = session.until(prompt)
+        check(reply == f"version\n{banner}\n{prompt}", f"installed programs: pasted behind a launch: {reply!r}")
+
     session.throttle(STALLED_RATE)
     session.port.sendall(b"stamp d\r")
     session.until("stamp d\n")
     session.interrupt()
     session.until(prompt)
+
+
+def recover(session):
+    """Starts a program once the disk has answered the questions nobody waits for any more."""
+    deadline = time.monotonic() + 20
+    while True:
+        session.port.sendall(b"stamp c\r")
+        reply = session.until(prompt)
+        if reply == f"stamp c\nstamp 1: c\n{prompt}":
+            return
+        check(reply == f"stamp c\nstamp: {UNREADABLE}\n{prompt}" and time.monotonic() < deadline,
+              f"installed programs: a disk that came back: {reply!r}")
 
 
 def lack(session):

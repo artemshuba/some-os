@@ -275,15 +275,18 @@ device path (`DevicePathNodeTests`, in `make test-uefi`).
 `make test-installed-programs` runs `stamp`, which no kernel carries, on one build of the interactive
 kernel. Two disks have two builds of it, and each must print its own number. A third has it under several names, most
 with a defect the host's tool makes for tests: no image, a short one, another byte, no ELF file, one byte too many.
-Each must be refused with its reason, and a sound program must run after it. A line of several programs
-must start whole or not at all. The refusal of a second image is repeated more often than the programs
+Each must be refused with its reason, and a sound program must run after it. A line with a program that is missing or broken must start none of the others. The refusal of a second image is repeated more often than the programs
 domain has pages for, so a kept image shows. In the fourth boot QEMU stops the disk's traffic while the system
-runs. Ctrl+C must bring the prompt back from `help` and from a launch, the program must run once the disk answers again, and
-`shutdown` must end the domains of a disk that does not. Two more boots have no data disk and one without a
+runs. Ctrl+C must bring the prompt back from `help` and from a launch, with nothing typed before it, with a turn's
+reading and with more than the session keeps. A launch is refused when too many questions wait. Once the disk
+answers again the program must run, then the commands pasted behind it in their order, and `shutdown` must end the
+domains of a disk that does not. Two more boots have no data disk and one without a
 store: `stamp` is then unknown. Every boot with a store must end with all pages, slots and stacks returned and
 both disks unchanged. It catches [an image that is not checked](../Tests/Breakages/installed-image-skips-digest.txt),
-[domains left running at power-off](../Tests/Breakages/installed-programs-outlive-shutdown.txt) and
-[a shell that waits for the disk](../Tests/Breakages/stalled-disk-holds-the-shell.txt).
+[a line that runs without its broken program](../Tests/Breakages/broken-program-spares-its-line.txt),
+[domains left running at power-off](../Tests/Breakages/installed-programs-outlive-shutdown.txt),
+[a shell that waits for the disk](../Tests/Breakages/stalled-disk-holds-the-shell.txt) and
+[a Ctrl+C left behind what was typed](../Tests/Breakages/waiting-launch-stops-reading.txt).
 `make test-console-writers` checks that [the profile decides](../Tests/Breakages/installed-launch-ignores-profile.txt).
 
 Run `make test-image-extent` when changing the early image mapping or the EFI slot.

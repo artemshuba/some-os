@@ -1,0 +1,13 @@
+why: A file that is no program is left out of its line, and the others run without it.
+file: System/Sessions/InstalledLaunch.swift
+build: efi-kernel
+test: test-installed-programs
+sign: installed programs: damaged | sink b | sink c:
+--- old
+            return .unavailable(error.reason, name: stage.name)
+--- new
+            guard stages.count > 1 else { return .unavailable(error.reason, name: stage.name) }
+            var others = stages
+            others.remove(at: position)
+            granted = others
+            return prepareNext(of: others)

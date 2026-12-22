@@ -27,7 +27,8 @@ extension ShellHost {
             return .moved
         }
 
-        let hasRead = readConsole(upTo: max(0, Self.inputBatch - typeahead.count), on: &console)
+        // As much each turn, however much waits: nobody takes any of it now, and a Ctrl+C may come behind it.
+        let hasRead = readConsole(upTo: Self.inputBatch, on: &console)
 
         if typeahead.first == Typeahead.interrupt {
             giveUp(request, on: &console)
@@ -61,11 +62,11 @@ extension ShellHost {
             pending = nil
             refuse(reason, stage: stage, for: endpoint)
 
-        case .unavailable(let refusal, let name):
+        case .unavailable(let reason, let name):
             pending = nil
             console.write(name)
-            console.write(": ")
-            console.write(refusal.reason)
+            console.write(": not started: ")
+            console.write(reason)
             console.write("\n")
 
             // What was typed after the command may be answers meant for the program.
