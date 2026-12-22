@@ -472,7 +472,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
 .PHONY: test-net test-tcp test-task-switch test-stack-starvation test-console-writers test-swift-apps test-domain-stops
-.PHONY: test-memory test-heap-retention
+.PHONY: test-memory test-heap-retention test-site-format
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
 .PHONY: test-build-system test-breakages build-host-tests concurrency picolibc
@@ -701,6 +701,7 @@ test-quick:
 test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
+	@$(MAKE) --no-print-directory test-site-format
 	@$(MAKE) --no-print-directory test-store-images
 	@$(MAKE) --no-print-directory test-hosted-seam
 	@$(MAKE) --no-print-directory test-fixture
@@ -816,6 +817,11 @@ test-host: check-tools
 # settings differ: each of the two would build everything again after the other.
 build-host-tests: check-tools
 	$(SWIFT) test list $(HOST_TESTS_FLAGS)
+
+# test-site-format: checks what the host sends to publish the site against the bytes the guest's reader is tested
+# with, and the paths of the files it sends.
+test-site-format:
+	python3 -I Tests/Build/site-format-test.py
 
 # test-store-images: has the store library write stores of up to 1 TiB to sparse disk images, and
 # reads them with a decoder that shares no code with it.

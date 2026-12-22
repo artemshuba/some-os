@@ -148,9 +148,17 @@ class SelectionTests(unittest.TestCase):
                          ({"lint", "test-host", "test-fixture", "test-hosted-seam", "test-site"}, 1))
         self.assertEqual(plan(["Tests/LibraryTests/HTTP/ResponseHeadTests.swift"])[1:], (["lint", "test-host"], 0))
 
+    def test_the_format_of_a_publication_is_checked_on_both_sides(self):
+        _, targets, count = plan(["Protocols/SiteFormat/PublicationParser.swift"])
+        self.assertEqual((set(targets), count),
+                         ({"lint", "test-host", "test-site-format", "test-fixture", "test-hosted-seam"}, 0))
+        for path in ("Tools/site-format.py", "Tests/LibraryTests/SiteFormat/Fixtures/publication.txt"):
+            self.assertEqual((set(plan([path])[1]), plan([path])[2]), ({"lint", "test-host", "test-site-format"}, 0))
+
     def test_the_site_and_the_lives_of_the_network_keep_their_consumers(self):
         for path in ("Domains/Services/StaticSite/SiteSession.swift", "Site/index.html", "Tools/site-content.py"):
-            self.assertEqual(set(plan([path])[1]), {"lint", "test-fixture", "test-hosted-seam", "test-site"}, path)
+            self.assertEqual(set(plan([path])[1]),
+                             {"lint", "test-fixture", "test-hosted-seam", "test-site", "test-site-format"}, path)
         self.assertEqual(plan(["Tests/UEFI/site.py"])[1:], (["lint", "test-site"], 1))
         _, targets, count = plan(["System/Network/IPv4Life.swift"])
         self.assertEqual((set(targets), count),

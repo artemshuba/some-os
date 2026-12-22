@@ -91,7 +91,7 @@ RULES = {
     "Network link": DOMAIN | {"test-host", "test-net", "test-tcp", "test-site"},
     # The lives of the network service and its servers, which both the product and the network tests start.
     "Network startup": DOMAIN | {"test-net", "test-tcp", "test-site"},
-    "Web site": DOMAIN | {"test-site"},
+    "Web site": DOMAIN | {"test-site", "test-site-format"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
     "Product test helpers": {"test-console-host", "test-uefi-kernel", "test-desktop", "test-site"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
@@ -110,6 +110,8 @@ RULES = {
     "Host unit tests": {"test-host"},
     # The kernels compile every library, so the embedded build and the host seam check it as well.
     "HTTP": DOMAIN | {"test-host", "test-site"},
+    "Site format": DOMAIN | {"test-host", "test-site-format"},
+    "Site format on the host": {"test-host", "test-site-format"},
     "Test harness": {"test-harness"},
     **{f"Recipe for {target}": {target} for target in RECIPES},
     # The four-core run invokes the ordinary boot recipe with different flags.
@@ -160,6 +162,11 @@ def classify(path):
         return "Display lives"
     if path.startswith(("Tests/LibraryTests/SomeGraphics/", "Tests/LibraryTests/HTTP/")):
         return "Host unit tests"
+    if path.startswith("Protocols/SiteFormat/"):
+        return "Site format"
+    if path.startswith("Tests/LibraryTests/SiteFormat/") or path in ("Tools/site-format.py",
+                                                                     "Tests/Build/site-format-test.py"):
+        return "Site format on the host"
     if path.startswith("Libraries/HTTP/"):
         return "HTTP"
     if path.startswith(("Domains/Services/StaticSite/", "Site/")) or path == "Tools/site-content.py":

@@ -1,0 +1,9 @@
+why: A file that lost or changed bytes on its way would be published under the digest of the one that was sent, and served as that for good.
+file: Protocols/SiteFormat/PublicationParser.swift
+build: build-host-tests
+test: test-host FILTER=SiteFormatTests
+sign: Test aFileWithOtherBytesThanItsDigestSaysIsRefused() recorded an issue
+--- old
+            guard fileHash.finish() == files[index].digest else {
+--- new
+            guard fileByteCount == files[index].byteCount else {

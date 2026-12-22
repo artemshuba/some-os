@@ -204,6 +204,34 @@ query, and the version. An absolute-form target is reduced to its path, as a ser
 of the content in bytes, `Allow` for 405 and `Connection: close`: a server of this library answers one
 request per connection. Run `make test-host FILTER=HTTPTests` for the tests.
 
+## Site format
+
+[SiteFormat](../../Protocols/SiteFormat/) describes a site that is published into the object store as one
+revision. No domain uses it yet: the product serves the [built-in site](#web-site). It is a protocol and no
+library because its manifest is a value of the store's format, and a library imports nothing.
+
+- A [SiteManifest](../../Protocols/SiteFormat/SiteManifest.swift) lists every file of a revision: its path,
+  media type, length and SHA-256. The bytes of a file are in an entry named after its digest, so files
+  with equal bytes share one, and an unchanged file is not written again.
+- A page takes several requests, and an update may come between them. So every file but the pages is
+  published at a path that names its version, `/v/<16 digits of its SHA-256>/<name>`, and the pages refer to
+  it there. A manifest carries the versioned files of the publication before it, and of no earlier one. A
+  page from before two updates may find a file missing, but never gets another version of it.
+- [PublishedList](../../Protocols/SiteFormat/PublishedList.swift) refuses a site before any of its bytes
+  are taken: without `/index.html`, with a path no request can name, a path given twice, a version that is
+  not the file's, or a media type with a control character, which could add a field to a response. It has at
+  most 256 files, whose list takes less than half of a manifest, so the carried ones always fit.
+
+[PublicationParser](../../Protocols/SiteFormat/PublicationParser.swift) reads what the host sends in runs of
+any length: a head with a magic that no HTTP request starts with, the list, then the files' bytes. It hashes
+each file as it comes and leaves the bytes with its caller, so a file may be as large as the store has room
+for. A publication may be committed only once the parser says that it ended whole.
+
+[Tools/site-format.py](../../Tools/site-format.py) writes the same bytes on the host, and
+`published()` in [Tools/site-content.py](../../Tools/site-content.py) gives the files of [Site/](../../Site/)
+their versioned paths. One [fixture](../../Tests/LibraryTests/SiteFormat/Fixtures/publication.txt) pins the
+format for both sides: `make test-host FILTER=SiteFormatTests` and `make test-site-format`.
+
 ## IPv4 service
 
 [NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) owns the addresses of one
@@ -382,7 +410,8 @@ lets the stream go, so that the client sees the whole response and not a reset.
 The site is part of the server's code. [Tools/site-content.py](../../Tools/site-content.py) compiles the
 files of [Site/](../../Site/) into a Swift function the server's domain builds with, and draws the Swift
 bird of the boot panel as a PNG. A domain cannot hold an array literal in a global constant, so each file
-is the body of a function.
+is the body of a function. A page refers to another file as `{{/site.css}}`, which becomes the path that
+file is served at.
 
 `shutdown` stops the network after the shell: the driver stops, the service ends with it, the server's
 listener ends and the server finishes its connections. After releasing the supervisors and the network
