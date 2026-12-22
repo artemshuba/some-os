@@ -30,13 +30,14 @@ struct BootSession: ~Copyable, ByteSink {
     /// Capture the negotiated mode and the boot facts once for both forms of the summary.
     init(
         _ port: consuming Drivers.Console, cores: Int, memoryMiB: UInt64,
-        input: BootInfo.Keyboard, keyboard: consuming KeyboardInput?, display: consuming GraphicalOutput?
+        input: BootInfo.Keyboard, keyboard: consuming KeyboardInput?, display: consuming GraphicalOutput?,
+        dataDisk: BootInfo.DataDisk = .absent
     ) {
         let mode = display?.mode
         output = consume display
         self.keyboard = consume keyboard
         serial = port
-        info = BootInfo(cores: cores, memoryMiB: memoryMiB, mode: mode, keyboard: input)
+        info = BootInfo(cores: cores, memoryMiB: memoryMiB, mode: mode, keyboard: input, dataDisk: dataDisk)
     }
 
     /// Preserve earlier echo before the panel. Keep serial output plain ASCII.

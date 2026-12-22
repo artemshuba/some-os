@@ -224,7 +224,7 @@ extern const uint64_t arch_device_tree_start;
 /// One byte past that memory, `__device_tree_end`.
 extern const uint64_t arch_device_tree_end;
 
-/* EFI handoff v1, from the start of the tree window. */
+/* EFI handoff v2, from the start of the tree window. */
 extern const uint64_t arch_efi_header_offset;
 
 /// Image reservation in bytes, shared with the EFI note and loader.

@@ -5,7 +5,7 @@
     .long 7, 12, 1
     .asciz "someOS"
     .balign 4
-    .long 1, HEADER_OFFSET, IMAGE_SLOT_SIZE
+    .long 2, HEADER_OFFSET, IMAGE_SLOT_SIZE
 
 .data
 .global pattern
@@ -61,14 +61,14 @@ _start:
     adr x0, image_ok
     bl print
 
-    // Check the v1 header, the FDT's big-endian magic and length and the descriptor stride.
+    // Check the v2 header, the FDT's big-endian magic and length and the descriptor stride.
     ldr x1, =HEADER_BASE
     ldr x2, [x1]
     ldr x3, =0x544f4f42454d4f53
     cmp x2, x3
     b.ne .Lheader
     ldr w2, [x1, #8]
-    cmp w2, #1
+    cmp w2, #2
     b.ne .Lheader
     ldr w2, [x1, #12]
     cmp w2, #4096
@@ -103,8 +103,20 @@ _start:
     msub w4, w4, w2, w3
     cbnz w4, .Lheader
 
-    // The v1 fields end at byte 32. The rest of the header page must be zero.
-    add x4, x1, #32
+    // The boot device's transport must be a virtio-mmio slot with a block device in it: the magic
+    // "virt" at 0 and the device ID 2 at 8 (virtio 1.3, 4.2.2 and 5).
+    ldr x4, [x1, #32]
+    cbz x4, .Lheader
+    ldr w5, [x4]
+    ldr w6, =0x74726976
+    cmp w5, w6
+    b.ne .Lheader
+    ldr w5, [x4, #8]
+    cmp w5, #2
+    b.ne .Lheader
+
+    // The v2 fields end at byte 40. The rest of the header page must be zero.
+    add x4, x1, #40
     add x1, x1, #4096
 .Lreserved:
     ldr x5, [x4], #8

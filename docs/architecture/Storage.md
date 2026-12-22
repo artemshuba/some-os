@@ -2,7 +2,8 @@
 
 [Architecture](../ARCHITECTURE.md) · [Invariants](../INVARIANTS.md) · [Testing](../TESTING.md)
 
-The direct boot profile uses a data disk separate from the UEFI boot disk. The
+The direct boot profile uses a data disk of its own. The interactive system opens the store
+on a [disk beside the boot disk](#the-data-disk-of-the-interactive-system). The
 [block driver](../../Domains/Drivers/Disk/) owns the device. [Storage](../../Domains/Services/Storage/)
 uses its service to publish immutable objects and revisions. Applications hold
 collection capabilities and never need a block address.
@@ -16,6 +17,22 @@ collection capabilities and never need a block address.
 initially 1 GiB unless `DISK_SIZE` overrides the size. [disk-image.py](../../Tools/disk-image.py)
 prepares a separate file and publishes a new image with a hard link. Concurrent creators
 check an existing image's size without overwriting it.
+
+## The data disk of the interactive system
+
+`make run-uefi DATA_DISK=<image>` attaches a raw image next to the boot disk. The system uses
+the first block device that is [not the boot disk](Boot.md#persistent-boot).
+[DataDisk](../../System/Startup/DataDisk.swift) starts the disk and storage domains over it
+through [StorageDomains](../../System/Storage/StorageDomains.swift), the setup the direct
+profile's demonstrations use too. The store takes the whole disk, from block 0.
+
+The kernel never grants the right to make a store here. A disk without one stays as it is, even
+when it bears the mark of a new extent. The storage domain sends one `StorageFinding`, and the boot
+summary and `about` show it in a `Data disk` row: `Store, 3 MiB`, `No store`, `Unusable`
+or `Timeout`. The reason is on the domain's serial line. A machine without a data disk has no row.
+
+Nobody holds a right to this store yet, so both domains end before the prompt appears.
+A disk that does not answer within three seconds is stopped and the system starts without it.
 
 ## The disk
 

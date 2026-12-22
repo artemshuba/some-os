@@ -1,0 +1,10 @@
+why: The inventory finds the boot disk and still keeps it as the disk to grant.
+file: Kernel/Drivers/Virtio/VirtioInventory.swift
+build: efi-kernel
+test: test-data-disk
+sign: data disk: granted the boot disk
+--- old
+                bootDiskAddress = address
+                continue
+--- new
+                bootDiskAddress = address

@@ -334,6 +334,12 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   the entry in an executable one; anything else ends the box before a page is mapped, `not started`
   with the reason. Each segment is mapped for what its flags allow, `boxCode`, `boxConstants` or
   `boxData`, filled with its file bytes and zeroes after them, `.bss` included.
+- **Where a program's file is.** A box starts from a [ProgramImage](../../Kernel/Core/Domains/ProgramImage.swift):
+  a program in the kernel's constants, by its ID, or a [StagedImage](../../Kernel/Core/Domains/StagedImage.swift),
+  a file in a page buffer that the kernel holds, with its length. Both go through the same checks and the
+  same copy into the box's frames. The box lets the image go once it has loaded it, before the program
+  runs, so the pages of a staged file go back to the allowance they came from and do not wait for the
+  program's end. When no thread is free, they go back before `start` returns. So far only tests stage files.
 - **A mapping is whole or nothing.** `BoxAddressSpace.load` checks everything before it takes a
   frame or writes an entry: that the pages lie in the region (`BoxLayout.pages`, which refuses a
   count or an address before any arithmetic on it could overflow), that none is mapped, and that

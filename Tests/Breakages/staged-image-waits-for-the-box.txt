@@ -1,0 +1,11 @@
+why: A box keeps the pages of its image until it ends, so a program that waits holds pages it never reads again.
+file: Kernel/Core/Domains/HardwareDomain.swift
+build: build
+test: test-swift-apps
+sign: a running program held the pages of its image
+--- old
+            _ = consume image
+            ending = serve(&space, startingAt: program)
+--- new
+            ending = serve(&space, startingAt: program)
+            _ = consume image

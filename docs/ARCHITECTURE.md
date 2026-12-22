@@ -126,13 +126,13 @@ kernel learns which RAM is available and which services start after initializati
 | Command | `make run-uefi` or `make run-keyboard` | `make run` |
 | Entry | EDK II loads the Swift EFI application from a GPT disk | QEMU loads the ELF segments directly |
 | RAM ownership | Final EFI memory map and device tree reservations | RAM described by the device tree, excluding reserved regions |
-| Disk | Boot image with an EFI System Partition | Separate data disk for the storage demonstrations |
+| Disk | Boot image with an EFI System Partition, and an optional data disk | Separate data disk for the storage demonstrations |
 | End state | The command prompt stays active until `shutdown` | Demonstrations complete, report their result and power off |
 
 The firmware loader checks the kernel's handoff contract before copying it. This
 prevents a direct kernel from treating firmware-owned pages as available memory.
 The independent handoff fixture exercises the loader without starting the full kernel.
-See [Firmware handoff v1](architecture/Boot.md#firmware-handoff-v1).
+See [Firmware handoff](architecture/Boot.md#firmware-handoff).
 
 The focused [graphics profile](architecture/Graphics.md) also boots directly,
 with a sample sheet, two postcards or the desktop. The desktop variant bundles

@@ -202,12 +202,13 @@ CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
 COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) \
 	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
 	System/Sessions/ShellProgram.swift System/Sessions/ShellResult+DomainEnd.swift \
-	System/Sessions/ShellRights.swift $(sort $(wildcard System/Network/*.swift))
+	System/Sessions/ShellRights.swift System/Storage/InspectionRight.swift System/Storage/StorageDomains.swift \
+	System/Storage/StorageLives.swift System/Storage/StoreRight.swift $(sort $(wildcard System/Network/*.swift))
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
 		$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
-EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/HeldStacks.swift Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift Tests/UEFI/ShellProgram+Session.swift,System/Profiles/Interactive.swift)
+EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/HeldStacks.swift Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift Tests/UEFI/ShellProgram+Session.swift,System/Profiles/Interactive.swift System/Startup/DataDisk.swift)
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
@@ -498,6 +499,7 @@ image: efi-kernel
 # run-uefi boots the serial console and serves the site at http://127.0.0.1:8080/.
 # Set SITE_PORT to change the host port or NETWORK=off to omit the network card.
 # Ctrl+C goes to the guest. Type shutdown to exit.
+# `DATA_DISK=<image>` attaches a raw image as a second disk, here and in run-keyboard.
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
@@ -513,7 +515,7 @@ session-kernel:
 	python3 -I $(BUNDLE_CHECK) swift-apps build/session
 	python3 -I $(CORE_INPUTS_CHECK) session build/session
 
-test-uefi-kernel: session-kernel site-kernel
+test-uefi-kernel: session-kernel site-kernel data-disk-store
 
 # test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
 # stack, and launches a command with none free.
@@ -530,6 +532,17 @@ site-kernel:
 # test-site: serves the built-in site to a host client over QEMU's user network, through faults of the web
 # server and the network driver, and stops it with the guest.
 test-site: site-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: data-disk-store test-data-disk
+# data-disk-store: has the store library write an empty store to a disk image.
+data-disk-store: check-tools
+	@rm -rf build/data-disk
+	@mkdir -p build/data-disk
+	SOMEOS_STORE_IMAGES=$(abspath build/data-disk) $(HOST_TESTS) --filter StoreImageTests.anEmptyStore
+
+# test-data-disk: boots the interactive kernel with a second disk, before and after the boot disk.
+test-data-disk: efi-kernel data-disk-store
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 .PHONY: test-terminal
@@ -1658,7 +1671,7 @@ test-swift-apps:
 		$(patsubst %,$(BUILD_DIR)/selftest-swift-apps/programs/%.elf,$(SWIFT_APPS_SWIFT_PROGRAMS))
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
 		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) $(swift-words-arguments) \
-		$(swift-input-arguments) $(swift-pipe-arguments) \
+		$(swift-input-arguments) $(swift-pipe-arguments) $(swift-staged-arguments) \
 		--expect-line-start '$(SWIFT_APPS_END_LINE)' \
 		$(BUILD_DIR)/selftest-swift-apps/kernel.elf $(BUILD_DIR)/boot-test/swift-apps
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \

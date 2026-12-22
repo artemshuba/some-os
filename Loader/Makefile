@@ -40,12 +40,15 @@ SITE_PORT ?= 8080
 NETWORK ?= on
 NETWORK_FLAGS := --site-port $(SITE_PORT) $(if $(filter off,$(NETWORK)),--no-network)
 
+# DATA_DISK names a raw image to attach as a second disk.
+DATA_DISK_FLAGS = $(if $(DATA_DISK),--data-disk "$(DATA_DISK)")
+
 # Run the current build on a fresh isolated disk.
 run-uefi: $(APP) $(PRODUCT)
-	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) $(NETWORK_FLAGS)
+	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) $(NETWORK_FLAGS) $(DATA_DISK_FLAGS)
 
 run-keyboard: $(APP) $(PRODUCT)
-	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) --keyboard $(NETWORK_FLAGS)
+	python3 -I Tools/run-uefi.py $(APP) $(PRODUCT) --keyboard $(NETWORK_FLAGS) $(DATA_DISK_FLAGS)
 
 .PHONY: test-terminal
 test-terminal: $(APP) $(PRODUCT)
@@ -55,7 +58,7 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-site
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site
 
 .PHONY: test-session
 test-session: $(APP)
@@ -65,6 +68,11 @@ test-session: $(APP)
 .PHONY: test-site
 test-site: $(APP)
 	python3 -I Tests/UEFI/site.py $(APP) build/site/kernel.elf
+
+.PHONY: test-data-disk
+# A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.
+test-data-disk: $(APP) $(OUT)/UNNAMED_DISK/BOOTAA64.EFI
+	python3 -I Tests/UEFI/data-disk.py $(OUT) $(PRODUCT) build/data-disk/empty.img
 
 # Exercise the product on two RAM sizes, a reserved page and a broken handoff.
 test-uefi-memory: uefi-files $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI

@@ -44,10 +44,12 @@ enum SystemProfile {
             }
         #endif
 
+        let dataDisk = DataDisk.inspect(machine.dataDisk, serial: &port)
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
         var network = NetworkStartup.start(network: machine.network, entropy: machine.entropy, writingTo: &port)
         var session = BootSession(
-            port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display)
+            port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display,
+            dataDisk: dataDisk)
         ShellHost.run(Shell.self, rights: .interactive, on: &session)
 
         // The network ends before the machine: its domains give back what they hold, and the site's port

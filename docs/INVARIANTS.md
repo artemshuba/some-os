@@ -50,6 +50,8 @@ for the corresponding implementations.
    EFI boot requires the final firmware map. Only whole conventional write-back pages of RAM
    outside runtime memory, both loader windows, tree reservations and the bitmap may become free.
    A failed handoff stops the boot before any frame is released.
+   No domain is granted the disk the system was loaded from. When the loader could not name it,
+   no disk is granted at all (`BootDisk`, `VirtioInventory`).
 9. **A hang is a failure.** Every QEMU run in a test has a timeout. Success is an explicit marker on
    the serial port; a missing marker fails the test. A kernel panic prints its reason and powers
    QEMU off, so a failing boot ends instead of hanging.

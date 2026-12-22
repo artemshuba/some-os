@@ -271,7 +271,7 @@ def main():
         for name, offset in (("abi", version), ("missing note", 56)):
             print("Testing incompatible ELF", name, flush=True)
             changed = bytearray(data)
-            changed[offset] = 2 if name == "abi" else 3
+            changed[offset] = 1 if name == "abi" else 3
             path = root / (name + ".elf")
             path.write_bytes(changed)
             boot(create(name, kernel=path), 128, "loader: incompatible kernel")

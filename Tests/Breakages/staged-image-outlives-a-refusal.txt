@@ -1,0 +1,8 @@
+why: A box refused a thread keeps the pages of its image for as long as anyone has the box.
+file: Kernel/Core/Domains/HardwareDomain.swift
+build: selftest-kernel-stack-starvation
+test: test-launch-slots
+sign: a box refused a thread kept the pages of its image
+--- old
+            domain.image = nil
+--- new

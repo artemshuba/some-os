@@ -1,6 +1,6 @@
 import RasterText
 
-/// A text panel in the normal scroll ring. The 32-column bird and all six fields fit in 80 columns.
+/// A text panel in the normal scroll ring. The 32-column bird and every field fit in 80 columns.
 enum BootPanel {
     /// Left inset, gap after the bird and width reserved for each field label.
     private static let inset = 2

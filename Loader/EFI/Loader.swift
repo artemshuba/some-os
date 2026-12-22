@@ -113,8 +113,13 @@ struct Loader {
         else { return "loader: invalid device tree" }
 
         Pages(base: tree, byteCount: blob.byteCount).copy(from: blob)
+        #if TEST_UNNAMED_DISK
+            let bootDevice: UInt64? = nil
+        #else
+            let bootDevice = BootDevice.transportAddress(firmware)
+        #endif
         firmware.line("loader: ELF loaded, preparing final memory map")
-        return leaveFirmware(mapAddress, treeBytes: UInt32(blob.byteCount))
+        return leaveFirmware(mapAddress, treeBytes: UInt32(blob.byteCount), bootDevice: bootDevice)
     }
 
     private func preflight() -> Bool {
@@ -126,20 +131,23 @@ struct Loader {
         return map.tree(firmware, board: board) != nil
     }
 
-    private func leaveFirmware(_ address: UInt, treeBytes: UInt32) -> StaticString {
+    private func leaveFirmware(_ address: UInt, treeBytes: UInt32, bootDevice: UInt64?) -> StaticString {
         let exit: @convention(c) (UInt, UInt) -> UInt = Firmware.function(firmware.boot, 232)
         let invalidParameter: UInt = (1 << 63) | 2
         let header = Pages(base: board.tree + board.headerOffset, byteCount: Int(BootLayout.pageBytes))
 
-        // someOS handoff v1. The rest of the header page stays zero.
+        // someOS handoff v2. The rest of the header page stays zero, and so does a boot device with no
+        // virtio-mmio transport.
         header.set(0, 0x454d4f53)
         header.set(4, 0x544f4f42)
-        header.set(8, 1)
+        header.set(8, 2)
         header.set(12, UInt32(BootLayout.pageBytes))
         header.set(16, treeBytes)
         header.set(20, 1)
+        header.set(32, UInt32(truncatingIfNeeded: bootDevice ?? 0))
+        header.set(36, UInt32(truncatingIfNeeded: (bootDevice ?? 0) >> 32))
         #if TEST_BAD_HEADER
-            header.set(8, 2)
+            header.set(8, 1)
         #endif
 
         // UEFI 2.11 §7.4.6. After the first attempt only the map/exit pair remains usable.

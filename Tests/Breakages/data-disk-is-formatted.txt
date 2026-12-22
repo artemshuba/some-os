@@ -1,0 +1,9 @@
+why: The product makes a store on the user's disk, though nobody asked it to.
+file: System/Startup/DataDisk.swift
+build: efi-kernel
+test: test-data-disk
+sign: data disk: the boot changed one
+--- old
+        let domains = StorageDomains(over: port, from: firstBlock, mayMakeStore: false, serving: [])
+--- new
+        let domains = StorageDomains(over: port, from: firstBlock, mayMakeStore: true, serving: [])

@@ -46,7 +46,9 @@ CHANNEL_FILES = {
 GUEST_FOLDERS = ("Domains/", "Libraries/", "Kernel/", "System/", "Protocols/", "Commands/", "Runtime/", "Tests/Guest/")
 APP_FILES = {
     "Kernel/Arch/aarch64/Box/BundledProgram.swift", "Kernel/Arch/host-stub/Box/BundledProgram.swift",
-    "Kernel/Core/Domains/HardwareDomain.swift", "Kernel/Core/Domains/BoxHandles.swift",
+    "Kernel/Core/Domains/HardwareDomain.swift", "Kernel/Core/Domains/HardwareDomain+Bundle.swift",
+    "Kernel/Core/Domains/ProgramImage.swift", "Kernel/Core/Domains/StagedImage.swift",
+    "Kernel/Core/Domains/BoxHandles.swift",
     "Kernel/Core/Domains/ConsoleInput.swift", "Kernel/Core/Domains/BoxInput.swift",
     "Kernel/Core/Domains/BoxOutput.swift", "Kernel/Core/Domains/BytePipe.swift",
     "Runtime/ABI/box.ld", "Runtime/C/start.c",
@@ -276,7 +278,7 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
         targets.discard("test-console-host")
     if "test-uefi-kernel" in targets:
         targets -= inventory["PRODUCT"]
-    targets.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-console-host"})
+    targets.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-console-host"})
     ordered = [t for t in (*guests, "test-selection", "test-build-system") if t in targets]
     if set(ordered) != targets:
         raise ValueError(f"unregistered targets: {targets - set(ordered)}")

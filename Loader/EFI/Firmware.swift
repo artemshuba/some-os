@@ -32,6 +32,16 @@ struct Firmware {
         return unsafe pointer.load(fromByteOffset: offset, as: UInt.self)
     }
 
+    /// Calls `body` with `count` bytes of a firmware structure that need not be aligned. The caller knows
+    /// that the structure is that long.
+    static func withBytes<Result>(at base: UInt, count: Int, _ body: (RawSpan) -> Result) -> Result? {
+        guard let pointer = unsafe UnsafeRawPointer(bitPattern: base) else { return nil }
+
+        // Boot services keep the structure live and unchanged during the call.
+        let bytes = unsafe RawSpan(_unsafeStart: pointer, byteCount: count)
+        return body(bytes)
+    }
+
     /// Reads a function pointer whose signature is supplied at the protocol call site.
     static func function<T>(_ table: UInt, _ offset: Int) -> T {
         // Firmware owns the live protocol table. All the callbacks have C calling convention.

@@ -1,4 +1,4 @@
-/// The immutable v1 handoff in the two-MiB tree window. Only conventional, write-back pages
+/// The immutable v2 handoff in the two-MiB tree window. Only conventional, write-back pages
 /// outside the two loader slots and all tree reservations can become kernel frames.
 ///
 /// - Context: Early boot. Re-scan the bounded map instead of allocating or sorting before the heap.
@@ -17,19 +17,28 @@ public struct FirmwareMemory<Source: ByteSource> {
         }
     }
 
-    /// Handoff v1 magic, little-endian "SOMEBOOT", and sizes of the header and map entries.
+    /// Handoff magic, little-endian "SOMEBOOT", its version, and sizes of the header and map entries.
     private static var magic: UInt64 { 0x544f_4f42_454d_4f53 }
+    private static var version: UInt32 { 2 }
     private static var pageBytes: Int { 4096 }
     private static var minimumStride: Int { 40 }
 
     /// Bound pairwise overlap checks on this board, including a map full of tiny descriptors.
     private static var maximumDescriptors: Int { 512 }
 
+    /// Where the header names the boot device, and the end of the header's fields.
+    private static var bootDeviceOffset: Int { 32 }
+    private static var fieldsEnd: Int { 40 }
+
     /// The checked tree and its read-only backing window including the handoff page.
     private let tree: DeviceTree<Source>
     private let entries: Range<Int>
     private let stride: Int
     private let available: Range<UInt64>
+
+    /// Where the registers of the device the loader came from start; nil when the loader could not say.
+    /// The kernel finds out for itself what sits there.
+    public let bootDevice: PhysicalAddress?
 
     /// Checks the entire handoff before the caller can see a free range. On this board RAM starts
     /// with the tree window followed by the entire image reservation, both covered by LoaderData.
@@ -51,17 +60,22 @@ public struct FirmwareMemory<Source: ByteSource> {
         let mapStart = header + Self.pageBytes
         let step = Int(Self.word(window, header + 24))
         let length = Int(Self.word(window, header + 28))
-        guard Self.doubleWord(window, header) == Self.magic, Self.word(window, header + 8) == 1,
+        guard Self.doubleWord(window, header) == Self.magic, Self.word(window, header + 8) == Self.version,
             Self.word(window, header + 12) == Self.pageBytes, Self.word(window, header + 16) == parsed.byteCount,
             Self.word(window, header + 20) == 1, step >= Self.minimumStride, step.isMultiple(of: 8),
             length > 0, length <= window.byteCount - mapStart, length.isMultiple(of: step),
             length / step <= Self.maximumDescriptors
         else { return nil }
 
-        for offset in (header + 32)..<mapStart where window.byte(at: offset) != 0 {
+        for offset in (header + Self.fieldsEnd)..<mapStart where window.byte(at: offset) != 0 {
             return nil
         }
 
+        // Registers are never RAM: an address there is not the loader's word, but damage.
+        let named = Self.doubleWord(window, header + Self.bootDeviceOffset)
+        guard !(base..<end).contains(named) else { return nil }
+
+        bootDevice = named == 0 ? nil : PhysicalAddress(named)
         tree = parsed
         entries = mapStart..<(mapStart + length)
         stride = step

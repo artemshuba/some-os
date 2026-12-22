@@ -22,6 +22,8 @@ public struct PointerPort: ~Copyable {
 /// inventory claims every slot once, keeps each device the kernel drives and drops the rest, so no
 /// device is lost to the search for another, whatever order the slots are in.
 ///
+/// The disk the system was loaded from is never kept: no driver can be given it (``BootDisk``).
+///
 /// - Context: Early boot.
 public struct VirtioInventory: ~Copyable {
     /// The name every virtio MMIO slot is compatible with.
@@ -32,6 +34,9 @@ public struct VirtioInventory: ~Copyable {
 
     /// Which of a slot's `interrupts` entries is its line: its only one.
     private static let interruptEntry = 0
+
+    /// Where the disk the system was loaded from sits, once found.
+    public private(set) var bootDiskAddress: PhysicalAddress?
 
     /// The first modern network interface.
     private var network: VirtioDomainDevice?
@@ -68,13 +73,15 @@ public struct VirtioInventory: ~Copyable {
     private var gpuAddress: PhysicalAddress?
 
     /// Claims every virtio slot of `inventory`, its registers mapped into `memory`, and keeps the
-    /// first device of each type the kernel drives.
+    /// first device of each type the kernel drives. Of the block devices it keeps the first that is not
+    /// `bootDisk`, and none unless `bootDisk` says enough to tell it from the others.
     ///
     /// - Throws: ``DiscoveryError`` when a slot's registers or line cannot be taken, or its window is
     ///   too small for the transport's registers.
     public init<Source: ByteSource, Mapper: DeviceMemoryMapper & ~Copyable>(
         discoveredIn inventory: inout DeviceInventory<Source>,
-        mappingInto memory: inout Mapper
+        mappingInto memory: inout Mapper,
+        loadedFrom bootDisk: BootDisk
     ) throws(DiscoveryError) {
         network = nil
         networkAddress = nil
@@ -85,6 +92,7 @@ public struct VirtioInventory: ~Copyable {
         keyboard = nil
         keyboardAddress = nil
         blockAddress = nil
+        bootDiskAddress = nil
         entropyAddress = nil
         gpuAddress = nil
 
@@ -98,21 +106,31 @@ public struct VirtioInventory: ~Copyable {
                         actualByteCount: registers.byteCount))
             }
 
-            let type = VirtioTransport.deviceType(behind: registers)
-
-            // An empty slot, a legacy device, a type no domain drives and a second of a type are left.
-            guard let type, isWanted(type) else {
+            // An empty slot and a legacy device are left.
+            guard let type = VirtioTransport.deviceType(behind: registers) else {
                 continue
             }
 
             let address = registers.addresses.lowerBound
-            let device = VirtioDomainDevice(
-                transport: VirtioTransport(registers, of: type), line: try slot.takeInterrupt(Self.interruptEntry),
-                address: address)
+            let transport = VirtioTransport(registers, of: type)
             #if EFI_KERNEL
-                // Firmware can leave a live queue. Wait for status zero before enabling interrupts.
-                device.transport.reset()
+                // Firmware can leave a live queue in any device, one that nobody will drive as well. Wait for
+                // status zero before its memory is used again and interrupts are enabled.
+                transport.reset()
             #endif
+
+            if type == .block, bootDisk.isDevice(at: address) {
+                bootDiskAddress = address
+                continue
+            }
+
+            // So are a type no domain drives and a second of a type.
+            guard isWanted(type) else {
+                continue
+            }
+
+            let device = VirtioDomainDevice(
+                transport: transport, line: try slot.takeInterrupt(Self.interruptEntry), address: address)
             if type == .input {
                 #if !EFI_KERNEL
                     device.transport.reset()
@@ -126,6 +144,11 @@ public struct VirtioInventory: ~Copyable {
                 }
             }
             keep(device, as: type)
+        }
+
+        if !bootDisk.allowsOthers(whenFound: bootDiskAddress != nil) {
+            block = nil
+            blockAddress = nil
         }
     }
 

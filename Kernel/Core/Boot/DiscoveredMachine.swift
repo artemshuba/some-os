@@ -16,6 +16,12 @@ struct DiscoveredMachine: ~Copyable {
         let keyboard: VirtioDomainDevice?
         let pointer: PointerPort?
 
+        #if EFI_KERNEL
+            /// The first block device that is not the boot disk, when the machine has one and the loader named
+            /// the boot disk.
+            let dataDisk: VirtioDomainDevice?
+        #endif
+
         /// Optional monitor for the persistent console.
         let gpu: VirtioDomainDevice?
 

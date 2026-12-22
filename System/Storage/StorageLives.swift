@@ -34,6 +34,10 @@ final class StorageLives {
     /// The account of each life started, in order.
     private(set) var accounts: [PageAccount] = []
 
+    /// What the last life to say so found on the disk; nil when every life ended before. Complete once the
+    /// supervisor let the domain go.
+    private(set) var finding: StorageFinding?
+
     /// The first of the disk's 4 KiB blocks that are the store's.
     private let firstBlock: Int
 
@@ -49,6 +53,9 @@ final class StorageLives {
 
     /// Where the first life faults on purpose; nil when it does not.
     private let fault: StorageFault?
+
+    /// Where the current life says what it finds.
+    private var findings: Receiver<StorageFinding>?
 
     /// Where the disk domain is asked, until the supervisor lets the domain go.
     private var disk: Sender<BlockRequest>?
@@ -78,11 +85,18 @@ final class StorageLives {
     }
 
     /// The grant of the next life, `domain`: its console, a way to the disk of its own, an allowance on
-    /// an account of its own, and a client for each right, whose holder gets the other end.
+    /// an account of its own, a client for each right, whose holder gets the other end, and the way to say
+    /// what it finds.
     func grant(for domain: TypedDomain) -> StorageGrant {
         let life = accounts.count + 1
         let account = PageAccount(pageLimit: Storage.allowancePages)
         accounts.append(account)
+
+        let findings = DomainServices.makeChannel(
+            of: StorageFinding.self, capacity: 1, senderHeldBy: domain.holder, receiverHeldBy: .kernel)
+        let current = findings.second
+        takeFinding()
+        self.findings = consume current
 
         return StorageGrant(
             console: DomainServices.mintConsole(writingTo: console(of: life), heldBy: domain.holder),
@@ -92,6 +106,7 @@ final class StorageLives {
             allowance: DomainServices.mintAllowance(over: account, heldBy: domain.holder),
             clients: clients(for: domain.holder),
             inspectors: inspectors(for: domain.holder),
+            findings: findings.first,
             fault: life == 1 ? fault : nil)
     }
 
@@ -100,6 +115,8 @@ final class StorageLives {
     /// waiting for another life finds its own closed; and the console channels of the expected lives that
     /// never started, so that the boot stops waiting for their lines.
     func end() {
+        takeFinding()
+        findings = nil
         disk = nil
 
         for right in rights {
@@ -110,6 +127,13 @@ final class StorageLives {
 
         for channel in consoles {
             channel.closeUnused()
+        }
+    }
+
+    /// Keeps what the life that ended said it found, if it did.
+    private func takeFinding() {
+        if let found = findings?.receiveWithoutWaiting() {
+            finding = found
         }
     }
 

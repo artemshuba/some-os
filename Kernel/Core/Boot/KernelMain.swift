@@ -185,12 +185,14 @@ private func discoverMachine(
     #endif
     writePageLine(of: memory, to: &console)
     let tickDevices = BootTicks.prepare(in: &devices, mappingInto: &memory, timer: timerGrant, writingTo: &console)
+    let bootDisk = Machine.bootDisk(ram: tree.memory)
     #if EFI_KERNEL || GRAPHICS_DEMO
         let memoryMiB = UInt64(memory.pageCount) * PageGeometry.pageByteCount / (1024 * 1024)
 
         // EDK II disables the PL031 in the tree. Product boot needs the architectural timer alone.
-        // Discover and quiesce inherited queues, without granting anyone access to the boot disk.
-        var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+        // Discover and quiesce inherited queues. The boot disk stays out of the inventory.
+        var virtio = VirtioDiscovery.discover(
+            in: &devices, mappingInto: &memory, loadedFrom: bootDisk, writingTo: &console)
         let gpu: VirtioDomainDevice?
         if virtio.address(of: .gpu) != nil {
             gpu = VirtioDiscovery.take(.gpu, from: &virtio)
@@ -206,14 +208,16 @@ private func discoverMachine(
         }
 
         #if EFI_KERNEL
-            // Both are optional: a machine without a network card has no network, and one without
-            // entropy no secrets for its connections.
+            // Each is optional: a machine without a network card has no network, one without entropy no
+            // secrets for its connections, and one without a data disk no store.
             let network = try? virtio.take(.network)
             let entropy = try? virtio.take(.entropy)
+            let dataDisk = try? virtio.take(.block)
         #endif
     #else
         let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
-        var virtio = VirtioDiscovery.discover(in: &devices, mappingInto: &memory, writingTo: &console)
+        var virtio = VirtioDiscovery.discover(
+            in: &devices, mappingInto: &memory, loadedFrom: bootDisk, writingTo: &console)
         let network = try? virtio.take(.network)
         let entropy = VirtioDiscovery.take(.entropy, from: &virtio)
         let block = VirtioDiscovery.take(.block, from: &virtio)
@@ -226,7 +230,7 @@ private func discoverMachine(
     #if EFI_KERNEL
         return DiscoveredMachine(
             console: console, memoryMiB: memoryMiB, keyboard: keyboard,
-            pointer: virtio.takePointer(), gpu: gpu, network: network, entropy: entropy)
+            pointer: virtio.takePointer(), dataDisk: dataDisk, gpu: gpu, network: network, entropy: entropy)
     #elseif GRAPHICS_DEMO
         return DiscoveredMachine(
             console: console, memoryMiB: memoryMiB, keyboard: keyboard,

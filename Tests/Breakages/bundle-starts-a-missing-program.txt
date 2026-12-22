@@ -4,6 +4,6 @@ build: selftest-kernel-console-writers
 test: test-console-writers
 sign: PANIC: a box of a program the image lacks was not refused
 --- old
-        guard let bytes = program.bytes else {
+        guard let image = image.take(), let bytes = image.bytes else {
 --- new
-        guard let bytes = program.bytes ?? BundledProgram.first.bytes else {
+        guard let image = image.take(), let bytes = image.bytes ?? BundledProgram.first.bytes else {
