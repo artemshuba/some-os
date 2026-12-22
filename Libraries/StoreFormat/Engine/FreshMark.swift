@@ -5,9 +5,9 @@
 /// later publication will, and is cleared once the store's first one is durable.
 ///
 /// Part of the store's format on the disk: never move a field.
-struct FreshMark: Equatable, Sendable {
+public struct FreshMark: Equatable, Sendable {
     /// The block it lies in, from the extent's first.
-    static let block = 0
+    public static let block = 0
 
     /// What a mark starts with: `SWOSNEW2`, its first character in the lowest byte.
     private static let magic: UInt64 = 0x3257_454e_534f_5753
@@ -33,6 +33,12 @@ struct FreshMark: Equatable, Sendable {
     /// How many blocks the extent has.
     let blockCount: Int
 
+    /// The mark of an extent of `blockCount` blocks from block `firstBlock` of its disk on.
+    public init(firstBlock: Int, blockCount: Int) {
+        self.firstBlock = firstBlock
+        self.blockCount = blockCount
+    }
+
     /// Whether `bytes`, a block's, hold a whole mark, of whatever extent.
     static func isAny(_ bytes: Span<UInt8>) -> Bool {
         bytes.littleEndian(at: 0, as: UInt64.self) == magic
@@ -53,7 +59,7 @@ struct FreshMark: Equatable, Sendable {
     }
 
     /// Stores the mark in `bytes`, a block's.
-    func store(into bytes: inout MutableSpan<UInt8>) {
+    public func store(into bytes: inout MutableSpan<UInt8>) {
         bytes.clear(0..<bytes.count)
         bytes.storeLittleEndian(Self.magic, at: 0)
         bytes.storeLittleEndian(Publication.formatVersion, at: Self.versionOffset)

@@ -65,7 +65,7 @@ RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test
                                          "test-uefi", "test-uefi-direct"}
 DOMAIN = {"test-fixture", "test-hosted-seam"}
 CONSOLE = {"test-console-host", "test-terminal"}
-STORE = DOMAIN | {"test-host", "test-store-images", "test-boot", "test-data-disk", *STORAGE}
+STORE = DOMAIN | {"test-host", "test-store-images", "test-program-disk", "test-boot", "test-data-disk", *STORAGE}
 DISPLAY = DOMAIN | {"test-boot", "test-display", "test-display-refused", "test-short-replies"}
 FALLBACK = "Shared code or unknown path"
 
@@ -101,6 +101,9 @@ RULES = {
     "Storage": STORE,
     "Block device and storage": STORE | {"test-disk-departures", "test-short-replies"},
     "Data disk": {"test-hosted-seam", "test-data-disk"},
+    # The host's tool and what it installs. The lists it writes are the guest's to read.
+    "Program disk": {"test-host", "test-program-disk"},
+    "Program library": DOMAIN | {"test-host", "test-program-disk"},
     "Disk refusal checks": {"test-harness", "test-unfit-disks"},
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
     "Wake latency": {"test-wake-latency"},
@@ -232,6 +235,10 @@ def classify(path):
         return "Block device and storage"
     if path.startswith(("Libraries/StoreTrace/", "Tests/Guest/Domains/Replayer/")):
         return "Storage traces"
+    if path.startswith(("Tools/ProgramDisk/", "Tests/ToolTests/", "Tests/Guest/Installed/")):
+        return "Program disk"
+    if path.startswith(("Protocols/ProgramLibrary/", "Tests/LibraryTests/ProgramLibrary/")):
+        return "Program library"
     if path in ("System/Startup/DataDisk.swift", "Tests/UEFI/data-disk.py"):
         return "Data disk"
     if path.startswith(("Domains/Services/Storage/", "System/Storage/",

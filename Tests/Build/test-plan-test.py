@@ -30,6 +30,14 @@ class SelectionTests(unittest.TestCase):
             self.assertTrue({"test-store", "test-storage-limits", "test-data-disk"}
                             <= set(plan([f"System/Storage/{name}.swift"])[1]), name)
 
+    def test_program_disk_needs_no_guest_until_its_format_changes(self):
+        for path in ("Tools/ProgramDisk/FileMedium.swift", "Tests/ToolTests/ProgramDisk/FileMediumTests.swift",
+                     "Tests/ToolTests/check-program-disk.py", "Tests/Guest/Installed/Stamp/Stamp.swift"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-host", "test-program-disk"], 0), path)
+        self.assertEqual(plan(["Protocols/ProgramLibrary/ProgramManifest.swift"])[1:],
+                         (["lint", "test-host", "test-fixture", "test-hosted-seam", "test-program-disk"], 0))
+        self.assertIn("test-program-disk", plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])[1])
+
     def test_shell_modules(self):
         for path in ("Libraries/ShellSyntax/Command.swift", "Protocols/ShellSession/Messages.swift",
                      "Domains/Services/Shell/Shell.swift", "System/Sessions/ShellEndpoint.swift",

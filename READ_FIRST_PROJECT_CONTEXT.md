@@ -113,6 +113,7 @@ search paths separate kernel code, service protocols and domain implementations.
 follow the ABI in [Runtime/ABI](Runtime/ABI/) and run on a runtime beside it in [Runtime](Runtime/).
 Shipped commands live in [Commands](Commands/), and the programs tests run in
 [Tests/Guest/Programs](Tests/Guest/Programs/). The [inventory](mk/programs.mk) declares each one.
+Programs that no kernel carries are [installed on a data disk](docs/architecture/Storage.md#installing-programs) by a host tool.
 Typed domains live in [Domains/Drivers](Domains/Drivers/), [Domains/Services](Domains/Services/)
 and, for those only tests start, [Tests/Guest/Domains](Tests/Guest/Domains/); the
 [module registry](mk/modules.mk) names each one's group.

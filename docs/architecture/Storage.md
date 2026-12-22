@@ -34,6 +34,37 @@ or `Timeout`. The reason is on the domain's serial line. A machine without a dat
 Nobody holds a right to this store yet, so both domains end before the prompt appears.
 A disk that does not answer within three seconds is stopped and the system starts without it.
 
+### Installing programs
+
+A program that no kernel carries reaches the system on the data disk. The guest has no way to receive a file
+yet, so the build host puts it there:
+
+```sh
+make program-disk PROGRAMS=stamp PROGRAM_DISK_IMAGE=build/programs.img
+```
+
+It makes the image when there is none and ends with the list of what is on it.
+[ProgramDisk](../../Tools/ProgramDisk/) runs the store engine of the kernel over
+[an image file](../../Tools/ProgramDisk/FileMedium.swift), so the image is one a machine could have written.
+It reads and writes only the blocks the engine asks for. The size of the image does not matter.
+
+- **What is stored.** The collection `programs` keeps no history. Its entry `manifest` is a
+  [ProgramManifest](../../Protocols/ProgramLibrary/ProgramManifest.swift): the name, description, input use, image
+  size and image SHA-256 of every program, in the order of the names. The image of `stamp` is the large
+  value `image.stamp`. A store has no way to list its entries, so the manifest is what names them.
+- **One commit.** An installation publishes the image and the new manifest together. Whoever reads both from
+  one snapshot never sees a new entry beside an old image. When the disk is full the tool makes room once and
+  tries again.
+- **What is refused.** The tool checks the name and description as the shell would, the file as the kernel's
+  [ELF reader](../../Kernel/Support/Box/ELFImage.swift) would, and that a box has the page frames for its
+  segments, stack and translation tables. A refusal leaves the disk as it was. These checks protect the user of the
+  tool. They are no reason for the system to trust a disk.
+- **Limits.** An image has at most 256 KiB, the page frames of one box. The manifest is one object with room
+  for about 500 programs.
+
+The tool locks the image while it has it open, which QEMU does not notice. Never install on the image of a
+running machine: both would publish over each other's store. The system does not start installed programs yet.
+
 ## The disk
 
 The disk domain (`Domains/Drivers/Disk`) drives the virtio block device and serves its clients over a

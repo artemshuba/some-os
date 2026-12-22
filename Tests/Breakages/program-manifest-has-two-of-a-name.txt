@@ -1,0 +1,9 @@
+why: A list with two programs of one name is read, and which of them runs depends on who looks.
+file: Protocols/ProgramLibrary/ProgramManifest.swift
+build: build-host-tests
+test: test-host FILTER=ProgramManifestTests
+sign: Test namesOutOfOrderOrTwiceAreDamage(names:) recorded an issue
+--- old
+            if let last = programs.last, last.name >= program.name {
+--- new
+            if let last = programs.last, last.name > program.name {

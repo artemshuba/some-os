@@ -77,7 +77,7 @@ public struct ObjectDecoder: ~Copyable {
     }
 
     /// The next name.
-    mutating func readName() throws(ObjectError) -> StoreName {
+    public mutating func readName() throws(ObjectError) -> StoreName {
         let range = try take(StoreName.byteCount)
 
         guard let name = StoreName(in: payload.span, at: range.lowerBound) else {
@@ -88,7 +88,7 @@ public struct ObjectDecoder: ~Copyable {
     }
 
     /// The next digest in the payload, which is no link.
-    mutating func readDigest() throws(ObjectError) -> Digest {
+    public mutating func readDigest() throws(ObjectError) -> Digest {
         let range = try take(Digest.byteCount)
         return Digest(in: payload.span, at: range.lowerBound)
     }

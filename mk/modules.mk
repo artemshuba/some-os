@@ -20,7 +20,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # the domains that serve it and those that use it import. A message that carries a capability needs
 # a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
 # follows the domain rules, importing someOS and the libraries alone.
-PROTOCOLS := NetworkLink Block Screen Store ShellSession
+PROTOCOLS := NetworkLink Block Screen Store ShellSession ProgramLibrary
 PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
 PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
 

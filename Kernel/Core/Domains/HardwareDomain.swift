@@ -15,9 +15,6 @@ import Support
 ///
 /// - Context: Thread.
 final class HardwareDomain {
-    /// How many page frames a box gets, its tables included: 256 KiB.
-    private static let budgetPageCount = 64
-
     /// The interrupt path's record for a box whose holder had no holder word. None does: a box's
     /// holder is always a domain's.
     private static let noHolderWord: UInt64 = 0
@@ -172,7 +169,7 @@ final class HardwareDomain {
         var space: BoxAddressSpace
 
         do {
-            space = try KernelHeap.makeBoxAddressSpace(pageCount: Self.budgetPageCount)
+            space = try KernelHeap.makeBoxAddressSpace(pageCount: BoxFrameBudget.pageCountPerBox)
         } catch {
             return .notStarted(reason: error.reason)
         }

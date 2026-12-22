@@ -11,6 +11,7 @@
 # rules of one part of the build live in mk/, each file included once, by path, where the variables
 # it reads are defined; its header says what it holds and where it is read:
 # - mk/programs.mk, in "Sources and output": the embedded programs and the bundle.
+# - mk/installed.mk, in "Sources and output": the programs of a data disk.
 # - mk/modules.mk, in "Sources and output": the libraries, the protocols and the typed domains.
 # - mk/boot-lines.mk, in "Tests": the lines the boot tests require and the panics they accept.
 
@@ -133,6 +134,10 @@ STORE_CHECK := Tests/Boot/check-store.py
 STORE_IMAGES = $(BUILD_DIR)/store-images
 STORE_IMAGES_CHECK := Tests/LibraryTests/check-store-images.sh
 
+# What requires a data disk to hold the programs that were installed on it, and where its test makes one.
+PROGRAM_DISK_CHECK := Tests/ToolTests/check-program-disk.py
+PROGRAM_DISK_TEST_DIR = $(BUILD_DIR)/program-disk
+
 # The check of the programs a linked kernel carries against its profile's, apart from the inventory.
 BUNDLE_CHECK := Tests/Programs/check-bundle.py
 
@@ -238,6 +243,9 @@ ASSEMBLY_OBJECTS := $(patsubst %.S,$(BUILD_DIR)/objects/%.o,$(ASSEMBLY_SOURCES))
 # The embedded programs, their sources and their rules: mk/programs.mk. Read here, before the flags
 # below expand PROGRAM_DIR.
 include $(MAKEFILE_DIR)/mk/programs.mk
+
+# The programs installed on a data disk instead, and the disk they are installed on: mk/installed.mk.
+include $(MAKEFILE_DIR)/mk/installed.mk
 
 # The Drivers module is compiled only when it has sources; swiftc refuses an empty module.
 LIBRARY_MODULES := $(SUPPORT_MODULE) $(PLATFORM_MODULE) $(ARCH_MODULE) $(if $(DRIVERS_SOURCES),$(DRIVERS_MODULE)) \
@@ -479,7 +487,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-memory test-heap-retention
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
-.PHONY: test-build-system test-breakages build-host-tests concurrency picolibc
+.PHONY: test-build-system test-breakages test-program-disk build-host-tests concurrency picolibc
 
 # build: builds the kernel ELF, $(BUILD_DIR)/kernel.elf.
 build: $(KERNEL)
@@ -574,6 +582,17 @@ run: $(KERNEL)
 run-fresh: $(KERNEL)
 	python3 -I $(DISK_IMAGE_TOOL) make $(RUN_DISK_IMAGE) $(DISK_SIZE)
 	@$(MAKE) --no-print-directory run
+
+.PHONY: program-disk
+# program-disk: installs PROGRAMS on the data disk image PROGRAM_DISK_IMAGE, in place of those of their names. Makes
+# the image, of PROGRAM_DISK_SIZE, when there is none, and lists what is on it. Never for an image that a machine is
+# running on.
+program-disk: $(patsubst %,$(INSTALLED_DIR)/%.elf,$(filter $(INSTALLED_PROGRAMS),$(PROGRAMS))) | check-tools
+	$(if $(UNKNOWN_INSTALLED_PROGRAMS),$(error mk/installed.mk has no program $(UNKNOWN_INSTALLED_PROGRAMS)))
+	@test -e '$(PROGRAM_DISK_IMAGE)' || $(PROGRAM_DISK_TOOL) make '$(PROGRAM_DISK_IMAGE)' $(PROGRAM_DISK_SIZE)
+	@set -e; $(foreach name,$(PROGRAMS),$(PROGRAM_DISK_TOOL) install '$(PROGRAM_DISK_IMAGE)' $(name) \
+		$(INSTALLED_DIR)/$(name).elf --description '$(INSTALLED_DESCRIPTION_$(name))' $(INSTALLED_OPTIONS_$(name));)
+	@$(PROGRAM_DISK_TOOL) list '$(PROGRAM_DISK_IMAGE)'
 
 # The kernel `make run-display` boots: built with DISPLAY_WATCHED, so the display's frame stays on
 # the screen long enough to look at.
@@ -706,6 +725,7 @@ test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
 	@$(MAKE) --no-print-directory test-store-images
+	@$(MAKE) --no-print-directory test-program-disk
 	@$(MAKE) --no-print-directory test-hosted-seam
 	@$(MAKE) --no-print-directory test-fixture
 	@$(MAKE) --no-print-directory test-kernels
@@ -776,7 +796,7 @@ debug: $(KERNEL)
 # the boot's lines agree between the kernel and the tests.
 lint: check-tools
 	$(SWIFT_FORMAT) lint --strict --configuration .swift-format -r Kernel System Libraries Protocols Domains Tests Loader Commands Runtime/Swift \
-		Tools/LayerViewer Tools/DesktopWindow.swift Package.swift
+		Tools/LayerViewer Tools/ProgramDisk Tools/DesktopWindow.swift Package.swift
 	sh $(SOURCE_CHECKS) '$(DOMAINS)' '$(CORE_FOLDERS)'
 	sh $(BOOT_STRINGS_CHECK)
 
@@ -829,6 +849,20 @@ test-store-images: check-tools
 	@mkdir -p $(STORE_IMAGES)
 	SOMEOS_STORE_IMAGES=$(abspath $(STORE_IMAGES)) $(HOST_TESTS) --filter StoreImageTests
 	sh $(STORE_IMAGES_CHECK) $(STORE_READER) $(STORE_IMAGES)
+
+# test-program-disk: installs two builds of a program on a data disk, one after the other, and requires of each that
+# a decoder which shares no code with the tool finds the program it was given and nothing else.
+test-program-disk: check-tools
+	@rm -rf $(PROGRAM_DISK_TEST_DIR)
+	@mkdir -p $(PROGRAM_DISK_TEST_DIR)
+	set -e; for number in 1 2; do \
+		$(MAKE) --no-print-directory program-disk PROGRAMS=stamp STAMP=$$number PROGRAM_DISK_SIZE=$(TEST_DISK_SIZE) \
+			PROGRAM_DISK_IMAGE=$(PROGRAM_DISK_TEST_DIR)/programs.img; \
+		cp $(INSTALLED_DIR)/stamp.elf $(PROGRAM_DISK_TEST_DIR)/stamp-$$number.elf; \
+		python3 -I $(PROGRAM_DISK_CHECK) $(PROGRAM_DISK_TEST_DIR)/programs.img \
+			stamp '$(INSTALLED_DESCRIPTION_stamp)' $(PROGRAM_DISK_TEST_DIR)/stamp-$$number.elf; \
+	done
+	! cmp -s $(PROGRAM_DISK_TEST_DIR)/stamp-1.elf $(PROGRAM_DISK_TEST_DIR)/stamp-2.elf
 
 # test-fixture: compiles every source in $(REJECTED_SOURCES_DIR) with the kernel's flags against
 # the kernel's modules, and requires each to fail with the error its first line names. Each is

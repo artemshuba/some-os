@@ -25,6 +25,7 @@ implementation in this revision.
 | Text and boot diagnostics | [Graphical terminal](architecture/Display.md#graphical-terminal) | [BootSession](../System/Sessions/BootSession.swift), [Terminal](../Domains/Services/Terminal/), [RasterText](../Libraries/RasterText/) |
 | Foreground applications | [Program launch](architecture/Domains.md#foreground-applications) | [ForegroundProgram](../System/Sessions/ForegroundProgram.swift), [version](../Commands/Version/Version.swift), [runtime](../Runtime/Swift/) |
 | Console and keyboard | [Keyboard input](architecture/Drivers.md#keyboard-input) | [Keyboard.swift](../Domains/Drivers/Keyboard/Keyboard.swift), [ShellHost.swift](../System/Sessions/ShellHost.swift) |
+| Programs on a data disk | [Installing programs](architecture/Storage.md#installing-programs) | [ProgramDisk](../Tools/ProgramDisk/), [ProgramLibrary](../Protocols/ProgramLibrary/) |
 | Disk, objects and transactions | [Storage](architecture/Storage.md) | [Disk](../Domains/Drivers/Disk/), [StoreFormat](../Libraries/StoreFormat/), [Storage](../Domains/Services/Storage/) |
 | Drawing and software rasterization | [Graphics](architecture/Graphics.md) | [SomeGraphics](../Libraries/SomeGraphics/), [GraphicsDemo](../Tests/Guest/Domains/GraphicsDemo/), [GraphicsBoot](../Tests/Guest/Boot/Graphics/GraphicsBoot.swift) |
 | Retained layers and damage | [Layer composition](architecture/Graphics.md#retained-layers) | [LayerScene](../Libraries/SomeGraphics/Layers/LayerScene.swift), [LayerCompositor](../Domains/Services/Compositor/LayerCompositor.swift), [LayerViewer](../Tools/LayerViewer/) |
@@ -42,6 +43,7 @@ is broken, so a forgotten step fails the build instead of leaving code unbuilt.
 | --- | --- | --- | --- |
 | A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a [ShellProgram](../System/Sessions/ShellProgram.swift) in `shipped` and an explicit [session permission](../System/Sessions/ShellRights.swift) | `BundleListTests`, `CommandCatalogTests`, `check-bundle.py`, `test-uefi-kernel` |
 | A program only tests run | `Tests/Guest/Programs/<area>/` | A declaration in the `direct`, `efi-probe` or `swift-apps` group, and both enums | `test-boot` or `test-swift-apps` |
+| A program installed on a data disk | Its own folder, `Tests/Guest/Installed/<Name>/` for one only tests run | Its name, folder and description in [mk/installed.mk](../mk/installed.mk). It has no ID, and no kernel carries it | `test-program-disk` |
 | A runtime for programs | `Runtime/<Runtime>/`, on the ABI in [Runtime/ABI](../Runtime/ABI/) | The runtime's name in `PROGRAM_RUNTIMES` and its compile and link rules in mk/programs.mk | The boots of its programs |
 | A driver domain, one device each | `Domains/Drivers/<Name>/` | `DRIVER_DOMAINS` in [mk/modules.mk](../mk/modules.mk) | `test-fixture`, `test-hosted-seam` and its boot |
 | A service domain | `Domains/Services/<Name>/` | `SERVICE_DOMAINS` in mk/modules.mk | The same |
@@ -280,7 +282,8 @@ builds the pure logic and its tests separately.
   it. `make -B` forces a rebuild and `make test-build-system` checks incremental builds.
 - The root [Makefile](../Makefile) is the only entry point. It holds every public target and
   its `make help` comment, and includes the rules of one part of the build from `mk/`: the
-  program inventory ([programs.mk](../mk/programs.mk)), the module registry
+  program inventory ([programs.mk](../mk/programs.mk)), the programs of a data disk
+  ([installed.mk](../mk/installed.mk)), the module registry
   ([modules.mk](../mk/modules.mk)) and the lines the boot tests require
   ([boot-lines.mk](../mk/boot-lines.mk)). The test planner reads each revision's includes.
 - The [loader build](../Loader/Makefile) produces the EFI application and packages it

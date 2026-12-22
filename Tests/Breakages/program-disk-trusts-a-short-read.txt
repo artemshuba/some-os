@@ -1,0 +1,13 @@
+why: The tool takes an image that ends early for one with zeros there, and commits over what it did not read.
+file: Tools/ProgramDisk/FileMedium.swift
+build: build-host-tests
+test: test-host FILTER=FileMediumTests
+sign: Test anImageCutShortWhileItIsOpenIsNotReadPastItsEnd() recorded an issue
+--- old
+            guard count > 0 else {
+                return false
+            }
+--- new
+            guard count > 0 else {
+                return count == 0
+            }

@@ -49,7 +49,7 @@ public struct ObjectEncoder: ~Copyable {
     }
 
     /// Writes `name`, 32 bytes.
-    mutating func write(_ name: StoreName) {
+    public mutating func write(_ name: StoreName) {
         var bytes = InlineArray<32, UInt8>(repeating: 0)
         var span = bytes.mutableSpan
         name.store(into: &span, at: 0)
@@ -57,7 +57,7 @@ public struct ObjectEncoder: ~Copyable {
     }
 
     /// Writes `digest`'s bytes into the payload, where they are no link.
-    mutating func write(_ digest: Digest) {
+    public mutating func write(_ digest: Digest) {
         var bytes = InlineArray<32, UInt8>(repeating: 0)
         var span = bytes.mutableSpan
         digest.store(into: &span, at: 0)

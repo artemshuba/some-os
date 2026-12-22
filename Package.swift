@@ -140,6 +140,34 @@ let package = Package(
             path: "Tests/LibraryTests/ShellSession"
         ),
         .target(
+            name: "ProgramLibrary",
+            dependencies: ["StoreFormat"],
+            path: "Protocols/ProgramLibrary",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "ProgramLibraryTests",
+            dependencies: ["ProgramLibrary", "StoreFormat"],
+            path: "Tests/LibraryTests/ProgramLibrary"
+        ),
+        .executableTarget(
+            name: "ProgramDisk",
+            dependencies: ["ProgramLibrary", "ShellSession", "ShellSyntax", "StoreFormat", "Support"],
+            path: "Tools/ProgramDisk",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "ProgramDiskTests",
+            dependencies: ["ProgramDisk", "ProgramLibrary", "ShellSyntax", "StoreFormat", "Support"],
+            path: "Tests/ToolTests/ProgramDisk"
+        ),
+        .target(
             name: "KeyboardLayout",
             path: "Libraries/KeyboardLayout",
             swiftSettings: [

@@ -1,0 +1,8 @@
+why: The tool installs a file no box can run, and the system finds that out when somebody starts it.
+file: Tools/ProgramDisk/Installation.swift
+build: build-host-tests
+test: test-host FILTER=InstallationTests
+sign: Test aFileThatIsNoProgramIsRefused() recorded an issue
+--- old
+        try Self.checkImage(file)
+--- new

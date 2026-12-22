@@ -5,6 +5,9 @@
 /// used it for: nothing needs a list of frames. The budget is also the box's limit; a box that
 /// asks for more than is left is refused, and nothing else in the kernel runs short.
 public struct BoxFrameBudget: TableFrameSource {
+    /// How many page frames a box gets, its tables included: 256 KiB.
+    public static let pageCountPerBox = 64
+
     /// Every frame of the budget.
     public let frames: Range<PhysicalAddress>
 

@@ -1,0 +1,8 @@
+why: A disk whose programs are replaced fills up with the ones that were, and takes no more.
+file: Tools/ProgramDisk/ProgramDisk.swift
+build: build-host-tests
+test: test-host FILTER=ProgramDiskTests
+sign: Test programsAreReplacedForAsLongAsOneFits() recorded an issue
+--- old
+            try await makeRoom()
+--- new
