@@ -83,6 +83,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make test-net` | Checks VirtIO Net, ARP, ICMP and UDP over loopback, including overload, expiry and restart. |
 | `make test-tcp` | Checks TCP connections to the network service with a scripted peer and with sockets of the host, across a driver fault. |
 | `make test-site` | Serves the product's web site to a host client, through faults of the web server and the network driver, and stops it at `shutdown`. |
+| `make test-site-publication` | Serves the site published in the store of a data disk, through faults of the storage domain, the web server and the network driver and a restart. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected PHASE=dev` | Run development checks for the changed areas. Add `BASE=HEAD` for uncommitted edits only. |

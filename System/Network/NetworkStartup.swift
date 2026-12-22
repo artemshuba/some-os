@@ -42,8 +42,11 @@
             }
         }
 
+        /// How long the web server may take to end once the network has, before what it waits for is closed.
+        private static let serverEndTicks = 3 * BootTicks.ticksPerSecond
+
         private let driver = Supervisor(TypedDomain(name: NetworkDevice.name))
-        private let server = Supervisor(TypedDomain(name: StaticSite.name))
+        private let server: Supervisor
         private let site: SiteLives
         private let lives: NetworkLives
 
@@ -52,15 +55,21 @@
             private var breaker: KernelThread?
         #endif
 
-        /// Starts the web server, then the driver, whose first life starts the first service.
-        private init(port: VirtioPort, master: HashKey, limits: TableLimits) {
+        /// Starts the web server, which reads the published site through `storage`, then the driver, whose first
+        /// life starts the first service.
+        private init(port: VirtioPort, master: HashKey, limits: TableLimits, storage: SupervisedStoreRight?) {
             let clock = DomainClock.overSystemCounter()
-            let site = SiteLives(clock: clock, connectionLimit: limits.connectionCount)
+            let site = SiteLives(clock: clock, connectionLimit: limits.connectionCount, storage: storage)
             let lives = NetworkLives(clock: clock, master: master, limits: limits, site: site)
+            let server = Supervisor(
+                TypedDomain(
+                    name: StaticSite.name, slotLimit: StaticSite.slotLimit(forConnections: limits.connectionCount)))
+            self.server = server
             self.site = site
             self.lives = lives
 
             // Each supervisor keeps what it starts each life with, and nothing that keeps it.
+            server.whenLetGo = { site.hasEnded = true }
             server.start(StaticSite.self) { domain in site.grant(for: domain) }
             driver.start(NetworkDevice.self) { domain in lives.start(domain, port: port) }
 
@@ -71,10 +80,12 @@
             #endif
         }
 
-        /// Starts the network over `network`, with secrets from `entropy`. Returns nil, silently, for a
+        /// Starts the network over `network`, with secrets from `entropy`, and the site from the store that `storage`
+        /// is a right to, or the built-in one when that is nil. Returns nil, silently, for a
         /// machine without a network card, and with a line saying so for one whose network cannot start.
         static func start(
             network: consuming VirtioDomainDevice?, entropy: consuming VirtioDomainDevice?,
+            storage: SupervisedStoreRight?,
             writingTo console: inout Drivers.Console
         ) -> NetworkStartup? {
             guard let network else {
@@ -89,20 +100,31 @@
                 return nil
             }
 
-            let startup = NetworkStartup(port: port, master: master, limits: limits)
+            let startup = NetworkStartup(port: port, master: master, limits: limits, storage: storage)
             console.writeDiagnostic("network online, site on port ")
             console.write(decimal: SiteLives.port)
             console.write("\n")
             return startup
         }
 
-        /// Stops the driver, and with it the service, and lets the web server end.
-        func stop() -> Shutdown {
+        /// Stops the driver, and with it the service, and lets the web server end. One that waits for a disk that
+        /// does not answer ends once `closeStorage` has closed its store.
+        func stop(closingStorageWith closeStorage: () -> Void) -> Shutdown {
             site.currentLife = nil
             site.link.disconnect()
             driver.stop()
             driver.join()
             let serviceEnded = lives.current?.endsWithItsDriver() ?? true
+            let limit = InterruptPath.tickCount + Self.serverEndTicks
+
+            while !site.hasEnded, InterruptPath.tickCount < limit {
+                Scheduler.sleep(ticks: 1)
+            }
+
+            if !site.hasEnded {
+                closeStorage()
+            }
+
             server.join()
 
             #if SITE_TEST

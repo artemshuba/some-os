@@ -12,7 +12,9 @@ extension SharedStore {
     func read(
         _ run: ByteRun, of value: LargeValue, into buffer: consuming DiskBuffer
     ) async throws(StoreFailure) -> DiskBuffer {
-        try await use(with: buffer) { engine, buffer throws(StoreFailure) in
+        await watch.beginReading()
+
+        return try await use(with: buffer) { engine, buffer throws(StoreFailure) in
             try await engine.read(value, at: run.offset, count: run.count, into: buffer)
         }
     }

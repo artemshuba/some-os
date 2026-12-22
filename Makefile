@@ -203,7 +203,8 @@ COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | so
 	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
 	System/Sessions/ShellProgram.swift System/Sessions/ShellResult+DomainEnd.swift \
 	System/Sessions/ShellRights.swift System/Storage/InspectionRight.swift System/Storage/StorageDomains.swift \
-	System/Storage/StorageLives.swift System/Storage/StoreRight.swift $(sort $(wildcard System/Network/*.swift))
+	System/Storage/StorageLives.swift System/Storage/StoreRight.swift System/Storage/SupervisedStoreRight.swift \
+	$(sort $(wildcard System/Network/*.swift))
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
@@ -515,7 +516,7 @@ session-kernel:
 	python3 -I $(BUNDLE_CHECK) swift-apps build/session
 	python3 -I $(CORE_INPUTS_CHECK) session build/session
 
-test-uefi-kernel: session-kernel site-kernel data-disk-store
+test-uefi-kernel: session-kernel site-kernel data-disk-store site-store
 
 # test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
 # stack, and launches a command with none free.
@@ -532,6 +533,19 @@ site-kernel:
 # test-site: serves the built-in site to a host client over QEMU's user network, through faults of the web
 # server and the network driver, and stops it with the guest.
 test-site: site-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: site-store test-site-publication
+# site-store: has the store library write two publications of the site to a disk image, and stores without one.
+site-store: check-tools
+	@rm -rf build/site-store
+	python3 -I Tests/UEFI/site-publications.py build/site-store
+	SOMEOS_STORE_IMAGES=$(abspath build/site-store) SOMEOS_SITE_PUBLICATIONS=$(abspath build/site-store) \
+		$(HOST_TESTS) --filter 'SiteImageTests|StoreImageTests.anEmptyStore'
+
+# test-site-publication: serves the site from the store of a data disk, through faults of the storage domain, the
+# web server and the network driver and a restart, and refuses one that cannot be read.
+test-site-publication: site-kernel site-store
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 .PHONY: data-disk-store test-data-disk

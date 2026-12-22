@@ -1,6 +1,7 @@
 import Arch
 import Drivers
 import Shell
+import SiteFormat
 import Support
 import Terminal
 
@@ -44,20 +45,33 @@ enum SystemProfile {
             }
         #endif
 
-        let dataDisk = DataDisk.inspect(machine.dataDisk, serial: &port)
+        // The web server reads what was published in the store, and can change nothing there.
+        let siteRight = SupervisedStoreRight(to: SiteManifest.collection, canWrite: false)
+        var dataDisk: DataDisk? = DataDisk.start(machine.dataDisk, serving: [siteRight], writingTo: &port)
+        let foundDisk = dataDisk?.summary ?? .absent
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
-        var network = NetworkStartup.start(network: machine.network, entropy: machine.entropy, writingTo: &port)
+        var network = NetworkStartup.start(
+            network: machine.network, entropy: machine.entropy,
+            storage: dataDisk?.mayHoldStore == true ? siteRight : nil, writingTo: &port)
+
+        // Without a network nobody reads the store, and its domains end.
+        if network == nil {
+            siteRight.end()
+        }
+
         var session = BootSession(
             port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display,
-            dataDisk: dataDisk)
+            dataDisk: foundDisk)
         ShellHost.run(Shell.self, rights: .interactive, on: &session)
 
         // The network ends before the machine: its domains give back what they hold, and the site's port
         // stops answering.
         var console = session.finish()
-        let stopped = network?.stop()
+        let stopped = network?.stop { dataDisk?.abandon() }
         // The supervisors retain channel endpoints and the network port's queue pages until released.
         network = nil
+        dataDisk?.stop(writingTo: &console)
+        dataDisk = nil
         if let stopped {
             stopped.report(from: before, writingTo: &console)
         }

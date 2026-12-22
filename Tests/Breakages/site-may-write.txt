@@ -1,0 +1,9 @@
+why: A fault in the code that reads requests from the network could then change what was published.
+file: System/Profiles/Interactive.swift
+build: site-kernel
+test: test-site-publication
+sign: the server's changes were not refused
+--- old
+        let siteRight = SupervisedStoreRight(to: SiteManifest.collection, canWrite: false)
+--- new
+        let siteRight = SupervisedStoreRight(to: SiteManifest.collection, canWrite: true)

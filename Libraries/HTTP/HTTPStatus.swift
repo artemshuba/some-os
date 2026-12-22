@@ -27,6 +27,9 @@ public enum HTTPStatus: UInt16, Equatable, Sendable {
     /// The request has a transfer coding, which the server does not decode.
     case notImplemented = 501
 
+    /// What the target is made of cannot be read now, and may be later.
+    case serviceUnavailable = 503
+
     /// The major version is not 1.
     case versionNotSupported = 505
 
@@ -42,6 +45,7 @@ public enum HTTPStatus: UInt16, Equatable, Sendable {
         case .uriTooLong: "URI Too Long"
         case .fieldsTooLarge: "Request Header Fields Too Large"
         case .notImplemented: "Not Implemented"
+        case .serviceUnavailable: "Service Unavailable"
         case .versionNotSupported: "HTTP Version Not Supported"
         }
     }

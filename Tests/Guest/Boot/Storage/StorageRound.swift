@@ -113,6 +113,7 @@ final class StorageRound {
             console.write(decimal: turn)
             console.write(" of making room")
         case .whileAwaited: console.write("making room that a client waited for")
+        case .reading: console.write("for a client that read a large value")
         }
     }
 }

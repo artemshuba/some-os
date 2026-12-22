@@ -1,4 +1,5 @@
-/// Faults on purpose where the kernel asked this life to, in one of its commits or while it makes room.
+/// Faults on purpose where the kernel asked this life to, in one of its commits, while it makes room or for a
+/// client that reads.
 ///
 /// An actor: the medium and the store's keeper both tell it how far a commit came. A store's format goes
 /// through the same steps as a commit, so it counts only what comes after a commit began.
@@ -11,6 +12,9 @@ actor CommitWatch {
 
     /// How many steps of making room were begun.
     private var turnCount = 0
+
+    /// How many runs of large values were asked for.
+    private var readCount = 0
 
     /// The watch that faults at `fault`.
     init(for fault: StorageFault?) {
@@ -29,6 +33,15 @@ actor CommitWatch {
 
         if fault == .makingRoom(turn: turnCount) || isAwaited && fault == .whileAwaited {
             preconditionFailure("deliberate fault while making room")
+        }
+    }
+
+    /// Notes that a client asks for a run of a large value; does not return when that is the one to fault for.
+    func beginReading() {
+        readCount += 1
+
+        if fault == .reading(count: readCount) {
+            preconditionFailure("deliberate fault while reading a large value")
         }
     }
 

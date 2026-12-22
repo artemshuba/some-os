@@ -33,6 +33,9 @@
         /// The life of the network service under way, which a server that started again listens to.
         var currentLife: IPv4Life?
 
+        /// Whether the server's supervisor let it go: no life of it is left, and none comes.
+        var hasEnded = false
+
         #if SITE_TEST
             /// Where the test build's requests to break the driver arrive, each with where to say that the
             /// fault is armed.
@@ -45,16 +48,25 @@
         #endif
 
         private let clock: DomainClock
+
+        /// The right to read the published site; nil when there is no store that may hold one.
+        private let storage: SupervisedStoreRight?
+
         private var count = 0
 
-        /// The lives of a server whose deadlines are on `clock`, with `connectionLimit` connections at once.
-        init(clock: DomainClock, connectionLimit: Int) {
+        /// The lives of a server whose deadlines are on `clock`, with `connectionLimit` connections at once, which
+        /// reads the published site through `storage`, or serves the built-in one when that is nil.
+        init(clock: DomainClock, connectionLimit: Int, storage: SupervisedStoreRight?) {
             link = StreamServerLink(port: Self.port, connectionLimit: connectionLimit)
 
             // A page for each stream's read and one for its write, for this life of the service and the
-            // last, which may still be ending.
-            pages = PageAccount(pageLimit: 4 * connectionLimit)
+            // last, which may still be ending. With a store, what each connection reads of it at once, too,
+            // and one manifest.
+            let streamPages = 4 * connectionLimit
+            pages = PageAccount(
+                pageLimit: storage == nil ? streamPages : streamPages + (connectionLimit + 1) * StaticSite.readPages)
             self.clock = clock
+            self.storage = storage
 
             #if SITE_TEST
                 let faults = DomainServices.makeChannel(
@@ -85,13 +97,30 @@
             }
 
             let allowance = DomainServices.mintAllowance(over: pages, heldBy: domain.holder)
+            let storage = makeStorageChannel(for: domain)
             #if SITE_TEST
                 return StaticSiteGrant(
-                    listeners: listeners.second, clocks: clocks.second, allowance: allowance,
+                    listeners: listeners.second, clocks: clocks.second, allowance: allowance, storage: storage,
                     linkFaults: DomainServices.duplicate(linkFaultSender, heldBy: domain.holder))
             #else
-                return StaticSiteGrant(listeners: listeners.second, clocks: clocks.second, allowance: allowance)
+                return StaticSiteGrant(
+                    listeners: listeners.second, clocks: clocks.second, allowance: allowance, storage: storage)
             #endif
+        }
+
+        /// A channel with where `domain` gets its right at each life of the storage domain, closed behind it; with
+        /// nothing in it when there is no store.
+        private func makeStorageChannel(for domain: TypedDomain) -> Receiver<SiteRights> {
+            let channel = DomainServices.makeChannel(
+                of: SiteRights.self, capacity: 1, senderHeldBy: .kernel, receiverHeldBy: domain.holder)
+
+            if let storage {
+                guard channel.first.sendWithoutWaiting(storage.takeRights()) else {
+                    panic("site: transfer of the right to the store failed")
+                }
+            }
+
+            return channel.second
         }
     }
 #endif

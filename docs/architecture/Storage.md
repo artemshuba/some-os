@@ -31,8 +31,17 @@ when it bears the mark of a new extent. The storage domain sends one `StorageFin
 summary and `about` show it in a `Data disk` row: `Store, 3 MiB`, `No store`, `Unusable`
 or `Timeout`. The reason is on the domain's serial line. A machine without a data disk has no row.
 
-Nobody holds a right to this store yet, so both domains end before the prompt appears.
-A disk that does not answer within three seconds is stopped and the system starts without it.
+The domains stay for the whole session when the [web server](Networking.md#the-published-site) has a right
+to the store: to the collection `site` alone, and only to read. Its
+[SupervisedStoreRight](../../System/Storage/SupervisedStoreRight.swift) serves a holder that has lives of its
+own. Each new life of the storage domain sends the current life of the holder a new right, and each new life
+of the holder gets the current right at once. Without a network card nobody holds a right, and both domains
+end before the prompt appears. A disk that does not answer within three seconds is stopped and the system
+starts without it.
+
+`shutdown` stops the network first, then the domains of the disk, and prints
+`data disk closed after 1 lives of the storage domain, all pages returned`. A web server that waits for a disk
+that does not answer gets three seconds; then its store is closed under it, so the shutdown goes on.
 
 ## The disk
 

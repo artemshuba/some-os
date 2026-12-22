@@ -182,7 +182,7 @@ let package = Package(
         ),
         .testTarget(
             name: "StoreFormatTests",
-            dependencies: ["StoreFormat", "StoreTrace"],
+            dependencies: ["SiteFormat", "StoreFormat", "StoreTrace"],
             path: "Tests/LibraryTests/StoreFormat"
         ),
         .testTarget(

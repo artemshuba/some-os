@@ -6,10 +6,11 @@ import someOS
 /// A right to one collection of the store, as the kernel gives it: to one domain, again at each life of
 /// the storage domain, since the channel that is the right ends with the life that serves it.
 ///
-/// A class: ``StorageLives`` and whoever grants the domain its end share one.
+/// A class: ``StorageLives`` and whoever grants the domain its end share one. ``SupervisedStoreRight`` is the
+/// right of a domain that has lives of its own.
 ///
 /// - Context: Thread, as kernel code.
-final class StoreRight {
+class StoreRight {
     /// How many requests for sessions a client's channel holds.
     private static let requestCapacity = 1
 
@@ -47,8 +48,17 @@ final class StoreRight {
         granted = consume receiver
     }
 
+    /// A right to `collection` as above, whose holders ``pass(_:)`` finds.
+    init(to collection: StoreName, canWrite: Bool, keepsHistory: Bool = true) {
+        self.collection = collection
+        self.canWrite = canWrite
+        self.keepsHistory = keepsHistory
+        holder = nil
+        granted = nil
+    }
+
     /// The holder's end, for its grant, once.
-    func takeGranted() -> Receiver<Sender<StoreRequest>> {
+    final func takeGranted() -> Receiver<Sender<StoreRequest>> {
         guard let receiver = granted.take() else {
             panic(Self.takenTwiceReason)
         }
@@ -58,15 +68,20 @@ final class StoreRight {
 
     /// Gives the holder the right at a new life of the storage domain, and returns the client that life
     /// is to serve, the kernel's to hand over.
-    func give() -> StoreClient {
+    final func give() -> StoreClient {
         let requests = DomainServices.makeChannel(
             of: StoreRequest.self, capacity: Self.requestCapacity, senderHeldBy: .kernel, receiverHeldBy: .kernel)
 
-        // A right the holder never takes closes with the channel, and the life finds its client gone.
-        _ = holder?.sendWithoutWaiting(requests.first)
+        pass(requests.first)
 
         return StoreClient(
             collection: collection, canWrite: canWrite, keepsHistory: keepsHistory, requests: requests.second)
+    }
+
+    /// Hands the holder `right`, for a new life of the storage domain. One the holder never takes closes with the
+    /// channel, and the life finds its client gone.
+    func pass(_ right: consuming Sender<StoreRequest>) {
+        _ = holder?.sendWithoutWaiting(right)
     }
 
     /// Closes the channel of rights: a holder that waits for another life finds that none will come.

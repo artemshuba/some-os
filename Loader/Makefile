@@ -58,7 +58,7 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site test-site-publication
 
 .PHONY: test-session
 test-session: $(APP)
@@ -68,6 +68,11 @@ test-session: $(APP)
 .PHONY: test-site
 test-site: $(APP)
 	python3 -I Tests/UEFI/site.py $(APP) build/site/kernel.elf
+
+# The site in the store of a data disk.
+.PHONY: test-site-publication
+test-site-publication: $(APP)
+	python3 -I Tests/UEFI/site-publication.py $(APP) build/site/kernel.elf build/site-store
 
 .PHONY: test-data-disk
 # A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.

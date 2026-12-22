@@ -33,6 +33,7 @@ INTERACTIVE = {
     "System/Storage/StorageDomains.swift",
     "System/Storage/StorageLives.swift",
     "System/Storage/StoreRight.swift",
+    "System/Storage/SupervisedStoreRight.swift",
 }
 DIRECT = {
     "System/Profiles/Direct.swift",
@@ -45,6 +46,7 @@ DIRECT = {
     "System/Storage/StorageDomains.swift",
     "System/Storage/StorageLives.swift",
     "System/Storage/StoreRight.swift",
+    "System/Storage/SupervisedStoreRight.swift",
 }
 # Both compositions compile the lives of the network: the product starts them, and the network tests do.
 NETWORK = {

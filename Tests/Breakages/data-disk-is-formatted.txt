@@ -4,6 +4,6 @@ build: efi-kernel
 test: test-data-disk
 sign: data disk: the boot changed one
 --- old
-        let domains = StorageDomains(over: port, from: firstBlock, mayMakeStore: false, serving: [])
+            over: port, from: firstBlock, mayMakeStore: false, serving: rights, faultingAt: fault)
 --- new
-        let domains = StorageDomains(over: port, from: firstBlock, mayMakeStore: true, serving: [])
+            over: port, from: firstBlock, mayMakeStore: true, serving: rights, faultingAt: fault)

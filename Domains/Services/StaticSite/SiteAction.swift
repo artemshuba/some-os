@@ -9,7 +9,13 @@ enum SiteAction: Equatable {
     /// The kernel breaks the network driver at its next transmission: the response.
     case faultLink
 
+    /// The server asks for changes of the published site, which the storage domain must refuse, or faults.
+    case changeSite
+
     #if SITE_TEST
+        /// The path of the test build's request that has the server ask for changes of the published site.
+        private static let changeSitePath = "/test/change-site"
+
         /// The path of the test build's request that faults the server.
         private static let faultSitePath = "/test/fault-site"
 
@@ -22,6 +28,8 @@ enum SiteAction: Equatable {
                 self = .faultSite
             } else if path.elementsEqual(Self.faultLinkPath.utf8) {
                 self = .faultLink
+            } else if path.elementsEqual(Self.changeSitePath.utf8) {
+                self = .changeSite
             } else {
                 return nil
             }

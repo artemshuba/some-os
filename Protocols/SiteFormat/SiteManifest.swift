@@ -8,6 +8,9 @@ import StoreFormat
 public struct SiteManifest: Equatable, StoredValue {
     public static var schema: Schema { Schema(name: "site.manifest", version: 1) }
 
+    /// The collection the revisions of a site are published in.
+    public static var collection: StoreName { "site" }
+
     /// The entry of the collection that holds it.
     public static var entryName: StoreName { "manifest" }
 

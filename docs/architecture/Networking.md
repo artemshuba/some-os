@@ -207,8 +207,8 @@ request per connection. Run `make test-host FILTER=HTTPTests` for the tests.
 ## Site format
 
 [SiteFormat](../../Protocols/SiteFormat/) describes a site that is published into the object store as one
-revision. No domain uses it yet: the product serves the [built-in site](#web-site). It is a protocol and no
-library because its manifest is a value of the store's format, and a library imports nothing.
+revision. The [web server](#the-published-site) reads such a revision; nothing on the system writes one yet.
+It is a protocol and no library because its manifest is a value of the store's format, and a library imports nothing.
 
 - A [SiteManifest](../../Protocols/SiteFormat/SiteManifest.swift) lists every file of a revision: its path,
   media type, length and SHA-256. The bytes of a file are in an entry named after its digest, so files
@@ -395,7 +395,9 @@ nothing. Two supervisors run the rest:
   life's number under the machine's key, so no two lives share one.
 - The **web server**, [StaticSite](../../Domains/Services/StaticSite/StaticSite.swift), runs in a domain
   of its own. [SiteLives](../../System/Network/SiteLives.swift) hands each of its lives a new listener on
-  port 8080 in the service under way, a clock and an account of four pages per connection. A server that
+  port 8080 in the service under way, a clock and an account of four pages per connection, and of 16 more
+  with a store. The number of connections also sets how many [slots](Domains.md#communication) the server
+  may be charged for (`StaticSite.slotLimit(forConnections:)`): 74 for eight. A server that
   starts again listens in the same life of the service; a service that starts again takes the server's
   listener with it.
 
@@ -407,11 +409,37 @@ the corresponding GET. Each response closes the connection, so the server never 
 second request on one. It then reads what the client still sends for two seconds, or 64 KiB, before it
 lets the stream go, so that the client sees the whole response and not a reset.
 
-The site is part of the server's code. [Tools/site-content.py](../../Tools/site-content.py) compiles the
+The built-in site is part of the server's code. [Tools/site-content.py](../../Tools/site-content.py) compiles the
 files of [Site/](../../Site/) into a Swift function the server's domain builds with, and draws the Swift
 bird of the boot panel as a PNG. A domain cannot hold an array literal in a global constant, so each file
 is the body of a function. A page refers to another file as `{{/site.css}}`, which becomes the path that
 file is served at.
+
+### The published site
+
+With a [data disk](Storage.md#the-data-disk-of-the-interactive-system) whose store holds the collection
+`site`, the server serves its newest revision instead: a [manifest](#site-format) and one large value for each
+file. It can only read it, through the storage domain, and has no right to the disk.
+
+- **One revision for one response.** Each request asks the store for the number of the newest revision,
+  which opens no session. The [RevisionShelf](../../Domains/Services/StaticSite/RevisionShelf.swift) opens a
+  revision once, and every response from it shares its snapshot. The one before stays while responses use it,
+  for at most 30 seconds, so the server takes two of the storage domain's four sessions at most. While both
+  are taken, a still newer revision waits and requests get the one in place.
+- **Pieces.** A file is read in runs of 65,424 bytes and written a page at a time, so its size does not decide
+  how much memory a response takes. The first run is read before the head is sent. A file that cannot be read
+  therefore gets `503 Service Unavailable`. When a later run cannot be read, the connection is reset: the
+  client knows from `Content-Length` that the file is not whole.
+- **Caches.** A path under `/v/` names the digest of its bytes, and its response says
+  `Cache-Control: public, max-age=31536000, immutable`. Every other published file says `no-cache`.
+- **What stands in.** The built-in site is served when there is no store or nothing was published in it. A
+  store that broke, that is starting again or whose manifest cannot be read gives 503. The built-in site never
+  takes its place, since that would hide the loss.
+
+A fault of the storage domain ends every session, and the responses under way. The next life sends the server
+a new right, the shelf drops what it opened from the last one, and requests open the revision again.
+
+### Shutdown of the network
 
 `shutdown` stops the network after the shell: the driver stops, the service ends with it, the server's
 listener ends and the server finishes its connections. After releasing the supervisors and the network
@@ -435,3 +463,26 @@ port and checks that:
 - `shutdown` reports two lives of each and all pages back, and the port then refuses connections.
 
 The other EFI tests boot without a network card, and check that the product behaves as before.
+
+`make test-site-publication` serves the site from the store of a data disk. A host test writes the store with
+the store's own library: two revisions, from publications that `Tools/site-format.py` made. The
+[test](../../Tests/UEFI/site-publication.py) checks that:
+
+- every file comes with its bytes, type and caching, one of 3 MiB and an empty one included, and a versioned
+  file of the revision before is still there;
+- the store refuses each change that the server asks for, through its interface and past it;
+- a fault of the storage domain in the middle of a large file cuts responses short and never changes their
+  bytes, and the site then answers again;
+- all eight connections read that file at once, before and after a fault of the server;
+- twelve clients that leave in the middle hold nothing;
+- the site comes back after a fault of the server or the driver, and after a restart with the same disk;
+- a store that cannot be used, or a revision without its manifest, gives 503, and an empty store the built-in
+  site;
+- `shutdown` gets all pages back, and the disk's bytes never change.
+
+It catches [a server that hides a lost store](../../Tests/Breakages/site-hides-a-lost-store.txt),
+[one that may write](../../Tests/Breakages/site-may-write.txt),
+[one whose next life gets a right that is over](../../Tests/Breakages/site-loses-its-store-with-a-fault.txt)
+and [one whose next life gets fewer slots](../../Tests/Breakages/next-life-gets-the-standard-slot-limit.txt).
+It cannot show a response that keeps one run while it reads the next: whether the pages then run out depends on
+how many responses read at the same moment.
