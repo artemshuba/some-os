@@ -111,7 +111,7 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("test-console-host", targets)
 
     def test_aggregate_must_invoke_the_changed_rule(self):
-        extra = {"test-console-host", "test-terminal", "test-keyboard", "test-session"}
+        extra = {"test-console-host", "test-terminal", "test-keyboard", "test-session", "test-site"}
         edits = {"test-store"} | extra
         _, targets, count = plan(["Makefile", "Kernel/Core/Memory/KernelHeap.swift"], edits)
         self.assertEqual(set(targets), planner["FULL"] | {"lint"} | extra)
