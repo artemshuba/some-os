@@ -1,14 +1,9 @@
-why: A client that has sent everything and reads slowly would lose the rest of its echo at the first full buffer.
-file: Domains/Services/NetworkService/ConnectionTable+Echo.swift
+why: A stream whose peer has ended its bytes would be reset while its echo is still on the way.
+file: Domains/Services/NetworkService/Streams+Requests.swift
 build: selftest-kernel-tcp
 test: test-tcp
 sign: tcp: cut short
 --- old
-            guard room > 0 else {
-                return
-            }
+        if isOpen(seat), table.state(of: id) == .closed, table.ending(of: id) != .finished {
 --- new
-            guard room > 0 else {
-                if state(of: connection) == .closeWait { release(connection) }
-                return
-            }
+        if isOpen(seat), table.state(of: id) == .closeWait {

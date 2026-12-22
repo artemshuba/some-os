@@ -1,12 +1,11 @@
-why: A connection whose peer has closed would never be closed here, and keep its place for good.
-file: Domains/Services/NetworkService/ConnectionTable+Echo.swift
+why: A server would never learn that its peer has closed, so it would not close either, and the connection would keep its place for good.
+file: Domains/Services/NetworkService/Streams+Requests.swift
 build: selftest-kernel-tcp
 test: test-tcp
 sign: tcp: no end of the stream
 --- old
-            case .finished, .broken:
-                release(connection)
-                return
+        case .finished:
+            reply(.ended, page: page, to: seat)
 --- new
-            case .finished, .broken:
-                return
+        case .finished:
+            seat.readPage = .some(page)

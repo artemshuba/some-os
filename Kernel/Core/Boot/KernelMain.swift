@@ -206,8 +206,14 @@ private func discoverMachine(
         } else {
             keyboard = nil
         }
+
         #if EFI_KERNEL
             let dataDisk = try? virtio.take(.block)
+
+            // Both are optional: a machine without a network card has no network, and one without
+            // entropy no secrets for its connections.
+            let network = try? virtio.take(.network)
+            let entropy = try? virtio.take(.entropy)
         #endif
     #else
         let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)
@@ -225,7 +231,7 @@ private func discoverMachine(
     #if EFI_KERNEL
         return DiscoveredMachine(
             console: console, memoryMiB: memoryMiB, keyboard: keyboard,
-            pointer: virtio.takePointer(), dataDisk: dataDisk, gpu: gpu)
+            pointer: virtio.takePointer(), dataDisk: dataDisk, gpu: gpu, network: network, entropy: entropy)
     #elseif GRAPHICS_DEMO
         return DiscoveredMachine(
             console: console, memoryMiB: memoryMiB, keyboard: keyboard,

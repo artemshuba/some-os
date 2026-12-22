@@ -1,0 +1,14 @@
+why: A read that ran out of time would forget the page it lent, and the next read would break the stream instead of taking what came.
+file: Protocols/Transport/ByteStream.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: unexpected Segment
+--- old
+        return try finishRead(try await reply(on: .read, until: deadline, on: clock))
+--- new
+        do throws(StreamError) {
+            return try finishRead(try await reply(on: .read, until: deadline, on: clock))
+        } catch {
+            isReading = false
+            throw error
+        }

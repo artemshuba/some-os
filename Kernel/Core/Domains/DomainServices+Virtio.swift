@@ -66,7 +66,7 @@ extension DomainServices {
     func submit(_ parts: ChainParts, to device: SlotName, on queue: NetworkQueue?) throws(VirtioError) -> UInt64 {
         let actor = TypedDomain.actingHolder
 
-        #if SELFTEST_NET || SELFTEST_TCP
+        #if SELFTEST_NET || SELFTEST_TCP || SITE_TEST
             var injectFault = false
         #endif
 
@@ -114,13 +114,13 @@ extension DomainServices {
                 throw .queueFull
             }
 
-            #if SELFTEST_NET || SELFTEST_TCP
+            #if SELFTEST_NET || SELFTEST_TCP || SITE_TEST
                 injectFault = queue == .transmit && port.faultOnTransmit
             #endif
             return number
         }
 
-        #if SELFTEST_NET || SELFTEST_TCP
+        #if SELFTEST_NET || SELFTEST_TCP || SITE_TEST
             // Back on the domain stack, after publication and before it can collect the TX.
             precondition(!injectFault, "network self-test fault after transmit")
         #endif

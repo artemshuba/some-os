@@ -47,18 +47,6 @@ struct ConnectionTableTests {
         #expect(bench.drain().count == 8, "the rest is not worth memory")
     }
 
-    @Test func aPortThatStopsListeningKeepsItsConnections() throws {
-        let bench = try TableBench()
-        var client = TableClient(bench)
-        let id = try client.connect()
-        bench.use { $0.stopListening(on: TableBench.port) }
-
-        try client.send(.acknowledge, [1])
-        #expect(bench.read(id) == [1])
-        var late = TableClient(bench, address: 2)
-        #expect(try !late.synchronize())
-    }
-
     // MARK: - Places
 
     @Test func halfOpenConnectionsLeaveRoomForOthers() throws {
@@ -96,7 +84,7 @@ struct ConnectionTableTests {
         }
 
         #expect(answerCount == 5)
-        #expect(bench.nextChange() == nil, "it was never anybody's")
+        #expect(bench.accept() == nil, "it was never anybody's")
         _ = try client.connect()
     }
 
@@ -242,7 +230,7 @@ struct ConnectionTableTests {
         #expect(try again.synchronize())
         #expect(Int32(bitPattern: again.hostInitial &- last) >= 65_536, "its numbers are past the old ones")
         try again.send()
-        #expect(bench.nextChange() != nil)
+        #expect(bench.accept() != nil)
     }
 
     @Test func aLateSynchronizeOpensNothing() throws {
@@ -310,7 +298,17 @@ struct ConnectionTableTests {
                 bench.lastSequence = sent.segment.sequence
             }
 
-            while let id = bench.nextChange() {
+            // Now and then the port closes for a moment, or a connection has to wait to be accepted.
+            if random.next(below: 500) == 0 {
+                bench.use {
+                    $0.stopListening(on: TableBench.port)
+                    $0.listen(on: TableBench.port, connectionLimit: 4)
+                }
+            }
+
+            let accepts = random.next(below: 8) == 0
+
+            while let id = (accepts ? bench.accept() : nil) ?? bench.nextChange() {
                 if !owned.contains(id) {
                     owned.append(id)
                     connectionCount += 1
@@ -330,6 +328,7 @@ struct ConnectionTableTests {
         }
 
         #expect(connectionCount > 100)
+        bench.use { $0.stopListening(on: TableBench.port) }
 
         for id in owned {
             bench.use { $0.release(id) }
@@ -341,6 +340,7 @@ struct ConnectionTableTests {
         }
 
         _ = bench.drain()
+        bench.use { $0.listen(on: TableBench.port, connectionLimit: 4) }
 
         for address: UInt32 in 10..<14 {
             var client = TableClient(bench, address: address)

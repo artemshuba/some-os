@@ -4,8 +4,8 @@ build: selftest-kernel-tcp
 test: test-tcp
 sign: tcp: no answer to a SYN
 --- old
-                connections?.postponeNext()
+                streams?.table.postponeNext()
                 continue
 --- new
-                _ = connections?.nextSegment(into: &buffer, now: moment)
+                _ = streams?.table.nextSegment(into: &buffer, now: moment)
                 continue

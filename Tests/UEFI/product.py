@@ -211,7 +211,8 @@ def use_launcher(loader, kernel):
     """Start the launcher as a person does, on a terminal of its own, where Ctrl+C is the guest's."""
     process, terminal = pty.fork()
     if process == 0:
-        os.execv(sys.executable, [sys.executable, "-I", "Tools/run-uefi.py", str(loader), str(kernel)])
+        # Leave the host's default port free. The site test uses its own forwarded port.
+        os.execv(sys.executable, [sys.executable, "-I", "Tools/run-uefi.py", str(loader), str(kernel), "--no-network"])
     transcript = bytearray()
 
     def until(marker, timeout=8):
@@ -239,7 +240,8 @@ def use_launcher(loader, kernel):
 
     status = None
     try:
-        until(prompt, 45)
+        startup = until(prompt, 45)
+        check("network online" not in startup and "network unavailable" not in startup, startup)
         os.write(terminal, b"greet\r")
         until("What is your name?\n")
         os.write(terminal, b"\x03")

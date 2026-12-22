@@ -1,0 +1,9 @@
+why: A finish tried again after its wait was cancelled would send a second end, and the service would reset the stream for it.
+file: Protocols/Transport/ByteStream.swift
+build: selftest-kernel-tcp
+test: test-tcp
+sign: tcp: no line 'tcp: probe: finish resumed'
+--- old
+        guard !hasFinished else { return }
+--- new
+        _ = hasFinished

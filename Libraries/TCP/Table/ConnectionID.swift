@@ -5,4 +5,8 @@ public struct ConnectionID: Equatable, Sendable, BitwiseCopyable {
 
     /// How many connections have lain there before.
     let generation: UInt32
+
+    /// A number below the table's ``TableLimits/connectionCount`` that no other connection of the table
+    /// has until this one is released: an index for what its owner keeps of it.
+    public var place: Int { Int(slot) }
 }

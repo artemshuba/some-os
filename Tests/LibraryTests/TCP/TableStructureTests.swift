@@ -94,6 +94,33 @@ struct TableStructureTests {
         #expect(rest == [0, 1, 2, nil])
     }
 
+    @Test func slotsLeaveTheirListFromAnywhere() {
+        var random = RandomBytes(seed: 0x1157)
+        var links = SlotLinks(slotCount: 12)
+        var lists = [SlotLinks.List(), SlotLinks.List()]
+        var expected: [[Int]] = [[], []]
+
+        for _ in 0..<20_000 {
+            let slot = random.next(below: 12)
+
+            if let list = expected.firstIndex(where: { $0.contains(slot) }) {
+                links.remove(slot, from: &lists[list])
+                expected[list].removeAll { $0 == slot }
+            } else {
+                let list = random.next(below: 2)
+                links.append(slot, to: &lists[list])
+                expected[list].append(slot)
+            }
+
+            if random.next(below: 8) == 0 {
+                let list = random.next(below: 2)
+                let first = links.removeFirst(from: &lists[list])
+                #expect(first == expected[list].first)
+                expected[list] = Array(expected[list].dropFirst())
+            }
+        }
+    }
+
     @Test func rangesJoinAndLeaveInOrder() {
         var ranges = ReceivedRanges(capacity: 2)
 

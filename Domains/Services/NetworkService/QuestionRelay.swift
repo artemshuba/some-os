@@ -14,7 +14,7 @@ final class QuestionRelay: Sendable {
     /// Runs until nobody asks any more.
     func listen() async {
         while (try? await questions.receive()) != nil {
-            guard (try? await events.send(Pair(.question, nil))) != nil else {
+            guard (try? await events.send(NetworkEventKind.question.event())) != nil else {
                 return
             }
         }

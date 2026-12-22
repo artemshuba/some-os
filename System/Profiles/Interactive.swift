@@ -9,6 +9,7 @@ enum SystemProfile {
     /// Starts optional input and output in order. Serial stays available throughout startup.
     /// - Context: The boot thread after all started cores have ticked.
     static func run(on machine: consuming DiscoveredMachine, cores: Int) -> Never {
+        let before = KernelHoldings.now
         var port = machine.console
         port.writeDiagnostic("scheduler online\n")
         var keyboard: KeyboardInput?
@@ -45,11 +46,21 @@ enum SystemProfile {
 
         let dataDisk = DataDisk.inspect(machine.dataDisk, serial: &port)
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
+        var network = NetworkStartup.start(network: machine.network, entropy: machine.entropy, writingTo: &port)
         var session = BootSession(
             port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display,
             dataDisk: dataDisk)
         ShellHost.run(Shell.self, rights: .interactive, on: &session)
-        _ = session.finish()
+
+        // The network ends before the machine: its domains give back what they hold, and the site's port
+        // stops answering.
+        var console = session.finish()
+        let stopped = network?.stop()
+        // The supervisors retain channel endpoints and the network port's queue pages until released.
+        network = nil
+        if let stopped {
+            stopped.report(from: before, writingTo: &console)
+        }
         powerOff()
     }
 }

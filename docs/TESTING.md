@@ -62,16 +62,17 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | --- | --- | ---: |
 | Project documentation | Lint | 0 |
 | Console unit tests | Lint and the console host suites | 0 |
-| Graphics client or drawing library | Host tests, module checks, normal boot, graphics, pointer and desktop boots | 18 |
+| Graphics client or drawing library | Host tests, module checks, graphics, layers, pointer and desktop boots | 17 |
 | Font generator or 16/32-pixel strike | Shared glyphs, EFI terminal, graphics and desktop | 20 |
 | Other console strike or text logo | Text rendering and EFI terminal | 8 |
-| Terminal domain | Normal boot, text rendering, EFI terminal and session lifetime | 10 |
-| Keyboard layout or keyboard domain | Normal boot, input, pointer, desktop, EFI terminal and session lifetime | 24 |
-| Kernel console session | Normal boot and all EFI product tests | 19 |
-| Display driver or screen protocol | Direct display, graphics, pointer, desktop, short replies and product input | 25 |
-| Network link, Ethernet, TCP and IPv4 service | Host logic, normal boot and four network boots | 5 |
-| Shared VirtIO transport | Normal boot, disk departure, display, short replies, network and keyboard | 10 |
-| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and product input | 6 |
+| Terminal domain | Text rendering, EFI terminal and session lifetime | 10 |
+| Keyboard layout or keyboard domain | Input, pointer, desktop, EFI terminal and session lifetime | 24 |
+| Kernel console session | Console host suites and all EFI product tests | 27 |
+| Display driver or screen protocol | Normal boot, direct display, graphics, layers, pointer, desktop, short replies and EFI product tests | 48 |
+| Network link, Ethernet, TCP and IPv4 service | Host logic, four direct network boots and the EFI site | 5 |
+| HTTP library | Host tests, module checks and the EFI site | 1 |
+| Shared VirtIO transport | Full direct and EFI suites | See `make test-plan` |
+| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and EFI product tests | 29 |
 | Program disk tool or an installed program | Lint, host tests and `test-program-disk` | 0 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
@@ -226,8 +227,12 @@ so the group must stop the started box before it runs, and give back all it took
 refusal and the first group may grow the kernel heap, for a table the kernel keeps. The check catches
 [a started stage left running](../Tests/Breakages/program-group-runs-on-after-a-refusal.txt).
 
+`make test-site` boots the product's test build with a network card and checks its
+[web site](architecture/Networking.md#checks-of-the-site) from the host, through faults of the
+web server and the network driver, to the stop at `shutdown`.
+
 Run `make test-uefi-kernel` separately from the direct suite. It includes
-`test-keyboard`, `test-terminal`, `test-session` and `test-data-disk`.
+`test-keyboard`, `test-terminal`, `test-session`, `test-data-disk` and `test-site`.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
 record beside each `Core` object. Both the compiler arguments and the hashed dependencies
@@ -241,8 +246,9 @@ the unlisted demo `hello`, another `version`, `greet` with several operands, `co
 a new prompt before the next request. Then a `greet`, its answer and a `version` arrive in one paste.
 The normal image prints only a program's own output, and its status when that is not zero. The instrumented
 image also prints a zero status from `HardwareDomain.join()`. Built-ins produce no exit report.
-The last boot goes through `Tools/run-uefi.py` on a pseudo-terminal: Ctrl+C must stop a waiting `greet` and
-leave QEMU running, and `shutdown` must end the launcher with status zero.
+The last boot runs `Tools/run-uefi.py --no-network` on a pseudo-terminal. The prompt must appear
+without a network startup message. Ctrl+C must stop a waiting `greet` and leave QEMU running.
+The `shutdown` command must end the launcher with status zero.
 [BoxTurnoverDemonstration](../Tests/Guest/Boot/BoxTurnoverDemonstration.swift) checks
 resource reclamation across 300 launches in the direct suite. The machine must shut
 down via PSCI. The complete disk digest must be unchanged.
@@ -334,7 +340,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-display-refused` | The normal kernel boots with a GPU whose screen is 800x600. The display refuses it and ends without a fault, so its supervisor starts no next life; the console channel made ahead for that life is closed when the supervisor lets the display go, so the boot goes on: the compositor finds no display, the painter loses the compositor, and every page, buffer and line of the driver domains comes back. | A hang, an outcome other than `pass`, or a missing line. |
 | `test-disk-departures` | A kernel built with `-DSELFTEST_DISK_DEPARTURES` runs the disk and the scribe as the normal boot does, then three more rounds whose disk leaves on purpose around the scribe's write: before receiving it, with it received, and with it served on the device. The scribe makes an answer channel for each request and sends its only sender in it, so each time it finds that channel closed and ends with a line; the kernel says after each round that the device and every page came back. The exception log is checked as `test-boot`'s. | A hang, an outcome other than `pass`, a missing line, or an exception the log check does not expect. |
 | `test-net` | [Two Ethernet boots](architecture/Networking.md) with different MAC addresses and device orders. The host checks complete frames independently. The guest checks partial setup, IRQ waits, simultaneous heads, overload, closing RX alone and a fresh grant after reset. Each boot repeats ARP, ICMP and UDP across a driver restart with controlled expiry and an idle retry. | A missing or wrong packet, deadline, incorrect resource balance or unexpected exception. |
-| `test-tcp` | A kernel built with `-DSELFTEST_TCP` runs the network service on the hardware clock against a [scripted TCP peer](architecture/Networking.md#checks-of-tcp) that verifies every packet. The peer checks a cold start, a stream with losses, repeats and reordering, retransmission, a closed window, refused connections and the end of a stream. The driver faults with a connection open, and the next life resets it and takes a new one. A second boot of the same kernel has the host's own sockets exchange long streams with the service through QEMU's user network, one of them without reading. | A missing, wrong or early segment, a lost byte, a stream cut short, an incorrect resource balance or an unexpected exception. |
+| `test-tcp` | A kernel built with `-DSELFTEST_TCP` runs the network service and its servers, an echo and a probe, in domains of their own on the hardware clock against a [scripted TCP peer](architecture/Networking.md#checks-of-tcp) that verifies every packet. The peer checks a cold start, a stream with losses, repeats and reordering, retransmission, a closed window, refused connections and the end of a stream. Through a probe server it checks reads and writes that run out of time, a port whose server never accepts, a server that breaks the rules and one that fails and starts again. The driver faults with a connection open, and the next life resets it and takes a new one. A second boot of the same kernel has the host's own sockets exchange long streams with the service through QEMU's user network, one of them without reading. | A missing, wrong or early segment, a lost byte, a stream cut short, an incorrect resource balance or an unexpected exception. |
 | `test-short-replies` | A kernel built with `-DSELFTEST_SHORT_REPLIES`, whose virtio port tells each domain its device wrote a byte less than it did. Each driver reads only what its device says it wrote (virtio 1.3, 2.7.8.2): the entropy domain finds its page filled short, the disk trusts neither the status of its own read past the end nor that of the scribe's read, and the display, whose screen's information is long enough, finds the response to `RESOURCE_CREATE_2D` short of a header and ends. The boot must pass, with every page, buffer and line back. | A hang, an outcome other than `pass`, or a missing line. |
 | `test-boot-max` | The same boot on QEMU's `max` CPU: the boot stub suits a CPU with more address bits and features. | As `test-boot`. |
 | `test-panic` | A kernel built to panic is recognized: three ticks, then the reason `deliberate panic for the boot test`, then the power-off. | Another outcome or reason. |

@@ -128,7 +128,7 @@ def converse(process, wire, guest, mac, folder):
     exchange(process, wire, guest, mac, folder, peer(PEER, mac, lambda data: wire.sendto(data, guest)))
 
 
-def run(qemu, kernel, point, flags, order, talk=converse):
+def run(qemu, kernel, point, flags, order, talk=converse, domain_faults=1):
     """Boot the kernel with its interface on a loopback socket, and have `talk` hold the conversation."""
     folder, mac = prepare(kernel, f"wire-{order}", order)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as wire:
@@ -141,7 +141,7 @@ def run(qemu, kernel, point, flags, order, talk=converse):
                        f"remote.type=inet,remote.host={HOST},remote.port={wire.getsockname()[1]}")
             try:
                 boot(qemu, kernel, point, flags, order, backend, mac, folder,
-                     lambda process: talk(process, wire, guest, mac, folder))
+                     lambda process: talk(process, wire, guest, mac, folder), domain_faults)
             except FileExistsError:
                 if attempt == ATTEMPTS - 1:
                     raise
@@ -157,9 +157,9 @@ def prepare(kernel, name, order):
     return folder, bytes.fromhex("52540012") + bytes([order]) + secrets.token_bytes(1)
 
 
-def boot(qemu, kernel, point, flags, order, backend, mac, folder, talk):
+def boot(qemu, kernel, point, flags, order, backend, mac, folder, talk, domain_faults=1):
     """Boot the kernel with its interface on `backend`, which is called "wire", for as long as `talk`
-    takes. Then check the log of its exceptions."""
+    takes. Then check the log of its exceptions, where `domain_faults` typed domains failed a check."""
     hardware = flags.copy()
     pos = hardware.index("-device") if order else len(hardware)
     hardware[pos:pos] = ["-device", f"virtio-net-device,netdev=wire,mac={mac.hex(':')}"]
@@ -176,7 +176,7 @@ def boot(qemu, kernel, point, flags, order, backend, mac, folder, talk):
         process.wait()
         process.stdout.close()
     subprocess.run(["sh", "Tests/Boot/check-exception-log.sh", "--cores", flags[flags.index("-smp") + 1],
-                    "--expect", "power-off", "--interrupts", "3", "--domain-faults", "1",
+                    "--expect", "power-off", "--interrupts", "3", "--domain-faults", str(domain_faults),
                     "--preemption-point", point, str(log)], check=True)
 
 
@@ -184,15 +184,16 @@ def terminate(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-def main(orders, talk=converse, run=run):
-    """Have `run` do one boot for each place of the interface among the devices."""
+def main(orders, talk=converse, run=run, domain_faults=1):
+    """Have `run` do one boot for each place of the interface among the devices, in which `domain_faults`
+    typed domains fail a check."""
     signal.signal(signal.SIGTERM, terminate)
     qemu, kernel, option, point, *flags = sys.argv[1:]
     if option != "--preemption-point" or not point:
         raise SystemExit("missing preemption point")
     subprocess.run([qemu, "--version"], check=True, timeout=5)
     for order in orders:
-        run(qemu, kernel, point, flags, order, talk)
+        run(qemu, kernel, point, flags, order, talk, domain_faults)
 
 
 if __name__ == "__main__":

@@ -112,6 +112,19 @@ let package = Package(
             path: "Tests/LibraryTests/Ethernet"
         ),
         .target(
+            name: "HTTP",
+            path: "Libraries/HTTP",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "HTTPTests",
+            dependencies: ["HTTP"],
+            path: "Tests/LibraryTests/HTTP"
+        ),
+        .target(
             name: "ShellSyntax",
             path: "Libraries/ShellSyntax",
             swiftSettings: [

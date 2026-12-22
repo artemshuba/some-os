@@ -30,7 +30,7 @@ final class TableBench {
                 connection: connectionLimits, connectionCount: connectionCount, halfOpenCount: halfOpenCount,
                 timeWaitCount: timeWaitCount))
         table = ConnectionTable(localAddress: 0x0a00_0002, secret: try #require(secret), limits: limits)
-        table.listen(on: Self.port)
+        table.listen(on: Self.port, connectionLimit: connectionCount)
     }
 
     func wait(nanoseconds: UInt64) {
@@ -86,7 +86,12 @@ final class TableBench {
         body(&table)
     }
 
-    /// The next connection that something has happened to.
+    /// The connection to `port` that has waited longest.
+    func accept(on port: Int = SampleSegment.hostPort) -> ConnectionID? {
+        table.accept(on: UInt16(port))
+    }
+
+    /// The next accepted connection that something has happened to.
     func nextChange() -> ConnectionID? {
         table.nextChange()
     }

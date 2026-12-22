@@ -59,13 +59,15 @@ final class VirtioPort {
 
     var isNetwork: Bool { transport.type == .network }
 
-    #if SELFTEST_NET || SELFTEST_TCP
-        var observations = NetworkObservations()
+    #if SELFTEST_NET || SELFTEST_TCP || SITE_TEST
         var faultOnTransmit = false
-        private(set) var overlappingHeads = 0
-        private(set) var postedReceives = 0
+        #if SELFTEST_NET || SELFTEST_TCP
+            var observations = NetworkObservations()
+            private(set) var overlappingHeads = 0
+            private(set) var postedReceives = 0
 
-        var sizes: [Int] { queues.map { $0.size } }
+            var sizes: [Int] { queues.map { $0.size } }
+        #endif
     #endif
 
     /// The contiguous ring pages live until the port goes.

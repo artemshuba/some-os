@@ -14,11 +14,11 @@ final class ReceiptRelay: Sendable {
     /// Runs until the driver or the main task is gone.
     func listen() async {
         while let receipt = try? await receipts.receive() {
-            guard (try? await events.send(Pair(.receipt(receipt), nil))) != nil else {
+            guard (try? await events.send(NetworkEventKind.receipt(receipt).event())) != nil else {
                 return
             }
         }
 
-        try? await events.send(Pair(.closed, nil))
+        try? await events.send(NetworkEventKind.closed.event())
     }
 }

@@ -4,5 +4,6 @@ build: check-tools
 test: test-selection
 sign: FAIL: test_aggregate_must_invoke_the_changed_rule
 --- old
-    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-console-host"})
+    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-site",
+                               "test-console-host"})
 --- new

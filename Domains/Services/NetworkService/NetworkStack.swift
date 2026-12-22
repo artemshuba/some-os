@@ -2,6 +2,7 @@ import Ethernet
 import IPv4
 import NetworkLink
 import TCP
+import Transport
 import someOS
 
 /// The link, the interface and the connections of the service, without its channels and tasks. Reads of
@@ -10,22 +11,23 @@ struct NetworkStack: ~Copyable {
     /// Frames accepted, discarded or sent since the readiness report.
     var progress = NetworkProgress()
 
-    /// The port of the echo services (RFC 862).
+    /// The port of the UDP echo service (RFC 862).
     private static let echoPort: UInt16 = 7
 
     private var interface: IPv4Interface
 
-    /// The TCP connections, or nil when the service has no secret for them.
-    private var connections: ConnectionTable?
+    /// The TCP connections and their streams, or nil when the service has no secret for them.
+    private var streams: Streams?
 
     /// The packet to send next.
     private var output = Array(repeating: UInt8(0), count: IPv4Interface.maximumTransmissionUnit)
 
-    /// The segment on its way into that packet, or bytes on their way from a connection back to it.
+    /// The segment on its way into that packet.
     private var segment: [UInt8]
 
-    /// Rejects a mismatched link or invalid static configuration before the first tick.
-    init?(link: LinkReport, grant: borrowing ServiceGrant) {
+    /// Rejects a mismatched link or invalid static configuration before the first tick. The relays of
+    /// listeners and streams send their events to `sink`.
+    init?(link: LinkReport, grant: borrowing ServiceGrant, sink: EventSink) {
         guard link.accepted, link.maximumBytes == EthernetFrame.maximumBytes,
             let mac = HardwareAddress(rawValue: link.address),
             let configuration = InterfaceConfiguration(
@@ -37,9 +39,9 @@ struct NetworkStack: ~Copyable {
         segment = []
 
         if let transport = grant.transport {
-            connections = ConnectionTable(
+            let table = ConnectionTable(
                 localAddress: configuration.address.rawValue, secret: transport.secret, limits: transport.limits)
-            connections?.listen(on: Self.echoPort)
+            streams = Streams(table: table, sink: sink)
             segment = Array(repeating: 0, count: transport.limits.connection.outputByteCount)
         }
     }
@@ -70,7 +72,7 @@ struct NetworkStack: ~Copyable {
     /// has not. Holds once that call has returned nil.
     func deadline(takesSegments: Bool) -> ClockInstant? {
         let resolution = interface.nextDeadline?.nanoseconds
-        let transport = takesSegments ? connections?.nextDeadline?.nanoseconds : nil
+        let transport = takesSegments ? streams?.table.nextDeadline?.nanoseconds : nil
 
         guard let resolution, let transport else {
             return (resolution ?? transport).map { ClockInstant(nanoseconds: $0) }
@@ -79,10 +81,50 @@ struct NetworkStack: ~Copyable {
         return ClockInstant(nanoseconds: min(resolution, transport))
     }
 
-    /// Has the connections that something has happened to get their echo.
-    mutating func serveConnections() {
-        var buffer = segment.mutableSpan
-        connections?.echoChanges(through: &buffer)
+    /// Has the streams whose connections something has happened to take it, and the servers that wait
+    /// accept the connections that wait.
+    mutating func serveStreams() {
+        streams?.serveChanges()
+    }
+
+    /// Takes an event of a listener or a stream. Without connections the service has no streams, and
+    /// what came with the event goes back.
+    mutating func serve(_ event: consuming NetworkEvent) {
+        var event = event
+
+        switch event.first {
+        case .listener:
+            if let grant = event.second.second.second.take() {
+                streams?.register(grant)
+            }
+
+        case .offer(let serial):
+            if let offer = event.second.second.first.take() {
+                streams?.take(offer, from: serial)
+            }
+
+        case .listenerClosed(let serial):
+            streams?.closeListener(serial)
+
+        case .request(let tag, let kind):
+            streams?.receive(kind, page: event.second.first.take(), for: tag)
+
+        case .streamClosed(let tag):
+            streams?.closeStream(tag)
+
+        case .frame, .receipt, .question, .closed:
+            break
+        }
+    }
+
+    /// Waits for the relays that streams and listeners no longer need.
+    mutating func awaitRetiredRelays() async {
+        await streams?.awaitRetired()
+    }
+
+    /// Ends every stream and listener, and waits for their relays.
+    mutating func endStreams() async {
+        await streams?.end()
     }
 
     /// Replaces the output with the next ready packet, if any. A TCP segment is among them only if the
@@ -101,21 +143,21 @@ struct NetworkStack: ~Copyable {
         guard takesSegments else { return nil }
 
         if interface.takeRouteChange() {
-            connections?.resumePostponed()
+            streams?.table.resumePostponed()
         }
 
         var buffer = segment.mutableSpan
         let moment = TransportInstant(nanoseconds: now.nanoseconds)
 
-        while let rawAddress = connections?.nextEchoDestination(now: moment, through: &buffer) {
+        while let rawAddress = streams?.nextDestination(now: moment) {
             let address = IPv4Address(rawValue: rawAddress)
 
             if interface.prepareRoute(to: address, now: now) == .resolving {
-                connections?.postponeNext()
+                streams?.table.postponeNext()
                 continue
             }
 
-            guard let outgoing = connections?.nextSegment(into: &buffer, now: moment) else { break }
+            guard let outgoing = streams?.table.nextSegment(into: &buffer, now: moment) else { break }
             let bytes = buffer.span.extracting(0..<outgoing.byteCount)
             let transmission = interface.sendSegment(bytes, to: address, into: &packet, now: now)
 
@@ -187,9 +229,9 @@ struct NetworkStack: ~Copyable {
         case .segment(let segment):
             let bytes = packet.extracting(segment.bytes)
 
-            guard connections != nil, let header = try? SegmentHeader(in: bytes) else { return drop() }
+            guard streams != nil, let header = try? SegmentHeader(in: bytes) else { return drop() }
 
-            connections?.receive(
+            streams?.table.receive(
                 bytes.extracting(header.payload), under: header, from: segment.source.rawValue,
                 now: TransportInstant(nanoseconds: now.nanoseconds))
 

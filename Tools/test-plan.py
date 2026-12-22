@@ -31,9 +31,9 @@ GUESTS = {
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
     "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2, "test-data-disk": 6,
-    "test-uefi": 15, "test-uefi-direct": 1,
+    "test-site": 1, "test-uefi": 15, "test-uefi-direct": 1,
 }
-PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk"}
+PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk", "test-site"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
 
@@ -56,13 +56,13 @@ DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Bu
 # Preserve direct-before-firmware execution order.
 GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
           **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session", "test-data-disk",
-                                    "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
+                                    "test-site", "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
 # Five boots per entry path and one incompatible note. Neither aggregate runs this mixed suite.
 GUESTS["test-image-extent"] = 11
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
 RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-data-disk",
-                                         "test-uefi", "test-uefi-direct"}
+                                         "test-site", "test-uefi", "test-uefi-direct"}
 DOMAIN = {"test-fixture", "test-hosted-seam"}
 CONSOLE = {"test-console-host", "test-terminal"}
 STORE = DOMAIN | {"test-host", "test-store-images", "test-program-disk", "test-boot", "test-data-disk", *STORAGE}
@@ -88,10 +88,14 @@ RULES = {
     "Shell": DOMAIN | {"test-desktop", "test-console-host", "test-uefi-kernel"},
     "Session lifetime": {"test-session"},
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
-    "Network link": DOMAIN | {"test-host", "test-net", "test-tcp"},
+    "Network link": DOMAIN | {"test-host", "test-net", "test-tcp", "test-site"},
+    # The lives of the network service and its servers, which both the product and the network tests start.
+    "Network startup": DOMAIN | {"test-net", "test-tcp", "test-site"},
+    "Web site": DOMAIN | {"test-site"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
-    "Product test helpers": {"test-harness", "test-console-host", "test-uefi-kernel", "test-desktop"},
+    "Product test helpers": {"test-harness", "test-console-host", "test-uefi-kernel", "test-desktop", "test-site"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
+    "Site test": {"test-site"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
     "Display and console": DISPLAY | {"test-desktop", "test-pointer", "test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
@@ -108,6 +112,8 @@ RULES = {
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
     "Wake latency": {"test-wake-latency"},
     "Host unit tests": {"test-host"},
+    # The kernels compile every library, so the embedded build and the host seam check it as well.
+    "HTTP": DOMAIN | {"test-host", "test-site"},
     "Test harness": {"test-harness"},
     **{f"Recipe for {target}": {target} for target in RECIPES},
     # The four-core run invokes the ordinary boot recipe with different flags.
@@ -160,8 +166,16 @@ def classify(path):
         return "Direct profile"
     if path == "System/Startup/DisplayLives.swift":
         return "Display lives"
-    if path.startswith("Tests/LibraryTests/SomeGraphics/"):
+    if path.startswith(("Tests/LibraryTests/SomeGraphics/", "Tests/LibraryTests/HTTP/")):
         return "Host unit tests"
+    if path.startswith("Libraries/HTTP/"):
+        return "HTTP"
+    if path.startswith(("Domains/Services/StaticSite/", "Site/")) or path == "Tools/site-content.py":
+        return "Web site"
+    if path.startswith("System/Network/"):
+        return "Network startup"
+    if path == "Tests/UEFI/site.py":
+        return "Site test"
     if path == "Tests/Boot/check-graphics.py":
         return "Graphics capture"
     if path in ("Tests/Boot/check-display.py", "Tests/Guest/Boot/Graphics/ScreenHold.swift",
@@ -176,7 +190,9 @@ def classify(path):
         return "Console unit tests"
     if path.startswith(("Domains/Drivers/NetworkDevice/", "Tests/Guest/Domains/NetworkProbe/",
                         "Domains/Services/NetworkService/",
-                        "Protocols/NetworkLink/", "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
+                        "Protocols/NetworkLink/", "Protocols/Transport/", "Tests/Guest/Domains/StreamEcho/",
+                        "Tests/Guest/Domains/StreamProbe/",
+                        "Libraries/IPv4/", "Tests/LibraryTests/IPv4/",
                         "Libraries/TCP/", "Tests/LibraryTests/TCP/",
                         "Libraries/Ethernet/", "Tests/LibraryTests/Ethernet/", "Tests/Network/",
                         "Tests/Guest/Boot/Network/")) or path in (
@@ -448,7 +464,8 @@ def plan(paths, recipes=frozenset(), covered=frozenset()):
         selected -= PRODUCT
     # The loader runs its own keyboard and terminal rules. Likewise the
     # unfiltered host suite never executes the console filter in the root file.
-    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-console-host"})
+    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-site",
+                               "test-console-host"})
     ordered = [target for target in GUESTS if target in selected]
     if set(ordered) != selected:
         raise ValueError("a selected target has no entry in the test inventory")

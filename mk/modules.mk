@@ -12,7 +12,7 @@
 # The libraries: Swift modules in Libraries/<Name>/, pure logic that a service and its clients share,
 # such as a format on the disk. Each is built by the domain rules and sees only the concurrency
 # runtime: it holds no capability and knows nothing of the kernel. Protocols and domains may import it.
-SWIFT_LIBRARIES := Ethernet IPv4 TCP StoreFormat StoreTrace KeyboardLayout RasterText SomeGraphics ShellSyntax
+SWIFT_LIBRARIES := Ethernet IPv4 TCP HTTP StoreFormat StoreTrace KeyboardLayout RasterText SomeGraphics ShellSyntax
 SWIFT_LIBRARY_MODULE_DIR := $(BUILD_DIR)/modules/Libraries
 SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,$(SWIFT_LIBRARIES))
 
@@ -20,7 +20,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # the domains that serve it and those that use it import. A message that carries a capability needs
 # a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
 # follows the domain rules, importing someOS and the libraries alone.
-PROTOCOLS := NetworkLink Block Screen Store ShellSession ProgramLibrary
+PROTOCOLS := NetworkLink Block Screen Store ShellSession ProgramLibrary Transport
 PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
 PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
 
@@ -38,10 +38,10 @@ PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOL
 # libraries alone (DOMAIN_CHECK).
 DRIVER_DOMAINS := Clock Entropy Disk Display Keyboard NetworkDevice
 DRIVER_DOMAINS_FOLDER := Domains/Drivers
-SERVICE_DOMAINS := Storage Compositor Terminal NetworkService Shell
+SERVICE_DOMAINS := Storage Compositor Terminal NetworkService StaticSite Shell
 SERVICE_DOMAINS_FOLDER := Domains/Services
 GUEST_DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Filler Checker Scribe Author Reader \
-	Hoarder Churner Streamer Inspector Replayer NetworkProbe Painter GraphicsDemo WakeLoad Sleeper
+	Hoarder Churner Streamer Inspector Replayer NetworkProbe StreamEcho StreamProbe Painter GraphicsDemo WakeLoad Sleeper
 GUEST_DOMAINS_FOLDER := Tests/Guest/Domains
 DOMAIN_GROUPS := DRIVER_DOMAINS SERVICE_DOMAINS GUEST_DOMAINS
 
@@ -76,12 +76,13 @@ PRODUCT_DOMAIN_SEARCH_PATHS := $(call domain-search-paths,$(PRODUCT_DOMAIN_GROUP
 DOMAIN_CHECK := Tools/check-domain.sh
 
 # domain-sources: the sources of the domain $(1). The terminal, compositor and graphics demonstration also
-# draw the console's glyphs, which the build generates.
+# draw the console's glyphs, and the web server serves the site's files, both of which the build generates.
 # Test peers compile under their own service's domain restrictions, outside Core.
 SESSION_PEERS := Terminal Compositor Shell
 session-peer = $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),$(if $(filter $(1),$(SESSION_PEERS)),Tests/Guest/Peers/$(1)Peer.swift))
 domain-sources = $(call session-peer,$(1)) $(sort $(wildcard $(DOMAIN_FOLDER_$(1))/*.swift)) \
-	$(if $(filter Terminal GraphicsDemo Compositor,$(1)),$(CONSOLE_BITMAP))
+	$(if $(filter Terminal GraphicsDemo Compositor,$(1)),$(CONSOLE_BITMAP)) \
+	$(if $(filter StaticSite,$(1)),$(SITE_CONTENT))
 
 # MARK: - Checks
 

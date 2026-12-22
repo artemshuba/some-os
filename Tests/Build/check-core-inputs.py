@@ -1,6 +1,6 @@
 """Check the composition compiled into Core against the successful build record.
 
-Usage: check-core-inputs.py <direct|product|efi-test|session> <build folder>
+Usage: check-core-inputs.py <direct|product|efi-test|session|site> <build folder>
 
 Tools/build-step.sh records the generation, NUL-separated command arguments and
 digests of prerequisites. Check both lists independently so that a source that
@@ -46,6 +46,18 @@ DIRECT = {
     "System/Storage/StorageLives.swift",
     "System/Storage/StoreRight.swift",
 }
+# Both compositions compile the lives of the network: the product starts them, and the network tests do.
+NETWORK = {
+    "System/Network/IPv4Life.swift",
+    "System/Network/ListenerSource.swift",
+    "System/Network/NetworkLives.swift",
+    "System/Network/NetworkStartup.swift",
+    "System/Network/ServiceSeeds.swift",
+    "System/Network/SiteLives.swift",
+    "System/Network/StreamServerLink.swift",
+}
+INTERACTIVE |= NETWORK
+DIRECT |= NETWORK
 
 
 def read(record):
@@ -65,6 +77,7 @@ def problems(profile, folder):
     found = []
     direct = profile == "direct"
     session = profile == "session"
+    site = profile == "site"
     expected = DIRECT if direct else INTERACTIVE
     if session:
         expected = expected - {"System/Profiles/Interactive.swift", "System/Startup/DataDisk.swift"}
@@ -88,10 +101,10 @@ def problems(profile, folder):
                 if item.startswith(GUEST_SOURCES) or GUEST_MODULES in item:
                     found.append(f"Core was compiled from {item}")
     for flag, required in (("-DEFI_KERNEL", not direct), ("-DEFI_TEST", profile == "efi-test"),
-                           ("-DSESSION_TEST", session)):
+                           ("-DSESSION_TEST", session), ("-DSITE_TEST", site)):
         if (flag in arguments) != required:
             found.append(f"wrong {flag} setting for {profile}")
-    for service in ("Terminal", "Compositor", "Shell"):
+    for service in ("Terminal", "Compositor", "Shell", "StaticSite"):
         module = folder / f"modules/Domains/Services/{service}.swiftmodule.inputs"
         if not module.is_file():
             found.append(f"missing {service} module record")
@@ -99,7 +112,10 @@ def problems(profile, folder):
         command, dependencies = read(module)
         if "Tools/check-domain.sh" not in command or "-package-name" in command:
             found.append(f"{service} missing domain restrictions")
-        expected_peer = {f"Tests/Guest/Peers/{service}Peer.swift"} if session else set()
+        if service == "StaticSite" and ("-DSITE_TEST" in command) != site:
+            found.append(f"wrong -DSITE_TEST setting in StaticSite for {profile}")
+        peer = session and service != "StaticSite"
+        expected_peer = {f"Tests/Guest/Peers/{service}Peer.swift"} if peer else set()
         for paths in (command, dependencies):
             if {p for p in paths if p.startswith(GUEST_SOURCES)} != expected_peer:
                 found.append(f"wrong test peers in {service} for {profile}")
@@ -112,8 +128,8 @@ def problems(profile, folder):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("direct", "product", "efi-test", "session"):
-        sys.exit("usage: check-core-inputs.py <direct|product|efi-test|session> <build folder>")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("direct", "product", "efi-test", "session", "site"):
+        sys.exit("usage: check-core-inputs.py <direct|product|efi-test|session|site> <build folder>")
     profile, name = sys.argv[1:]
     found, sources = problems(profile, pathlib.Path(name))
     for problem in found:
