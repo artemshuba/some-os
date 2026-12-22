@@ -1,0 +1,9 @@
+why: A program that exits with 141 by its own choice goes untold, as if its reader had left.
+file: System/Sessions/ForegroundProgram.swift
+build: session-kernel
+test: test-session
+sign: a status of its own
+--- old
+            guard pipes.indices.contains(position), pipes[position].hasRefusedAWrite,
+--- new
+            guard pipes.indices.contains(position),

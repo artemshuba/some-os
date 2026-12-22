@@ -18,15 +18,6 @@ final class HardwareDomain {
     /// How many page frames a box gets, its tables included: 256 KiB.
     private static let budgetPageCount = 64
 
-    /// The register that holds a call's number: x8.
-    private static let callNumberRegister = 8
-
-    /// The register that holds a call's result: x0.
-    private static let resultRegister = 0
-
-    /// The register that holds the word the box starts with: x0, as the first argument of a call.
-    private static let argumentRegister = 0
-
     /// The interrupt path's record for a box whose holder had no holder word. None does: a box's
     /// holder is always a domain's.
     private static let noHolderWord: UInt64 = 0
@@ -48,7 +39,7 @@ final class HardwareDomain {
     /// How many times an interrupt took the CPU from the box.
     private(set) var interruptionCount = 0
 
-    /// Whether the box was waiting in a console write when its parent asked it to stop.
+    /// Whether the box was waiting in a write when its parent asked it to stop.
     private(set) var wasWritingWhenStopped = false
 
     #if SELFTEST_SWIFT_APPS
@@ -65,14 +56,20 @@ final class HardwareDomain {
     /// The word the box starts with in x0.
     private let argument: UInt64
 
+    /// The words the box starts with; nil for a program that is given none.
+    private let words: BoxArguments?
+
     /// The box as a holder of slots.
-    let holder = DomainRegistry.newHolder()
+    let holder: SlotHolder
 
-    /// The slots of what the box may use; handle `n` is element `n - 1`.
-    private var handles: [SlotID] = []
+    /// What the box may use.
+    private let handles: BoxHandles
 
-    /// The console channel a write of the box waits on, while it does.
-    private var writingTo: ConsoleChannel?
+    /// What a write of the box waits on, while it does.
+    private var writingTo: BoxOutput?
+
+    /// What a read of the box waits on, while it does.
+    private var readingFrom: BoxInput?
 
     /// The box's thread, absent when the scheduler refused its stack.
     private var thread: KernelThread?
@@ -86,14 +83,27 @@ final class HardwareDomain {
     /// The end of the box's heap: the first page above its program, until `growHeap` maps more.
     private var heapEnd = BoxLayout.programBase
 
-    /// Whether the box is in a console write. Seen from another thread, it waits for room there: the
+    /// Whether the box is in a write. Seen from another thread, it waits for room there: the
     /// write runs under the kernel lock, which it gives up only to wait.
     var isWriting: Bool { writingTo != nil }
 
-    private init(name: StaticString, program: BundledProgram, argument: UInt64) {
+    /// Whether the box is in a read.
+    var isReading: Bool { readingFrom != nil }
+
+    /// Whether the box got a thread. One that did not has ended already, and closed its slots.
+    var hasThread: Bool { thread != nil }
+
+    private init(
+        name: StaticString, program: BundledProgram, argument: UInt64, words: BoxArguments?,
+        capabilities: [Capability?]
+    ) {
+        let holder = DomainRegistry.newHolder()
         self.name = name
         self.program = program
         self.argument = argument
+        self.words = words
+        self.holder = holder
+        handles = BoxHandles(handing: capabilities, to: holder)
     }
 
     /// Checks the table of the programs the image carries, once, before any box can start one of
@@ -110,17 +120,20 @@ final class HardwareDomain {
     }
 
     /// A box named `name` that runs `program` with `capabilities` and nothing else, started on a
-    /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`).
+    /// thread of its own with `argument` in x0, or the program's own (`BundledProgram.argument`). With
+    /// `words`, it starts with them on its stack, their count in x1 and their list's address in x2;
+    /// without, both registers are zero. A nil among `capabilities` leaves its handle naming nothing.
     /// If there is no stack, its writers close before return and joining reports the refusal.
     static func start(
         _ name: StaticString,
         running program: BundledProgram,
         argument: UInt64? = nil,
-        handing capabilities: [Capability]
+        words: BoxArguments? = nil,
+        handing capabilities: [Capability?]
     ) -> HardwareDomain {
-        let domain = HardwareDomain(name: name, program: program, argument: argument ?? program.argument)
-
-        domain.handles = capabilities.map { DomainRegistry.mintForGrant($0.slotContent, heldBy: domain.holder) }
+        let domain = HardwareDomain(
+            name: name, program: program, argument: argument ?? program.argument, words: words,
+            capabilities: capabilities)
 
         do {
             domain.thread = try Scheduler.spawnIfStackFree(name) { domain.ending = domain.live() }
@@ -128,7 +141,6 @@ final class HardwareDomain {
             // No thread will enter live() to close the grants. A parent draining a console before
             // joining must see its writer close even when the child never ran.
             DomainRegistry.end(domain.holder)
-            domain.handles = []
             domain.ending = .threadUnavailable(error)
         }
 
@@ -136,12 +148,13 @@ final class HardwareDomain {
     }
 
     /// Asks the box to stop. It ends with ``DomainEnd/stopped`` when it next leaves the CPU: at the
-    /// next interrupt, which comes within a tick, or at once from a write waiting for room in a
-    /// console channel.
+    /// next interrupt, which comes within a tick, or at once from a write waiting for room or
+    /// a read waiting for input.
     func stop() {
         isStopRequested = true
         wasWritingWhenStopped = writingTo != nil
         writingTo?.interruptWriter()
+        readingFrom?.interruptReader()
     }
 
     /// Blocks until the box has ended, and says how.
@@ -188,9 +201,9 @@ final class HardwareDomain {
     }
 
     /// Reads the program's bytes as an ELF executable, maps each of its segments for its use with its
-    /// file bytes first and zeroes after, and an empty stack at the top of the region; returns the
-    /// image, which says where the program starts. The heap starts empty, on the page above the last
-    /// segment.
+    /// file bytes first and zeroes after, and a stack at the top of the region, empty but for the
+    /// box's words; returns the image, which says where the program starts. The heap starts empty, on
+    /// the page above the last segment.
     ///
     /// - Throws: ``BoxError/invalidProgram(_:)`` when the bytes are not an executable a box can run;
     ///   any error of mapping.
@@ -211,6 +224,12 @@ final class HardwareDomain {
 
         try space.load(
             EmptyBytes(), at: BoxLayout.stack.lowerBound, pageCount: BoxLayout.stackPageCount, for: .boxData)
+
+        // The record lies in the stack just mapped, so the copy is refused only if the layout is wrong.
+        if let words, !space.write(words, at: BoxArguments.record.lowerBound) {
+            throw .outsideRegion
+        }
+
         heapEnd = image.end
         return image
     }
@@ -218,8 +237,15 @@ final class HardwareDomain {
     /// Runs the box from the entry of `image` until it exits, faults or is stopped, serving its calls
     /// and giving way at every interrupt.
     private func serve(_ space: inout BoxAddressSpace, startingAt image: ELFImage) -> DomainEnd {
-        let registers = BoxRegisters(entry: image.entry, stackTop: BoxLayout.stack.upperBound)
-        registers[general: Self.argumentRegister] = argument
+        let stackTop = words == nil ? BoxLayout.stack.upperBound : BoxArguments.record.lowerBound
+        let registers = BoxRegisters(entry: image.entry, stackTop: stackTop)
+        registers[general: BoxRegister.argument] = argument
+
+        if let words {
+            registers[general: BoxRegister.wordCount] = UInt64(words.count)
+            registers[general: BoxRegister.wordList] = BoxArguments.record.lowerBound.rawValue
+        }
+
         startTick = InterruptPath.tickCount
         defer { endTick = InterruptPath.tickCount }
 
@@ -266,10 +292,10 @@ final class HardwareDomain {
 
         do {
             call = try TrapCall(
-                number: registers[general: Self.callNumberRegister], x0: registers[general: 0],
+                number: registers[general: BoxRegister.callNumber], x0: registers[general: 0],
                 x1: registers[general: 1], x2: registers[general: 2])
         } catch {
-            registers[general: Self.resultRegister] = error.registerValue
+            registers[general: BoxRegister.result] = error.registerValue
             return nil
         }
 
@@ -278,17 +304,11 @@ final class HardwareDomain {
             return status
 
         case .write(let handle, let buffer):
-            guard let channel = console(named: handle) else {
-                registers[general: Self.resultRegister] = TrapError.badHandle.registerValue
-                return nil
-            }
+            registers[general: BoxRegister.result] = write(to: handle, from: buffer, in: space)
+            return nil
 
-            writingTo = channel
-            let written = space.withBytes(of: buffer, for: .read) { bytes in
-                channel.write(bytes) { self.isStopRequested }
-            }
-            writingTo = nil
-            registers[general: Self.resultRegister] = written.map { UInt64($0) } ?? TrapError.badAddress.registerValue
+        case .read(let handle, let buffer):
+            registers[general: BoxRegister.result] = read(from: handle, to: buffer, in: space)
             return nil
 
         case .growHeap(let pageCount):
@@ -298,9 +318,41 @@ final class HardwareDomain {
                 noteGrowth(by: pageCount, answering: result)
             #endif
 
-            registers[general: Self.resultRegister] = result
+            registers[general: BoxRegister.result] = result
             return nil
         }
+    }
+
+    /// Writes `buffer` to what `handle` names, waiting while there is no room; returns how many bytes were
+    /// written, or why none were.
+    private func write(
+        to handle: UInt64, from buffer: TrapCall.Buffer, in space: borrowing BoxAddressSpace
+    ) -> UInt64 {
+        guard let output = handles.output(named: handle) else {
+            return TrapError.badHandle.registerValue
+        }
+
+        writingTo = output
+        defer { writingTo = nil }
+
+        return output.write(from: buffer, in: space, stoppingWhen: { self.isStopRequested })
+    }
+
+    /// Reads from the input `handle` names to `buffer`, waiting while there is nothing; returns how many
+    /// bytes were read, or why none were.
+    private func read(
+        from handle: UInt64, to buffer: TrapCall.Buffer, in space: borrowing BoxAddressSpace
+    ) -> UInt64 {
+        guard let input = handles.input(named: handle) else {
+            return TrapError.badHandle.registerValue
+        }
+
+        readingFrom = input
+        defer { readingFrom = nil }
+
+        return input.read(
+            to: buffer, in: space, stoppingWhen: { self.isStopRequested },
+            whileWaiting: { self.handles.setAwaitsAnswer($0) })
     }
 
     /// Maps `pageCount` pages of zeroes at the end of the box's heap; returns the heap's new end, or
@@ -338,16 +390,4 @@ final class HardwareDomain {
             }
         }
     #endif
-
-    /// The console channel the slot of `handle` reaches, or nil when the handle names no slot the box
-    /// holds, or one that is not a console.
-    private func console(named handle: UInt64) -> ConsoleChannel? {
-        guard handle >= 1, handle <= UInt64(handles.count),
-            case .console(let channel)? = DomainRegistry.content(of: handles[Int(handle - 1)], heldBy: holder)
-        else {
-            return nil
-        }
-
-        return channel
-    }
 }

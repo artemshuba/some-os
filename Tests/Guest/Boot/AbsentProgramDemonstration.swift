@@ -1,6 +1,7 @@
 #if SELFTEST_CONSOLE_WRITERS
     import Arch
     import Drivers
+    import ShellSession
     import Support
 
     /// The proof that a box whose program the image does not carry is refused, and leaves nothing
@@ -8,6 +9,9 @@
     /// asked to run it, with a console, ends `not started: not in this image`; its console's writer
     /// closes, and the kernel's page frames, heap, thread stacks, slots and box identifiers are the
     /// same after it as before. A box whose program the image carries then runs to its end.
+    ///
+    /// The rights of a session refuse the command even earlier: it is granted, and its program is missing,
+    /// so nothing is made for it.
     ///
     /// It writes two lines, and panics instead when something did not come back or the refusal did
     /// not happen.
@@ -38,6 +42,7 @@
         /// `PRESENT_PROGRAM_LINE` in mk/boot-lines.mk.
         private static let lineStart: StaticString = "bundle: "
 
+        private static let admittedReason: StaticString = "a session admitted a command the image does not carry"
         private static let startedReason: StaticString = "a box of a program the image lacks was not refused"
         private static let keptReason: StaticString = "a refused box kept frames, heap, stacks, slots or identifiers"
         private static let failedReason: StaticString = "a box whose program the image carries failed after a refusal"
@@ -45,6 +50,14 @@
         /// Asks for the absent program, checks what came back, then runs the present one.
         static func run(writingTo console: inout Console) {
             let before = Holdings.now
+            let request = ShellLaunch(unchecked: [Array("version".utf8)])
+
+            guard case .refused(.unavailable, stage: 0) = ShellRights.interactive.decision(on: request),
+                Holdings.now == before
+            else {
+                panic(admittedReason)
+            }
+
             let refusal = runToEnd("version", running: absentProgram, writingTo: &console)
 
             guard case .notStarted = refusal else {

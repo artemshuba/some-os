@@ -1,0 +1,9 @@
+why: A box that waits for room in a pipe goes on waiting when its parent stops it.
+file: Kernel/Core/Domains/BoxOutput.swift
+build: build
+test: test-swift-apps
+sign: a box at a pipe did not come to its wait or its end in time
+--- old
+        case .pipe(let pipe): pipe.interruptWriter()
+--- new
+        case .pipe: break

@@ -30,7 +30,7 @@ GUESTS = {
     "test-memory": 1, "test-second-owner": 1, "test-other-controller": 1, "test-early-allocation": 1,
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
-    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 5, "test-session": 1, "test-site": 1,
+    "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2, "test-site": 1,
     "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-site"}
@@ -93,7 +93,7 @@ RULES = {
     "Network startup": DOMAIN | {"test-net", "test-tcp", "test-site"},
     "Web site": DOMAIN | {"test-site", "test-site-format"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
-    "Product test helpers": {"test-console-host", "test-uefi-kernel", "test-desktop", "test-site"},
+    "Product test helpers": {"test-harness", "test-console-host", "test-uefi-kernel", "test-desktop", "test-site"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
     "Site test": {"test-site"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
@@ -151,10 +151,14 @@ def classify(path):
         return "Layers"
     if path.startswith(("Libraries/ShellSyntax/", "Protocols/ShellSession/", "Domains/Services/Shell/")) or path in (
         "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift", "System/Sessions/ShellRights.swift",
+        "System/Sessions/ShellAdmission.swift", "System/Sessions/ShellProgram.swift", "System/Sessions/LaunchDecision.swift",
+        "System/Sessions/ShellResult+DomainEnd.swift",
         "Tests/Build/Rejected/Domain/ShellOpensConsole.swift",
     ):
         return "Shell"
-    if path.startswith("Tests/Guest/Peers/") or path in ("Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift", "Tests/UEFI/session.py"):
+    if path.startswith("Tests/Guest/Peers/") or path in (
+            "Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift",
+            "Tests/UEFI/ShellProgram+Session.swift", "Tests/UEFI/session.py"):
         return "Session lifetime"
     if path == "System/Profiles/Direct.swift":
         return "Direct profile"
@@ -211,7 +215,7 @@ def classify(path):
         return "Product test helpers"
     if path in ("System/Profiles/Interactive.swift",
                 "System/Sessions/BootSession.swift", "System/Startup/GraphicalOutput.swift",
-                "System/Sessions/ForegroundProgram.swift"):
+                "System/Sessions/ForegroundProgram.swift", "System/Sessions/ProgramGroup.swift"):
         return "Console session"
     # Commands and the Swift runtime run in the product. Only the Swift programs' kernel carries the Swift
     # test programs.
@@ -221,8 +225,10 @@ def classify(path):
     # Core inputs before their boots.
     if path in ("Tests/Programs/check-bundle.py", "Tests/Build/check-core-inputs.py"):
         return FALLBACK
-    if path.startswith("Tests/Programs/") or path == "Tests/Guest/Boot/ApplicationsDemonstration.swift" or (
-            path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
+    if path.startswith("Tests/Programs/") or path in (
+        "Tests/Guest/Boot/ApplicationsDemonstration.swift", "Tests/Guest/Boot/ArgumentsDemonstration.swift",
+        "Tests/Guest/Boot/InputDemonstration.swift", "Tests/Guest/Boot/PipeDemonstration.swift",
+    ) or (path.startswith("Tests/Guest/Programs/") and path.endswith(".swift")):
         return "Swift application tests"
     if path.startswith("Tests/Guest/Domains/WakeLoad/") or path in (
         "Tests/Guest/Boot/Timing/WakeLatency.swift", "Tests/Boot/wake-latency.py", "Tests/Boot/wake-latency-test.py"
@@ -263,7 +269,7 @@ def classify(path):
     ):
         return "Storage"
     if path in ("Tests/Boot/harness-self-test.sh", "Tests/Boot/fake-qemu.sh",
-                "Tests/Boot/unfit-disk-test.py", "Tests/Build/breakages-test.py", "Tests/Build/test-plan-test.py"):
+                "Tests/Boot/unfit-disk-test.py", "Tests/UEFI/product-test.py", "Tests/Build/breakages-test.py", "Tests/Build/test-plan-test.py"):
         return "Test harness"
     return FALLBACK
 

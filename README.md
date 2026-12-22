@@ -4,7 +4,10 @@ someOS is an experimental operating system for AArch64, written in Embedded Swif
 It runs on QEMU's `virt` machine. The kernel schedules Swift tasks across multiple
 cores and runs device drivers as supervised services.
 
-![someOS boot screen in QEMU with the Swift logo, system information and command prompt](docs/images/boot.png)
+![someOS desktop in QEMU with Terminal showing the output of about alongside the System window](docs/images/desktop.png)
+
+Run the [desktop prototype](docs/architecture/Graphics.md#desktop) with
+`make run-desktop`. Type `about` in Terminal to see the system information shown above.
 
 The project explores how much isolation Swift can provide within a shared address
 space. Native services communicate over typed channels and transfer capabilities
@@ -25,8 +28,8 @@ I also use [deliberate breakages](docs/TESTING.md#regression-checks-with-deliber
 to check whether the tests catch specific mistakes.
 
 The project targets QEMU's AArch64 `virt` machine. Physical hardware and
-long-running workloads remain unverified. The interactive shell runs one bundled application,
-`version`. The storage and driver recovery demonstrations run in a separate
+long-running workloads remain unverified. The interactive shell runs three bundled applications,
+`version`, `greet` and `count`, alone or joined by bars, each in a hardware domain of its own. The storage and driver recovery demonstrations run in a separate
 [boot profile](#boot-profiles).
 
 ## Run someOS
@@ -36,17 +39,29 @@ the Swift 6.4.3 release toolchain, Xcode's SDK, QEMU 11.1.4, CMake and Python 3.
 Follow the [toolchain guide](docs/TOOLCHAIN.md) to prepare the Swift and picolibc
 source archives in `artifacts/downloads/`. The build checks their hashes locally.
 
-From the repository root, boot the graphical terminal.
+From the repository root, start the desktop in QEMU.
 
 ```sh
 make tools
-make run-keyboard
+make run-desktop
 ```
+
+Drag a title bar to move a window or its lower right corner to resize it.
+Type `version` in Terminal to run the [first Swift application](#first-swift-application).
+Close both windows or type `shutdown` to power off. The prototype shuts down
+automatically after five minutes.
+
+### Graphical terminal
+
+Use `make run-keyboard` to boot directly into the graphical terminal through UEFI.
+
+![someOS boot screen in QEMU with the Swift logo, system information and command prompt](docs/images/boot.png)
 
 Focus the QEMU window. The boot screen shows a text logo alongside the system
 version, CPU count, memory and device information. At the `someOS>` prompt,
-type `about` to print the summary again, `version` for the short banner, `help`
-for the command list or `shutdown` to power off. The [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input)
+type `about` to print the summary again, `version` for the short banner,
+`greet` to be asked for your name, `help` for the command list or `shutdown` to
+power off. Ctrl+C stops a program and Ctrl+D ends its input. The [VirtIO keyboard](docs/architecture/Drivers.md#keyboard-input)
 uses the US ASCII layout. The launching terminal shows detailed boot diagnostics
 and an ASCII version of the session over serial.
 
@@ -61,8 +76,35 @@ Type `version` at the prompt. The shell starts a fresh copy of
 It is ordinary Swift, with `@main` and the standard library's `print`, and it asks
 `ProcessInfo` for the system's name and version.
 [statistics.swift](Tests/Guest/Programs/Runtime/statistics.swift) shows an array and an interpolated string.
-The program receives one capability for standard output. When it exits, the
-shell displays the next prompt. The other three commands are built into the shell.
+The program receives one capability for its output and one for diagnostics. When it exits, the
+shell displays the next prompt.
+
+[greet](Commands/Greet/Greet.swift) takes a name from its command line or asks for one:
+
+```text
+someOS> greet "Ada Lovelace"
+Hello, Ada Lovelace!
+someOS> greet
+What is your name?
+Ada
+Hello, Ada!
+```
+
+[count](Commands/Count/Count.swift) says how many lines you typed before Ctrl+D, or how many another
+command wrote. A bar joins the output of one command to the input of the next, up to four commands:
+
+```text
+someOS> version | count
+1
+someOS> greet Ada | greet
+What is your name?
+Hello, Hello, Ada!!
+```
+
+A bar between quotes is part of a word: `greet "a|b"` greets `a|b`, and `greet a|b` asks for a command `b`.
+
+The other three commands are built into the shell. [Adding a command](docs/ARCHITECTURE.md#adding-a-command)
+takes a Swift file, its declarations and a launch permission.
 
 Run `make build/programs/version.elf` to build the executable on its own.
 The boot image carries this [application](docs/architecture/Domains.md#foreground-applications)

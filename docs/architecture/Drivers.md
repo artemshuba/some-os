@@ -249,12 +249,13 @@ terminal show the same prompt, echo and command results.
 3. The domain waits for completions in QEMU submission order. Only complete records
    reach `USKeyboard`. It decodes little-endian [evdev key events](https://docs.kernel.org/input/event-codes.html#ev-key),
    tracks both Shift keys and Caps Lock, and maps US printable keys, Backspace and
-   Enter to ASCII. Control, Alt and Meta combinations have no bindings. The buffer
+   Enter to ASCII. Control with C or D sends the byte a terminal would, once however long
+   the key is held. Other Control, Alt and Meta combinations have no bindings. The buffer
    returns to the device before the driver waits for space on the console channel.
-4. `ShellHost` alternates the preferred input source for each byte. Both sources
-   feed one [line editor](../../Libraries/ShellSyntax/ConsoleLine.swift) inside
-   Shell within the same 64-byte tick budget. A missing keyboard
-   adds no delay. If the driver fails to report readiness within one second, the
+4. `ShellHost` alternates the preferred input source for each byte, 128 bytes a turn. Both
+   sources feed one [typeahead](Domains.md#input-and-control-keys), and from there the
+   [line editor](../../Libraries/ShellSyntax/ConsoleLine.swift) of Shell or of the program in
+   front. A missing keyboard adds no delay. If the driver fails to report readiness within one second, the
    serial prompt proceeds. The keyboard may join later. Each replacement receiver
    discards bytes until its own readiness event. Once the sender closes, even
    previously queued bytes from that life are ignored. The initial summary stays

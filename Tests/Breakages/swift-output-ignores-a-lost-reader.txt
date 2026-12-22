@@ -1,0 +1,9 @@
+why: A Swift program that prints without end goes on for ever after its reader left.
+file: Runtime/Swift/output.swift
+build: build
+test: test-swift-apps
+sign: FAIL no reader at a line feed: programs that went on: 1, not 0
+--- old
+                isReaderGone = accepted == Int(OUTPUT_READER_GONE)
+--- new
+                isReaderGone = false

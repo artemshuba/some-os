@@ -1,8 +1,8 @@
 why: A Swift program whose console refused a line exits with 0, as if it had been printed.
-file: Runtime/Swift/output.c
+file: Runtime/Swift/output.swift
 build: build
 test: test-swift-apps
 sign: FAIL the exit after a failed line, refused: status: 0, not 1
 --- old
-        output_failed = 1;
+                isLost = true
 --- new

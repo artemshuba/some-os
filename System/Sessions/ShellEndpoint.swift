@@ -1,6 +1,7 @@
 import Arch
 import Shell
 import ShellSession
+import ShellSyntax
 import Support
 import someOS
 
@@ -11,9 +12,19 @@ final class ShellEndpoint {
     let rights: ShellRights
     let started = InterruptPath.tickCount
     var phase = Phase.starting
-    var child: HardwareDomain?
+
+    /// The boxes of the launch in front, until they are joined. The end of this life stops them all.
+    var programs: [HardwareDomain] = []
+
     private(set) var input: Sender<ShellInput>?
     private(set) var output: Receiver<ShellOutput>?
+
+    /// Whether a program was started for the batch in hand. A batch holds one command at most, so a second
+    /// request in it is not one the user made, even once the first one's program was joined.
+    private var hasStartedProgram = false
+
+    /// The answer there was no room for, because the interpreter has not taken the one before it.
+    private var owedAnswer: ShellInput?
 
     init(rights: ShellRights) {
         self.rights = rights
@@ -33,8 +44,16 @@ final class ShellEndpoint {
     /// A dead sender can still have requests queued. Never dispatch those requests.
     var isLive: Bool { phase != .ended && output?.isAbandoned == false }
 
+    /// The interpreter's next message. While an answer is still owed there is none: an interpreter that
+    /// asks again before it took its answer waits, and the answers keep the order of the requests.
     func next() -> ShellOutput? {
         guard isLive else { return nil }
+
+        if let owedAnswer {
+            guard send(owedAnswer) else { return nil }
+            self.owedAnswer = nil
+        }
+
         return output?.receiveWithoutWaiting()
     }
 
@@ -42,28 +61,40 @@ final class ShellEndpoint {
         isLive && input?.sendWithoutWaiting(message) == true
     }
 
+    /// Answers the request that ``next()`` gave last, at once or as soon as there is room.
+    func answer(_ reply: ShellInput) {
+        if !send(reply) { owedAnswer = reply }
+    }
+
     /// Admit a single batch. Only the matching boundary permits the next one.
     func submit(_ batch: ShellBytes) -> Bool {
         guard phase == .idle, send(.bytes(batch)) else { return false }
         phase = .processing
+        hasStartedProgram = false
         return true
     }
 
-    /// Resolve only granted IDs, before allocating even the writer for the child.
-    func start(_ id: UInt64) -> ForegroundProgram? {
-        guard phase == .processing, isLive, child == nil,
-            let grant = rights.programs.first(where: { $0.program.rawValue == id })
-        else { return nil }
-        return ForegroundProgram(grant, for: self)
+    /// Starts the programs `request` names when this life has the right to each and the batch in hand has
+    /// started none.
+    func start(_ request: ShellLaunch) -> ShellAdmission {
+        guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused, stage: nil) }
+
+        switch rights.decision(on: request) {
+        case .refused(let reason, let stage): return .refused(reason, stage: stage)
+        case .granted(let stages):
+            hasStartedProgram = true
+            return .started(ForegroundProgram(stages, for: self))
+        }
     }
 
-    /// The boot thread may be draining the child while the supervisor revokes this life.
-    /// Only that reader joins the child, before it can admit another life.
+    /// The boot thread may be draining the programs while the supervisor revokes this life.
+    /// Only that reader joins them, before it can admit another life.
     func end() {
         phase = .ended
         input = nil
         output = nil
-        child?.stop()
+        owedAnswer = nil
+        for program in programs { program.stop() }
     }
 }
 

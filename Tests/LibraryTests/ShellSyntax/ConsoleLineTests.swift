@@ -18,7 +18,6 @@ struct ConsoleLineTests {
 
     @Test func splitReturnAndControls() {
         var line = ConsoleLine()
-        for byte: UInt8 in [0, 3, 9, 27, 31, 128, 255] { #expect(line.receive(byte) == .ignore) }
         for byte in "shutdown".utf8 { #expect(line.receive(byte) == .echo) }
         #expect(line.receive(13) == .submit(Array("shutdown".utf8)))
         #expect(line.receive(10) == .ignore)
@@ -35,12 +34,40 @@ struct ConsoleLineTests {
         #expect(actions(prefix + erased + "\u{7f}\r\nversion\n") == [.tooLong, .submit(Array("version".utf8))])
     }
 
-    @Test func exactCommandsOnly() {
-        let cases: [(String, Command)] = [
-            ("", .empty), ("version", .version), ("help", .help), ("about", .about), ("shutdown", .shutdown),
-            ("Help", .unknown), (" shutdown", .unknown), ("version ", .unknown), ("about!", .unknown),
-            ("shut", .unknown), ("hello", .unknown), ("help\u{0}", .unknown),
-        ]
-        for (text, expected) in cases { #expect(Command.parse(Array(text.utf8)) == expected) }
+    @Test func anInterruptThrowsAwayOnlyALineThatHoldsSomething() {
+        #expect(actions("\u{3}version\n") == [.submit(Array("version".utf8))])
+        #expect(actions("shut\u{3}version\n") == [.interrupt, .submit(Array("version".utf8))])
+        #expect(actions("\t\u{3}version\n") == [.interrupt, .submit(Array("version".utf8))])
+        #expect(actions("x\u{8}\u{3}\n") == [.erase, .submit([])])
+    }
+
+    @Test func theEndOfInputMeansNothingToAnEmptyLine() {
+        #expect(actions("\u{4}version\n") == [.submit(Array("version".utf8))])
+        #expect(actions("x\u{8}\u{4}\u{4}help\n") == [.erase, .submit(Array("help".utf8))])
+        #expect(actions("ver\u{4}sion\nhelp\n") == [.invalid, .submit(Array("help".utf8))])
+    }
+
+    @Test func aLineCanEndWithoutATerminator() {
+        var line = ConsoleLine()
+        for byte in "Ada".utf8 { _ = line.receive(byte) }
+        #expect(line.finish() == .submit(Array("Ada".utf8)))
+        #expect(line.finish() == .submit([]))
+        _ = line.receive(0)
+        #expect(line.finish() == .invalid)
+        #expect(line.finish() == .submit([]))
+    }
+
+    @Test func anInvalidByteSpoilsItsWholeLineAndNoOther() {
+        for byte: UInt8 in [0, 4, 9, 27, 31, 128, 255] {
+            var line = ConsoleLine()
+            for prefix in "shut".utf8 { #expect(line.receive(prefix) == .echo) }
+            #expect(line.receive(byte) == .ignore)
+
+            // Neither the rest of the line nor an erase brings it back.
+            for suffix in "\u{8}down".utf8 { #expect(line.receive(suffix) == .ignore) }
+            #expect(line.receive(13) == .invalid)
+            #expect(line.receive(10) == .ignore)
+            #expect(line.receive(10) == .submit([]))
+        }
     }
 }

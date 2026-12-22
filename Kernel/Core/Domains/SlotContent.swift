@@ -6,6 +6,15 @@ enum SlotContent {
     /// A console channel (someOS's `Console`, a box's console handle).
     case console(ConsoleChannel)
 
+    /// A console's input, for reading (a box's input handle).
+    case input(ConsoleInput)
+
+    /// The writing end of a pipe between two boxes (a box's output handle).
+    case pipeWriter(BytePipe)
+
+    /// The reading end of a pipe between two boxes (a box's input handle).
+    case pipeReader(BytePipe)
+
     /// One sender of a channel (someOS's `Sender`).
     case sender(Channel)
 
@@ -34,7 +43,8 @@ enum SlotContent {
     var channel: Channel? {
         switch self {
         case .sender(let channel), .receiver(let channel): channel
-        case .console, .registers, .interrupt, .allowance, .buffer, .virtio, .clock: nil
+        case .console, .input, .pipeWriter, .pipeReader, .registers, .interrupt, .allowance, .buffer, .virtio, .clock:
+            nil
         }
     }
 
@@ -47,17 +57,24 @@ enum SlotContent {
         return false
     }
 
-    /// What opening a slot does to what it reaches: a console channel counts one more writer. A
+    /// What opening a slot does to what it reaches: a console channel counts one more writer, a
+    /// console's input one more reader, and a pipe one more at that end. A
     /// channel counts its first sender and its receiver when it is made, and a duplicate sender when
     /// it is duplicated.
     func endpointOpened() {
-        if case .console(let channel) = self {
-            channel.openWriter()
+        switch self {
+        case .console(let channel): channel.openWriter()
+        case .input(let input): input.openReader()
+        case .pipeWriter(let pipe): pipe.openWriter()
+        case .pipeReader(let pipe): pipe.openReader()
+        case .sender, .receiver, .registers, .interrupt, .allowance, .buffer, .virtio, .clock: break
         }
     }
 
     /// What closing the slot does to what it reaches: a console channel loses a writer, and closes
-    /// with its last, so its reader stops; a channel loses a sender or its receiver; a device line is
+    /// with its last, so its reader stops; a console's input loses a reader, and what it left unread
+    /// with the last; a pipe loses one at that end, and the other end is told once none is left; a
+    /// channel loses a sender or its receiver; a device line is
     /// disabled, and its waiters find it closed; a buffer's frames go back, or to the port of the
     /// device it is attached to, which gives them back once the device is reset; a virtio device is
     /// reset, and the buffers it held go back. Returns the envelopes that will now never be received, whose
@@ -66,6 +83,18 @@ enum SlotContent {
         switch self {
         case .console(let channel):
             channel.closeWriter()
+            return []
+
+        case .input(let input):
+            input.closeReader()
+            return []
+
+        case .pipeWriter(let pipe):
+            pipe.closeWriter()
+            return []
+
+        case .pipeReader(let pipe):
+            pipe.closeReader()
             return []
 
         case .sender(let channel):
@@ -115,7 +144,7 @@ enum SlotContent {
         case .clock(let clock):
             clock.dropWaits(heldBy: holder)
 
-        case .console, .registers, .allowance, .buffer:
+        case .console, .input, .pipeWriter, .pipeReader, .registers, .allowance, .buffer:
             break
         }
     }
@@ -156,7 +185,7 @@ enum SlotContent {
         case .clock(let clock):
             clock.cancelWait(id: id)
 
-        case .console, .registers, .allowance, .buffer:
+        case .console, .input, .pipeWriter, .pipeReader, .registers, .allowance, .buffer:
             break
         }
     }

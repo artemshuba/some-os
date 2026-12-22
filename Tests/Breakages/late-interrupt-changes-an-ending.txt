@@ -1,0 +1,9 @@
+why: Ctrl+C after a program ended reports it as stopped, and shows a ^C for nothing.
+file: System/Sessions/ForegroundProgram.swift
+build: session-kernel
+test: test-session
+sign: busy:
+--- old
+        guard !isCancelled, !group.hasEnded else {
+--- new
+        guard !isCancelled else {

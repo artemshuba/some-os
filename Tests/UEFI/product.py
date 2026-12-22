@@ -1,7 +1,11 @@
 """Exercise the real kernel on a writable disposable GPT disk. Never boot with -kernel."""
+import os
 from pathlib import Path
+import pty
 import re
 import runpy
+import select
+import signal
 import socket
 import struct
 import subprocess
@@ -19,6 +23,17 @@ banner = f"{name} {version}"
 page = 4096
 # The label before the bytes of the `hello` probe in a kernel that carries it (Kernel/Arch/aarch64/Box/bundle.S).
 hello_label = b"\0arch_program_hello\0"
+
+
+# What `help` lists between the interpreter's own commands.
+shipped = (("version", "Show system version"), ("greet", "Greet someone by name"),
+           ("count", "Count lines of input"))
+
+
+def help_text(commands=shipped):
+    """The reply to `help`, without the next prompt, for a catalog of these commands."""
+    rows = [("help", "List commands"), ("about", "Show system information"), *commands, ("shutdown", "Power off")]
+    return "".join(f"{command}{' ' * max(2, 10 - len(command))}{description}\n" for command, description in rows)
 
 
 def verify_memory(root, symbols, ram, output, guarded):
@@ -79,9 +94,12 @@ def connect(vm, path):
 def interact(port, guarded, broken):
     """Require the exact response to each request before writing the next command."""
     transcript = bytearray()
+    taken = 0
 
     def until(marker, timeout=8):
-        before = len(transcript)
+        """What comes up to the marker. What follows it in the same read waits for the next call."""
+        nonlocal taken
+        before = taken
         deadline = time.monotonic() + timeout
         while marker.encode() not in transcript[before:]:
             check(time.monotonic() < deadline, f"waiting for {marker!r}: {transcript[-1500:]!r}")
@@ -93,7 +111,8 @@ def interact(port, guarded, broken):
             transcript.extend(chunk)
             if not broken:
                 check(b"PANIC:" not in transcript, transcript[-1200:].decode(errors="replace"))
-        return transcript[before:].decode(errors="replace").replace("\r\n", "\n")
+        taken = transcript.index(marker.encode(), before) + len(marker.encode())
+        return transcript[before:taken].decode(errors="replace").replace("\r\n", "\n")
 
     if broken:
         log = until(f"{name}: PANIC: invalid EFI memory handoff", 40)
@@ -120,6 +139,7 @@ def interact(port, guarded, broken):
     # Instrumented boots report the result of joining each EL0 child. A built-in
     # printing the same banner must not satisfy this check.
     version_reply = banner + ("\nversion: exited with 0" if guarded else "")
+    greeted = "\ngreet: exited with 0" if guarded else ""
     # Only the instrumented kernel carries hello, and neither runs it: it is not a shell command.
     unknown = "Unknown command. Type help for commands."
 
@@ -133,11 +153,29 @@ def interact(port, guarded, broken):
     expect("version", version_reply)
     expect("version", version_reply)
     expect("about", summary)
-    expect("help", "help      List commands\nabout     Show system information\n"
-                   "version   Show system version\nshutdown  Power off")
+    expect("help", help_text().rstrip("\n"))
     expect("missing", unknown)
     expect("hello", unknown)
+    expect("hello Ada", unknown)
     expect("version", version_reply)
+
+    # Operands, an answer and usage errors of the other shipped programs.
+    for operand, someone in (("Ada", "Ada"), ('"Ada Lovelace"', "Ada Lovelace"), ('""', "")):
+        expect(f"greet {operand}", f"Hello, {someone}!{greeted}")
+    expect("greet a b", "usage: greet [name]\ngreet: exited with 2")
+    expect("count a", "usage: count\ncount: exited with 2")
+
+    # Programs joined by a bar, each told in its order, and a refusal that names the command it is about.
+    joined = "\nversion: exited with 0\ncount: exited with 0" if guarded else ""
+    expect("version | count", "1" + joined)
+    expect("version | missing", "missing: " + unknown)
+
+    # One paste holds a command, the answer it asks for and the next command.
+    port.sendall(b"greet\r\nAda\r\nversion\r\n")
+    reply = until(prompt)
+    check(reply == f"greet\nWhat is your name?\nAda\nHello, Ada!{greeted}\n{prompt}", repr(reply))
+    reply = until(prompt)
+    check(reply == f"version\n{version_reply}\n{prompt}", repr(reply))
 
     port.sendall(b"shutdown\r")
     until("Powering off\r\n")
@@ -168,6 +206,61 @@ def boot(root, disk, symbols, ram, *, guarded=False, broken=False):
         verify_memory(root, symbols, ram, log, guarded)
 
 
+def use_launcher(loader, kernel):
+    """Start the launcher as a person does, on a terminal of its own, where Ctrl+C is the guest's."""
+    process, terminal = pty.fork()
+    if process == 0:
+        # Leave the host's default port free. The site test uses its own forwarded port.
+        os.execv(sys.executable, [sys.executable, "-I", "Tools/run-uefi.py", str(loader), str(kernel), "--no-network"])
+    transcript = bytearray()
+
+    def until(marker, timeout=8):
+        """What came up to the marker, or up to the launcher's end without one."""
+        before = len(transcript)
+
+        def shown():
+            # The host's terminal puts a return of its own before every line feed.
+            return transcript[before:].decode(errors="replace").replace("\r\r\n", "\n")
+
+        deadline = time.monotonic() + timeout
+        while marker is None or marker not in shown():
+            check(time.monotonic() < deadline, f"the launcher shows no {marker!r}: {transcript[-900:]!r}")
+            if not select.select([terminal], [], [], 0.2)[0]:
+                continue
+            try:
+                chunk = os.read(terminal, 8192)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                check(marker is None, f"the launcher ended before {marker!r}: {transcript[-900:]!r}")
+                break
+            transcript.extend(chunk)
+        return shown()
+
+    status = None
+    try:
+        startup = until(prompt, 45)
+        check("network online" not in startup and "network unavailable" not in startup, startup)
+        os.write(terminal, b"greet\r")
+        until("What is your name?\n")
+        os.write(terminal, b"\x03")
+        reply = until(prompt)
+        check(reply == f"^C\n{prompt}", repr(reply))
+        os.write(terminal, b"version\r")
+        reply = until(prompt)
+        check(reply == f"version\n{banner}\n{prompt}", repr(reply))
+        os.write(terminal, b"shutdown\r")
+        until(None)
+        status = os.waitpid(process, 0)[1]
+    finally:
+        if status is None:
+            # The launcher leads the terminal's session, with QEMU in its group.
+            os.killpg(process, signal.SIGKILL)
+            os.waitpid(process, 0)
+        os.close(terminal)
+    check(status == 0, f"the launcher ended with {status}")
+
+
 def main():
     out, product, instrumented = map(Path, sys.argv[1:])
     check(hello_label not in product.read_bytes(), "the product kernel carries hello")
@@ -186,6 +279,8 @@ def main():
             before = fixture["digest"](disk)
             boot(root, disk, symbols, ram, guarded=variant == "GUARD", broken=variant == "BAD_HEADER")
             check(before == fixture["digest"](disk), "boot changed the disk")
+    print("EFI kernel: launcher on a terminal", flush=True)
+    use_launcher(out / "normal/BOOTAA64.EFI", product)
     print("EFI kernel: memory, timers, scheduler, serial commands and disk preservation passed")
 
 

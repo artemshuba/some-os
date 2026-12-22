@@ -6,4 +6,4 @@ sign: BOOT TEST: hang (expected pass)
 --- old
             DomainRegistry.end(domain.holder)
 --- new
-            DomainRegistry.end(domain.holder, sparing: domain.handles)
+            DomainRegistry.end(domain.holder, sparing: DomainRegistry.slots(heldBy: domain.holder))

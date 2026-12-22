@@ -62,16 +62,17 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | --- | --- | ---: |
 | Project documentation | Lint | 0 |
 | Console unit tests | Lint and the console host suites | 0 |
-| Graphics client or drawing library | Host tests, module checks, normal boot, graphics, pointer and desktop boots | 18 |
+| Graphics client or drawing library | Host tests, module checks, graphics, layers, pointer and desktop boots | 17 |
 | Font generator or 16/32-pixel strike | Shared glyphs, EFI terminal, graphics and desktop | 20 |
 | Other console strike or text logo | Text rendering and EFI terminal | 8 |
-| Terminal domain | Normal boot, text rendering, EFI terminal and session lifetime | 10 |
-| Keyboard layout or keyboard domain | Normal boot, input, pointer, desktop, EFI terminal and session lifetime | 24 |
-| Kernel console session | Normal boot and all EFI product tests | 19 |
-| Display driver or screen protocol | Direct display, graphics, pointer, desktop, short replies and product input | 25 |
-| Network link, Ethernet, TCP and IPv4 service | Host logic, normal boot and four network boots | 5 |
-| Shared VirtIO transport | Normal boot, disk departure, display, short replies, network and keyboard | 10 |
-| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and product input | 6 |
+| Terminal domain | Text rendering, EFI terminal and session lifetime | 10 |
+| Keyboard layout or keyboard domain | Input, pointer, desktop, EFI terminal and session lifetime | 24 |
+| Kernel console session | Console host suites and all EFI product tests | 21 |
+| Display driver or screen protocol | Normal boot, direct display, graphics, layers, pointer, desktop, short replies and EFI product tests | 42 |
+| Network link, Ethernet, TCP and IPv4 service | Host logic, four direct network boots and the EFI site | 5 |
+| HTTP library | Host tests, module checks and the EFI site | 1 |
+| Shared VirtIO transport | Full direct and EFI suites | See `make test-plan` |
+| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and EFI product tests | 23 |
 | Storage engine | Full direct integration boot and storage tests | 28 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
@@ -173,28 +174,57 @@ in 128 MiB, when a mode exceeds the supported width and when no GPU is attached.
 The firmware can stop before loader entry for modes below 80×25 firmware cells.
 
 `make test-session` boots a separate EFI composition with a keyboard and a 640×480
-GPU. It exercises surface refusal, a silent terminal, a full stream and a stalled
+GPU. Its first session runs programs that read, compute and write without end from one
+prompt: a command pasted with its answer and the next command, line endings split between
+owners, Ctrl+D, Ctrl+C while a program waits, computes or writes, both keys from serial and from the
+keyboard, and more than 4 KiB typed ahead. The same session joins two, three and four commands by bars,
+types for the first of them, ends its input, stops them while either end waits, lets an endless writer
+lose its reader unnoticed and tells a status of 141 that a program chose itself, and a failure of either
+command or of both. It is refused a joined
+command it does not know, one that reads nothing, a built-in, a missing and a fifth command, and finds a
+quoted bar in a word. It catches
+[a right checked for the first command alone](../Tests/Breakages/shell-checks-only-the-first-stage.txt) and
+[every 141 kept quiet](../Tests/Breakages/pipeline-hides-every-reader-gone-status.txt). With the stacks held,
+two joined commands are refused as a whole, whether the second took the last stack or none was left,
+which catches [a refusal told as a cancel](../Tests/Breakages/group-refusal-reads-as-a-cancel.txt). `CommandTests`
+catches [a quoted bar that splits](../Tests/Breakages/shell-splits-at-a-quoted-bar.txt). Another
+pastes commands behind a program that fails and behind a fault of the interpreter, and requires that
+only what is typed at the next prompt runs. The
+other sessions exercise surface refusal, a silent terminal, a full stream and a stalled
 presentation. The build checks the linked `swift-apps` inventory before boot.
 The [test peer](../Tests/Guest/Peers/ShellPeer.swift) requests the bundled
 `hello` directly. Other sessions withhold launch, summary or shutdown from
-ordinary commands. At idle boundaries the guest drains pending frames and
+ordinary commands, and `help` still lists what they withhold. One peer asks for two programs in
+one batch. The second is refused while the first waits to be joined, and so is a Ctrl+C that comes
+after its exit. In a session of its own it is refused by the ordinary loop, which reads it once the
+first was joined. Another program waits with its output and its diagnostics full, and both are shown
+whole, or up to where it was stopped. At idle boundaries the guest drains pending frames and
 compares live holdings. Consecutive holder numbers rule out even a short-lived
 child on refusal. The host checks a failing child's output and status before
 the next prompt and successful launch.
 
 The [guest](../Tests/UEFI/ShellChecks.swift) also faults with a partial line,
-a queued shutdown or a blocked foreground writer. It checks an old channel
+a queued shutdown, a blocked foreground writer or two joined programs that both wait to read. A box the
+session knows nothing of keeps running meanwhile. It checks an old channel
 after replacement and separately observes a queued request after sender loss.
 It exercises the actual restart window, stops before a replacement's greeting
 and checks permanent exit. A fault before readiness must end the first life
 without granting a second. The final session withholds Shell readiness and checks the one-second
 budget, diagnostic and complete stop without a prompt or normal shutdown reply.
 The host checks a long line, multiple commands in one paste, real `version` replies
-and the absence of output from any command after shutdown. The guest warms fourteen
+and the absence of output from any command after shutdown. The guest warms eighteen
 reusable stack mappings and compares slots, stacks,
 child identifiers, page use and live heap at warmed stops. It checks device
 reset and IRQs before reusing the ports, then releases the ring pages and reports
 retained heap growth separately.
+
+A second boot of the same image has 768 MiB, enough to back all 32,768 thread stacks. The
+fixture holds every one, asks for `version` and requires the typed refusal with no change in live
+holdings, then returns one stack and runs the command, three times over. Before each run it
+starts a group of two stages on that one stack: the last stage takes it and the first finds none,
+so the group must stop the started box before it runs, and give back all it took. Only the first
+refusal and the first group may grow the kernel heap, for a table the kernel keeps. The check catches
+[a started stage left running](../Tests/Breakages/program-group-runs-on-after-a-refusal.txt).
 
 `make test-site` boots the product's test build with a network card and checks its
 [web site](architecture/Networking.md#checks-of-the-site) from the host, through faults of the
@@ -211,10 +241,13 @@ direct source set, including its guest scenarios, against the same record format
 Its third part, `test-uefi-memory`, checks the persistent kernel with no keyboard attached. Both 128 and 256 MiB guests
 start on writable disks with a fresh variable store. The harness waits for both CPUs to
 tick, reads the version and prompt, sends `version` twice, `about`, `help`, an unknown command,
-the unlisted demo `hello`, another `version` and `shutdown`. Each reply must end at a new prompt before the next request.
-The normal image prints only the version banner for each invocation. The instrumented
-image also prints the child's exit status from `HardwareDomain.join()`. Each of
-the three launches must exit with status zero. Built-ins produce no exit report.
+the unlisted demo `hello`, another `version`, `greet` with several operands, `count` with one it does not take and `shutdown`. Each reply must end at
+a new prompt before the next request. Then a `greet`, its answer and a `version` arrive in one paste.
+The normal image prints only a program's own output, and its status when that is not zero. The instrumented
+image also prints a zero status from `HardwareDomain.join()`. Built-ins produce no exit report.
+The last boot runs `Tools/run-uefi.py --no-network` on a pseudo-terminal. The prompt must appear
+without a network startup message. Ctrl+C must stop a waiting `greet` and leave QEMU running.
+The `shutdown` command must end the launcher with status zero.
 [BoxTurnoverDemonstration](../Tests/Guest/Boot/BoxTurnoverDemonstration.swift) checks
 resource reclamation across 300 launches in the direct suite. The machine must shut
 down via PSCI. The complete disk digest must be unchanged.
@@ -268,7 +301,7 @@ check keeps the normal firmware suite independent of the direct build.
 
 | Step | What it proves | How it fails |
 |---|---|---|
-| `test-harness` | The boot test and the exception-log check tell every outcome apart: each is run against a fake QEMU (`Tests/Boot/fake-qemu.sh`) fed chosen output. So does the tool of `make test-breakages` (below), on a small tree of its own (`Tests/Build/breakages-test.py`). | The self-test names the case it misjudged. |
+| `test-harness` | The boot test and the exception-log check tell every outcome apart: each is run against a fake QEMU (`Tests/Boot/fake-qemu.sh`) fed chosen output. So does the tool of `make test-breakages` (below), on a small tree of its own (`Tests/Build/breakages-test.py`). The product test's reader must find the same replies however the serial port divides them (`Tests/UEFI/product-test.py`). | The self-test names the case it misjudged. |
 | `test-host` | The pure logic in `Support` and in the libraries works, on macOS, with the pinned toolchain (rule 10 of `docs/INVARIANTS.md`). A console channel, a supervisor and a device's line take random steps beside a plain model of the threads and tasks that use them (`RandomSteps` in `Tests/SupportTests`): nobody may be left asleep, nothing lost, no life start after a stop; a failure names its seed and the fewest steps that show it. For the store's format (`Tests/LibraryTests/StoreFormat`) that includes a disk that loses its power after every write and every flush, with choices of which unflushed blocks it kept, whole, torn or not at all, and one that refuses each request in turn: the store must open with the last answered commit or the one in progress (rules 26 and 27). Opening and making a store are tried on their own (`Opening` there). Up to three things of a store go bad, 4,000 times: it must open as it was, or be refused and not written to. The power goes at every write while a store is made or mended, and again while the next opening finishes that: the same store must come of it. The disk answers any one of those writes and does not keep it: opening must write it again or refuse. Its power is lost up to three times over, with all cuts of the two copies of a superblock and samples of seeded ones of the rest, and it is tried on disks of 1 MiB to 2^48 blocks that take memory only where they were written. Large values (`LargeValues` there) are held against arrays of bytes under seeded writes, cuts, renames, snapshots, commits and steps of making room, and one of 1 GiB is written, read whole and edited. Making room (`Reclaim` there) is held against sets of blocks found in the disk's raw bytes by code that shares nothing with the library: nothing reached is free after any call, and exactly what is reached is in use after a quiet cycle. Every kind of call comes between every two steps of a cycle, sessions go on at random beside cycles, the power goes during them and during the cycle of the life after, the disk refuses each request, and a chain of 100,000 objects must be read in at most two reads an object. Objects in pieces are stored where no two free blocks lie side by side: at random beside cycles, with the power lost after every write, without room for the list of the pieces, and with lists that are broken or name other blocks. Last, 24 short traces of random steps (`Trace` there) go the way of `test-storage-trace` below, and a disk that forgets what it was told to flush must be found out by them, in a few steps. | A failed expectation with its file and line. |
 | `test-site-format` | The host writes a publication of the site as the guest's reader expects it: both are held to one fixture (`Tests/LibraryTests/SiteFormat/Fixtures`). Published pages refer to the versioned paths of the files they come with. | The request or the path that differs. |
 | `test-store-images` | The bytes that the store's engine writes are the format's. The library's tests write six stores to sparse disk images, up to 1 TiB, with trees of several levels, removed revisions, a thousand publications that make room, objects in pieces, made by hand and by the engine, and large values, one of them changed, cut off and renamed; `Tools/read-store.py`, which shares no code with the library, reads all they reach and must find what each test says. A wrong bit in any block in use must be found. | What the reader found wrong, or the image whose contents differ. |
@@ -309,7 +342,7 @@ check keeps the normal firmware suite independent of the direct build.
 | `test-task-switch` | `Scheduler.yield()` from a task panics with `a task cannot block or switch its thread`, in `Scheduler.swift`, before anything changed. | Another outcome or place. |
 | `test-stack-starvation` | At 128 MiB, typed domains without a stack for the thread, its own code or its supervisor end `not started` and return their grants. At 640 MiB, `test-launch-slots` fills all 32,768 slots, checks a refused foreground launch and runs the same program after returning one slot. | A retained writer, stack, frame or address space identifier, an incorrect ending, or a peer that stops running. |
 | `test-console-writers` | Two threads wait on a full console channel. A single drain must let both finish without a line feed. In a separate round a stop must reach the second writer before the reader runs. Then a box with a console asks for `version`, which this direct kernel does not carry: it must end `not started: not in this image`, its writer closed, with the kernel's page frames, heap, thread stacks, slots and box identifiers as before, and `first` must then run to `exited with 0` (`Tests/Guest/Boot/AbsentProgramDemonstration.swift`). | The observer had to release a stranded writer, the stop missed its writer, a refusal that kept something or did not happen, a timeout or an unexpected exception. |
-| `test-swift-apps` | Swift programs print what they should and fail when they cannot. `Tests/Programs/swift-output-test.c` runs the runtime's own `output.c` on macOS, each case in a new process: the length of every request around a line feed and the buffer's end, and four kinds of failed write. `check-swift-programs.py` checks the linked image of each Swift program the `swift-apps` profile carries: one entry, nothing undefined, the buffer in writable memory, and an allocator and the code of `ProcessInfo` only in the programs that use them. A kernel built with `-DSELFTEST_SWIFT_APPS` then compares every byte `version`, `printer` and `longline` write, runs each without a console, and stops one that waits for room. It does the same with the programs that allocate: `statistics`, `objects`, whose 2000 objects take several budgets, and `copies`. `exhaustion` must be refused memory once and end at a breakpoint, `doublefree` at an undefined instruction, and `copies` is stopped with blocks in use. `statistics` then runs again. `identity` prints what `ProcessInfo` says of the system: the boot log carries its lines, and the boot test compares the name and version with `SystemIdentity.swift`, read apart by `sed`, and requires that versions compare as they should and that the instance is shared. All of it runs twice (`Tests/Guest/Boot/ApplicationsDemonstration.swift`). One channel stays open across `version` and two runs of `printer`. This exposes a missing line feed after the banner and an extra one between the tails. A delimiter after the refusal status makes the prefix check distinguish 1 from 10. | The case and what differed; an image's fault; a program with another status or other bytes; something not given back. |
+| `test-swift-apps` | Swift programs print what they should and fail when they cannot. `Tests/Programs/swift-output-test.c` runs the runtime's own `output.swift` on macOS, each case in a new process: the length of every request around a line feed and the buffer's end, writes taken in parts, three kinds of failed write and a reader that is gone. `swift-input-test.c` does the same for `input.swift`: how reads become lines, the end of the input and each refusal. `check-swift-programs.py` checks the linked image of each Swift program the `swift-apps` profile carries: one entry, nothing undefined, the buffer in writable memory, and an allocator and the code of `ProcessInfo` only in the programs that use them. A kernel built with `-DSELFTEST_SWIFT_APPS` then compares every byte `version`, `printer` and `longline` write, runs each without a console, and stops one that waits for room. It does the same with the programs that allocate: `statistics`, `objects`, whose 2000 objects take several budgets, and `copies`. `exhaustion` must be refused memory once and end at a breakpoint, `doublefree` at an undefined instruction, and `copies` is stopped with blocks in use. `statistics` then runs again. `identity` prints what `ProcessInfo` says of the system: the boot log carries its lines, and the boot test compares the name and version with `SystemIdentity.swift`, read apart by `sed`, and requires that versions compare as they should and that the instance is shared. All of it runs twice (`Tests/Guest/Boot/ApplicationsDemonstration.swift`). One channel stays open across `version` and two runs of `printer`. This exposes a missing line feed after the banner and an extra one between the tails. `vector` checks the registers and the record its words come in, and `arguments` prints them. `taker` checks what the `read` call takes and refuses, at a page boundary too, and `reader` the runtime's input, diagnostics and exit, with an input, without one and stopped while it waits (`ArgumentsDemonstration.swift` and `InputDemonstration.swift`). `pipeend` plays both ends of a pipe at the calls themselves (`PipeDemonstration.swift`): what each end refuses, 64 KiB through a buffer of 1 KiB with every byte checked, and either box stopped or failing while the other waits, for bytes or for room. Each way to end runs 16 times a round. Then `count` reads the lines of `version` and of those 64 KiB through a pipe, and a Swift program that prints without end must exit with 141 once its reader is stopped. A writer stopped while it waits for room must add nothing when its reader then takes all the pipe holds ([the rest of its request written](../Tests/Breakages/pipe-writes-after-a-stop.txt)). The times are printed and not judged. A delimiter after the refusal status makes the prefix check distinguish 1 from 10. | The case and what differed; an image's fault; a program with another status or other bytes; something not given back. |
 | `test-domain-stops` | A typed domain may end at any of its kernel entries and waits, and leaves nothing behind (rules 17 to 20, 23 to 25). A kernel built with `-DSELFTEST_DOMAIN_STOPS` runs sweeps in place of the demonstrations (`Tests/Guest/Boot/DomainStops`): a sweep runs the same domains again and again and ends one of them as its first kernel entry ends, then its second, and so on until it finishes by itself; another does the same at each of its waits, when none of its tasks can run. After each round the page frames, heap bytes, thread stacks, slots and device lines are as before, and no task woke late. The filler and the checker, ping and pong, sleeper, whose clock must hold no wait after, and the entropy domain are stopped; the counter is faulted, and its next life must serve the client to the end; then it is asked to stop just before the fault, and no other life may start. The first life must end as planned, including the fault after a stop request. Last, a domain is stopped while it waits in a full console. The exception log holds exactly the faults the kernel counted. | The sweep, `round <n>: ` and what went wrong, then a panic; a hang; a missing line. |
 | `test-memory` | With 256 MiB the kernel prints the larger memory range the device tree gives, and its page line. | The 128 MiB line, or another page line. |
 | `test-heap-retention` | [Heap bursts](#kernel-heap-retention) and temporary buffer allocations balance against free frames. | Missing payload, invalid record, changed control or unaccounted resources. |
@@ -600,6 +633,15 @@ Use the focused merge selection above. The nightly run checks every case separat
 The selection tests must catch [an unrecognized path losing coverage](../Tests/Breakages/test-plan-drops-unknown-paths.txt),
 [an untracked file being omitted](../Tests/Breakages/test-plan-ignores-new-files.txt)
 and [a conflicted index being accepted](../Tests/Breakages/test-plan-accepts-conflicts.txt).
+
+Of the pipes `test-swift-apps` must catch [a writer left waiting without a reader](../Tests/Breakages/pipe-strands-the-writer.txt),
+[a reader left waiting without a writer](../Tests/Breakages/pipe-strands-the-reader.txt),
+[a stop that misses a full pipe](../Tests/Breakages/stop-misses-a-full-pipe.txt) and
+[a cut write that looks whole](../Tests/Breakages/pipe-hides-a-cut-write.txt).
+
+Of a lost reader it must catch [a program that goes on](../Tests/Breakages/swift-output-ignores-a-lost-reader.txt)
+and [the rest of a short write lost](../Tests/Breakages/swift-output-drops-a-short-write.txt), and of the input
+[a line lost between two reads](../Tests/Breakages/swift-input-loses-a-split-line.txt).
 
 `test-swift-apps` must catch [a tail lost at exit](../Tests/Breakages/swift-output-loses-its-tail.txt),
 [a refusal forgotten before the exit](../Tests/Breakages/swift-output-forgets-a-refusal.txt) and

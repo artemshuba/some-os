@@ -1,0 +1,9 @@
+why: Ctrl+D vanishes from inside a command, and its two halves run as another one.
+file: System/Sessions/ShellHost.swift
+build: session-kernel
+test: test-session
+sign: end of input inside a command
+--- old
+            _ = batch.append(byte)
+--- new
+            if byte != Typeahead.endOfInput { _ = batch.append(byte) }

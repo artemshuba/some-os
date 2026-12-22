@@ -1,7 +1,7 @@
 /*
- * The host test of a Swift program's standard output: the runtime's own output.c
- * (Programs/swift/runtime/), compiled for macOS, with a console that records each request and can
- * refuse one.
+ * The host test of a Swift program's standard output: the runtime's own output.swift
+ * (Runtime/Swift/), compiled for macOS, with a console that records each request, can take less than it was
+ * given and can refuse one.
  *
  * Usage: swift-output-test <banner>   (the line `version` prints, without its line feed;
  *        `make test-swift-apps` takes it from SystemIdentity.swift)
@@ -25,8 +25,11 @@
 #define MAX_REQUESTS 8
 #define MAX_BYTES (4 * SIZE)
 
-/* What the console answers to the request it fails: its length and this, or a fixed value. */
-enum answer { ALL, REFUSED, NOTHING, ONE_SHORT, ONE_OVER };
+/* What the console answers to the request it fails: a fixed value, or one more than it was given. */
+enum answer { ALL, REFUSED, NOTHING, ONE_OVER, READER_GONE };
+
+/* How many bytes of a request the console takes in the cases about short writes: a buffer needs four. */
+#define PART 300
 
 /* MARK: - The console */
 
@@ -39,6 +42,9 @@ static unsigned long written_length;
 static int failing_request;
 static enum answer failure = ALL;
 
+/* How many bytes the console takes of one request at most. */
+static unsigned long request_limit = MAX_BYTES;
+
 long output_write(const char *bytes, unsigned long length) {
     int request = request_count;
 
@@ -48,21 +54,36 @@ long output_write(const char *bytes, unsigned long length) {
 
     request_count += 1;
 
-    if (written_length + length <= MAX_BYTES) {
-        memcpy(written + written_length, bytes, length);
-        written_length += length;
+    if (failure != ALL && request == failing_request) {
+        switch (failure) {
+        case REFUSED: return -2;
+        case NOTHING: return 0;
+        case READER_GONE: return OUTPUT_READER_GONE;
+        default: return (long)length + 1;
+        }
     }
 
-    if (failure == ALL || request != failing_request) {
-        return (long)length;
+    unsigned long taken = length < request_limit ? length : request_limit;
+
+    if (written_length + taken <= MAX_BYTES) {
+        memcpy(written + written_length, bytes, taken);
+        written_length += taken;
     }
 
-    switch (failure) {
-    case REFUSED: return -2;
-    case NOTHING: return 0;
-    case ONE_SHORT: return (long)length - 1;
-    default: return (long)length + 1;
+    return (long)taken;
+}
+
+/* How many requests the program has made when it is to be ended without a reader; -1 when it is not. */
+static int requests_at_stop = -1;
+
+void output_stop(int status) {
+    if (status == OUTPUT_READER_GONE_STATUS && request_count == requests_at_stop) {
+        _exit(0);
     }
+
+    printf("ended with %d after %d requests", status, request_count);
+    fflush(stdout);
+    _exit(1);
 }
 
 /* MARK: - Printing and checking, in a case's process */
@@ -271,6 +292,77 @@ static void failure_after_a_good_line(void) {
     expect("status after a later failure", output_finish(0), OUTPUT_FAILURE_STATUS);
 }
 
+static void short_writes(void) {
+    request_limit = PART;
+    print_filler(SIZE);
+    REQUESTS("requests for a buffer taken in parts", SIZE, SIZE - PART, SIZE - 2 * PART, SIZE - 3 * PART);
+    print_text("x\n");
+    finish_well();
+}
+
+static void short_writes_at_exit(void) {
+    request_limit = PART;
+    print_filler(PART + 1);
+    finish_well();
+    REQUESTS("requests for a tail taken in parts", PART + 1, 1);
+}
+
+static void failure_after_a_short_write(void) {
+    request_limit = PART;
+    failing_request = 1;
+    print_filler(SIZE - 1);
+    expect("putchar of the byte that fills the buffer", putchar('x') < 0, 1);
+    REQUESTS("requests until the failure", SIZE, SIZE - PART);
+    expect_silence(2);
+    expect("bytes taken", (long)written_length, PART);
+    expect("status", output_finish(0), OUTPUT_FAILURE_STATUS);
+}
+
+/* Without a reader the program does not get back from the call that learns of it. */
+static void expect_the_end(int requests) {
+    requests_at_stop = requests;
+}
+
+static void no_reader_at_a_line_feed(void) {
+    print_text("x");
+    expect_the_end(1);
+    putchar('\n');
+    expect("programs that went on", 1, 0);
+}
+
+static void no_reader_after_a_short_write(void) {
+    request_limit = PART;
+    failing_request = 1;
+    print_filler(SIZE - 1);
+    expect_the_end(2);
+    putchar('x');
+    expect("programs that went on", 1, 0);
+}
+
+static void no_reader_before_input(void) {
+    print_text("x");
+    expect_the_end(1);
+    output_flush();
+    expect("programs that went on", 1, 0);
+}
+
+static void no_reader_at_exit(void) {
+    print_text("x");
+    expect("status", output_finish(0), OUTPUT_READER_GONE_STATUS);
+    expect("requests at exit", request_count, 1);
+}
+
+static void no_reader_keeps_a_nonzero_status(void) {
+    print_text("x");
+    expect("status", output_finish(7), 7);
+}
+
+static void no_reader_and_nothing_to_write(void) {
+    output_lose();
+    expect("status", output_finish(0), OUTPUT_FAILURE_STATUS);
+    NO_REQUESTS("requests of a program that prints nothing");
+}
+
 /* MARK: - Running them */
 
 static int failures;
@@ -322,8 +414,7 @@ int main(int argument_count, char **arguments) {
         const char *name;
         enum answer answer;
     } answers[] = {
-        {", refused", REFUSED}, {", nothing taken", NOTHING},
-        {", one byte short", ONE_SHORT}, {", one byte over", ONE_OVER},
+        {", refused", REFUSED}, {", nothing taken", NOTHING}, {", one byte over", ONE_OVER},
     };
 
     if (argument_count != 2 || arguments[1][0] == 0) {
@@ -344,6 +435,14 @@ int main(int argument_count, char **arguments) {
     run("every byte", "", ALL, every_byte);
     run("only the low byte", "", ALL, only_the_low_byte);
     run("a nonzero status", "", ALL, nonzero_status);
+    run("short writes", "", ALL, short_writes);
+    run("short writes at exit", "", ALL, short_writes_at_exit);
+    run("no reader at a line feed", "", READER_GONE, no_reader_at_a_line_feed);
+    run("no reader after a short write", "", READER_GONE, no_reader_after_a_short_write);
+    run("no reader before input", "", READER_GONE, no_reader_before_input);
+    run("no reader at exit", "", READER_GONE, no_reader_at_exit);
+    run("no reader with a nonzero status", "", READER_GONE, no_reader_keeps_a_nonzero_status);
+    run("no reader and nothing to write", "", READER_GONE, no_reader_and_nothing_to_write);
 
     for (size_t index = 0; index < sizeof answers / sizeof answers[0]; index += 1) {
         enum answer answer = answers[index].answer;
@@ -355,6 +454,7 @@ int main(int argument_count, char **arguments) {
         run("a failure at exit", name, answer, failure_at_exit);
         run("a failure with a nonzero status", name, answer, failure_keeps_a_nonzero_status);
         run("a failure after a good line", name, answer, failure_after_a_good_line);
+        run("a failure after a short write", name, answer, failure_after_a_short_write);
     }
 
     if (failures > 0) {

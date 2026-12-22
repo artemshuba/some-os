@@ -3,7 +3,8 @@ import Support
 import Testing
 
 /// The header programs in boxes include, `Runtime/ABI/Trap.h`, says what the kernel decodes:
-/// the same call numbers as `TrapCall.Number` and the same refusal codes as `TrapError`.
+/// the same call numbers as `TrapCall.Number`, the same refusal codes as `TrapError` and the same status for
+/// a program without a reader.
 struct TrapHeaderTests {
     /// The header, from the repository, whose root is four folders up from this file.
     private static let headerURL = URL(fileURLWithPath: #filePath)
@@ -32,6 +33,7 @@ struct TrapHeaderTests {
         #expect(definitions["TRAP_CALL_WRITE"] == Int64(TrapCall.Number.write.rawValue))
         #expect(definitions["TRAP_CALL_EXIT"] == Int64(TrapCall.Number.exit.rawValue))
         #expect(definitions["TRAP_CALL_GROW_HEAP"] == Int64(TrapCall.Number.growHeap.rawValue))
+        #expect(definitions["TRAP_CALL_READ"] == Int64(TrapCall.Number.read.rawValue))
     }
 
     @Test func theRefusalCodesAreTheKernels() throws {
@@ -41,9 +43,15 @@ struct TrapHeaderTests {
         #expect(definitions["TRAP_ERROR_BAD_HANDLE"] == TrapError.badHandle.rawValue)
         #expect(definitions["TRAP_ERROR_BAD_ADDRESS"] == TrapError.badAddress.rawValue)
         #expect(definitions["TRAP_ERROR_NO_MEMORY"] == TrapError.noMemory.rawValue)
+        #expect(definitions["TRAP_ERROR_LINE_DISCARDED"] == TrapError.lineDiscarded.rawValue)
+        #expect(definitions["TRAP_ERROR_READER_GONE"] == TrapError.readerGone.rawValue)
+    }
+
+    @Test func theStatusWithoutAReaderIsTheKernels() throws {
+        #expect(try Self.definitions()["TRAP_STATUS_READER_GONE"] == TrapCall.readerGoneStatus)
     }
 
     @Test func theHeaderDefinesNothingTheTestsMiss() throws {
-        #expect(try Self.definitions().count == 7)
+        #expect(try Self.definitions().count == 11)
     }
 }

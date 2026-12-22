@@ -13,6 +13,7 @@ they take, or what is wrong with it.
 """
 import collections
 import pathlib
+import re
 import struct
 import sys
 
@@ -26,11 +27,19 @@ EXECUTE, WRITE, READ = 1, 2, 4
 # Every program has exactly one of each: the kernel's entry, the compiler's and the one `print` calls.
 SINGLE_SYMBOLS = ("_start", "main", "putchar")
 
-# The runtime's buffer (Runtime/Swift/output.c), which needs zeroed writable memory.
-BUFFER_SYMBOL = "output_buffer"
+# The runtime's output with its buffer (Runtime/Swift/output.swift), which needs zeroed writable memory. Swift
+# puts a hash of the file's name in the middle of a private variable's.
+BUFFER_SYMBOL = re.compile(r"\$[se]\d+ApplicationOutput6output33_[0-9A-F]{32}LLAA07ProgramB0Vvp")
+
+# What the compiler adds to a global variable it initializes on its first use. The output must have none of
+# it: every printed byte would go through it.
+LAZY_OUTPUT = re.compile(r"\$[se]\d+ApplicationOutput.*_W[zZ]")
 
 # The programs that allocate, and those that must not carry a heap they never use.
-ALLOCATING = {"statistics", "objects", "copies", "exhaustion", "doublefree", "version", "identity"}
+ALLOCATING = {
+    "statistics", "objects", "copies", "exhaustion", "doublefree", "version", "identity", "greet", "arguments",
+    "reader", "count",
+}
 WITHOUT_HEAP = {"printer", "longline"}
 
 # The programs that use `ProcessInfo` (Runtime/Swift/ProcessInfo.swift), and what is in the name
@@ -107,8 +116,13 @@ def check(name, data):
 
     heap = HEAP_SYMBOLS if name in ALLOCATING else ()
 
-    for single in (*SINGLE_SYMBOLS, BUFFER_SYMBOL, *heap):
+    for single in (*SINGLE_SYMBOLS, *heap):
         require(len(found[single]) == 1, f"has {len(found[single])} of {single}, not one")
+
+    buffers = [symbol for symbol in symbols if BUFFER_SYMBOL.fullmatch(symbol.name)]
+    require(len(buffers) == 1, f"has {len(buffers)} output buffers, not one")
+    lazy = sorted(symbol for symbol in found if LAZY_OUTPUT.fullmatch(symbol))
+    require(not lazy, f"initializes its output on first use: {', '.join(lazy)}")
 
     if name in WITHOUT_HEAP:
         for symbol in ALLOCATION_SYMBOLS:
@@ -130,7 +144,7 @@ def check(name, data):
         require(segment.flags & (WRITE | EXECUTE) != WRITE | EXECUTE, "a segment is writable and executable")
         end = segment.address + pages(segment) * PAGE
 
-    buffer = found[BUFFER_SYMBOL][0]
+    buffer = buffers[0]
     holders = [segment for segment in segments
                if segment.address <= buffer.address
                and buffer.address + buffer.size <= segment.address + segment.memory_size]

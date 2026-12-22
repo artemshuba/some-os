@@ -1,0 +1,9 @@
+why: A session checks its right to the first command of a request alone, so any command can follow a bar.
+file: System/Sessions/ShellRights.swift
+build: session-kernel
+test: test-session
+sign: unlisted launch was not refused
+--- old
+            guard launches.contains(command.program) else {
+--- new
+            guard position > 0 || launches.contains(command.program) else {

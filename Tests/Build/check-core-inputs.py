@@ -20,8 +20,21 @@ INTERACTIVE = {
     "System/Sessions/BootSession.swift",
     "System/Sessions/ForegroundProgram.swift",
     "System/Sessions/KeyboardInput.swift",
+    "System/Sessions/LaunchDecision.swift",
+    "System/Sessions/ProgramGroup.swift",
+    "System/Sessions/ShellAdmission.swift",
     "System/Sessions/ShellEndpoint.swift",
     "System/Sessions/ShellHost.swift",
+    "System/Sessions/ShellProgram.swift",
+    "System/Sessions/ShellResult+DomainEnd.swift",
+    "System/Sessions/ShellRights.swift",
+}
+DIRECT = {
+    "System/Profiles/Direct.swift",
+    "System/Startup/DisplayLives.swift",
+    "System/Sessions/LaunchDecision.swift",
+    "System/Sessions/ShellProgram.swift",
+    "System/Sessions/ShellResult+DomainEnd.swift",
     "System/Sessions/ShellRights.swift",
 }
 # Both compositions compile the lives of the network: the product starts them, and the network tests do.
@@ -35,8 +48,7 @@ NETWORK = {
     "System/Network/StreamServerLink.swift",
 }
 INTERACTIVE |= NETWORK
-DIRECT = {"System/Profiles/Direct.swift", "System/Startup/DisplayLives.swift", "System/Sessions/ShellRights.swift",
-          *NETWORK}
+DIRECT |= NETWORK
 
 
 def read(record):
@@ -66,7 +78,8 @@ def problems(profile, folder):
             found.append(f"missing {label} {source}")
         for source in sorted(actual - expected):
             found.append(f"unexpected {label} {source}")
-        for source in ("Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift"):
+        for source in ("Tests/UEFI/HeldStacks.swift", "Tests/UEFI/Session.swift", "Tests/UEFI/ShellChecks.swift",
+                       "Tests/UEFI/ShellProgram+Session.swift"):
             if (source in paths) != session:
                 found.append(f"wrong {source} {label} for {profile}")
         if not any(item.startswith("Kernel/Core/") for item in paths):

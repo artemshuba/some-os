@@ -1,0 +1,9 @@
+why: Only the part of a paste already read goes with the owner that failed. The rest runs as commands.
+file: System/Sessions/ShellHost.swift
+build: session-kernel
+test: test-session
+sign: command after a failed program
+--- old
+    private static let discardTicks = BootTicks.ticksPerSecond / 2
+--- new
+    private static let discardTicks: UInt64 = 0

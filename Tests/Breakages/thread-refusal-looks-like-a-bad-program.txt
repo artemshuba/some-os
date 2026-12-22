@@ -1,0 +1,9 @@
+why: The interpreter cannot tell a lack of threads, which passes, from a program that can never load.
+file: System/Sessions/ShellResult+DomainEnd.swift
+build: session-kernel
+test: test-session
+sign: shell probe lost its live peer
+--- old
+        case .threadUnavailable: self = .noThread
+--- new
+        case .threadUnavailable: self = .notStarted

@@ -93,6 +93,27 @@ public enum BundledProgram: UInt64, CaseIterable {
     /// `Tests/Guest/Programs/Runtime/identity.swift`.
     case identity = 24
 
+    /// Greets the person it is given or asks for: `Commands/Greet/Greet.swift`.
+    case greet = 25
+
+    /// Prints the words it was started with: `Tests/Guest/Programs/Runtime/arguments.swift`.
+    case arguments = 26
+
+    /// Checks the registers and the record its words come in: `Tests/Guest/Programs/Runtime/vector.S`.
+    case vector = 27
+
+    /// Reads its input and says what it got: `Tests/Guest/Programs/Runtime/reader.swift`.
+    case reader = 28
+
+    /// Checks what the `read` call takes and refuses: `Tests/Guest/Programs/Runtime/taker.S`.
+    case taker = 29
+
+    /// Writes to a pipe, reads from one, or holds an end: `Tests/Guest/Programs/Runtime/pipeend.c`.
+    case pipeend = 30
+
+    /// Prints how many lines its input has: `Commands/Count/Count.swift`.
+    case count = 31
+
     /// The word the program starts with in x0 when its parent gives none.
     ///
     /// The programs that test the kernel's protection get the address of the kernel's first page,
@@ -102,7 +123,8 @@ public enum BundledProgram: UInt64, CaseIterable {
         case .intruder, .hijacker, .sandbox: MemoryMap.kernelImage.lowerBound.rawValue
         case .first, .stackrunner, .undefined, .spinner, .twin, .hello, .grower, .writablecode, .recycler, .primes,
             .fpstate, .heapedge, .flooder, .version, .printer, .longline, .statistics, .objects, .copies,
-            .exhaustion, .doublefree, .identity:
+            .exhaustion, .doublefree, .identity, .greet, .arguments, .vector, .reader, .taker, .pipeend,
+            .count:
             0
         }
     }

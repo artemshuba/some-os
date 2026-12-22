@@ -1,0 +1,9 @@
+why: A program's stack starts above the words it was given, so its first calls overwrite them.
+file: Kernel/Core/Domains/HardwareDomain.swift
+build: build
+test: test-swift-apps
+sign: arguments: vector: exited with 3
+--- old
+        let stackTop = words == nil ? BoxLayout.stack.upperBound : BoxArguments.record.lowerBound
+--- new
+        let stackTop = BoxLayout.stack.upperBound

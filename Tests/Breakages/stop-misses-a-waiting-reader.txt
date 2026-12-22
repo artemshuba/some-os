@@ -1,0 +1,8 @@
+why: A program that waits for input goes on waiting when its parent stops it.
+file: Kernel/Core/Domains/HardwareDomain.swift
+build: build
+test: test-swift-apps
+sign: a program neither ended nor waited for input in time
+--- old
+        readingFrom?.interruptReader()
+--- new

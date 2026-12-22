@@ -46,32 +46,158 @@ stop with resource accounting in the separate session composition.
 
 ## Foreground applications
 
-The interactive profile grants summary, one launch target and power-off independently.
-[ShellHost](../../System/Sessions/ShellHost.swift) checks launch rights before
-allocating any child resources. The trusted endpoint resolves each ID against
-the profile's `ShellRights.programs`. Only `version` can start a program in the
-interactive profile. The isolated [session tests](../../Tests/UEFI/ShellChecks.swift)
-grant other IDs to specific lives so a failing or blocked child exercises the
-same start and drain path. A consuming finish on the noncopyable foreground
-program gives the boot thread one join even if the supervisor signals stop.
+The interactive profile grants summary, each launch target and power-off independently.
+The interpreter sends the words of a command, or of up to four joined by bars, in a value of fixed size,
+[ShellLaunch](../../Protocols/ShellSession/ShellLaunch.swift), and
+[ShellRights](../../System/Sessions/ShellRights.swift) decides on it before anything is
+allocated for a child. `version`, `greet` and `count` are in the catalog of both the console and the
+[desktop's terminal window](Graphics.md). The console may launch all three. The window lists
+`greet` and `count` and refuses them, because it has no input to give a program. The isolated
+[session tests](../../Tests/UEFI/ShellChecks.swift) grant other programs to specific
+lives so a failing, reading or blocked child exercises the same start and drain path.
+A consuming finish on the noncopyable foreground program gives the boot thread one join
+even if the supervisor signals stop.
 
 1. The build compiles [version.swift](../../Commands/Version/Version.swift) as Embedded Swift
    with the [Swift application runtime](#swift-application-runtime), whose `ProcessInfo` reads
    [SystemIdentity](../../Kernel/someOS/SystemIdentity.swift). The linker makes a standalone ELF
    of it. The same build supplies the identity to the boot banner and the executable.
-2. [ForegroundProgram](../../System/Sessions/ForegroundProgram.swift) starts a new
-   [hardware domain](#hardware-domains) for every invocation. It grants one console
-   writer at handle 1. The program prints through the standard library and exits with 0,
-   or with 1 when any of its output was lost.
-3. The boot thread drains the bounded [console channel](../../Kernel/Core/Domains/ConsoleChannel.swift)
+2. [ForegroundProgram](../../System/Sessions/ForegroundProgram.swift) keeps the console for a
+   launch. Its [ProgramGroup](../../System/Sessions/ProgramGroup.swift) starts a new
+   [hardware domain](#hardware-domains) for every invocation, with the words of its command
+   line. A single command is a group of one. The group starts its boxes, the last one
+   first and without giving way, stops them all if one gets no thread, and joins each exactly
+   once. It knows nothing of the console. The end of the shell's life stops every box of the
+   group in front. The console's side grants a console writer for output at handle 1, another
+   for diagnostics at handle 2 and, to a program whose catalog entry says that it reads, the console's input at
+   handle 3. The program prints through the standard library and exits with a status of its
+   own, or with 1 instead of 0 when any of its output or input was lost. A program at a
+   [pipe](#hardware-domains) that lost its reader exits with 141.
+3. The boot thread drains both bounded [console channels](../../Kernel/Core/Domains/ConsoleChannel.swift)
    before joining the child. This lets a writer blocked on a full buffer resume.
    The foreground reader omits diagnostic prefixes and terminates an unfinished
    line. [BootSession](../../System/Sessions/BootSession.swift) sends the text to serial
    and the graphical terminal. Once the child has exited and its resources have
    been returned, the session reports any failure and Shell requests the next prompt.
 
-The shell runs one program at a time. Programs have no interactive input, arguments
-or separate on-disk files yet. All program images live in the read-only bundle.
+The shell runs one launch at a time: a single command, or several
+[joined by bars](#commands-joined-by-bars). Programs have no separate on-disk files yet. All
+program images live in the read-only bundle.
+
+### The catalog and what becomes of a launch
+
+[ShellProgram](../../System/Sessions/ShellProgram.swift) declares each command once: its program,
+its name, what it does and whether it reads input. `help` is built from that list. The
+interpreter asks for one entry at a time by position and gets a
+[value of fixed size](../../Protocols/ShellSession/ShellCatalogEntry.swift), or nil past the end.
+A catalog holds at most 16 commands, with names up to 32 bytes and descriptions up to 48, all
+printable ASCII. `CommandCatalogTests` compares the commands with the program inventory on the
+host and rejects a second name, a name the interpreter keeps for itself and a text over its limit.
+
+Being in the catalog, in the image and in a session's rights are three separate things, and each
+can stop a launch:
+
+| What the session finds, in this order | What the interpreter gets | What the user reads |
+| --- | --- | --- |
+| The request's framing or a limit is broken | `invalid` | `Invalid command.` |
+| The catalog has no such name. A program the image carries for tests is no exception | `unknown` | `Unknown command. Type help for commands.` |
+| This session may not launch it, or has started a program for this batch already | `refused` | `Permission denied.` |
+| The image does not carry its program | `unavailable` | `This system does not carry the command.` |
+| It follows a bar, and reads no input | `takesNoInput` | `Takes no input from a bar.` |
+| The kernel has no thread stack for it | `noThread` | `greet: not started:` and the reason |
+| Its address space or image cannot be set up | `notStarted` | The same |
+| It exits | `exited` with the signed status | Nothing for 0, else `greet: exited with 2` |
+| It faults | `faulted` | `greet: stopped by a fault:` and what it did |
+| Ctrl+C or the end of the session stops it | `cancelled` | `^C` |
+
+Each message has one author. The interpreter words the first four, for which nothing was
+allocated. The session words the rest, because the reason or a fault's address is the kernel's:
+the interpreter learns only the kind of ending
+([ShellResult](../../Protocols/ShellSession/Messages.swift)). A refused thread leaves the domain,
+its console writers and its address space returned, and the same command runs once a stack is free.
+
+A batch of input ends with the line, so it holds one command at most, and the session starts one
+program for it at most. An interpreter that asks for a second one is refused, also once the first
+one has ended and was joined. It has room for one answer. The session keeps an answer that does not
+fit and reads nothing more from the interpreter until that answer is taken, so the answers come in
+the order of the requests.
+
+### Commands joined by bars
+
+`version | count` joins the output of `version` to the input of `count`. A bar outside quotes separates
+commands, with or without spaces, and stands in a word between quotes, so `greet a|b` greets `a` and
+asks for a command `b`, while `greet "a|b"` greets `a|b`. A line joins four commands at most, each with
+the limits of a single one, and all their words share the 96 bytes of one request. A missing command next
+to a bar, a fifth command and a command of the interpreter's own, such as `help | count`, refuse the
+whole line before the session hears of it.
+
+The session checks the whole request before it allocates anything. Its framing comes first, then each
+command in turn, in the order of the table above, and a command after a bar must read: nobody would hold
+the end of its pipe otherwise, and the command before it would wait for ever. The first refusal refuses
+all of it. It carries the position of its command, and the interpreter puts the name before the message
+when there are several: `nosuch: Unknown command. Type help for commands.` The right to launch both
+commands is enough to join them: both answer to the same user and write to the same console.
+
+[ForegroundProgram](../../System/Sessions/ForegroundProgram.swift) makes every pipe and channel, then
+its [ProgramGroup](../../System/Sessions/ProgramGroup.swift) starts every box, the last one first:
+
+| Command | Handle 1 | Handle 2 | Handle 3 |
+| --- | --- | --- | --- |
+| Only one | console | console | typed input if the catalog says it reads |
+| First | its pipe | console | typed input if the catalog says it reads |
+| Any other but the last | its pipe | console | the pipe before it |
+| Last | console | console | the pipe before it |
+
+What is typed, Ctrl+D and the demand for input concern the first command alone. Each turn shows the
+last command's output, then the diagnostics in the order of the commands, with nothing between them, so
+unfinished lines of two commands can meet on one line. The launch is over when every box has ended and
+every channel is empty. Each command that ended in a way worth telling has its own line, in their order,
+and the interpreter gets the ending of the last one that did not exit with 0. When a box got no thread,
+the others were stopped before any ran, and the interpreter gets `noThread` for the whole launch: those
+stops are no cancellation. Ctrl+C stops them all, and so does the end of the shell's life.
+
+A command whose pipe told it that nobody reads any more ends with 141 unnoticed: in `reader lines | greet`
+the endless writer has nothing else to end for. The same status from a command whose pipe refused
+nothing is its own, and is told. A box that fails after it started, for memory or a bad image, fails
+on its own while the others may run: its pipes close, so the others see the end of their input or a
+lost reader.
+
+### Input and control keys
+
+The boot thread is the only reader of the serial port and the keyboard. It never waits for a
+program: [ShellHost](../../System/Sessions/ShellHost.swift) works in turns, and each one reads
+the console, gives the child at most one line, and shows one buffer of each of its streams. A
+turn that moved something is followed by the next at once, and one that did not by a tick's
+sleep.
+
+- **One place for what was typed.** Every byte passes through
+  [Typeahead](../../Kernel/Support/Console/Typeahead.swift), a ring of 4 KiB that is
+  allocated once. It turns a carriage return, or one with a line feed, into one line
+  ending, remembering the last byte of each source apart, so a pair split between two
+  reads or two owners still ends one line.
+- **One line for one owner.** The interpreter gets bytes no further than the end of a line. A
+  program gets a line only while it waits for one, after what it wrote before it waited has been
+  shown, so a question comes before the echo of its answer. The rest stays for whoever is
+  next. A command, its answer and the next command can be pasted together. A program that does not read takes
+  nothing. When a program ends in the middle of a line, the rest of that line is thrown away.
+- **Nothing for an owner that failed.** When the interpreter fails, or a program fails without exiting,
+  everything typed for it goes too, so an answer or an old command never runs at the next prompt. A
+  long paste may still be on its way, so before that prompt the session throws away what arrives until
+  the console has been silent for two ticks, for half a second at most. A paste that goes on longer,
+  or pauses for longer, cannot be told from new typing. An exit with any status keeps what follows,
+  and so does Ctrl+C.
+- **Too much at once.** While a program runs, the session goes on reading to see Ctrl+C. What
+  does not fit in the ring is lost, whole lines at a time, and the user is told once. With no
+  program in front the session leaves bytes in the port instead, and nothing is lost.
+- **Ctrl+C** stops the program, whether it computes, reads or waits to write, and shows `^C`.
+  Everything typed before it and not yet taken is thrown away, from both sources, and what comes
+  after it is kept. At the prompt it clears the line being edited. The key travels with the
+  input, so it stops a program that its command has not started yet. A program that has
+  already ended keeps its own ending.
+- **Ctrl+D** ends the input of the program in front, after the part of a line already typed. The
+  interpreter ignores it at an empty prompt, and refuses a command that holds one.
+- **The two streams.** Each keeps its own order. Between them there is no order: every turn
+  shows at most one buffer of output, then one of diagnostics, and adds nothing between them.
 
 ### Swift application runtime
 
@@ -80,20 +206,39 @@ marked `@main` with a synchronous `static func main()`. It prints with the stand
 and names no handle, address or trap. [Runtime/Swift](../../Runtime/Swift/) supplies the rest.
 
 - **Start.** The compiler turns `@main` into a C function, `int main(int, char **)`.
-  `_start` in [start.c](../../Runtime/Swift/start.c) calls it with no arguments
-  and a list holding only the null pointer that ends it. The word the kernel leaves in x0
-  is not passed on.
+  `_start` in [start.c](../../Runtime/Swift/start.c) calls it with the words the kernel put on
+  the box's stack. The word the kernel leaves in x0 is not passed on.
+- **Words.** [CommandLine](../../Runtime/Swift/CommandLine.swift)`.arguments` is an array of
+  `String`, made anew at each call: the command's name, then its operands. It is empty for a
+  program started without words.
+- **Input.** `readLine()` of the standard library calls `swift_stdlib_readLine_stdin`, which
+  [input.swift](../../Runtime/Swift/input.swift) defines, another module no program imports. It
+  writes the waiting output first, asks for 1 KiB a call, all a pipe holds, and keeps what
+  follows a line for the next one. A console gives at most 64 bytes of it. A line comes whole, so one
+  longer than the program's heap ends the program at the failed request for memory. `readLine()` returns `nil` for the end and for a failure
+  alike, so the runtime remembers the failure and the program cannot exit with 0.
+  [StandardInput](../../Runtime/Swift/StandardInput.swift)`.readLine()` throws an `InputError`
+  instead: no input was granted, or a line was thrown away.
+- **Diagnostics.** `print("…", to: &diagnostics)` writes to a
+  [StandardError](../../Runtime/Swift/StandardError.swift), in one call and without a buffer.
 - **Output.** Embedded Swift's `print` calls `putchar` for every byte.
-  [output.c](../../Runtime/Swift/output.c) collects the bytes in 1 KiB of the
+  [output.swift](../../Runtime/Swift/output.swift), a module no program imports, collects the bytes in 1 KiB of the
   program's zeroed data and makes one `write` call per line or full buffer. The kernel
   copies them into the console channel before the call returns.
 - **Exit.** When `main` returns, the runtime writes what is left, without adding a line
-  feed, and exits. A stop or a fault ends the box at once, so bytes still in the buffer
-  are lost, and those the channel took are shown.
-- **Failure.** `print` reports none, so the runtime keeps the first refused or short
-  write until the exit. Nothing is written after it, and a status of 0 becomes 1. A short
-  write is not continued. The kernel makes one only when it stops the box.
-
+  feed, and exits. `exit(_:)` does the same with a status of the program's choice. A stop or
+  a fault ends the box at once, so bytes still in the buffer are lost, and those the
+  channel took are shown.
+- **Failure.** `print` reports none, so the runtime keeps the first refused
+  write until the exit. Nothing is written after it, and a status of 0 becomes 1. After a short
+  write the runtime sends only what is left, and the answer to that decides. A write that takes
+  nothing counts as refused.
+- **A lost reader.** When the output answers `readerGone`, the program ends at once with
+  status 141, from `print` or from the flush before a read. Its code cannot see
+  the loss, and one that prints without end would go on for ever. Shells report the same number for
+  a broken pipe, but here it is an ordinary status, which any program may choose: someOS has no signals. If
+  the loss shows only at the exit, a status other than 0 that the program chose stays. Diagnostics do
+  not follow this rule. The number is in [Trap.h](../../Runtime/ABI/Trap.h), for programs and their parents.
 - **Heap.** Swift allocates through `posix_memalign` and `free`, which
   [heap.swift](../../Runtime/Swift/heap.swift) defines over one
   [BoxHeap](../../Kernel/Support/Box/BoxHeap.swift). Its blocks are the
@@ -108,8 +253,8 @@ Classes, arrays, `String`, interpolation and `print` of a `String` work, as do `
 early, as the standard library's loop stops there. What compares strings by character,
 counts their characters or hashes them needs Unicode tables the runtime does not have, and
 a `Dictionary` or `Set` may need the seed `arc4random_buf`. Such a program fails to link,
-with the missing name. A program cannot choose its status: the compiler's entry returns 0,
-and an error thrown from `main() throws` traps, which ends the box with a fault.
+with the missing name. So does `String(cString:)`, which calls C's `strlen`. Strings can still be
+compared by their `utf8` views. The compiler's entry returns 0, and an error thrown from `main() throws` traps, which ends the box with a fault.
 
 A failed request for memory leaves the heap as it was, but Swift has no way to report one:
 the runtime stops at a `brk`, and the kernel ends the box with `breakpoint`, as for any
@@ -220,22 +365,49 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   a call still gives way at every tick: boxes are preempted, the kernel is not.
 - **Calls.** `svc #0` with the call's number in x8 and its arguments in x0 to x5; the result, or
   a negated `TrapError`, comes back in x0. `TrapCall` decodes the registers into a typed request,
-  in `Support`, tested on the host. Today there are three calls, `write(handle, address, length)`,
-  `exit(status)` and `growHeap(pages)`. A call runs on the box's thread in thread context, so it may block; the kernel
+  in `Support`, tested on the host. Today there are four calls, `write(handle, address, length)`,
+  `exit(status)`, `growHeap(pages)` and `read(handle, address, length)`. A call runs on the box's thread in thread context, so it may block; the kernel
   does not. A program includes `Runtime/ABI/Trap.h` for the numbers and, in C, an inline
   function per call; a host test (`TrapHeaderTests`) fails when the header and the Swift enums
   differ.
+- **Reading.** `read` gives up to 64 bytes of what waits in the console's input `handle` names, and waits
+  while there is nothing. A pipe has other rules, below. It returns 0 at the end of the input, again at every later call, and
+  `lineDiscarded` once for a line that was thrown away. The whole range is checked for writing before any byte
+  is taken, so a refused read loses nothing, and a read of zero bytes returns 0 at once without
+  looking at the address. The kernel copies through its own map of the box's frames,
+  page by page. While a box waits here, its console channels hand over even a line that is not
+  finished, so a prompt is seen before the answer.
+- **Pipes.** A [BytePipe](../../Kernel/Core/Domains/BytePipe.swift) makes one box's output another's
+  input: a ring of 1024 bytes with a writing and a reading end, each a capability of its own. Whoever makes
+  the pipe hands out the ends and then has no part in it. The pipe knows no lines: what was written can be
+  read at once, and one read gives up to all the pipe holds.
+  - A write waits until all its bytes are in. If the reader's box ends meanwhile, the write returns how
+    many the pipe took, and every later one answers `readerGone`. What nobody read is dropped. A writer
+    stopped while it waits adds nothing more, even when the reader makes room before it ends.
+  - A read waits while the pipe is empty and its writer lives. Once the writer's box has ended, the reader gets
+    what is left and then 0 for good. It looks the same whether the writer finished, failed or was
+    stopped: only their parent can tell.
+  - The ends learn of each other through the slots. Every end of a box closes its slots, so a fault
+    needs no case of its own. Each change wakes all who wait at the other end, for the reason given for the
+    console channel below. `BytePipeState` (`Support/Pipe`) holds the bytes, the ends and who waits.
 - **Starting and stopping.** A box starts with one word in x0: its parent's, or the program's own
   (`BundledProgram.argument`; the programs that attack the kernel get the address of its first
   page, which only `Arch` knows). `stop()` asks a box to end; it ends with `stopped` when it next
-  leaves the CPU, within a tick, or at once from a console write that waits for room: the stop
-  wakes that wait, and the write returns with what it wrote. A box records the ticks it started and ended at and how often an
+  leaves the CPU, within a tick, or at once from a write that waits for room or a read
+  that waits for input, at a console or a pipe: the stop wakes that wait. A box records the ticks it started and ended at and how often an
   interrupt took the CPU from it.
+- **Words.** A parent may give a box up to nine words, 96 bytes with their terminators
+  (`BoxArguments`). The kernel writes them as one record of 176 bytes at the top of the stack, ten pointers
+  and then the bytes, and starts the box with the stack pointer at the record, their count in x1
+  and the record's address in x2. Both registers are zero for a box without words.
 - **Capabilities.** Each capability a box is handed when it is made becomes a slot the box holds,
   in the same table as typed domains' capabilities (`DomainRegistry`); handle `n` names the slot of
   the `n`-th, from 1, and there is no other way to name anything. A write looks the slot up for the
-  box, so a slot that closed answers `badHandle`; the box's end closes all its slots. The one kind
-  today is a console endpoint: a `ConsoleChannel`, a bounded buffer the box's thread fills and the
+  box, so a slot that closed answers `badHandle`; the box's end closes all its slots. A handle may be
+  left empty, and those after it keep their numbers. There are four kinds: the two
+  ends of a pipe, above, and two that reach a console. A `ConsoleInput` can only be read: a
+  buffer of 128 bytes that the console's owner fills a line at a time and never waits for. A
+  console endpoint can only be written: a `ConsoleChannel`, a bounded buffer the box's thread fills and the
   console's owner drains, each line under the channel's name. A full channel makes the box's
   thread wait. A drain or stop wakes all waiting writers to recheck the buffer and their own stop
   requests under the kernel lock. A single wake could strand another writer with room to write,
@@ -269,9 +441,9 @@ box as the kernel sees it; the CPU's part is in `Kernel/Arch/aarch64/Box` and
   program profile, the groups it carries: `direct`, `product`, `efi-test`, `swift-apps` or `empty`;
   a kernel variant is pinned to its profile, and every self-test kernel has one. A kernel carries
   each program in one of its profile's groups, once, in the order of their IDs: the direct programs
-  (IDs 0–15), the version command alone in the product, the command and the `hello` probe in the
-  instrumented EFI kernel, every program in the Swift programs' kernel, and none in the network, the
-  graphics and the early self-test kernels. Every program still has its build rules; a profile
+  (IDs 0–15), the commands `version`, `greet` and `count` in the product and the desktop, both with the `hello`
+  probe in the instrumented EFI kernel, every program in the Swift programs' kernel and the session
+  fixture, and none in the network, the other graphics and the early self-test kernels. Every program still has its build rules; a profile
   changes only what is bundled. `Tests/Programs/check-bundle.py` checks each profile's linked kernel
   against IDs it lists by hand. The build makes
   each image by its runtime's rule, fails for a program whose source or script is gone even when an
@@ -498,6 +670,8 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
 | picolibc is built with no thread-local storage and no locks, as a box has one thread. | Threads in a box. |
 | A stopped box ends at its next interrupt or call. A stop wakes a writer waiting for room. | A parent that must end a box at once, whatever it waits for. |
 | `nG` is checked only by the host tests' pinned bits: QEMU's TLB keeps no entry across a change of tables, so a global box page would not show in a boot. Two boxes under one identifier do show. | Real hardware, where a missing `nG` lets one box read another's page. |
+| The two ends of a pipe are handed out when its boxes are made; a box can neither make a pipe nor pass an end on. | Programs that start programs. |
+| A line joins four commands at most, with one foreground launch at a time; a box that cannot load fails while the others of its launch may run. | Background jobs, several foreground groups, a two-phase launch in the kernel. |
 | A box's call blocks its thread; there is no asynchronous call interface yet. | Typed domains and the POSIX personality, which the vision gives an asynchronous interface. |
 | The kernel's mappings are in every box's tree, unreachable from EL0 but walkable by speculation. | A CPU prone to speculative reads across privilege: then boxes get trees without the kernel (KPTI). |
 | The kernel's image holds no Unicode tables, so a domain compares strings by their bytes. | Text that comes from people: sorting it, or finding it in another spelling (`libswiftUnicodeDataTables.a` of the toolchain). |

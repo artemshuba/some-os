@@ -1,0 +1,9 @@
+why: The answers pasted for a program that failed run as commands.
+file: System/Sessions/ForegroundProgram.swift
+build: session-kernel
+test: test-session
+sign: command after a failed program
+--- old
+        return Outcome(reply: reply, leavesInput: hasExitedEach || wasInterrupted)
+--- new
+        return Outcome(reply: reply, leavesInput: true)

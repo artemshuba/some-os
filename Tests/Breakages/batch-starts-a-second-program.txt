@@ -1,0 +1,9 @@
+why: A batch starts a second program once the first one was joined.
+file: System/Sessions/ShellEndpoint.swift
+build: session-kernel
+test: test-session
+sign: shell probe lost its live peer
+--- old
+        guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused, stage: nil) }
+--- new
+        guard phase == .processing, isLive, programs.isEmpty else { return .refused(.refused, stage: nil) }

@@ -15,7 +15,8 @@ launcher = runpy.run_path("Tools/run-desktop.py")
 pointer = runpy.run_path(str(BOOT / "check-pointer.py"))
 graphics = runpy.run_path(str(BOOT / "graphics-reference.py"))
 header = runpy.run_path(str(BOOT / "check-display.py"))["ppm_header"]
-banner = runpy.run_path("Tests/UEFI/product.py")["banner"]
+product = runpy.run_path("Tests/UEFI/product.py")
+banner = product["banner"]
 
 
 def line_matches(frame, text, x, y, ink="ffbd8c", width=640):
@@ -164,6 +165,17 @@ def drive(directory, monitor, timeout, process, size):
                     raise SystemExit("DESKTOP: maximized workspace changed after display recovery")
             click(width - 51, 52)
             wait_for(summary, "restore lost the summary")
+
+            def shows(*lines):
+                """Whether each line is on some row of the terminal, wherever it scrolled to."""
+                return lambda image: all(any(line_matches(image, line, left + 12, y, width=width)
+                                             for y in range(top + 36, height, 18)) for line in lines)
+
+            # The catalog of the console, with the commands a window may not launch among them.
+            command("help")
+            wait_for(shows(*product["help_text"]().splitlines()), "help did not list the catalog")
+            command("greet")
+            wait_for(shows("Permission denied."), "a window launched a command that reads")
             command("shutdown")
             return
 

@@ -1,0 +1,9 @@
+why: The session runs a request whose word counts leave some of its words out.
+file: Protocols/ShellSession/ShellLaunch.swift
+build: check-tools
+test: test-console-host
+sign: Test stageCountsThatDisagreeWithTheWordsAreRefused() recorded an issue
+--- old
+        return next == words.count ? stages : nil
+--- new
+        return stages

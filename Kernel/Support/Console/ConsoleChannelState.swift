@@ -24,6 +24,9 @@ public struct ConsoleChannelState<Writer> {
     /// How many writers the channel has.
     private var writerCount = 0
 
+    /// How many writers wait for an answer to what they wrote.
+    private var awaitedAnswerCount = 0
+
     /// The writers waiting for room, first to wait first.
     private var waitingWriters: [Writer] = []
 
@@ -31,9 +34,10 @@ public struct ConsoleChannelState<Writer> {
     public var isFinished: Bool { isClosed && bytes.isEmpty }
 
     /// How many bytes the reader may take now: whole lines, or everything when no writer can go on until
-    /// the reader takes some, or none is left.
+    /// the reader takes some, when one waits for an answer to a line it has not ended, or when none is
+    /// left.
     private var readyByteCount: Int {
-        guard !isClosed, bytes.count < capacity else {
+        guard !isClosed, bytes.count < capacity, awaitedAnswerCount == 0 else {
             return bytes.count
         }
 
@@ -71,6 +75,12 @@ public struct ConsoleChannelState<Writer> {
     /// that is may be the last of them.
     public mutating func interruptWriters() -> [Writer] {
         return takeWaitingWriters()
+    }
+
+    /// Says that a writer starts, or stops, waiting for an answer: its question may be a line without an
+    /// end, which must be shown before anyone can answer it.
+    public mutating func setAwaitsAnswer(_ awaits: Bool) {
+        awaitedAnswerCount += awaits ? 1 : -1
     }
 
     // MARK: - Reading

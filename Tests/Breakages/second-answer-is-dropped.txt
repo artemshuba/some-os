@@ -1,0 +1,9 @@
+why: An answer that finds the interpreter's inbox full is lost, and the interpreter waits for it forever.
+file: System/Sessions/ShellEndpoint.swift
+build: session-kernel
+test: test-session
+sign: no shell batch boundary
+--- old
+        if !send(reply) { owedAnswer = reply }
+--- new
+        _ = send(reply)

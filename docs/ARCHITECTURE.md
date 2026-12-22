@@ -43,7 +43,7 @@ is broken, so a forgotten step fails the build instead of leaving code unbuilt.
 
 | What | Where it lives | What registers it | What checks it |
 | --- | --- | --- | --- |
-| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a [command](../Libraries/ShellSyntax/Command.swift) and an explicit [session permission](../System/Sessions/ShellRights.swift) | `BundleListTests`, `check-bundle.py`, `test-uefi-kernel` |
+| A command the system ships | `Commands/<Name>/` | A declaration in the `commands` group of [mk/programs.mk](../mk/programs.mk), a case with its ID in both `BundledProgram` enums, a [ShellProgram](../System/Sessions/ShellProgram.swift) in `shipped` and an explicit [session permission](../System/Sessions/ShellRights.swift) | `BundleListTests`, `CommandCatalogTests`, `check-bundle.py`, `test-uefi-kernel` |
 | A program only tests run | `Tests/Guest/Programs/<area>/` | A declaration in the `direct`, `efi-probe` or `swift-apps` group, and both enums | `test-boot` or `test-swift-apps` |
 | A runtime for programs | `Runtime/<Runtime>/`, on the ABI in [Runtime/ABI](../Runtime/ABI/) | The runtime's name in `PROGRAM_RUNTIMES` and its compile and link rules in mk/programs.mk | The boots of its programs |
 | A driver domain, one device each | `Domains/Drivers/<Name>/` | `DRIVER_DOMAINS` in [mk/modules.mk](../mk/modules.mk) | `test-fixture`, `test-hosted-seam` and its boot |
@@ -81,17 +81,39 @@ Adding an executable to the bundle grants no permission to start it.
    [Runtime/Swift](../Runtime/Swift/), link it with `Runtime/ABI/box.ld` and strip it. The
    `commands` group puts it in the `product` and `efi-test` profiles, so the EFI kernels carry it.
    The `swift-apps` group adds it to the Swift programs' self-test kernel.
-4. **Dispatch.** Add a complete-line match to [ShellSyntax](../Libraries/ShellSyntax/Command.swift)
-   and the help text and request in [Shell](../Domains/Services/Shell/Shell.swift). For `version`
-   the request names program 16. [ShellHost](../System/Sessions/ShellHost.swift) checks the
-   endpoint's explicit permission and target before starting [ForegroundProgram](../System/Sessions/ForegroundProgram.swift).
-   To grant another command to the console and desktop, add its program and diagnostic
-   name to [ShellRights.interactive](../System/Sessions/ShellRights.swift).
-   A bundle entry alone supplies no launch right.
+4. **Dispatch.** [ShellSyntax](../Libraries/ShellSyntax/Command.swift) splits a command line into
+   the words of up to four commands joined by bars, and knows only the shell's own commands. [Shell](../Domains/Services/Shell/Shell.swift)
+   sends any other line to [ShellHost](../System/Sessions/ShellHost.swift) as a request, by name.
+   [ShellRights](../System/Sessions/ShellRights.swift) looks the name up in its catalog of
+   [ShellProgram](../System/Sessions/ShellProgram.swift) values, checks the launch right and that
+   the image carries the program. Only then does the
+   [endpoint](../System/Sessions/ShellEndpoint.swift) start a
+   [ForegroundProgram](../System/Sessions/ForegroundProgram.swift), whose
+   [ProgramGroup](../System/Sessions/ProgramGroup.swift) holds the boxes. `help` asks for the same
+   catalog, so the description sits beside the name.
 5. **Tests.** `BundleListTests` compares the declaration with both enums.
    [check-bundle.py](../Tests/Programs/check-bundle.py) finds ID 16 in each linked EFI kernel.
    `test-uefi-kernel` types `version` in the product. `test-swift-apps` runs it beside the test
-   programs, and `test-console-host` covers the line editor.
+   programs, and `test-console-host` covers the line editor and compares the catalog with the
+   inventory.
+
+### Adding a command
+
+The interpreter, its grammar and `help` need no edit. For a command `name`:
+
+1. Write `Commands/<Name>/<Name>.swift`, a type marked `@main`. Its words are in
+   `CommandLine.arguments`, its input comes from `readLine()`, and a usage error goes to
+   `StandardError` with a nonzero `exit`. [Greet](../Commands/Greet/Greet.swift) does all three.
+2. Declare it in mk/programs.mk with the next free ID, in the groups `commands` and `swift-apps`,
+   and add the case to both `BundledProgram` enums and to `argument`.
+3. Add its ID to the lists in [check-bundle.py](../Tests/Programs/check-bundle.py), which are kept by hand.
+   The image now carries the program, and nobody can start it.
+4. Declare a `static var` of `ShellProgram` with its name and a description of up to 48 bytes, and
+   put it in `shipped`. Set `readsInput` if it reads: a program without it is told at once that
+   its input cannot be read. `help` now lists the command, and launching it is refused.
+5. Add it to `launches` of each profile in `ShellRights` that may run it. A terminal window gives
+   a program no input, so a command that reads stays out of `desktop`.
+6. Add it to `shipped` in [product.py](../Tests/UEFI/product.py), with a line that runs it.
 
 ## Boot profiles
 
@@ -128,9 +150,9 @@ the first sample.
 | Profile | Groups | Programs (IDs) | Kernels |
 | --- | --- | --- | --- |
 | `direct` | `direct` | 0–15 | `make build` and `run`, and the self-test kernels that run the direct sequence |
-| `product` | `commands` | 16 | `efi-kernel`, the image, `run-uefi`, `run-keyboard` and `desktop-kernel` |
-| `efi-test` | `commands efi-probe` | 8 and 16 | The instrumented EFI kernel |
-| `swift-apps` | `direct swift-apps` | 0–24 | The Swift programs' self-test kernel and the separate session fixture |
+| `product` | `commands` | 16 and 25 | `efi-kernel`, the image, `run-uefi`, `run-keyboard` and `desktop-kernel` |
+| `efi-test` | `commands efi-probe` | 8, 16 and 25 | The instrumented EFI kernel |
+| `swift-apps` | `direct swift-apps` | 0–29 | The Swift programs' self-test kernel and the separate session fixture |
 | `empty` | None | None | The non-desktop graphics, network and domain-stops kernels, and the self-test kernels that stop first |
 
 The build selects a system profile separately from the executable inventory.

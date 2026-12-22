@@ -200,16 +200,19 @@ SOMEOS_SOURCES := $(shell find Kernel/someOS -name '*.swift' 2>/dev/null | sort)
 EFI_KERNEL_BUILD := $(filter -DEFI_KERNEL,$(VARIANT_DEFINES))
 CORE_FOLDERS := Kernel/Core System Tests/Guest/Boot Tests/UEFI
 COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | sort) \
-	System/Startup/DisplayLives.swift System/Sessions/ShellRights.swift $(sort $(wildcard System/Network/*.swift))
+	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
+	System/Sessions/ShellProgram.swift System/Sessions/ShellResult+DomainEnd.swift \
+	System/Sessions/ShellRights.swift $(sort $(wildcard System/Network/*.swift))
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
 	$(filter-out $(EXCEPTION_MIGRATION_SOURCE), \
 		$(shell find Tests/Guest/Boot -name '*.swift' 2>/dev/null | sort))
-EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift,System/Profiles/Interactive.swift)
+EFI_PROFILE := $(if $(filter -DSESSION_TEST,$(VARIANT_DEFINES)),Tests/UEFI/HeldStacks.swift Tests/UEFI/Session.swift Tests/UEFI/ShellChecks.swift Tests/UEFI/ShellProgram+Session.swift,System/Profiles/Interactive.swift)
 EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
-	System/Sessions/KeyboardInput.swift System/Sessions/ShellEndpoint.swift System/Sessions/ShellHost.swift
+	System/Sessions/KeyboardInput.swift System/Sessions/ProgramGroup.swift System/Sessions/ShellAdmission.swift \
+	System/Sessions/ShellEndpoint.swift System/Sessions/ShellHost.swift
 CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
@@ -492,8 +495,9 @@ efi-kernel:
 image: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
-# run-uefi: boots a fresh disk to the interactive serial console, and serves the site at http://127.0.0.1:8080/.
-# Override SITE_PORT=8080, or NETWORK=off for a machine without a network card. Type shutdown to exit.
+# run-uefi boots the serial console and serves the site at http://127.0.0.1:8080/.
+# Set SITE_PORT to change the host port or NETWORK=off to omit the network card.
+# Ctrl+C goes to the guest. Type shutdown to exit.
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
@@ -511,7 +515,8 @@ session-kernel:
 
 test-uefi-kernel: session-kernel site-kernel
 
-# test-session: repeated start, fallback and stop with real devices.
+# test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
+# stack, and launches a command with none free.
 test-session: session-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
@@ -685,7 +690,7 @@ test-selection:
 
 # test-console-host: checks raster text, keyboard layout and command editing on the host.
 test-console-host: check-tools
-	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests|ShellSessionTests'
+	$(HOST_TESTS) --filter 'RasterTextTests|KeyboardLayoutTests|ConsoleLineTests|CommandTests|ShellSessionTests|ShellLaunchTests|ShellCatalogEntryTests|CommandCatalogTests'
 
 # test-quick: runs the host tests and store images, one full boot on a new disk and three focused
 # disk boots on an image they share. `make test` has all of them.
@@ -799,11 +804,12 @@ clean:
 # MARK: - Test steps
 
 # test-harness: checks test selection, boot outcomes with a fake QEMU, the disk trace
-# validator and the deliberate breakage tool without starting a guest.
+# validator, the product test's reader and the deliberate breakage tool without starting a guest.
 test-harness: test-selection
 	sh $(HARNESS_SELF_TEST) $(BUILD_DIR)/harness-self-test
 	python3 -I $(BREAKAGES_TEST)
 	python3 -I Tests/Boot/unfit-disk-test.py
+	python3 -I Tests/UEFI/product-test.py
 
 # Which of the host tests run: all when empty.
 FILTER :=
@@ -1610,12 +1616,19 @@ test-console-writers:
 		$(call demonstrations-log-flags,$(BUILD_DIR)/selftest-console-writers/kernel.elf) \
 		$(BUILD_DIR)/boot-test/console-writers/qemu.log
 
-# The host test of the Swift programs' output, compiled from the runtime's own source for macOS. Without
+# The host tests of the Swift programs' output and input, compiled from the runtime's own sources for macOS. Without
 # -fno-builtin, the compiler may turn the test's own printf into a call of the runtime's putchar.
 SWIFT_OUTPUT_TEST := $(BUILD_DIR)/swift-output-test
-SWIFT_OUTPUT_TEST_SOURCES := Tests/Programs/swift-output-test.c Runtime/Swift/output.c
-SWIFT_OUTPUT_TEST_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -fsanitize=address,undefined \
+SWIFT_OUTPUT_TEST_OBJECT := $(BUILD_DIR)/swift-output-test.o
+SWIFT_INPUT_TEST := $(BUILD_DIR)/swift-input-test
+SWIFT_INPUT_TEST_OBJECT := $(BUILD_DIR)/swift-input-test.o
+SWIFT_RUNTIME_TEST_C_FLAGS = -isysroot $(MACOS_SDK) -std=c11 -fno-builtin -O1 -g -fsanitize=address,undefined \
 	-Wall -Wextra -Werror -I Runtime/Swift
+
+# The same compiler and checks as in the guest, with macOS for a target. Each test adds its module.
+SWIFT_RUNTIME_TEST_FLAGS = -target arm64-apple-macos26 -sdk $(MACOS_SDK) -enable-experimental-feature Embedded -wmo \
+	-parse-as-library -swift-version 6 -Osize -g -strict-memory-safety -Werror StrictMemorySafety \
+	-Xfrontend -disable-stack-protector
 
 # The line `version` prints, read from the source it is compiled with.
 SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let version: StaticString = "\(.*\)"$$/\1/p' Kernel/someOS/SystemIdentity.swift)
@@ -1626,19 +1639,26 @@ SWIFT_VERSION_BANNER = $(SYSTEM_NAME) $(shell sed -n 's/^ *public static let ver
 SWIFT_VERSION_NUMBERS = $(shell sed -En 's/^ *public static let version: StaticString = "0*([0-9]+)\.0*([0-9]+)\.0*([0-9]+).*"$$/\1.\2.\3/p' Kernel/someOS/SystemIdentity.swift)
 
 # test-swift-apps: checks what Swift programs print. First the runtime's output on the host: each request's
-# length, and every kind of failure. Then the programs' linked images, and which of them may allocate.
+# length, and every kind of failure, and its input: how reads become lines. Then the programs' linked images, and which of them may allocate.
 # Then a boot that runs them in boxes with a console, without one, stopped while they wait for room, out
 # of memory and after a wrong `free`, twice, comparing every byte.
 test-swift-apps:
 	@mkdir -p $(BUILD_DIR)
-	$(CLANG) $(SWIFT_OUTPUT_TEST_FLAGS) -o $(SWIFT_OUTPUT_TEST) $(SWIFT_OUTPUT_TEST_SOURCES)
+	$(SWIFTC) $(SWIFT_RUNTIME_TEST_FLAGS) -module-name ApplicationOutput -import-objc-header $(SWIFT_OUTPUT_HEADER) \
+		-c -o $(SWIFT_OUTPUT_TEST_OBJECT) $(SWIFT_OUTPUT_SOURCES)
+	$(CLANG) $(SWIFT_RUNTIME_TEST_C_FLAGS) -o $(SWIFT_OUTPUT_TEST) Tests/Programs/swift-output-test.c $(SWIFT_OUTPUT_TEST_OBJECT)
 	$(SWIFT_OUTPUT_TEST) '$(SWIFT_VERSION_BANNER)'
+	$(SWIFTC) $(SWIFT_RUNTIME_TEST_FLAGS) -module-name ApplicationInput -import-objc-header $(SWIFT_INPUT_HEADER) \
+		-c -o $(SWIFT_INPUT_TEST_OBJECT) $(SWIFT_INPUT_SOURCES)
+	$(CLANG) $(SWIFT_RUNTIME_TEST_C_FLAGS) -o $(SWIFT_INPUT_TEST) Tests/Programs/swift-input-test.c $(SWIFT_INPUT_TEST_OBJECT)
+	$(SWIFT_INPUT_TEST)
 	@$(MAKE) --no-print-directory selftest-kernel-swift-apps
 	python3 -I $(BUNDLE_CHECK) swift-apps $(BUILD_DIR)/selftest-swift-apps
 	python3 -I Tests/Programs/check-swift-programs.py \
 		$(patsubst %,$(BUILD_DIR)/selftest-swift-apps/programs/%.elf,$(SWIFT_APPS_SWIFT_PROGRAMS))
 	sh $(BOOT_TEST) --expect pass --timeout $(BOOT_TIMEOUT_SECONDS) \
-		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) \
+		$(call swift-apps-round-arguments,1) $(call swift-apps-round-arguments,2) $(swift-words-arguments) \
+		$(swift-input-arguments) $(swift-pipe-arguments) \
 		--expect-line-start '$(SWIFT_APPS_END_LINE)' \
 		$(BUILD_DIR)/selftest-swift-apps/kernel.elf $(BUILD_DIR)/boot-test/swift-apps
 	sh $(EXCEPTION_LOG_CHECK) --expect power-off \

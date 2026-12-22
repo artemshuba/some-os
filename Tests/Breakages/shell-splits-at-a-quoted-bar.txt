@@ -1,0 +1,9 @@
+why: A bar between quotes joins two commands instead of standing in a word.
+file: Libraries/ShellSyntax/WordSplitter.swift
+build: check-tools
+test: test-console-host
+sign: Test aBarInQuotesIsAnOrdinaryCharacter() recorded an issue
+--- old
+        case UInt8(ascii: "|") where !isInQuotes:
+--- new
+        case UInt8(ascii: "|"):

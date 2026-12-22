@@ -61,7 +61,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | Command | What it does |
 |---|---|
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
-| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Type `help`, `about`, `version` or `shutdown`. The guest's web site is at http://127.0.0.1:8080/; `NETWORK=off` boots without a network card. |
+| `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Try `help`, `about`, `version`, `greet` or `shutdown`. The guest serves http://127.0.0.1:8080/ by default. Use `NETWORK=off` to boot without a network card. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
 | `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
 | `make run-desktop` | Opens Terminal and System at 1280×720. Override with `RESOLUTION=1920x1080`. Try `about` and `version`, drag a title or a lower right corner, and use the bottom strip to restore windows. |
@@ -249,10 +249,11 @@ Run `make test-session` for startup deadlines, fallback, denied effects,
 foreground failures, Shell recovery and shutdown. Its isolated EFI profile
 uses the `swift-apps` inventory. The firmware console and desktop terminal share
 [interactive command permissions](System/Sessions/ShellRights.swift).
-The session starts [version](Commands/Version/Version.swift) as an independent
-Embedded Swift executable. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
-for the build, grants and lifetime. Programs use `@main`, the standard `print`, classes, arrays, strings and
-a small `ProcessInfo`. The
+The session starts [version](Commands/Version/Version.swift) and
+[greet](Commands/Greet/Greet.swift) as independent Embedded Swift executables. Follow
+[Adding a command](docs/ARCHITECTURE.md#adding-a-command) for a new one. See [Foreground applications](docs/architecture/Domains.md#foreground-applications)
+for the build, grants and lifetime. Programs use `@main`, the standard `print` and `readLine`, `CommandLine.arguments`, classes, arrays,
+strings and a small `ProcessInfo`. While a program runs, Ctrl+C stops it and Ctrl+D ends its input. The
 [application runtime](docs/architecture/Domains.md#swift-application-runtime) lists what is supported.
 Run `make test-swift-apps` to check the runtime and `make test-uefi-kernel` to exercise launches.
 

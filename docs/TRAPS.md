@@ -114,6 +114,11 @@ Review the relevant sections before changing the build or the kernel.
   `Runtime/Swift/heap.swift` the first two for a program in a box. A
   `Dictionary` of `Int` keys did not need the seed: the linker drops `arc4random_buf` from today's
   image. If a toolchain switches names, the link fails with the new name undefined.
+- **A global can need `swift_once` though its value is all zeroes.** Swift 6.4.3 gives one that holds an
+  `InlineArray` a lazy initializer, at `-O` and `-Osize`, whatever the array's size or literal. A
+  noncopyable struct that holds a struct of integers got one too, while copyable structs of the same
+  integers did not. `check-swift-programs.py` refuses such an initializer for the output buffer, which
+  every printed byte would go through. `llvm-nm` shows it as a symbol that ends in `_Wz`.
 - **`.swift_modhash` needs a rule in `Runtime/ABI/box.ld` too.** Every Swift object has this allocated
   section. Unplaced, its 16 bytes took a page of their own in `version.elf`.
 - **Swift's data has no sections of its own.** Embedded Swift 6.4.3 splits functions with
@@ -239,6 +244,10 @@ Review the relevant sections before changing the build or the kernel.
   body's releases and `defer`s (`Tests/Build/Rejected/Core/`). Do not hold a reference to a thread
   across a switch in new scheduler code: on a thread that finishes, it stays on the dead stack for
   ever, so the object leaks.
+- **A loop of `yield()` keeps the kernel lock.** With nobody ready, `yield()` returns at once and
+  never gives the lock up. When another core already runs the box the loop waits for, that box cannot
+  enter the kernel for its next call, and both wait for ever. Wait with `sleep(ticks:)`, `join()` or an
+  `Event`. The pipes' demonstration once hung so.
 - **A thread may wake on another core.** After a sleep, a wait or a yield the thread goes on on
   whichever core took it: read `Machine.coreIndex` again after anything that may switch. A value
   read before is the core it slept on (the cores' demonstration once checked the wrong core so).
@@ -320,6 +329,15 @@ Review the relevant sections before changing the build or the kernel.
   rather than trust the order (`StorageService.claimSession(for:isWriting:)`).
 - **`CheckedContinuation` is not in the embedded concurrency module,** and a domain may not write the
   unsafe one. A domain's task waits for another by a channel (`Domains/Services/Storage/Turnstile.swift`).
+- **A comparison of what the kernel holds counts the test's own values.** `KernelHoldings.now` taken
+  while an array of the result is still alive finds its bytes in the kernel heap, and reports a leak
+  that is not there (observed 2026-12-21: two `DomainEnd` values, 128 bytes more). Look at the result
+  in a function of its own and keep only a `Bool`, as `ShellCheck.stopsEachStageOnOneStack()` does.
+- **The kernel heap's use depends on where its objects are, not only on which.** `BlockHeap` gives a
+  block whole when what is left of it is shorter than `minimumBlockBytes`, and counts that tail as used.
+  The same live objects can count up to 31 bytes more after a launch moved one of them (observed
+  2026-12-21: 16 bytes in one round, gone in the next). A comparison after warm-up uses
+  `KernelHoldings.holdsTheSame(as:)`, which allows less than one block, so anything left behind still shows.
 - **The boot's lines are written twice: in the kernel's Swift and in what the tests expect.** The
   pass marker and the panic prefix (`Tests/Boot/boot-test.sh`), the deliberate panic's reason, the
   banner, memory, translation, timer and tick lines and the second owner's reason (`mk/boot-lines.mk`),

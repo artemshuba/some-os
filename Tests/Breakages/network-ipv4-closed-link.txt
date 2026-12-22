@@ -4,8 +4,8 @@ build: selftest-kernel-net
 test: test-net
 sign: ip: service outlived link
 --- old
-                case .closed:
-                    return
+        case .closed:
+            return false
 --- new
-                case .closed:
-                    break
+        case .closed:
+            return true

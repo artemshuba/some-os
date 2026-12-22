@@ -8,13 +8,25 @@ public struct ConsoleLine {
         case erase
         case submit([UInt8])
         case tooLong
+
+        /// The line held a byte that is not printable ASCII. Dropping the byte alone could turn the
+        /// line into another command.
+        case invalid
+
+        /// Ctrl+C threw away a line that held something.
+        case interrupt
     }
 
-    /// Keep a bad paste from growing the line indefinitely.
-    private static let limit = 80
+    /// Ctrl+C, ASCII's end of text.
+    private static let interruptByte: UInt8 = 3
+
+    /// Ctrl+D, ASCII's end of transmission.
+    private static let endOfInputByte: UInt8 = 4
 
     private var bytes: [UInt8] = []
-    private var overflow = false
+
+    /// What the next terminator reports instead of the line, once the line cannot be used.
+    private var defect: Action?
     private var afterReturn = false
 
     /// A fresh line at the first prompt.
@@ -27,29 +39,49 @@ public struct ConsoleLine {
         if skip { return .ignore }
 
         if afterReturn || byte == UInt8(ascii: "\n") {
-            defer {
-                bytes.removeAll(keepingCapacity: true)
-                overflow = false
-            }
-            if overflow { return .tooLong }
-
-            return .submit(bytes)
+            return finish()
         }
 
-        if overflow { return .ignore }
+        if byte == Self.interruptByte {
+            let isEmpty = bytes.isEmpty && defect == nil
+            _ = finish()
+            return isEmpty ? .ignore : .interrupt
+        }
+
+        if defect != nil { return .ignore }
+
+        // With nothing typed it has nothing to end. Inside a line it is a byte like any other that is not
+        // printable: left out, it would join the two halves into another command.
+        if byte == Self.endOfInputByte && bytes.isEmpty { return .ignore }
+
         let backspace: UInt8 = 8
         let delete: UInt8 = 127
         if byte == backspace || byte == delete {
             return bytes.popLast() == nil ? .ignore : .erase
         }
 
-        guard (UInt8(ascii: " ")...UInt8(ascii: "~")).contains(byte) else { return .ignore }
-        guard bytes.count < Self.limit else {
-            overflow = true
+        guard CommandLimits.isPrintable(byte) else {
+            defect = .invalid
+            return .ignore
+        }
+
+        guard bytes.count < CommandLimits.lineByteCount else {
+            defect = .tooLong
             return .ignore
         }
 
         bytes.append(byte)
         return .echo
+    }
+
+    /// Ends the line as it is, without a terminator, and starts the next one. Returns
+    /// ``Action/submit(_:)``, or what is wrong with the line.
+    public mutating func finish() -> Action {
+        defer {
+            bytes.removeAll(keepingCapacity: true)
+            defect = nil
+        }
+
+        return defect ?? .submit(bytes)
     }
 }

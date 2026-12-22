@@ -4,7 +4,7 @@ build: check-tools
 test: test-console-host
 sign: Test overflowDiscardsThroughNextTerminator() recorded an issue
 --- old
-        if overflow { return .ignore }
+        if defect != nil { return .ignore }
 --- new
-        if overflow && byte == 8 { overflow = false }
-        if overflow { return .ignore }
+        if byte == 8 { defect = nil }
+        if defect != nil { return .ignore }

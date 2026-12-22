@@ -147,6 +147,82 @@ swift-apps-round-arguments = $(foreach program,version printer longline, \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity printed [checks: as expected]' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): identity: exited with 0' \
 	--expect-line-start '$(SWIFT_APPS_LINE) round $(1): version, after the rest: $(SWIFT_APPS_WELL)'
+
+# What the programs started with words say of them (ArgumentsDemonstration), in each round: `vector` ends
+# with 0 when the record is right, and with 100 when it got no words; `arguments` prints each of its own.
+SWIFT_WORDS_LINE := $(SYSTEM_NAME): arguments:
+swift-words-arguments = \
+	--expect-line-start '$(SWIFT_WORDS_LINE) vector: exited with 0.' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) vector without words: exited with 100.' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) words: 9' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [arguments]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [Ada]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [Ada Lovelace]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) []' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) ["]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [\]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) [8]' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) words: 1' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) words: 0' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) again: the same' \
+	--expect-line-start '$(SWIFT_WORDS_LINE) exited with 0.' \
+	--reject-line-start '$(SWIFT_WORDS_LINE) again: others'
+
+# What the programs of InputDemonstration make of their input, each line feed they write shown as `|`.
+SWIFT_INPUT_LINE := $(SYSTEM_NAME): input:
+swift-input-arguments = \
+	--expect-line-start '$(SWIFT_INPUT_LINE) taker: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo, before the next step: [[Ada Lovelace]|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo, before the next step: [[]|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo: [[tail]|ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed, before the next step: [line of 5|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed, before the next step: [discarded|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed, before the next step: [line of 1|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed: [ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) prompt, before the next step: [Name: ]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) prompt: [hello Ada|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) prompt: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) diagnose: [half a line]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) diagnose, diagnostics: [usage: reader|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) diagnose: exited with 2.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) discard: [ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) discard: exited with 1.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) stop, before the next step: [[one]|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) stop: stopped by its parent.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count: [3|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count of nothing: [0|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count of nothing: exited with 0.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count with a lost line: exited with 1.' \
+	--reject-line-start '$(SWIFT_INPUT_LINE) count with a lost line: [' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count with an operand, diagnostics: [usage: count|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count with an operand: exited with 2.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) count without input: exited with 1.' \
+	--reject-line-start '$(SWIFT_INPUT_LINE) count without input: [' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo without input: [ended|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) echo without input: exited with 1.' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: [unavailable|unavailable|unavailable|unavailable|]' \
+	--expect-line-start '$(SWIFT_INPUT_LINE) typed without input: exited with 0.'
+
+# How the boxes at the two ends of a pipe ended (PipeDemonstration): each checks for itself what its calls gave.
+# The kernel panics at the first that ends in another way, in either round, and at a wrong number of lines.
+SWIFT_PIPE_LINE := $(SYSTEM_NAME): pipes:
+swift-pipe-arguments = \
+	--expect-line-start '$(SWIFT_PIPE_LINE) calls: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) sender: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) receiver: exited with 0.' \
+	$(foreach end,writer reader,$(foreach way,stopped failed, \
+	--expect-line-start '$(SWIFT_PIPE_LINE) $(end) $(way): exited with 0.')) \
+	--expect-line-start '$(SWIFT_PIPE_LINE) waiting reader stopped: stopped by its parent.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) waiting writer stopped: stopped by its parent.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) every end came out the same each time' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) version: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) its lines counted: exited with 0.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) endless lines: exited with 141.' \
+	--expect-line-start '$(SWIFT_PIPE_LINE) writer stopped before room: stopped by its parent.'
+
 SWIFT_APPS_END_LINE := $(SWIFT_APPS_LINE) both rounds left nothing behind
 
 # The lines of the sweeps that end a typed domain at each of its kernel entries or waits (test-domain-stops),
