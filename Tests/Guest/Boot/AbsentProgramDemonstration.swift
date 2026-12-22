@@ -1,7 +1,9 @@
 #if SELFTEST_CONSOLE_WRITERS
     import Arch
     import Drivers
+    import ProgramLibrary
     import ShellSession
+    import StoreFormat
     import Support
 
     /// The proof that a box whose program the image does not carry is refused, and leaves nothing
@@ -11,7 +13,8 @@
     /// same after it as before. A box whose program the image carries then runs to its end.
     ///
     /// The rights of a session refuse the command even earlier: it is granted, and its program is missing,
-    /// so nothing is made for it.
+    /// so nothing is made for it. A program of the data disk is granted only where the session's profile says that it
+    /// launches those: the desktop's does not, whatever the disk has.
     ///
     /// It writes two lines, and panics instead when something did not come back or the refusal did
     /// not happen.
@@ -43,6 +46,8 @@
         private static let lineStart: StaticString = "bundle: "
 
         private static let admittedReason: StaticString = "a session admitted a command the image does not carry"
+        private static let installedReason: StaticString =
+            "a session's profile did not decide about an installed program"
         private static let startedReason: StaticString = "a box of a program the image lacks was not refused"
         private static let keptReason: StaticString = "a refused box kept frames, heap, stacks, slots or identifiers"
         private static let failedReason: StaticString = "a box whose program the image carries failed after a refusal"
@@ -56,6 +61,10 @@
                 Holdings.now == before
             else {
                 panic(admittedReason)
+            }
+
+            guard decidesAboutInstalledPrograms() else {
+                panic(installedReason)
             }
 
             let refusal = runToEnd("version", running: absentProgram, writingTo: &console)
@@ -76,6 +85,31 @@
             }
 
             writeLine("first", endedAs: run, then: " after the refusal\n", to: &console)
+        }
+
+        /// Whether the same installed program is granted by the profile that launches them, and refused by the one
+        /// that does not.
+        private static func decidesAboutInstalledPrograms() -> Bool {
+            let text = "installed"
+            let request = ShellLaunch(unchecked: [Array(text.utf8)])
+
+            guard let name = StoreName(text),
+                let program = InstalledProgram(
+                    name: name, description: text, readsInput: false, imageByteCount: 1,
+                    imageDigest: SHA256.digest(of: Array(text.utf8).span))
+            else {
+                return false
+            }
+
+            let entry = ProgramEntry(program)
+
+            guard case .granted = ShellRights.interactive.decision(on: request, installed: [entry]),
+                case .refused(.refused, stage: 0) = ShellRights.desktop.decision(on: request, installed: [entry])
+            else {
+                return false
+            }
+
+            return true
         }
 
         /// Runs `program` in a box named `name` with a console, writes what it writes until its

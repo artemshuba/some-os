@@ -7,8 +7,8 @@ import someOS
 
 /// Owns console effects. The interpreter supplies text and requests, never authority.
 ///
-/// One loop reads the console, talks to the interpreter and drives the foreground program. None of
-/// the three waits inside a turn, so Ctrl+C is seen whatever the others do.
+/// One loop reads the console, talks to the interpreter, asks the data disk for programs and drives the foreground
+/// program. None of them waits inside a turn, so Ctrl+C is seen whatever the others do.
 struct ShellHost: ~Copyable {
     /// What a turn came to.
     enum Turn {
@@ -31,7 +31,7 @@ struct ShellHost: ~Copyable {
     /// How many bytes one turn reads from the console, and how many may wait for the interpreter. What
     /// does not fit stays in the port, so that a paste of any length reaches the interpreter whole. More
     /// than the longest command line, so that a whole line can be thrown away with its owner.
-    private static let inputBatch = 128
+    static let inputBatch = 128
 
     /// How long the console is silent once a paste is over. The sender's gaps are far shorter, and a
     /// person's far longer.
@@ -44,7 +44,7 @@ struct ShellHost: ~Copyable {
     let supervisor: Supervisor
 
     /// What was typed and belongs to neither the interpreter nor a program yet.
-    private var typeahead = Typeahead()
+    var typeahead = Typeahead()
 
     /// Whether the loss of typed lines was reported since the typeahead last gave any.
     private var hasReportedLoss = false
@@ -52,25 +52,31 @@ struct ShellHost: ~Copyable {
     /// The program the interpreter waits for.
     private var foreground: ForegroundProgram?
 
+    /// The request the interpreter waits on while the data disk is asked.
+    var pending: PendingRequest?
+
     private var preferKeyboard = true
     private var welcomed = false
     private var result = Step.proceed
 
-    init<Interpreter: DomainProgram>(_ interpreter: Interpreter.Type, rights: ShellRights)
-    where Interpreter.Grant == ShellGrant {
-        lives = ShellLives(rights: rights)
+    init<Interpreter: DomainProgram>(
+        _ interpreter: Interpreter.Type, rights: ShellRights, findingProgramsIn source: ProgramSource? = nil
+    ) where Interpreter.Grant == ShellGrant {
+        lives = ShellLives(rights: rights, findingProgramsIn: source)
         supervisor = Supervisor(TypedDomain(name: interpreter.name))
         supervisor.mayRestart = lives.mayRestart
         supervisor.whenLetGo = lives.end
         supervisor.start(interpreter, grantingEachLife: lives.grant)
     }
 
-    /// Run one supervised interpreter and return the console for the common stop path.
+    /// Run one supervised interpreter and return the console for the common stop path. Programs the system does not
+    /// ship are found in `source`, when there is one.
     /// - Context: Boot thread, with both optional branches already settled.
     static func run<Interpreter: DomainProgram>(
-        _ interpreter: Interpreter.Type, rights: ShellRights, on console: inout BootSession
+        _ interpreter: Interpreter.Type, rights: ShellRights, findingProgramsIn source: ProgramSource? = nil,
+        on console: inout BootSession
     ) where Interpreter.Grant == ShellGrant {
-        var host = ShellHost(interpreter, rights: rights)
+        var host = ShellHost(interpreter, rights: rights, findingProgramsIn: source)
 
         while host.advance(on: &console) {}
 
@@ -96,6 +102,7 @@ struct ShellHost: ~Copyable {
         // A program outlives the interpreter that started it by a turn or two. Nothing else is served
         // until it is gone, so its output never mixes with a new life's.
         if foreground != nil { return serveForeground(on: &console) }
+        if let pending { return serve(pending, on: &console) }
 
         guard !lives.failedStart, let endpoint = lives.current else {
             if supervisor.gaveUp {
@@ -118,6 +125,7 @@ struct ShellHost: ~Copyable {
         console.stopInput()
         supervisor.stop()
         lives.end()
+        pending = nil
         if let program = foreground.take() { _ = program.finish(on: &console) }
 
         switch result {
@@ -132,7 +140,7 @@ struct ShellHost: ~Copyable {
 
     /// Reads at most `limit` bytes the console has. Ctrl+C acts at once, ahead of everything typed
     /// before it. Returns whether there was any.
-    private mutating func readConsole(upTo limit: Int, on console: inout BootSession) -> Bool {
+    mutating func readConsole(upTo limit: Int, on console: inout BootSession) -> Bool {
         var readCount = 0
 
         while readCount < limit, let (byte, source) = console.receive(preferKeyboard: preferKeyboard) {
@@ -152,7 +160,7 @@ struct ShellHost: ~Copyable {
     /// Throws away what was typed for an owner that failed, with the part of a paste that is still on
     /// its way: none of it may run as a command. Called before the next prompt, so that nothing typed at
     /// that prompt is lost.
-    private mutating func discardInput(on console: inout BootSession) {
+    mutating func discardInput(on console: inout BootSession) {
         let start = InterruptPath.tickCount
         var lastArrival = start
         typeahead.discard()
@@ -254,7 +262,7 @@ struct ShellHost: ~Copyable {
             hasMoved = true
             handle(message, from: endpoint, on: &console)
             guard case .proceed = result else { return true }
-            if foreground != nil { break }
+            if foreground != nil || pending != nil { break }
             if console.needsFlush, case .prompt = message { break }
         }
 
@@ -327,12 +335,12 @@ struct ShellHost: ~Copyable {
             console.summary()
             complete(.done, for: endpoint)
         case .catalogEntry(let position):
-            answer(.catalogEntry(endpoint.rights.entry(at: position)), for: endpoint)
+            answerCatalogEntry(at: position, for: endpoint)
         case .launch(let request):
             switch endpoint.start(request) {
             case .started(let program): begin(program, on: &console)
-            case .refused(let reason, stage: nil): complete(reason, for: endpoint)
-            case .refused(let reason, let stage?): answer(.stageRefusal(reason, stage: stage), for: endpoint)
+            case .waiting(let launch): pending = PendingRequest(endpoint: endpoint, kind: .launch(launch))
+            case .refused(let reason, let stage): refuse(reason, stage: stage, for: endpoint)
             }
         case .powerOff where endpoint.rights.powerOff:
             _ = endpoint.send(.completion(.done))
@@ -344,7 +352,7 @@ struct ShellHost: ~Copyable {
 
     /// Puts `program` in front. A Ctrl+C typed after its command is meant for it, even when it came
     /// before the program did.
-    private mutating func begin(_ program: consuming ForegroundProgram, on console: inout BootSession) {
+    mutating func begin(_ program: consuming ForegroundProgram, on console: inout BootSession) {
         foreground = consume program
 
         if typeahead.first == Typeahead.interrupt {
@@ -355,12 +363,21 @@ struct ShellHost: ~Copyable {
         typeahead.startLine()
     }
 
-    private mutating func complete(_ result: ShellResult, for endpoint: ShellEndpoint) {
+    /// Tells the interpreter why its launch is refused, and, when it is for one command, for which.
+    mutating func refuse(_ reason: ShellResult, stage: Int?, for endpoint: ShellEndpoint) {
+        if let stage {
+            answer(.stageRefusal(reason, stage: stage), for: endpoint)
+        } else {
+            complete(reason, for: endpoint)
+        }
+    }
+
+    mutating func complete(_ result: ShellResult, for endpoint: ShellEndpoint) {
         answer(.completion(result), for: endpoint)
     }
 
     /// Answers the request the interpreter waits on.
-    private mutating func answer(_ reply: ShellInput, for endpoint: ShellEndpoint) {
+    mutating func answer(_ reply: ShellInput, for endpoint: ShellEndpoint) {
         // Draining or writing may have yielded to a supervisor that revoked this grant.
         guard endpoint.isLive else { return }
 

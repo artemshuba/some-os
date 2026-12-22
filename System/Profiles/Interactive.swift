@@ -44,22 +44,28 @@ enum SystemProfile {
             }
         #endif
 
-        let dataDisk = DataDisk.inspect(machine.dataDisk, serial: &port)
+        var dataDisk = DataDisk.start(machine.dataDisk, serial: &port)
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
         var network = NetworkStartup.start(network: machine.network, entropy: machine.entropy, writingTo: &port)
         var session = BootSession(
             port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display,
-            dataDisk: dataDisk)
-        ShellHost.run(Shell.self, rights: .interactive, on: &session)
+            dataDisk: dataDisk.state)
+        ShellHost.run(
+            Shell.self, rights: .interactive, findingProgramsIn: dataDisk.programs?.source, on: &session)
 
-        // The network ends before the machine: its domains give back what they hold, and the site's port
-        // stops answering.
+        // The disk and the network end before the machine: their domains give back what they hold, and the site's
+        // port stops answering.
         var console = session.finish()
+        let diskStopped = dataDisk.programs?.stop(within: DataDisk.limitTicks, writingTo: &console)
         let stopped = network?.stop()
-        // The supervisors retain channel endpoints and the network port's queue pages until released.
+        // The supervisors retain channel endpoints, and the two ports their queues' pages, until released.
+        dataDisk.programs = nil
         network = nil
         if let stopped {
             stopped.report(from: before, writingTo: &console)
+        }
+        if let diskStopped {
+            diskStopped.report(from: before, writingTo: &console)
         }
         powerOff()
     }

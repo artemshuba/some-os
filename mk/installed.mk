@@ -10,7 +10,7 @@
 # words, and the tool's options for it (`--reads-input` for one that reads its input).
 INSTALLED_PROGRAMS := stamp
 INSTALLED_FOLDER_stamp := Tests/Guest/Installed/Stamp
-INSTALLED_DESCRIPTION_stamp := Prints its build number and words
+INSTALLED_DESCRIPTION_stamp := Print its build number and words
 INSTALLED_OPTIONS_stamp :=
 
 # MARK: - Output

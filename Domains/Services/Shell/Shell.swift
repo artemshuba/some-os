@@ -144,13 +144,17 @@ extension ShellGrant {
         try await writeCommand(Array("help".utf8), Array("List commands".utf8))
         try await writeCommand(Array("about".utf8), Array("Show system information".utf8))
 
-        for position in 0..<ShellLimits.catalogEntryCount {
+        // The data disk may add any number of them. The session says where they end.
+        var position = 0
+
+        while true {
             try await output.send(.request(.catalogEntry(position)))
 
             guard case .catalogEntry(let entry) = try await input.receive() else { return false }
             guard let entry else { break }
 
-            try await writeCommand(entry.name, entry.description)
+            try await writeCommand(entry.name, entry.description + Array(entry.origin.mark.utf8))
+            position += 1
         }
 
         try await writeCommand(Array("shutdown".utf8), Array("Power off".utf8))
@@ -178,6 +182,17 @@ extension ShellGrant {
             guard run.append(byte) else { return }
         }
         if run.count > 0 { try await output.send(.text(run)) }
+    }
+}
+
+extension ShellCatalogEntry.Origin {
+    /// What `help` says after the description.
+    fileprivate var mark: String {
+        switch self {
+        case .shipped: ""
+        case .installed: " (installed)"
+        case .hidden: " (installed, hidden)"
+        }
     }
 }
 

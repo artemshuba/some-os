@@ -10,6 +10,10 @@ final class ShellEndpoint {
     enum Phase { case starting, greeting, idle, processing, ended }
 
     let rights: ShellRights
+
+    /// Where installed programs are found; nil for a session without a data disk.
+    let source: ProgramSource?
+
     let started = InterruptPath.tickCount
     var phase = Phase.starting
 
@@ -26,8 +30,9 @@ final class ShellEndpoint {
     /// The answer there was no room for, because the interpreter has not taken the one before it.
     private var owedAnswer: ShellInput?
 
-    init(rights: ShellRights) {
+    init(rights: ShellRights, findingProgramsIn source: ProgramSource? = nil) {
         self.rights = rights
+        self.source = source
     }
 
     /// The kernel keeps the opposite ends. There is no console or device in the grant.
@@ -75,16 +80,24 @@ final class ShellEndpoint {
     }
 
     /// Starts the programs `request` names when this life has the right to each and the batch in hand has
-    /// started none.
+    /// started none. With a name the system does not ship, the data disk is asked first.
     func start(_ request: ShellLaunch) -> ShellAdmission {
         guard phase == .processing, isLive, !hasStartedProgram else { return .refused(.refused, stage: nil) }
 
+        if let source, let launch = InstalledLaunch(request, by: rights, from: source) {
+            return .waiting(launch)
+        }
+
         switch rights.decision(on: request) {
         case .refused(let reason, let stage): return .refused(reason, stage: stage)
-        case .granted(let stages):
-            hasStartedProgram = true
-            return .started(ForegroundProgram(stages, for: self))
+        case .granted(let stages): return .started(start(stages.compactMap { $0.prepared }))
         }
+    }
+
+    /// Starts `stages`, every one of which this life has the right to.
+    func start(_ stages: [PreparedStage]) -> ForegroundProgram {
+        hasStartedProgram = true
+        return ForegroundProgram(stages, for: self)
     }
 
     /// The boot thread may be draining the programs while the supervisor revokes this life.
@@ -101,11 +114,13 @@ final class ShellEndpoint {
 /// Grant creation never waits for the old child or for the new interpreter's readiness.
 final class ShellLives {
     private let rights: ShellRights
+    private let source: ProgramSource?
     private(set) var current: ShellEndpoint?
     private(set) var failedStart = false
 
-    init(rights: ShellRights) {
+    init(rights: ShellRights, findingProgramsIn source: ProgramSource?) {
         self.rights = rights
+        self.source = source
     }
 
     /// A startup fault is terminal. Do not spend the restart budget or mint a new grant.
@@ -116,7 +131,7 @@ final class ShellLives {
 
     func grant(for domain: TypedDomain) -> ShellGrant {
         end()
-        let next = ShellEndpoint(rights: rights)
+        let next = ShellEndpoint(rights: rights, findingProgramsIn: source)
         current = next
         return next.grant(to: domain)
     }

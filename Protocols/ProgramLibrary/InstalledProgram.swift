@@ -72,6 +72,17 @@ public struct InstalledProgram: Equatable, Sendable {
         self = program
     }
 
+    /// Why an image of `byteCount` bytes, nil when the store has none, is not worth reading: it is not the one
+    /// listed, or no box could load it. Nil when it may be the right one, which its digest then tells.
+    public func refusal(ofImageWith byteCount: UInt64?) -> ProgramRefusal? {
+        // What the list says comes first, so that an image too large to load is never called a broken one.
+        guard imageByteCount <= Self.maximumImageByteCount else {
+            return .tooLarge
+        }
+
+        return byteCount == imageByteCount && imageByteCount > 0 ? nil : .incomplete
+    }
+
     /// Writes the program to `encoder`.
     func encode(into encoder: inout ObjectEncoder) {
         encoder.write(name)

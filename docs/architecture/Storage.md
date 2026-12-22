@@ -31,8 +31,15 @@ when it bears the mark of a new extent. The storage domain sends one `StorageFin
 summary and `about` show it in a `Data disk` row: `Store, 3 MiB`, `No store`, `Unusable`
 or `Timeout`. The reason is on the domain's serial line. A machine without a data disk has no row.
 
-Nobody holds a right to this store yet, so both domains end before the prompt appears.
-A disk that does not answer within three seconds is stopped and the system starts without it.
+The one right to this store belongs to the [programs domain](Domains.md#installed-programs). It
+reads the collection `programs` and writes nothing. The three domains live until `shutdown`
+([InstalledPrograms](../../System/Programs/InstalledPrograms.swift)). Then the programs domain is asked no
+more and ends, the storage domain has no client left, and the disk domain nobody that asks it. A disk
+that keeps them waiting for three seconds has them stopped instead. The last line about the disk says whether
+every page, slot and thread stack came back.
+
+A disk without a usable store, or one that does not answer within three seconds, has its domains ended before
+the prompt appears. The system then has no installed programs.
 
 ### Installing programs
 
@@ -63,7 +70,10 @@ It reads and writes only the blocks the engine asks for. The size of the image d
   for about 500 programs.
 
 The tool locks the image while it has it open, which QEMU does not notice. Never install on the image of a
-running machine: both would publish over each other's store. The system does not start installed programs yet.
+running machine: both would publish over each other's store.
+
+`make run-uefi DATA_DISK=build/programs.img` boots a system that lists `stamp` in `help` and runs it. What happens
+between the name and the first instruction is in [Installed programs](Domains.md#installed-programs).
 
 ## The disk
 

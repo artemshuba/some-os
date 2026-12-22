@@ -355,7 +355,9 @@ enum ShellCheck {
         let stages = grants.map { grant in
             guard let words = BoxArguments([grant.entry.name]) else { panic("no words for a stage") }
             let streams = [ConsoleChannel(name: grant.name), ConsoleChannel(name: grant.name)]
-            return ProgramGroup.Stage(grant: grant, words: words, capabilities: streams.map { .console($0) })
+            return ProgramGroup.Stage(
+                name: grant.name, image: LaunchImage(.bundled(grant.program)), words: words,
+                capabilities: streams.map { .console($0) })
         }
         return ProgramGroup(starting: stages).join()
     }

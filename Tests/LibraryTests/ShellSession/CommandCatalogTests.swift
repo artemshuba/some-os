@@ -39,7 +39,6 @@ struct CommandCatalogTests {
         let commands = try Self.commands()
         let listed = try Self.listedVariables()
 
-        #expect(listed.count <= ShellLimits.catalogEntryCount)
         #expect(listed.sorted() == commands.map(\.variable).sorted())
         #expect(Set(commands.map(\.name)).count == commands.count)
     }

@@ -88,7 +88,7 @@ without a block device: any of the disks could then be the boot disk. The `virti
 
 `KernelMain` starts the heap, scheduler, executor and domain services and checks that every
 started CPU ticks. The [interactive profile](../../System/Profiles/Interactive.swift)
-takes the serial console, starts the optional keyboard, looks at the
+takes the serial console, starts the optional keyboard, opens the store on the
 [data disk](Storage.md#the-data-disk-of-the-interactive-system), then connects the display,
 compositor and terminal if a GPU is present. The guarded image emits its three
 heartbeats before display startup. [BootSession](../../System/Sessions/BootSession.swift)
@@ -108,7 +108,7 @@ the keyboard supervisor before the profile asks PSCI to power off. Serial remain
 available through cleanup. The [foreground application](Domains.md#foreground-applications)
 `version` prints the short banner and exits.
 Unknown input leaves a fresh prompt. The [graphical terminal](Display.md#graphical-terminal)
-shows the same facts with a text logo. Early diagnostic lines stay on serial. The store partition remains future work.
+shows the same facts with a text logo. Early diagnostic lines stay on serial. The store on a data disk stays open until `shutdown`, which ends its domains before power-off.
 
 See [Keyboard input](Drivers.md#keyboard-input) for VirtIO detection, key events
 and the interaction between the two input sources.

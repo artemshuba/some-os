@@ -34,9 +34,8 @@ final class StorageLives {
     /// The account of each life started, in order.
     private(set) var accounts: [PageAccount] = []
 
-    /// What the last life to say so found on the disk; nil when every life ended before. Complete once the
-    /// supervisor let the domain go.
-    private(set) var finding: StorageFinding?
+    /// What the last life to say so found on the disk, as far as it was asked for.
+    private var finding: StorageFinding?
 
     /// The first of the disk's 4 KiB blocks that are the store's.
     private let firstBlock: Int
@@ -59,6 +58,12 @@ final class StorageLives {
 
     /// Where the disk domain is asked, until the supervisor lets the domain go.
     private var disk: Sender<BlockRequest>?
+
+    /// What the last life to say so found on the disk, which may still run; nil when none has said it yet.
+    var currentFinding: StorageFinding? {
+        takeFinding()
+        return finding
+    }
 
     /// The lives of a storage domain that keeps its store from block `firstBlock` on of the disk it asks on
     /// `disk`, or makes it there when `mayMakeStore` is true, each serving `rights` and `inspection`, the

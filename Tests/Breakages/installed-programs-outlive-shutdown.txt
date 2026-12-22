@@ -1,0 +1,9 @@
+why: The machine powers off with the domains of the data disk running, and what they hold is never given back.
+file: System/Profiles/Interactive.swift
+build: efi-kernel
+test: test-installed-programs
+sign: installed programs: at shutdown:
+--- old
+        let diskStopped = dataDisk.programs?.stop(within: DataDisk.limitTicks, writingTo: &console)
+--- new
+        let diskStopped: InstalledPrograms.Shutdown? = nil

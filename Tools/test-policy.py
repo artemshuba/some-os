@@ -278,7 +278,8 @@ def select(inventory, paths, recipes, phase="merge", root=".", evidence=None):
         targets.discard("test-console-host")
     if "test-uefi-kernel" in targets:
         targets -= inventory["PRODUCT"]
-    targets.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-console-host"})
+    targets.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk",
+                               "test-installed-programs", "test-console-host"})
     ordered = [t for t in (*guests, "test-selection", "test-build-system") if t in targets]
     if set(ordered) != targets:
         raise ValueError(f"unregistered targets: {targets - set(ordered)}")

@@ -1,0 +1,9 @@
+why: What a data disk has runs in every session, also in one whose profile does not launch installed programs.
+file: System/Sessions/ShellRights.swift
+build: selftest-kernel-console-writers
+test: test-console-writers
+sign: a session's profile did not decide about an installed program
+--- old
+        guard launchesInstalled else {
+--- new
+        guard launchesInstalled || position >= 0 else {

@@ -31,9 +31,11 @@ GUESTS = {
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
     "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2, "test-data-disk": 6,
+    "test-installed-programs": 6,
     "test-site": 1, "test-uefi": 15, "test-uefi-direct": 1,
 }
-PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk", "test-site"}
+PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk",
+           "test-installed-programs", "test-site"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
 
@@ -56,16 +58,17 @@ DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Bu
 # Preserve direct-before-firmware execution order.
 GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
           **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session", "test-data-disk",
-                                    "test-site", "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
+                                    "test-installed-programs", "test-site", "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
 # Five boots per entry path and one incompatible note. Neither aggregate runs this mixed suite.
 GUESTS["test-image-extent"] = 11
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
 RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-data-disk",
-                                         "test-site", "test-uefi", "test-uefi-direct"}
+                                         "test-installed-programs", "test-site", "test-uefi", "test-uefi-direct"}
 DOMAIN = {"test-fixture", "test-hosted-seam"}
 CONSOLE = {"test-console-host", "test-terminal"}
-STORE = DOMAIN | {"test-host", "test-store-images", "test-program-disk", "test-boot", "test-data-disk", *STORAGE}
+STORE = DOMAIN | {"test-host", "test-store-images", "test-program-disk", "test-boot", "test-data-disk",
+                  "test-installed-programs", *STORAGE}
 DISPLAY = DOMAIN | {"test-boot", "test-display", "test-display-refused", "test-short-replies"}
 FALLBACK = "Shared code or unknown path"
 
@@ -104,10 +107,12 @@ RULES = {
     "Image extent fixtures": {"test-image-extent"},
     "Storage": STORE,
     "Block device and storage": STORE | {"test-disk-departures", "test-short-replies"},
-    "Data disk": {"test-hosted-seam", "test-data-disk"},
+    "Data disk": {"test-hosted-seam", "test-data-disk", "test-installed-programs"},
+    "Data disk test": {"test-data-disk", "test-installed-programs"},
     # The host's tool and what it installs. The lists it writes are the guest's to read.
-    "Program disk": {"test-host", "test-program-disk"},
-    "Program library": DOMAIN | {"test-host", "test-program-disk"},
+    "Program disk": {"test-host", "test-program-disk", "test-installed-programs"},
+    "Program library": DOMAIN | {"test-host", "test-program-disk", "test-data-disk", "test-installed-programs"},
+    "Installed programs test": {"test-installed-programs"},
     "Disk refusal checks": {"test-harness", "test-unfit-disks"},
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
     "Wake latency": {"test-wake-latency"},
@@ -154,7 +159,10 @@ def classify(path):
     if path.startswith(("Libraries/ShellSyntax/", "Protocols/ShellSession/", "Domains/Services/Shell/")) or path in (
         "System/Sessions/ShellHost.swift", "System/Sessions/ShellEndpoint.swift", "System/Sessions/ShellRights.swift",
         "System/Sessions/ShellAdmission.swift", "System/Sessions/ShellProgram.swift", "System/Sessions/LaunchDecision.swift",
-        "System/Sessions/ShellResult+DomainEnd.swift",
+        "System/Sessions/ShellResult+DomainEnd.swift", "System/Sessions/ShellHost+DataDisk.swift",
+        "System/Sessions/InstalledLaunch.swift", "System/Sessions/LaunchImage.swift",
+        "System/Sessions/PendingRequest.swift", "System/Sessions/PreparedStage.swift",
+        "System/Sessions/ProgramRefusal+Reason.swift",
         "Tests/Build/Rejected/Domain/ShellOpensConsole.swift",
     ):
         return "Shell"
@@ -253,10 +261,15 @@ def classify(path):
         return "Storage traces"
     if path.startswith(("Tools/ProgramDisk/", "Tests/ToolTests/", "Tests/Guest/Installed/")):
         return "Program disk"
-    if path.startswith(("Protocols/ProgramLibrary/", "Tests/LibraryTests/ProgramLibrary/")):
+    if path.startswith(("Protocols/ProgramLibrary/", "Domains/Services/Programs/", "System/Programs/",
+                        "Tests/LibraryTests/ProgramLibrary/")):
         return "Program library"
-    if path in ("System/Startup/DataDisk.swift", "Tests/UEFI/data-disk.py"):
+    if path == "System/Startup/DataDisk.swift":
         return "Data disk"
+    if path == "Tests/UEFI/data-disk.py":
+        return "Data disk test"
+    if path == "Tests/UEFI/installed-programs.py":
+        return "Installed programs test"
     if path.startswith(("Domains/Services/Storage/", "System/Storage/",
                         "Tests/Guest/Domains/Author/", "Tests/Guest/Domains/Reader/",
                         "Tests/Guest/Domains/Hoarder/", "Tests/Guest/Domains/Inspector/",
@@ -464,8 +477,8 @@ def plan(paths, recipes=frozenset(), covered=frozenset()):
         selected -= PRODUCT
     # The loader runs its own keyboard and terminal rules. Likewise the
     # unfiltered host suite never executes the console filter in the root file.
-    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-site",
-                               "test-console-host"})
+    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk",
+                               "test-installed-programs", "test-site", "test-console-host"})
     ordered = [target for target in GUESTS if target in selected]
     if set(ordered) != selected:
         raise ValueError("a selected target has no entry in the test inventory")

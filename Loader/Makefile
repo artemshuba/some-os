@@ -58,7 +58,7 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-installed-programs test-site
 
 .PHONY: test-session
 test-session: $(APP)
@@ -68,6 +68,11 @@ test-session: $(APP)
 # A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.
 test-data-disk: $(APP) $(OUT)/UNNAMED_DISK/BOOTAA64.EFI
 	python3 -I Tests/UEFI/data-disk.py $(OUT) $(PRODUCT) build/data-disk/empty.img
+
+# Programs that no kernel carries, from the disks the root Makefile installed them on.
+.PHONY: test-installed-programs
+test-installed-programs: $(APP)
+	python3 -I Tests/UEFI/installed-programs.py $(APP) $(PRODUCT) build/installed-programs
 
 # The web site of the product's test build, over QEMU's user network.
 .PHONY: test-site

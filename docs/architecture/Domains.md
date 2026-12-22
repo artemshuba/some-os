@@ -81,8 +81,54 @@ even if the supervisor signals stop.
    been returned, the session reports any failure and Shell requests the next prompt.
 
 The shell runs one launch at a time: a single command, or several
-[joined by bars](#commands-joined-by-bars). Programs have no separate on-disk files yet. All
-program images live in the read-only bundle.
+[joined by bars](#commands-joined-by-bars). The images of the shipped programs live in the read-only
+bundle. Others come from a [data disk](#installed-programs).
+
+### Installed programs
+
+A program on the [data disk](Storage.md#installing-programs) runs in a box like a shipped one: the same
+loader, the same handles, the same checks. Three parts take part, and none can do another's work:
+
+| Part | What it holds | What it decides |
+| --- | --- | --- |
+| [Programs](../../Domains/Services/Programs/), a typed domain | A read-only right to one collection of the store, and an allowance of pages | Whether the bytes on the disk are the ones listed |
+| [ShellRights](../../System/Sessions/ShellRights.swift), in the session | The profile's `launchesInstalled` | Whether this session may run what is installed. The console's may, the desktop's window may not |
+| [HardwareDomain](../../Kernel/Core/Domains/HardwareDomain.swift), in the kernel | The pages of the image | Whether they are a program a box can load |
+
+Installing a program thus gives nobody a right to run it. The store right finds it, the profile permits it.
+
+1. The session looks each name of a request up in its own catalog first. A shipped command always wins. A program
+   installed under its name shows as `(installed, hidden)` in `help` and is never started.
+2. For the other names it asks the programs domain over [ProgramLibrary](../../Protocols/ProgramLibrary/).
+   [InstalledLaunch](../../System/Sessions/InstalledLaunch.swift) then decides on the whole request, with the rules
+   of the table below.
+3. It fetches the image of every installed stage before the first box is made. All programs of a line start, or none.
+   The programs domain reads the list and the image from one snapshot of the store. An image
+   whose listed size is above 256 KiB, the page frames of a box, is refused before a byte is read. After
+   reading, the size and the SHA-256 must be the listed ones.
+4. The image's pages move to the session and from there to the kernel, uncopied. The kernel parses them as
+   it parses a bundled ELF file, copies the segments into the box and gives the pages back before the program runs.
+
+The session never waits for the disk. It takes one [step](../../System/Sessions/ShellHost+DataDisk.swift) per turn
+and reads the console in between, so Ctrl+C ends a launch from a disk that stopped answering. The late answer
+finds its channel closed, and its pages go back.
+
+| What is wrong | What the user reads |
+| --- | --- |
+| The image is absent, or has another size or other bytes than listed | `stamp: not started: image is incomplete` |
+| No box could hold it | `stamp: not started: image is too large` |
+| The program was removed between the decision and the reading | `stamp: not started: not installed` |
+| There are no pages for it | `stamp: not started: no memory for the image` |
+| The store or its domains are gone | `stamp: not started: the data disk cannot be read` |
+| The bytes are the listed ones and no program | `stamp: not started: not an ELF file`, or another reason of the ELF reader |
+
+The allowance has room for four of the largest images, one for each command a line may join, and for one
+transfer. With room for fewer, a line of installed programs could wait for its own pages. It is a limit: only
+images on their way to a box take pages.
+
+The programs domain has no supervisor. After a fault in it nothing installed can be started until the next boot.
+The storage domain below it restarts, and the programs domain asks the new life again. The digest finds
+damage, not intent: who may write the disk chooses what is on it.
 
 ### The catalog and what becomes of a launch
 
@@ -90,9 +136,10 @@ program images live in the read-only bundle.
 its name, what it does and whether it reads input. `help` is built from that list. The
 interpreter asks for one entry at a time by position and gets a
 [value of fixed size](../../Protocols/ShellSession/ShellCatalogEntry.swift), or nil past the end.
-A catalog holds at most 16 commands, with names up to 32 bytes and descriptions up to 48, all
-printable ASCII. `CommandCatalogTests` compares the commands with the program inventory on the
-host and rejects a second name, a name the interpreter keeps for itself and a text over its limit.
+Names have up to 32 bytes and descriptions up to 48, all printable ASCII. `CommandCatalogTests`
+compares the commands with the program inventory on the host and rejects a second name, a name the
+interpreter keeps for itself and a text over its limit. The installed programs follow the
+shipped commands in the same list, each with a mark after its description.
 
 Being in the catalog, in the image and in a session's rights are three separate things, and each
 can stop a launch:
@@ -100,7 +147,7 @@ can stop a launch:
 | What the session finds, in this order | What the interpreter gets | What the user reads |
 | --- | --- | --- |
 | The request's framing or a limit is broken | `invalid` | `Invalid command.` |
-| The catalog has no such name. A program the image carries for tests is no exception | `unknown` | `Unknown command. Type help for commands.` |
+| Neither the catalog nor the data disk has such a name. A program the image carries for tests is no exception | `unknown` | `Unknown command. Type help for commands.` |
 | This session may not launch it, or has started a program for this batch already | `refused` | `Permission denied.` |
 | The image does not carry its program | `unavailable` | `This system does not carry the command.` |
 | It follows a bar, and reads no input | `takesNoInput` | `Takes no input from a bar.` |

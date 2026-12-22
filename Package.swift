@@ -156,6 +156,7 @@ let package = Package(
             name: "ProgramLibrary",
             dependencies: ["StoreFormat"],
             path: "Protocols/ProgramLibrary",
+            exclude: ["ProgramReply.swift", "ProgramRequest.swift"],
             swiftSettings: [
                 .strictMemorySafety(),
                 .treatWarning("StrictMemorySafety", as: .error),

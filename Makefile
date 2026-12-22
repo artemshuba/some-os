@@ -219,7 +219,10 @@ EFI_CORE_SOURCES := $(COMMON_CORE_SOURCES) $(EFI_PROFILE) \
 	System/Startup/GraphicalOutput.swift \
 	System/Sessions/BootSession.swift System/Sessions/ForegroundProgram.swift \
 	System/Sessions/KeyboardInput.swift System/Sessions/ProgramGroup.swift System/Sessions/ShellAdmission.swift \
-	System/Sessions/ShellEndpoint.swift System/Sessions/ShellHost.swift
+	System/Sessions/ShellEndpoint.swift System/Sessions/ShellHost.swift System/Sessions/ShellHost+DataDisk.swift \
+	System/Sessions/InstalledLaunch.swift System/Sessions/LaunchImage.swift System/Sessions/PendingRequest.swift \
+	System/Sessions/PreparedStage.swift System/Sessions/ProgramRefusal+Reason.swift \
+	$(sort $(wildcard System/Programs/*.swift))
 CORE_SOURCES := $(if $(EFI_KERNEL_BUILD),$(EFI_CORE_SOURCES),$(DIRECT_CORE_SOURCES))
 ASSEMBLY_SOURCES := $(shell find Kernel/Arch/aarch64 -name '*.S' 2>/dev/null | sort)
 ARCH_HEADERS := $(ARCH_INCLUDE_DIR)/ArchAssembly.h $(ARCH_INCLUDE_DIR)/BoxFrame.h $(ARCH_INCLUDE_DIR)/BundleTable.h \
@@ -524,7 +527,7 @@ session-kernel:
 	python3 -I $(BUNDLE_CHECK) swift-apps build/session
 	python3 -I $(CORE_INPUTS_CHECK) session build/session
 
-test-uefi-kernel: session-kernel data-disk-store site-kernel
+test-uefi-kernel: session-kernel data-disk-store installed-program-disks site-kernel
 
 # test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
 # stack, and launches a command with none free.
@@ -540,6 +543,31 @@ data-disk-store: check-tools
 
 # test-data-disk: boots the interactive kernel with a second disk, before and after the boot disk.
 test-data-disk: efi-kernel data-disk-store
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+INSTALLED_TEST_DIR := build/installed-programs
+
+.PHONY: installed-program-disks test-installed-programs
+# installed-program-disks: installs `stamp` on three data disks, after the EFI kernel was built: a build of it on each
+# of two, and on the third its first build under several names, with a defect in most.
+installed-program-disks: efi-kernel | check-tools
+	@rm -rf $(INSTALLED_TEST_DIR)
+	@mkdir -p $(INSTALLED_TEST_DIR)
+	set -e; for build in 2-two 1-one; do \
+		$(MAKE) --no-print-directory program-disk PROGRAMS=stamp STAMP=$${build%-*} PROGRAM_DISK_SIZE=$(TEST_DISK_SIZE) \
+			PROGRAM_DISK_IMAGE=$(INSTALLED_TEST_DIR)/$${build#*-}.img; \
+		cp $(INSTALLED_DIR)/stamp.elf $(INSTALLED_TEST_DIR)/stamp-$${build%-*}.elf; \
+	done
+	cp $(INSTALLED_TEST_DIR)/one.img $(INSTALLED_TEST_DIR)/refused.img
+	set -e; install() { name=$$1; shift; $(PROGRAM_DISK_TOOL) install $(INSTALLED_TEST_DIR)/refused.img $$name \
+			$(INSTALLED_TEST_DIR)/stamp-1.elf --description '$(INSTALLED_DESCRIPTION_stamp)' "$$@"; }; \
+		install version; install sink --reads-input; \
+		install missing --defect missing-image; install short --defect short-image; \
+		install wrong --reads-input --defect wrong-digest; install damaged --defect damaged-program; \
+		install large --defect oversized-image
+
+# test-installed-programs: runs programs from a data disk on a kernel that does not carry them, and refuses broken ones.
+test-installed-programs: efi-kernel installed-program-disks
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 .PHONY: site-kernel test-site

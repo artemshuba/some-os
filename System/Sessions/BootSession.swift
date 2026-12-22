@@ -82,6 +82,13 @@ struct BootSession: ~Copyable, ByteSink {
         append(byte)
     }
 
+    /// Writes each of `bytes`.
+    mutating func write(_ bytes: [UInt8]) {
+        for byte in bytes {
+            write(byte)
+        }
+    }
+
     /// Mark the next run of bytes with its semantic role.
     mutating func begin(_ kind: TerminalPacket.Kind) {
         if packet.count > 0 { send(present: false) }

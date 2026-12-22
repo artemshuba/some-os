@@ -1,0 +1,9 @@
+why: An image whose bytes are not the ones the list has a digest of reaches a box and runs.
+file: Domains/Services/Programs/ProgramShelf.swift
+build: efi-kernel
+test: test-installed-programs
+sign: installed programs: wrong:
+--- old
+        guard hash.finish() == program.imageDigest else {
+--- new
+        guard hash.finish() == program.imageDigest || byteCount > 0 else {

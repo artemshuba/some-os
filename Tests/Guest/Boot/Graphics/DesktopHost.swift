@@ -130,11 +130,14 @@
                 result = .done
             case .launch(let request):
                 switch rights.decision(on: request) {
-                case .granted(let stages) where stages.count == 1:
-                    result = launch(stages[0].grant, with: stages[0].words)
-                case .granted:
-                    // A window grants no program that reads, so no second stage can be granted.
-                    result = .refused
+                case .granted(let stages):
+                    // A window grants no program that reads, so no second stage can be granted, and has no data
+                    // disk to find another program on.
+                    if stages.count == 1, case .shipped(let command) = stages[0].program {
+                        result = launch(command, with: stages[0].words)
+                    } else {
+                        result = .refused
+                    }
                 case .refused(let reason, let stage?):
                     _ = replies.sendWithoutWaiting(.stageRefusal(reason, stage: stage))
                     return

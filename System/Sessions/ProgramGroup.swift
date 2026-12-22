@@ -11,10 +11,13 @@ import Support
 struct ProgramGroup: ~Copyable {
     /// What one box of the group runs, and what it is handed.
     struct Stage {
-        let grant: ShellProgram
+        /// The name of the box and its thread.
+        let name: StaticString
+
+        let image: LaunchImage
         let words: BoxArguments
 
-        /// The box's handles from 1, as ``HardwareDomain/start(_:running:argument:words:handing:)`` takes
+        /// The box's handles from 1, as ``HardwareDomain/start(_:loading:argument:words:handing:)`` takes
         /// them.
         let capabilities: [Capability?]
     }
@@ -34,7 +37,7 @@ struct ProgramGroup: ~Copyable {
         for stage in stages.reversed() {
             started.append(
                 HardwareDomain.start(
-                    stage.grant.name, running: stage.grant.program, words: stage.words,
+                    stage.name, loading: stage.image.take(), words: stage.words,
                     handing: stage.capabilities))
         }
 

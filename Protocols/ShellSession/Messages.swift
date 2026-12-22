@@ -5,9 +5,6 @@ public enum ShellLimits {
 
     /// The session drains replies while the interpreter is processing the batch.
     public static let outbox = 16
-
-    /// How many commands a session's catalog may list.
-    public static let catalogEntryCount = 16
 }
 
 /// A by-value input batch or run of output bytes. No arena storage crosses domains.
@@ -38,7 +35,8 @@ public struct ShellBytes: BitwiseCopyable, Sendable {
 public enum ShellOperation: BitwiseCopyable, Sendable {
     case summary
 
-    /// The command at this position of the session's catalog, for `help`. The answer is a
+    /// The command at this position of the session's catalog, the installed programs after the system's own, for
+    /// `help`. The answer is a
     /// ``ShellInput/catalogEntry(_:)``, not a completion.
     case catalogEntry(Int)
     case launch(ShellLaunch)

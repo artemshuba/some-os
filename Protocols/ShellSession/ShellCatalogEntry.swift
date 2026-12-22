@@ -3,8 +3,22 @@ import ShellSyntax
 /// One command of the session's catalog as `help` shows it: its name and what it does, in a value of
 /// fixed size. It says nothing of whether this session may launch the command.
 public struct ShellCatalogEntry: BitwiseCopyable, Sendable {
+    /// Where the command's program comes from.
+    public enum Origin: BitwiseCopyable, Sendable {
+        /// The system carries it.
+        case shipped
+
+        /// It is installed on the data disk.
+        case installed
+
+        /// It is installed under the name of a command the system carries, which is the one that runs.
+        case hidden
+    }
+
     /// The longest description, in bytes.
     public static let descriptionByteCount = 48
+
+    public let origin: Origin
 
     /// The name and the description right after it, and zeroes after both.
     ///
@@ -26,12 +40,14 @@ public struct ShellCatalogEntry: BitwiseCopyable, Sendable {
     }
 
     /// Nil when the name or the description is empty, too long or not printable ASCII.
-    public init?(name: [UInt8], description: [UInt8]) {
+    public init?(name: [UInt8], description: [UInt8], origin: Origin = .shipped) {
         guard (1...CommandLimits.nameByteCount).contains(name.count),
             (1...Self.descriptionByteCount).contains(description.count)
         else {
             return nil
         }
+
+        self.origin = origin
 
         for (index, byte) in (name + description).enumerated() {
             guard CommandLimits.isPrintable(byte) else {

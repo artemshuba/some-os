@@ -1,0 +1,9 @@
+why: Ctrl+C is not looked at while the data disk is asked, so a disk that stops answering takes the shell with it.
+file: System/Sessions/ShellHost+DataDisk.swift
+build: efi-kernel
+test: test-installed-programs
+sign: installed programs: waiting for
+--- old
+        if typeahead.first == Typeahead.interrupt {
+--- new
+        if typeahead.first == Typeahead.interrupt, typeahead.count < 0 {

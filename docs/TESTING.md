@@ -67,14 +67,14 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | Other console strike or text logo | Text rendering and EFI terminal | 8 |
 | Terminal domain | Text rendering, EFI terminal and session lifetime | 10 |
 | Keyboard layout or keyboard domain | Input, pointer, desktop, EFI terminal and session lifetime | 24 |
-| Kernel console session | Console host suites and all EFI product tests | 27 |
-| Display driver or screen protocol | Normal boot, direct display, graphics, layers, pointer, desktop, short replies and EFI product tests | 48 |
+| Kernel console session | Console host suites and all EFI product tests | 33 |
+| Display driver or screen protocol | Normal boot, direct display, graphics, layers, pointer, desktop, short replies and EFI product tests | 54 |
 | Network link, Ethernet, TCP and IPv4 service | Host logic, four direct network boots and the EFI site | 5 |
 | HTTP library | Host tests, module checks and the EFI site | 1 |
 | Shared VirtIO transport | Full direct and EFI suites | See `make test-plan` |
-| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and EFI product tests | 29 |
-| Program disk tool or an installed program | Lint, host tests and `test-program-disk` | 0 |
-| Storage engine | Full direct integration boot and storage tests | 28 |
+| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and EFI product tests | 35 |
+| Program disk tool or an installed program | Lint, host tests, `test-program-disk` and `test-installed-programs` | 6 |
+| Storage engine | Full direct integration boot, storage tests, the data disk and installed programs | 40 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
 | Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | See `make test-plan` |
@@ -232,7 +232,8 @@ refusal and the first group may grow the kernel heap, for a table the kernel kee
 web server and the network driver, to the stop at `shutdown`.
 
 Run `make test-uefi-kernel` separately from the direct suite. It includes
-`test-keyboard`, `test-terminal`, `test-session`, `test-data-disk` and `test-site`.
+`test-keyboard`, `test-terminal`, `test-session`, `test-data-disk`,
+`test-installed-programs` and `test-site`.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
 record beside each `Core` object. Both the compiler arguments and the hashed dependencies
@@ -270,6 +271,20 @@ the kernel with no disk. Both disks' digests must stay the same in every boot. I
 [a disk granted beside an unnamed one](../Tests/Breakages/unnamed-boot-disk-is-granted.txt) and
 [a store made unasked](../Tests/Breakages/data-disk-is-formatted.txt). Host tests cover the loader's reading of the
 device path (`DevicePathNodeTests`, in `make test-uefi`).
+
+`make test-installed-programs` runs `stamp`, which no kernel carries, on one build of the interactive
+kernel. Two disks have two builds of it, and each must print its own number. A third has it under several names, most
+with a defect the host's tool makes for tests: no image, a short one, another byte, no ELF file, one byte too many.
+Each must be refused with its reason, and a sound program must run after it. A line of several programs
+must start whole or not at all. The refusal of a second image is repeated more often than the programs
+domain has pages for, so a kept image shows. In the fourth boot QEMU stops the disk's traffic while the system
+runs. Ctrl+C must bring the prompt back from `help` and from a launch, the program must run once the disk answers again, and
+`shutdown` must end the domains of a disk that does not. Two more boots have no data disk and one without a
+store: `stamp` is then unknown. Every boot with a store must end with all pages, slots and stacks returned and
+both disks unchanged. It catches [an image that is not checked](../Tests/Breakages/installed-image-skips-digest.txt),
+[domains left running at power-off](../Tests/Breakages/installed-programs-outlive-shutdown.txt) and
+[a shell that waits for the disk](../Tests/Breakages/stalled-disk-holds-the-shell.txt).
+`make test-console-writers` checks that [the profile decides](../Tests/Breakages/installed-launch-ignores-profile.txt).
 
 Run `make test-image-extent` when changing the early image mapping or the EFI slot.
 It relinks the same objects into disposable kernels for direct and EFI entry. Each profile

@@ -31,7 +31,8 @@ public struct StorageGrant: ~Copyable, Sendable {
     /// right, and none gives one.
     public let inspectors: Receiver<Receiver<InspectionRequest>>
 
-    /// Where it says what it found on the disk, once, before it serves anybody.
+    /// Where it says what it found on the disk, once, before it serves anybody and after its line about it: whoever
+    /// hears of the store can show the line.
     public let findings: Sender<StorageFinding>
 
     /// Where in its first commit, or in making room, it faults on purpose; nil for a life that does not.

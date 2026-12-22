@@ -31,6 +31,9 @@ struct ForegroundProgram: ~Copyable {
     /// The life that asked for the program, and the only one that gets its result.
     let endpoint: ShellEndpoint
 
+    /// The name the user typed for each stage, in their order.
+    private let names: [[UInt8]]
+
     /// The boxes of the launch.
     private let group: ProgramGroup
 
@@ -66,24 +69,25 @@ struct ForegroundProgram: ~Copyable {
 
     /// Each program receives the words of its command line, its output at handle 1, its diagnostics at
     /// handle 2 and its input at handle 3: a pipe from the program before it, or, for the first one, the
-    /// console's input when the catalog says it reads. Every pipe and channel is made before any box.
-    init(_ stages: [LaunchDecision.Stage], for endpoint: ShellEndpoint) {
+    /// console's input when it is a program that reads. Every pipe and channel is made before any box.
+    init(_ stages: [PreparedStage], for endpoint: ShellEndpoint) {
         let last = stages.count - 1
-        let output = ConsoleChannel(name: stages[last].grant.name)
-        let diagnostics = stages.map { ConsoleChannel(name: $0.grant.name) }
+        let output = ConsoleChannel(name: stages[last].boxName)
+        let diagnostics = stages.map { ConsoleChannel(name: $0.boxName) }
         let pipes = (0..<last).map { _ in BytePipe() }
-        let input = stages[0].grant.readsInput ? ConsoleInput() : nil
+        let input = stages[0].readsInput ? ConsoleInput() : nil
 
         let handed = stages.indices.map { position in
             let writing: Capability = position == last ? .console(output) : .pipeWriter(pipes[position])
             let reading: Capability? = position == 0 ? input.map { .input($0) } : .pipeReader(pipes[position - 1])
 
             return ProgramGroup.Stage(
-                grant: stages[position].grant, words: stages[position].words,
+                name: stages[position].boxName, image: stages[position].image, words: stages[position].words,
                 capabilities: [writing, .console(diagnostics[position]), reading])
         }
 
         self.endpoint = endpoint
+        names = stages.map { $0.name }
         self.output = output
         self.diagnostics = diagnostics
         self.pipes = pipes
@@ -144,14 +148,14 @@ struct ForegroundProgram: ~Copyable {
         endLine(on: &console)
         let endpoint = endpoint
         let wasInterrupted = wasInterrupted
-        let boxes = group.boxes
+        let names = names
         let pipes = pipes
         let endings = Self.excusing(group.join(), writingTo: pipes)
         endpoint.programs = []
 
         // With the life that asked for the program gone, nobody waits to hear of it.
         if endpoint.isLive {
-            Self.tell(endings, of: boxes, on: &console)
+            Self.tell(endings, of: names, on: &console)
         }
 
         return Self.outcome(of: endings, wasInterrupted: wasInterrupted)
@@ -174,10 +178,11 @@ struct ForegroundProgram: ~Copyable {
         }
     }
 
-    /// Writes a line for each box that ended in a way worth telling, in the order of the stages.
-    private static func tell(_ endings: [DomainEnd], of boxes: [HardwareDomain], on console: inout BootSession) {
-        for (box, ending) in zip(boxes, endings) where isWorthTelling(ShellResult(ending)) {
-            console.write(box.name)
+    /// Writes a line for each box that ended in a way worth telling, in the order of the stages, which `names` are
+    /// the names of.
+    private static func tell(_ endings: [DomainEnd], of names: [[UInt8]], on console: inout BootSession) {
+        for (name, ending) in zip(names, endings) where isWorthTelling(ShellResult(ending)) {
+            console.write(name)
             console.write(": ")
             ending.write(to: &console)
             console.write("\n")
