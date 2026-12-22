@@ -8,6 +8,8 @@ name, banner, prompt, fixture = (product[key] for key in ("name", "banner", "pro
 summary = banner + "\nKeyboard: Serial only"
 boot = "\n".join([fixture["APPLICATION"], fixture["LOADED"], f"{name}: running on aarch64 at EL1",
                   f"{name}: translation on:", f"{name}: page frames:", f"{name}: timer interrupt",
+                  f"{name}: virtio: entropy at 0x000000000a003e00, block at none, gpu at none, "
+                  "boot disk at 0x000000000a003c00",
                   f"{name}: cpus: 2 started, each ticking on its own timer", f"{name}: scheduler online",
                   summary, "Type help for commands.", prompt])
 replies = {
