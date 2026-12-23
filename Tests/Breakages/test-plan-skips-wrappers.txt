@@ -5,5 +5,5 @@ test: test-selection
 sign: FAIL: test_aggregate_must_invoke_the_changed_rule
 --- old
     selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-site",
-                               "test-site-publication", "test-site-publisher", "test-console-host"})
+                               "test-site-publication", "test-site-publisher", "test-site-faults", "test-console-host"})
 --- new

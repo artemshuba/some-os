@@ -576,6 +576,12 @@ test-site-publication: site-kernel site-store
 test-site-publisher: efi-kernel site-store
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
+.PHONY: test-site-faults
+# test-site-faults: breaks the storage domain, the publisher and the network driver around publications, leaves slow
+# clients to the site and cuts the power, on one disk.
+test-site-faults: site-kernel site-store
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
 .PHONY: site-disk run-site
 # site-disk: makes the data disk that keeps published sites, unless it is there. Removing it loses them.
 site-disk:

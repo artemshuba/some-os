@@ -86,6 +86,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make test-site` | Serves the product's web site to a host client, through faults of the web server and the network driver, and stops it at `shutdown`. |
 | `make test-site-publication` | Serves the site published in the store of a data disk, through faults of the storage domain, the web server and the network driver and a restart. |
 | `make test-site-publisher` | Publishes sites to the running product and goes back to earlier ones while clients read, and restarts it with the same disk. |
+| `make test-site-faults` | Faults the storage domain, the publisher and the network driver around publications, leaves slow clients to the site and cuts the power, on one disk. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected PHASE=dev` | Run development checks for the changed areas. Add `BASE=HEAD` for uncommitted edits only. |

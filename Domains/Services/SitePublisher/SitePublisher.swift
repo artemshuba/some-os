@@ -18,7 +18,8 @@ public enum SitePublisher: DomainProgram {
     /// How many connections the publisher serves at once: one that publishes, and one that is told so.
     public static let connectionLimit = 2
 
-    /// How many pages it needs beside those of its streams: a run of a file's bytes, and a manifest.
+    /// How many pages it needs beside those of its streams: a run of a file's bytes and a copy of it. A manifest,
+    /// which takes no more, is read before them and written after them.
     public static var storePages: Int { 2 * SiteUpdate.runPages }
 
     public static func run(_ grant: borrowing SitePublisherGrant) async {

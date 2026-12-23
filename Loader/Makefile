@@ -59,7 +59,7 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site test-site-publication test-site-publisher
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site test-site-publication test-site-publisher test-site-faults
 
 .PHONY: test-session
 test-session: $(APP)
@@ -79,6 +79,11 @@ test-site-publication: $(APP)
 .PHONY: test-site-publisher
 test-site-publisher: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/site-publisher.py $(APP) $(PRODUCT) build/site-store
+
+# Faults and slow clients around publications, by the test build.
+.PHONY: test-site-faults
+test-site-faults: $(APP)
+	python3 -I Tests/UEFI/site-faults.py $(APP) build/site/kernel.elf build/site-store
 
 .PHONY: test-data-disk
 # A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.

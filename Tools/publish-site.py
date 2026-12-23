@@ -97,17 +97,14 @@ def settled_state(port):
 def change(request, base, port):
     """Sends `request`, made for the revision `base`, and returns the number of the revision it became."""
     line = ask(request, port)
-    if line == "retry":
-        # The store made room meanwhile. Once is enough: a second time means that others take it.
-        line = ask(request, port)
     if (revision := number_in(line, "published")) is not None:
         return revision
     if line is not None and number_in(line, "unknown") is None:
-        raise PublisherError("the store has no room now" if line == "retry" else line)
+        raise PublisherError(line)
     # Nobody else changed the site from `base`: the guest would have refused one of the two.
     revision, _ = settled_state(port)
     if revision == base:
-        raise PublisherError("the connection broke, and nothing was published")
+        raise PublisherError("the change was interrupted, and nothing was published")
     return revision
 
 

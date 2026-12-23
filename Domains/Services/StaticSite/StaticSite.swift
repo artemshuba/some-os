@@ -10,6 +10,9 @@ import someOS
 public enum StaticSite: DomainProgram {
     public static let name: StaticString = "static site"
 
+    /// How many connections it serves at once.
+    public static let connectionLimit = 8
+
     /// How many pages one read of the store takes at most: the manifest is one object, and a file comes a piece
     /// at a time, each of 16 blocks of 4 KiB with what the store keeps beside it.
     public static let readPages = 16
@@ -27,10 +30,8 @@ public enum StaticSite: DomainProgram {
     /// senders that only the test build duplicates.
     private static let ownSlots = 10
 
-    /// How many slots the server needs to serve `connectionCount` connections at once.
-    public static func slotLimit(forConnections connectionCount: Int) -> Int {
-        ownSlots + connectionCount * slotsPerConnection
-    }
+    /// How many slots the server needs to serve all its connections at once.
+    public static var slotLimit: Int { ownSlots + connectionLimit * slotsPerConnection }
 
     public static func run(_ grant: borrowing StaticSiteGrant) async {
         guard let clock = try? await grant.clocks.receive() else {
@@ -60,11 +61,25 @@ public enum StaticSite: DomainProgram {
 
     /// Accepts the connections of `listener` until its service is gone, and serves each in a task of its
     /// own. Returns once all of them are over.
+    ///
+    /// The session of a client that left goes on until the store has answered it, while the connection's place is
+    /// free for the next client. So this counts the sessions itself: what the server may hold is enough for
+    /// ``connectionLimit`` of them, and a client that comes meanwhile waits for one to end.
     private static func serve(_ listener: inout StreamListener, tools: SiteTools) async {
-        await withDiscardingTaskGroup { group in
-            while let stream = await listener.next(on: tools.clock) {
+        await withTaskGroup(of: Void.self) { group in
+            var sessionCount = 0
+
+            while true {
+                if sessionCount == connectionLimit {
+                    _ = await group.next()
+                    sessionCount -= 1
+                }
+
+                guard let stream = await listener.next(on: tools.clock) else { return }
+
                 let session = SiteSession(stream, tools: tools)
                 group.addTask { await session.run() }
+                sessionCount += 1
             }
         }
     }

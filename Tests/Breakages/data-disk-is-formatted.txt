@@ -4,6 +4,6 @@ build: efi-kernel
 test: test-data-disk
 sign: data disk: the boot changed one
 --- old
-            over: port, from: firstBlock, mayMakeStore: false, serving: rights, faultingAt: fault)
+            over: port, from: firstBlock, mayMakeStore: false, serving: rights, faultingAt: faults)
 --- new
-            over: port, from: firstBlock, mayMakeStore: true, serving: rights, faultingAt: fault)
+            over: port, from: firstBlock, mayMakeStore: true, serving: rights, faultingAt: faults)

@@ -39,6 +39,14 @@ MOST_FILES, MOST_LIST = 170, 32_000
 # What a file of the list takes in a manifest beside its path and type (`SiteFile.fixedByteCount`).
 FIXED = 53
 
+# How many requests are timed.
+REQUESTS = 200
+MEBIBYTE = 1024 * 1024
+
+# The file of each site in the small store, and how many of them follow each other. The store holds on to the newest
+# revision and the one before while the next comes. Three such sites fit; a fourth has to wait for the oldest to go.
+CROWDED_BYTES, CROWDED = 500_000, 10
+
 # How soon a client that left must have made way for the next: before its silence would run out.
 LEAVE_WAIT = 5
 
@@ -184,6 +192,26 @@ def check_readers(port, publisher):
     print(f"site publisher: {count} whole responses of versions {sorted(seen)} during {UPDATES} updates", flush=True)
 
 
+def measure(port, publisher):
+    """What a client waits for. The numbers are for the reader, and no limits."""
+    files = page("measured", film(20))
+    started = time.monotonic()
+    publish(files, publisher)
+    took = time.monotonic() - started
+    waits = []
+    for _ in range(REQUESTS):
+        started = time.monotonic()
+        check(transfer(port, "/")[2] == files[0][2], "another page")
+        waits.append(1000 * (time.monotonic() - started))
+    waits.sort()
+    started = time.monotonic()
+    check(transfer(port, FILM)[2] == files[1][2], f"{FILM} alone")
+    size = len(files[1][2]) / MEBIBYTE
+    print(f"site publisher: the page in {waits[REQUESTS // 2]:.1f} ms, 99 of 100 within "
+          f"{waits[REQUESTS * 99 // 100]:.1f} ms; a file at {size / (time.monotonic() - started):.2f} MiB/s, "
+          f"published at {size / took:.2f} MiB/s", flush=True)
+
+
 def check_pages(port, publisher):
     """A page that was read before an update still finds the versions of the files it refers to."""
     old, new = publications["first"](), publications["second"]()
@@ -255,30 +283,16 @@ def check_largest(port, publisher):
 
 
 def check_small_store(port, publisher):
-    """In a store that holds two of these sites, each publication has to make the room of an older one."""
+    """In a store with room for three sites, each publication waits until an older one is gone."""
     check(state(publisher) == (0, None), "the small store holds a site")
-    retries = 0
-    ask = tool["ask"]
-
-    def counting(*arguments, **options):
-        nonlocal retries
-        line = ask(*arguments, **options)
-        retries += line == "retry"
-        return line
-
-    # The functions of the tool share one dictionary of globals, which holds what they call.
-    publish.__globals__["ask"] = counting
-    try:
-        for number in range(1, 7):
-            files = page(f"small {number}", film(100 + number, 400_000))
-            check(publish(files, publisher)[0] == number, f"small store: revision {number}")
-            check_served(port, files, f"small store, revision {number}")
-        refused(lambda: publish(page("large", film(1)), publisher), "no space", "a site larger than the store")
-    finally:
-        publish.__globals__["ask"] = ask
-    check(state(publisher)[0] == 6, "a site without room changed the revision")
+    for number in range(1, CROWDED + 1):
+        files = page(f"small {number}", film(100 + number, CROWDED_BYTES))
+        check(publish(files, publisher)[0] == number, f"small store: revision {number}")
+        check_served(port, files, f"small store, revision {number}")
+    refused(lambda: publish(page("large", film(1)), publisher), "no space", "a site larger than the store")
+    check(state(publisher)[0] == CROWDED, "a site without room changed the revision")
     check_served(port, files, "after the site without room")
-    print(f"site publisher: 6 revisions in a small store, sent again {retries} times, and none too large", flush=True)
+    print(f"site publisher: {CROWDED} revisions in a small store, and none too large", flush=True)
 
 
 @contextlib.contextmanager
@@ -318,9 +332,10 @@ def launched_machine(loader, kernel, data, port, publisher):
                 vm.wait()
 
 
-def boot(loader, kernel, data, visit, start=machine):
+def boot(loader, kernel, data, visit, start=machine, lives=(1, 1, 1, 1)):
     """Boots with the disk `data`, has `visit` use the site's port and the publisher's, and shuts down with every
-    page back."""
+    page back, after the `lives` of the storage domain, the web server, the publisher and the driver."""
+    storage, server, taker, driver = lives
     free_port = helpers["helpers"]["free_port"]
     port, publisher = free_port(), free_port()
     with start(loader, kernel, data, port, publisher) as (vm, console):
@@ -332,8 +347,8 @@ def boot(loader, kernel, data, visit, start=machine):
         check(product["banner"] in serial.command("version", "version"), "the shell does not answer")
         console.sendall(b"shutdown\r")
         end = serial.until("network stopped", "shutdown", 20) + serial.until("\n", "shutdown line")
-        check(f"data disk closed after 1 lives of the storage domain{ENDED}" in end, end[-900:])
-        stopped = "after 1 lives of the web server, 1 of the publisher and 1 of the driver"
+        check(f"data disk closed after {storage} lives of the storage domain{ENDED}" in end, end[-900:])
+        stopped = f"after {server} lives of the web server, {taker} of the publisher and {driver} of the driver"
         check(end.endswith(stopped + ENDED), end[-900:])
         check(vm.wait(timeout=8) == 0, "power-off failed")
     # The host's own reading of the store, which shares no code with the guest's.
@@ -353,9 +368,12 @@ def main():
         left = []
 
         def first_boot(port, publisher):
-            for step in (check_first, check_refusals, check_one_at_a_time, check_readers, check_pages, check_rollbacks,
-                         check_largest):
+            for step in (check_first, check_refusals, check_one_at_a_time, check_readers, check_pages,
+                         check_rollbacks, check_largest):
                 step(port, publisher)
+            # Not beside another machine.
+            concurrent.futures.wait([small])
+            measure(port, publisher)
             publish(publications["second"](), publisher)
             left.append(state(publisher))
 
@@ -363,14 +381,17 @@ def main():
             check(state(publisher) == left[0], "another revision after the restart")
             check_served(port, publications["second"](), "after the restart")
             check(roll_back(None, publisher) == left[0][0] + 1, "a rollback after the restart")
-            check(transfer(port, "/")[2] == page("three")[0][2], "another site after the rollback")
+            check(transfer(port, "/")[2] == page("measured")[0][2], "another site after the rollback")
             check_command(port, publisher)
             print("site publisher: the same revision after a restart, and its history", flush=True)
 
         vacant = disk("vacant")
-        boot(loader, kernel, vacant, first_boot)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            # It has a disk of its own, so it runs beside the first.
+            small = pool.submit(boot, loader, kernel, disk("empty"), check_small_store, start=launched_machine)
+            boot(loader, kernel, vacant, first_boot)
+            small.result()
         boot(loader, kernel, vacant, second_boot)
-        boot(loader, kernel, disk("empty"), check_small_store, start=launched_machine)
     print("EFI site publisher PASS")
 
 

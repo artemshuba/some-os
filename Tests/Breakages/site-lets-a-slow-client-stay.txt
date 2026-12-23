@@ -1,0 +1,9 @@
+why: A client that takes a page now and then holds a connection for as long as it likes.
+file: Domains/Services/StaticSite/SiteSession.swift
+build: site-kernel
+test: test-site-faults
+sign: /test/hurried.bin read slowly:
+--- old
+            deadline = min(deadline, responseEnd)
+--- new
+            deadline = max(deadline, responseEnd)

@@ -21,11 +21,17 @@ final class DataDisk {
     private static let lineStart: StaticString = "domain "
 
     #if SITE_TEST
-        /// Where the storage domain's first life faults in the test build: in the middle of a file of several
-        /// mebibytes that the test reads again and again.
-        private static let fault: StorageFault? = .reading(count: 100)
+        /// Where the storage domain's first lives fault in the test build: one in the middle of a file of several
+        /// mebibytes that a test reads again and again, and each of the next in its first commit, before the new
+        /// revision is there, while it is on its way to the disk and once it is there.
+        private static var faults: [StorageFault] {
+            [
+                .reading(count: 100), .committing(.beforeSuperblock, commit: 1),
+                .committing(.superblockQueued, commit: 1), .committing(.beforeAnswer, commit: 1),
+            ]
+        }
     #else
-        private static let fault: StorageFault? = nil
+        private static var faults: [StorageFault] { [] }
     #endif
 
     /// What is there, for the boot summary.
@@ -73,7 +79,7 @@ final class DataDisk {
         }
 
         let domains = StorageDomains(
-            over: port, from: firstBlock, mayMakeStore: false, serving: rights, faultingAt: fault)
+            over: port, from: firstBlock, mayMakeStore: false, serving: rights, faultingAt: faults)
         let limit = InterruptPath.tickCount + limitTicks
         var hasEnded = false
 

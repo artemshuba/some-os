@@ -91,7 +91,7 @@
             let lives = NetworkLives(clock: clock, master: master, limits: limits, servers: servers)
             self.lives = lives
             server = SupervisedServer(
-                StaticSite.self, over: site, slotLimit: StaticSite.slotLimit(forConnections: SiteLives.connectionLimit)
+                StaticSite.self, over: site, slotLimit: StaticSite.slotLimit
             ) { domain in site.grant(for: domain) }
             self.publisher = publisher.map { publisher in
                 SupervisedServer(SitePublisher.self, over: publisher) { domain in publisher.grant(for: domain) }
@@ -122,7 +122,7 @@
             }
 
             // The publisher's connections have places of their own: the site's clients cannot keep it out.
-            let connectionCount = SiteLives.connectionLimit + (storage == nil ? 0 : SitePublisher.connectionLimit)
+            let connectionCount = StaticSite.connectionLimit + (storage == nil ? 0 : SitePublisher.connectionLimit)
 
             guard let entropy, let master = ServiceSeeds(port: VirtioPort(entropy)).next(),
                 let port = try? VirtioPort(opening: network), let connection = ConnectionLimits(),

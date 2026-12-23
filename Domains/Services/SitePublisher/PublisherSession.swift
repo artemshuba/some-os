@@ -42,7 +42,7 @@ actor PublisherSession {
             do throws(PublisherError) {
                 answer = try await perform(request, from: &input, in: collection)
             } catch {
-                answer = await self.answer(to: error, in: collection)
+                answer = Self.answer(to: error)
             }
 
             await tools.desk.giveBack()
@@ -62,7 +62,7 @@ actor PublisherSession {
         case .publish(let list, let expected):
             input.allowTime(forBytes: list.byteCount, using: tools)
             let transaction = try await begin(expecting: expected, in: collection)
-            return .published(try await publish(list, from: &input, on: transaction))
+            return .published(try await publish(list, from: &input, on: transaction, of: collection))
 
         case .rollBack(let revision, let expected):
             _ = try await input.next(using: tools)
@@ -100,29 +100,46 @@ actor PublisherSession {
     /// Makes the files of `list`, whose bytes come from `input`, the next revision, and returns its number. The
     /// input ends whole before anything is committed.
     private func publish(
-        _ list: PublishedList, from input: inout PublicationInput, on transaction: consuming Transaction
+        _ list: PublishedList, from input: inout PublicationInput, on transaction: consuming Transaction,
+        of collection: SiteCollection
     ) async throws(PublisherError) -> UInt64 {
         var update: SiteUpdate
 
         do throws(StoreError) {
-            update = try await SiteUpdate(to: list, on: transaction, using: tools)
+            update = try await SiteUpdate(to: list, on: transaction, of: collection, using: tools)
         } catch {
             throw .store(error)
         }
 
         while let event = try await input.next(using: tools) {
+            let start = tools.clock.now()
+
             do throws(StoreError) {
                 try await update.take(event, from: input)
             } catch {
                 throw .store(error)
             }
+
+            input.excuseTime(since: start, using: tools)
         }
 
+        #if SITE_TEST
+            PublisherFault.beforeCommit.happen(for: list)
+        #endif
+
+        let revision: UInt64
+
         do throws(StoreError) {
-            return try await update.commit()
+            revision = try await update.commit()
         } catch {
             throw .store(error)
         }
+
+        #if SITE_TEST
+            PublisherFault.afterCommit.happen(for: list)
+        #endif
+
+        return revision
     }
 
     /// Makes `revision`, or the one before the newest when that is nil, the next revision again, and returns its
@@ -146,7 +163,7 @@ actor PublisherSession {
         }
 
         do throws(StoreError) {
-            return try await transaction.commit().revision
+            return try await transaction.commit(waitingForRoomIn: collection.store).revision
         } catch {
             throw .store(error)
         }
@@ -196,22 +213,7 @@ actor PublisherSession {
 
     // MARK: - Failures
 
-    /// The answer to a request that failed with `error`. When the store is making room, it comes once there is
-    /// some: the transaction is over by then, and all that it had stored is free too.
-    private func answer(to error: PublisherError, in collection: SiteCollection) async -> PublisherAnswer? {
-        guard case .store(.reclaiming(let ticket)) = error else {
-            return Self.answer(to: error)
-        }
-
-        do throws(StoreError) {
-            try await collection.store.waitForSpace(ticket)
-            return .retry
-        } catch {
-            return .refused(PublisherRefusal(error))
-        }
-    }
-
-    /// The answer to a request that failed with `error` and left nothing to do.
+    /// The answer to a request that failed with `error`; nil when nobody waits for one.
     private static func answer(to error: PublisherError) -> PublisherAnswer? {
         switch error {
         case .clientGone: nil

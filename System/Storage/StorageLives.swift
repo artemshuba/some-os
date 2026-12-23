@@ -55,8 +55,8 @@ final class StorageLives {
     /// The right to inspect the store that each life serves; nil when nobody has it.
     private let inspection: InspectionRight?
 
-    /// Where the first life faults on purpose; nil when it does not.
-    private let fault: StorageFault?
+    /// Where each of the first lives faults on purpose, in order. Those after them do not.
+    private let faults: [StorageFault]
 
     /// Where the current life says what it finds.
     private var findings: Receiver<StorageFinding>?
@@ -66,15 +66,14 @@ final class StorageLives {
 
     /// The lives of a storage domain that keeps its store from block `firstBlock` on of the disk it asks on
     /// `disk`, or makes it there when `mayMakeStore` is true, each serving `rights` and `inspection`, the
-    /// first of which faults at `fault`, when that is given; their console channels are drained together with
-    /// `console`.
+    /// first of which fault at `faults`; their console channels are drained together with `console`.
     init(
         on disk: consuming Sender<BlockRequest>,
         from firstBlock: Int,
         mayMakeStore: Bool,
         serving rights: [StoreRight],
         inspectedBy inspection: InspectionRight?,
-        faultingAt fault: StorageFault?,
+        faultingAt faults: [StorageFault],
         drainedWith console: ConsoleChannel
     ) {
         consoles = (0..<Self.expectedCount).map { _ in
@@ -84,7 +83,7 @@ final class StorageLives {
         self.mayMakeStore = mayMakeStore
         self.rights = rights
         self.inspection = inspection
-        self.fault = fault
+        self.faults = faults
         self.disk = consume disk
     }
 
@@ -113,7 +112,7 @@ final class StorageLives {
             clients: clients(for: domain.holder),
             inspectors: inspectors(for: domain.holder),
             findings: findings.first,
-            fault: life == 1 ? fault : nil)
+            fault: life > faults.count ? nil : faults[life - 1])
     }
 
     /// Ends the lives once the supervisor let the domain go: closes the kernel's way to the disk, so

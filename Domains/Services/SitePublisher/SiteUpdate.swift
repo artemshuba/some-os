@@ -5,7 +5,8 @@ import someOS
 
 /// The next revision of the site while its files come: a transaction, which nobody sees until ``commit()``.
 ///
-/// Files are written in the runs that cost the store least. Letting it go drops all of it.
+/// Files are written in the runs that cost the store least. When it has to make room first, the update waits with
+/// all that it wrote: its client need not send anything again. Letting it go drops all of it.
 struct SiteUpdate: ~Copyable {
     /// The pages of the longest run.
     static var runPages: Int { (LargeKey.maximumTransferByteCount - 1) / PageBuffer.pageByteCount + 1 }
@@ -16,13 +17,18 @@ struct SiteUpdate: ~Copyable {
     /// The manifest of the revision before; nil when there is none that can be read.
     private let base: SiteManifest?
 
+    /// The site that the transaction changes.
+    private let collection: SiteCollection
+
     private let tools: PublisherTools
     private var transaction: Transaction
 
-    /// The bytes of the file under way that were not written yet; nil while there are none, and once their pages
-    /// went with a write that failed.
+    /// The bytes of the file under way that were not written yet; nil before the first.
     private var run: PageBuffer?
     private var runByteCount = 0
+
+    /// Pages to send the store a copy of ``run`` in, which a refusal takes; nil while there are none.
+    private var copy: PageBuffer?
 
     /// How many bytes of that file were written.
     private var writtenByteCount: UInt64 = 0
@@ -30,15 +36,18 @@ struct SiteUpdate: ~Copyable {
     /// Whether the store has the file under way already.
     private var isStored = false
 
-    /// The update that makes `list` the site on top of `transaction`.
+    /// The update that makes `list` the site in `collection`, on top of `transaction`.
     init(
-        to list: PublishedList, on transaction: consuming Transaction, using tools: PublisherTools
+        to list: PublishedList, on transaction: consuming Transaction, of collection: SiteCollection,
+        using tools: PublisherTools
     ) async throws(StoreError) {
         base = try await Self.openBase(of: &transaction, using: tools)
         self.list = list
+        self.collection = collection
         self.tools = tools
         self.transaction = transaction
         run = nil
+        copy = nil
     }
 
     /// The manifest that `transaction` starts from. What it cannot read is no site, and nobody knows which files
@@ -106,7 +115,7 @@ struct SiteUpdate: ~Copyable {
         var start = range.lowerBound
 
         while start < range.upperBound {
-            var pages = try takeRun()
+            var pages = try pages(orNewFor: run.take())
             let count = min(LargeKey.maximumTransferByteCount - runByteCount, range.upperBound - start)
             input.copyBytes(start..<start + count, into: &pages, at: runByteCount)
             run = .some(pages)
@@ -126,19 +135,46 @@ struct SiteUpdate: ~Copyable {
         }
     }
 
-    /// Writes the bytes that wait to the file `index`.
+    /// Writes the bytes that wait to the file `index`, once there is room.
     private mutating func writeRun(of index: Int) async throws(StoreError) {
-        let pages = try takeRun()
         let key = LargeKey(list.files[index].contentName)
-        let written = try await transaction.write(key, at: writtenByteCount, count: runByteCount, from: pages)
-        run = .some(written)
+        var isWritten = false
+
+        while !isWritten {
+            let pages = try copyRun()
+
+            do throws(StoreError) {
+                copy = .some(try await transaction.write(key, at: writtenByteCount, count: runByteCount, from: pages))
+                isWritten = true
+            } catch {
+                try await collection.waitForRoom(after: error)
+            }
+        }
+
         writtenByteCount += UInt64(runByteCount)
         runByteCount = 0
     }
 
-    /// The pages of the run under way, or new ones.
-    private mutating func takeRun() throws(StoreError) -> PageBuffer {
-        if let pages = run.take() {
+    /// Pages with the bytes that wait.
+    private mutating func copyRun() throws(StoreError) -> PageBuffer {
+        let source = try pages(orNewFor: run.take())
+        var target = try pages(orNewFor: copy.take())
+
+        source.withBytes { source in
+            target.withMutableBytes { target in
+                for index in 0..<runByteCount {
+                    target[index] = source[index]
+                }
+            }
+        }
+
+        run = .some(source)
+        return target
+    }
+
+    /// `pages`, or new ones for a run when that is nil.
+    private func pages(orNewFor pages: consuming PageBuffer?) throws(StoreError) -> PageBuffer {
+        if let pages {
             return pages
         }
 
@@ -158,13 +194,26 @@ struct SiteUpdate: ~Copyable {
 
         // The manifest is written from pages of its own.
         run = nil
+        copy = nil
 
         for name in namesToRemove(under: manifest) {
             try await transaction.remove(LargeKey(name))
         }
 
-        try await transaction.set(SiteManifest.key, to: manifest, using: tools.allowance)
-        return try await transaction.commit().revision
+        let stored = try await store(manifest)
+        try await transaction.set(SiteManifest.key, to: stored)
+        return try await transaction.commit(waitingForRoomIn: collection.store).revision
+    }
+
+    /// Stores `manifest`, once there is room.
+    private mutating func store(_ manifest: SiteManifest) async throws(StoreError) -> ObjectID<SiteManifest> {
+        while true {
+            do throws(StoreError) {
+                return try await transaction.put(manifest, using: tools.allowance)
+            } catch {
+                try await collection.waitForRoom(after: error)
+            }
+        }
     }
 
     /// The entries of the revision before that `manifest` has no file for. Earlier revisions keep them.

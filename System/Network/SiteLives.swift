@@ -13,9 +13,6 @@
         /// The port the site is served on.
         static let port: UInt16 = 8080
 
-        /// How many connections the site has at once.
-        static let connectionLimit = 8
-
         /// How many requests of the test build to break the driver can wait for the kernel.
         private static let linkFaultCapacity = 1
 
@@ -47,10 +44,10 @@
             #endif
 
             // With a store, what each connection reads of it at once, too, and one manifest.
-            let storePages = storage == nil ? 0 : (Self.connectionLimit + 1) * StaticSite.readPages
+            let storePages = storage == nil ? 0 : (StaticSite.connectionLimit + 1) * StaticSite.readPages
             super.init(
-                port: Self.port, connectionLimit: Self.connectionLimit,
-                pageLimit: Self.streamPages(forConnections: Self.connectionLimit) + storePages, clock: clock)
+                port: Self.port, connectionLimit: StaticSite.connectionLimit,
+                pageLimit: Self.streamPages(forConnections: StaticSite.connectionLimit) + storePages, clock: clock)
         }
 
         /// The grant of the next life, which runs as `domain`.

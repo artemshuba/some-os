@@ -48,6 +48,8 @@ DIRECT = {
     "System/Storage/StoreRight.swift",
     "System/Storage/SupervisedStoreRight.swift",
 }
+# The servers whose test build takes requests to break something.
+SITE_SERVICES = ("StaticSite", "SitePublisher")
 # Both compositions compile the lives of the network: the product starts them, and the network tests do.
 NETWORK = {
     "System/Network/IPv4Life.swift",
@@ -110,7 +112,7 @@ def problems(profile, folder):
                            ("-DSESSION_TEST", session), ("-DSITE_TEST", site)):
         if (flag in arguments) != required:
             found.append(f"wrong {flag} setting for {profile}")
-    for service in ("Terminal", "Compositor", "Shell", "StaticSite"):
+    for service in ("Terminal", "Compositor", "Shell", "StaticSite", "SitePublisher"):
         module = folder / f"modules/Domains/Services/{service}.swiftmodule.inputs"
         if not module.is_file():
             found.append(f"missing {service} module record")
@@ -118,9 +120,9 @@ def problems(profile, folder):
         command, dependencies = read(module)
         if "Tools/check-domain.sh" not in command or "-package-name" in command:
             found.append(f"{service} missing domain restrictions")
-        if service == "StaticSite" and ("-DSITE_TEST" in command) != site:
-            found.append(f"wrong -DSITE_TEST setting in StaticSite for {profile}")
-        peer = session and service != "StaticSite"
+        if service in SITE_SERVICES and ("-DSITE_TEST" in command) != site:
+            found.append(f"wrong -DSITE_TEST setting in {service} for {profile}")
+        peer = session and service not in SITE_SERVICES
         expected_peer = {f"Tests/Guest/Peers/{service}Peer.swift"} if peer else set()
         for paths in (command, dependencies):
             if {p for p in paths if p.startswith(GUEST_SOURCES)} != expected_peer:

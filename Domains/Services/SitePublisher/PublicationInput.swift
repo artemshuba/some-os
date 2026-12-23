@@ -7,21 +7,16 @@ struct PublicationInput: ~Copyable {
     /// How long the publisher waits for the next bytes of a client.
     private static let silenceNanoseconds: UInt64 = 10_000_000_000
 
-    /// How long a transfer may take in all, beside the time for its bytes at the lowest rate. A client that sends
-    /// one now and then would otherwise keep every other client out.
-    private static let baseNanoseconds: UInt64 = 30_000_000_000
-
-    /// The lowest rate a client may send at: a page a second.
-    private static let bytesPerSecond: UInt64 = 4096
-
-    private static let nanosecondsPerSecond: UInt64 = 1_000_000_000
-
     /// How long the publisher reads what the client still sends after the answer, so that closing does not reset
     /// the connection before the client has read it.
     private static let drainNanoseconds: UInt64 = 10_000_000_000
 
     /// How long the connection may take the answer.
     private static let answerNanoseconds: UInt64 = 10_000_000_000
+
+    /// How long a transfer may take in all: 30 seconds, and one for each page. A slower client would keep every
+    /// other one out.
+    private static var pace: StreamPace { StreamPace(baseSeconds: 30, bytesPerSecond: 4096) }
 
     private var stream: ByteStream
     private var parser = PublicationParser()
@@ -42,7 +37,7 @@ struct PublicationInput: ~Copyable {
     init(_ stream: consuming ByteStream, using tools: PublisherTools) {
         self.stream = stream
         page = nil
-        end = tools.deadline(after: Self.baseNanoseconds)
+        end = tools.deadline(after: Self.pace.nanoseconds(forBytes: 0))
     }
 
     // MARK: - Reading
@@ -72,9 +67,12 @@ struct PublicationInput: ~Copyable {
 
     /// Gives the client time for `byteCount` bytes from now on.
     mutating func allowTime(forBytes byteCount: UInt64, using tools: PublisherTools) {
-        let (nanoseconds, overflows) = (byteCount / Self.bytesPerSecond)
-            .multipliedReportingOverflow(by: Self.nanosecondsPerSecond)
-        end = tools.deadline(after: Self.baseNanoseconds).advanced(byNanoseconds: overflows ? .max : nanoseconds)
+        end = tools.deadline(after: Self.pace.nanoseconds(forBytes: byteCount))
+    }
+
+    /// Does not count the time since `start` as the client's: the publisher was at work, or waited for the store.
+    mutating func excuseTime(since start: ClockInstant, using tools: PublisherTools) {
+        end = end.advanced(byNanoseconds: tools.clock.now().nanoseconds - start.nanoseconds)
     }
 
     /// Copies the bytes of `range`, part of what the last ``PublicationEvent/content(_:file:offset:)`` gave, into

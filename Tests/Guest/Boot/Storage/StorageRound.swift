@@ -36,7 +36,7 @@ final class StorageRound {
         self.fault = fault
         domains = StorageDomains(
             over: port, from: firstBlock, mayMakeStore: mayMakeStore, serving: rights, inspectedBy: inspection,
-            faultingAt: fault)
+            faultingAt: fault.map { [$0] } ?? [])
     }
 
     /// A console channel for the client `name`, to drain with the round's (``drain(with:into:)``).

@@ -16,6 +16,19 @@ actor SiteSession {
     /// How long each page of the response may wait for the connection to take it.
     private static let writeWaitNanoseconds: UInt64 = 10_000_000_000
 
+    /// How long a response may take in all: 30 seconds, and one for each page. A slower client would keep a
+    /// connection from every other one.
+    private static var pace: StreamPace { StreamPace(baseSeconds: 30, bytesPerSecond: 4096) }
+
+    #if SITE_TEST
+        /// Where the published files are whose responses the test build gives so little time that a test can wait
+        /// for its end.
+        private static let hurriedPrefix = "/test/"
+
+        /// The time for those, whatever their size.
+        private static var hurriedPace: StreamPace { StreamPace(baseSeconds: 10, bytesPerSecond: .max) }
+    #endif
+
     /// How long the server reads what the client still sends after the response.
     private static let drainWaitNanoseconds: UInt64 = 2_000_000_000
 
@@ -23,6 +36,10 @@ actor SiteSession {
     private static let drainByteLimit = 65_536
 
     private var stream: ByteStream?
+
+    /// When the response must have gone, once there is one.
+    private var responseEnd: ClockInstant?
+
     private let tools: SiteTools
 
     init(_ stream: consuming ByteStream, tools: SiteTools) {
@@ -115,6 +132,8 @@ actor SiteSession {
         _ answer: SiteAnswer, headersOnly: Bool, on stream: inout ByteStream
     ) async throws(StreamError) {
         let head = answer.encoded(headersOnly: headersOnly)
+        let contentCount = headersOnly ? 0 : answer.storedFile?.file.byteCount ?? 0
+        responseEnd = tools.deadline(after: Self.pace(for: answer).nanoseconds(forBytes: contentCount))
 
         guard let (file, revision) = answer.storedFile else {
             try await send(head, on: &stream)
@@ -153,6 +172,15 @@ actor SiteSession {
             guard let next = await read(file, of: revision, at: offset) else { throw .broken }
             run = next
         }
+    }
+
+    /// The slowest that the client of `answer` may be.
+    private static func pace(for answer: SiteAnswer) -> StreamPace {
+        #if SITE_TEST
+            if answer.storedFile?.file.path.starts(with: hurriedPrefix.utf8) == true { return hurriedPace }
+        #endif
+
+        return pace
     }
 
     /// The next run of `file` in `revision` from `offset` on, which is before its end; nil when it cannot be read.
@@ -199,9 +227,14 @@ actor SiteSession {
         }
     }
 
-    /// Writes `page` once the connection takes it.
+    /// Writes `page` once the connection takes it. The time for this page may end with that for the response.
     private func write(_ page: consuming StreamBytes, on stream: inout ByteStream) async throws(StreamError) {
-        let deadline = tools.deadline(after: Self.writeWaitNanoseconds)
+        var deadline = tools.deadline(after: Self.writeWaitNanoseconds)
+
+        if let responseEnd {
+            deadline = min(deadline, responseEnd)
+        }
+
         try await stream.write(page, until: deadline, on: tools.clock)
     }
 

@@ -14,9 +14,6 @@ enum PublisherAnswer {
     /// Nothing was published yet.
     case empty
 
-    /// Nothing changed, but the store made room meanwhile: the client may send the same again.
-    case retry
-
     /// The store went away in the middle of the commit, which started from this revision: the site is still at
     /// it, or at the new one. The state tells.
     case unknown(base: UInt64)
@@ -32,7 +29,6 @@ enum PublisherAnswer {
             case .current(let number, let publication): "current \(number) \(publication.hexadecimal)"
             case .unreadable(let number): "current \(number) unreadable"
             case .empty: "current 0"
-            case .retry: "retry"
             case .unknown(let base): "unknown \(base)"
             case .refused(let refusal): "refused: \(refusal.reason)"
             }
