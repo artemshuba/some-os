@@ -176,7 +176,8 @@ def boot(loader, kernel, data, row, visit, lives=(1, 1, 1), writable=True):
                     storage, server, driver = lives
                     closed = f"data disk closed after {storage} lives of the storage domain{ENDED}"
                     check((closed in end) == (storage is not None), end[-900:])
-                    check(end.endswith(f"after {server} lives of the web server and {driver} of the driver{ENDED}"),
+                    stopped = f"after {server} lives of the web server, 1 of the publisher and {driver} of the driver"
+                    check(end.endswith(stopped + ENDED),
                           end[-900:])
                     check(vm.wait(timeout=8) == 0, "power-off failed")
             finally:

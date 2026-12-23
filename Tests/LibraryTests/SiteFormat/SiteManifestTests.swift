@@ -54,8 +54,9 @@ struct SiteManifestTests {
     }
 
     @Test func theFilesOfOnePublicationHaveALimit() {
-        #expect(error((1..<256).map { File("/\($0)") }) == nil)
-        #expect(error((1...256).map { File("/\($0)") }) == .tooManyFiles)
+        let limit = PublishedList.maximumFileCount
+        #expect(error((1..<limit).map { File("/\($0)") }) == nil)
+        #expect(error((1...limit).map { File("/\($0)") }) == .tooManyFiles)
 
         let long = String(repeating: "a", count: 240)
         #expect(error((1..<128).map { File("/\(long)\($0)") }) == .tooLarge)

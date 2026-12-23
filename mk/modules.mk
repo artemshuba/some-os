@@ -38,7 +38,7 @@ PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOL
 # libraries alone (DOMAIN_CHECK).
 DRIVER_DOMAINS := Clock Entropy Disk Display Keyboard NetworkDevice
 DRIVER_DOMAINS_FOLDER := Domains/Drivers
-SERVICE_DOMAINS := Storage Compositor Terminal NetworkService StaticSite Shell
+SERVICE_DOMAINS := Storage Compositor Terminal NetworkService StaticSite SitePublisher Shell
 SERVICE_DOMAINS_FOLDER := Domains/Services
 GUEST_DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Filler Checker Scribe Author Reader \
 	Hoarder Churner Streamer Inspector Replayer NetworkProbe StreamEcho StreamProbe Painter GraphicsDemo WakeLoad Sleeper

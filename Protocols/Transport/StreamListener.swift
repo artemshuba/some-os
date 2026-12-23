@@ -9,6 +9,10 @@ public struct StreamListener: ~Copyable, Transferable {
     /// This side's ends of a stream: where its requests go, and where the answers come.
     typealias Ends = Pair<Sender<StreamRequest>, Receiver<StreamReply>>
 
+    /// How long ``next(on:)`` waits before it asks again for the channels of a stream, when there was no
+    /// capability left for them.
+    private static let shortageWaitNanoseconds: UInt64 = 50_000_000
+
     /// Where the offers go.
     let offers: Sender<StreamOffer>
 
@@ -64,6 +68,29 @@ public struct StreamListener: ~Copyable, Transferable {
         }
 
         return try Self.open(ends, with: reply)
+    }
+
+    /// The next connection of the port, for a server that has nothing else to do: nil once the service is gone or
+    /// the task was cancelled. A connection that broke while it opened does not close the port. Neither does a
+    /// shortage of capabilities, which the streams under way end: this looks again soon, on `clock`.
+    public mutating func next(on clock: borrowing MonotonicClock) async -> ByteStream? {
+        while true {
+            do throws(StreamError) {
+                return try await accept()
+            } catch {
+                switch error {
+                case .broken:
+                    continue
+
+                case .outOfResources:
+                    let end = clock.now().advanced(byNanoseconds: Self.shortageWaitNanoseconds)
+                    guard (try? await clock.sleep(until: end)) != nil else { return nil }
+
+                case .closed, .cancelled, .timedOut:
+                    return nil
+                }
+            }
+        }
     }
 
     /// The stream of `ends`, which `reply` says is open.

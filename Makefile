@@ -172,6 +172,14 @@ QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHIN
 # The port QEMU's debugger stub listens on, on localhost only, for `make debug`.
 GDB_PORT ?= 1234
 
+# The host's loopback port that publishes the web site in the running guest.
+PUBLISHER_PORT ?= 8081
+
+# The data disk of run-site, and the first byte of the store in the image it comes from, counted from 1: the store
+# library's images begin with a mebibyte that belongs to somebody else.
+SITE_DISK := build/site-disk.img
+SITE_STORE_START := 1048577
+
 # MARK: - Sources and output
 
 # Where build output goes, relative to the repository root. The self-test kernels are built into
@@ -500,13 +508,27 @@ image: efi-kernel
 # run-uefi boots the serial console and serves the site at http://127.0.0.1:8080/.
 # Set SITE_PORT to change the host port or NETWORK=off to omit the network card.
 # Ctrl+C goes to the guest. Type shutdown to exit.
-# `DATA_DISK=<image>` attaches a raw image as a second disk, here and in run-keyboard.
+# `DATA_DISK=<image>` attaches a raw image as a second disk, here and in run-keyboard. With a store on it the guest
+# takes a new site from publish-site, on the host's port PUBLISHER_PORT.
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # run-keyboard: boots the graphical terminal with a serial mirror. Override RESOLUTION=1280x720.
 run-keyboard: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: publish-site rollback-site site-state
+# publish-site: sends the pages of Site/ to the running guest, which serves them from then on, also after a restart.
+publish-site:
+	@python3 -I Tools/publish-site.py --port $(PUBLISHER_PORT) publish
+
+# rollback-site: has the running guest serve the site of the revision before, or of REVISION=<number>, again.
+rollback-site:
+	@python3 -I Tools/publish-site.py --port $(PUBLISHER_PORT) rollback $(REVISION)
+
+# site-state: asks the running guest which revision of the site it is at.
+site-state:
+	@python3 -I Tools/publish-site.py --port $(PUBLISHER_PORT) state
 
 .PHONY: session-kernel test-session
 # session-kernel: isolate injected peers from both interactive images and direct boot.
@@ -547,6 +569,23 @@ site-store: check-tools
 # web server and the network driver and a restart, and refuses one that cannot be read.
 test-site-publication: site-kernel site-store
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: test-site-publisher
+# test-site-publisher: publishes sites to the running product and goes back to earlier ones, while clients read, and
+# restarts it with the same disk.
+test-site-publisher: efi-kernel site-store
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: site-disk run-site
+# site-disk: makes the data disk that keeps published sites, unless it is there. Removing it loses them.
+site-disk:
+	@[ -e "$(SITE_DISK)" ] || { $(MAKE) --no-print-directory site-store \
+		&& tail -c +$(SITE_STORE_START) build/site-store/vacant.img > "$(SITE_DISK).new" \
+		&& mv "$(SITE_DISK).new" "$(SITE_DISK)"; }
+
+# run-site: boots the interactive system with that disk, so that publish-site and rollback-site change its site.
+run-site: site-disk
+	@$(MAKE) --no-print-directory run-uefi DATA_DISK="$(abspath $(SITE_DISK))"
 
 .PHONY: data-disk-store test-data-disk
 # data-disk-store: has the store library write an empty store to a disk image.

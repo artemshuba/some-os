@@ -1,0 +1,9 @@
+why: A publication that ended early becomes the site, with a file missing.
+file: Domains/Services/SitePublisher/PublicationInput.swift
+build: efi-kernel
+test: test-site-publisher
+sign: a cut transfer: 'published
+--- old
+                    if let refusal = parser.end() { throw .refused(.transfer(refusal)) }
+--- new
+                    _ = parser.end()

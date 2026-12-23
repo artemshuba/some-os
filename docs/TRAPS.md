@@ -196,6 +196,10 @@ Review the relevant sections before changing the build or the kernel.
   arise.
 - **`atomicMemoryFence(ordering: .sequentiallyConsistent)` compiles to `DMB ISH`** for this target,
   and `.acquiring` to `DMB ISHLD` (seen in the compiler's assembly): what the virtio rings use.
+- **Comparing a noncopyable optional that `try?` gave with `nil` may leak its value.** In 6.4.3,
+  `let more = try? await stream.read(…)` and then `more == nil` in a loop never let a page of a stream go:
+  forty of them used up the domain's allowance, and nothing reported a fault. Bind the value in the
+  condition, `while let page = try? await …`, which lets it go.
 - **Swift's `Array` cannot hold a `~Copyable` element** in 6.4.3, and a tuple cannot either. Keep
   noncopyable values in named stored properties, or as plain values (a range) in the tests.
 - **Swift Testing's macros cannot take a noncopyable value.** `#expect(heap.statistics == …)` or

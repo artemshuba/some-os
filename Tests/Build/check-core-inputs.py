@@ -54,9 +54,13 @@ NETWORK = {
     "System/Network/ListenerSource.swift",
     "System/Network/NetworkLives.swift",
     "System/Network/NetworkStartup.swift",
+    "System/Network/PublisherLives.swift",
     "System/Network/ServiceSeeds.swift",
     "System/Network/SiteLives.swift",
+    "System/Network/SiteStorage.swift",
     "System/Network/StreamServerLink.swift",
+    "System/Network/StreamServerLives.swift",
+    "System/Network/SupervisedServer.swift",
 }
 INTERACTIVE |= NETWORK
 DIRECT |= NETWORK

@@ -14,12 +14,23 @@ extension StoreImages {
     }
 }
 
-/// Writes stores with published sites to disk images, for the web server to serve (`make test-site-publication`).
+/// Writes stores with published sites to disk images, for the web server to serve (`make test-site-publication`),
+/// and an empty one for the publisher (`make test-site-publisher`).
 /// The publications are those the host's tools wrote.
 @Suite(.enabled(if: StoreImages.directory != nil && StoreImages.publications != nil))
 struct SiteImageTests {
     /// Room for two revisions of a file of 3 MiB, with both copies of each piece.
     private static let blockCount = 4096
+
+    /// Blocks for several revisions of such a file, which the publisher in the guest commits.
+    private static let vacantBlockCount = 16_384
+
+    /// Where nothing was published yet.
+    @Test func aStoreWithRoomForSites() async throws {
+        let disk = SimulatedDisk.marked(blockCount: Self.vacantBlockCount)
+        _ = try await disk.openEngine()
+        try StoreImages.write(disk, as: "vacant", StoreChronicle())
+    }
 
     @Test func aSiteOfTwoRevisions() async throws {
         let disk = SimulatedDisk.marked(blockCount: Self.blockCount)

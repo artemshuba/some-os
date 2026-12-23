@@ -62,6 +62,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 |---|---|
 | `make image` | Creates `build/uefi/someOS.img` with the EFI loader and persistent kernel. Refuses an existing file. |
 | `make run-uefi` | Boots a fresh disposable disk through AArch64 EDK II to the serial prompt. Try `help`, `about`, `version`, `greet` or `shutdown`. The guest serves http://127.0.0.1:8080/ by default. Use `NETWORK=off` to boot without a network card. |
+| `make run-site` | As `make run-uefi`, with a data disk that keeps published sites, `build/site-disk.img`. In another terminal `make publish-site` sends the pages of `Site/`, `make rollback-site` goes back and `make site-state` tells the revision. |
 | `make run-keyboard` | Shows the text logo and hardware summary. Serial retains full diagnostics. Override the initial mode with `RESOLUTION=1920x1080`. |
 | `make run-graphics` | Shows the [software graphics samples](docs/architecture/Graphics.md) in QEMU on a null disk for thirty seconds. |
 | `make run-desktop` | Opens Terminal and System at 1280×720. Override with `RESOLUTION=1920x1080`. Try `about` and `version`, drag a title or a lower right corner, and use the bottom strip to restore windows. |
@@ -84,6 +85,7 @@ Run Make targets from the repository root. The standard interface includes `buil
 | `make test-tcp` | Checks TCP connections to the network service with a scripted peer and with sockets of the host, across a driver fault. |
 | `make test-site` | Serves the product's web site to a host client, through faults of the web server and the network driver, and stops it at `shutdown`. |
 | `make test-site-publication` | Serves the site published in the store of a data disk, through faults of the storage domain, the web server and the network driver and a restart. |
+| `make test-site-publisher` | Publishes sites to the running product and goes back to earlier ones while clients read, and restarts it with the same disk. |
 | `make test-unfit-disks` | Runs the [storage-only profile](docs/TESTING.md#storage-only-boots) on ten refused disks and a valid store. |
 | `make test-plan` | Preview [checks for changed files](docs/TESTING.md#selecting-checks-during-development) and the expected QEMU boot count |
 | `make test-affected PHASE=dev` | Run development checks for the changed areas. Add `BASE=HEAD` for uncommitted edits only. |
@@ -267,7 +269,8 @@ to this link with a controlled monotonic clock. The host checks ARP, ICMP Echo
 and UDP Echo on both sides of a driver restart. The service waits for events and deadlines and also
 takes TCP connections for servers in other domains, through the Transport protocol. `make test-tcp` checks them on the hardware clock with a scripted peer
 and with ordinary sockets of the host. The interactive product serves a [web site](docs/architecture/Networking.md#web-site)
-on port 8080 when the machine has a network card, and `make test-site` checks it through faults.
+on port 8080 when the machine has a network card, and `make test-site` checks it through faults. With a data
+disk the host can [publish](docs/architecture/Networking.md#publishing) another site into the running system.
 
 ### Software graphics
 

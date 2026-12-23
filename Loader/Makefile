@@ -35,10 +35,11 @@ IMAGE := $(OUT)/$(SYSTEM_NAME).img
 image: $(APP) $(PRODUCT)
 	python3 -I Tools/uefi-image.py $(APP) $(PRODUCT) $(IMAGE)
 
-# The host's loopback port for the guest's web site, and NETWORK=off for a machine without a network card.
+# The host's loopback ports for the guest's web site and for publishing it, and NETWORK=off for a machine without a network card.
 SITE_PORT ?= 8080
+PUBLISHER_PORT ?= 8081
 NETWORK ?= on
-NETWORK_FLAGS := --site-port $(SITE_PORT) $(if $(filter off,$(NETWORK)),--no-network)
+NETWORK_FLAGS := --site-port $(SITE_PORT) --publisher-port $(PUBLISHER_PORT) $(if $(filter off,$(NETWORK)),--no-network)
 
 # DATA_DISK names a raw image to attach as a second disk.
 DATA_DISK_FLAGS = $(if $(DATA_DISK),--data-disk "$(DATA_DISK)")
@@ -58,7 +59,7 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site test-site-publication
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-site test-site-publication test-site-publisher
 
 .PHONY: test-session
 test-session: $(APP)
@@ -73,6 +74,11 @@ test-site: $(APP)
 .PHONY: test-site-publication
 test-site-publication: $(APP)
 	python3 -I Tests/UEFI/site-publication.py $(APP) build/site/kernel.elf build/site-store
+
+# Sites published over the network into the store of a data disk, by the product itself.
+.PHONY: test-site-publisher
+test-site-publisher: $(APP) $(PRODUCT)
+	python3 -I Tests/UEFI/site-publisher.py $(APP) $(PRODUCT) build/site-store
 
 .PHONY: test-data-disk
 # A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.

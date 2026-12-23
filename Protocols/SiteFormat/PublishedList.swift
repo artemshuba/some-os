@@ -2,8 +2,10 @@ import StoreFormat
 
 /// The files of one publication, checked: every path and type can be served, and there is an index.
 public struct PublishedList: Equatable, Sendable {
-    /// The most files of one publication.
-    public static let maximumFileCount = 256
+    /// The most files of one publication. A transaction of the store changes at most 512 names, and one that
+    /// replaces a whole site needs three for each file and one for the manifest: it writes the new files, and
+    /// removes those of the publication before that name no version and those which that one carried.
+    public static let maximumFileCount = 170
 
     /// The most bytes the files take in a manifest: less than half of what an object holds, so that a
     /// publication always has room for the files it carries from the one before.
@@ -17,6 +19,14 @@ public struct PublishedList: Equatable, Sendable {
 
     /// The SHA-256 of the list as it was sent: what tells one publication from another.
     public let digest: Digest
+
+    /// How many bytes all the files have.
+    public var byteCount: UInt64 {
+        files.reduce(0) { sum, file in
+            let (total, overflows) = sum.addingReportingOverflow(file.byteCount)
+            return overflows ? .max : total
+        }
+    }
 
     /// The list of `files`, which was sent as bytes with the SHA-256 `digest`.
     ///

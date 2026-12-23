@@ -1,0 +1,9 @@
+why: A client whose connection broke in the middle of a transfer keeps every other publisher out.
+file: Domains/Services/SitePublisher/PublisherSession.swift
+build: efi-kernel
+test: test-site-publisher
+sign: the client that left still keeps others out
+--- old
+            await tools.desk.giveBack()
+--- new
+            if answer != nil { await tools.desk.giveBack() }

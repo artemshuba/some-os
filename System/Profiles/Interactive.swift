@@ -1,7 +1,6 @@
 import Arch
 import Drivers
 import Shell
-import SiteFormat
 import Support
 import Terminal
 
@@ -45,18 +44,17 @@ enum SystemProfile {
             }
         #endif
 
-        // The web server reads what was published in the store, and can change nothing there.
-        let siteRight = SupervisedStoreRight(to: SiteManifest.collection, canWrite: false)
-        var dataDisk: DataDisk? = DataDisk.start(machine.dataDisk, serving: [siteRight], writingTo: &port)
+        let site = SiteStorage()
+        var dataDisk: DataDisk? = DataDisk.start(machine.dataDisk, serving: site.rights, writingTo: &port)
         let foundDisk = dataDisk?.summary ?? .absent
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
         var network = NetworkStartup.start(
             network: machine.network, entropy: machine.entropy,
-            storage: dataDisk?.mayHoldStore == true ? siteRight : nil, writingTo: &port)
+            storage: dataDisk?.mayHoldStore == true ? site : nil, writingTo: &port)
 
-        // Without a network nobody reads the store, and its domains end.
+        // Without a network nobody uses the store, and its domains end.
         if network == nil {
-            siteRight.end()
+            site.end()
         }
 
         var session = BootSession(

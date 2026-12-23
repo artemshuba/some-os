@@ -1,0 +1,14 @@
+import Store
+
+/// The right to the published site at one life of the storage domain.
+///
+/// A class: a session that works on it keeps it while the next life's comes.
+final class SiteCollection: Sendable {
+    /// The collection of the site.
+    let store: Store
+
+    /// The collection that `store` is a right to.
+    init(_ store: consuming Store) {
+        self.store = store
+    }
+}

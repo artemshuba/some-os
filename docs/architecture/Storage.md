@@ -32,7 +32,8 @@ summary and `about` show it in a `Data disk` row: `Store, 3 MiB`, `No store`, `U
 or `Timeout`. The reason is on the domain's serial line. A machine without a data disk has no row.
 
 The domains stay for the whole session when the [web server](Networking.md#the-published-site) has a right
-to the store: to the collection `site` alone, and only to read. Its
+to the store: to the collection `site` alone, and only to read. The [publisher](Networking.md#publishing) of the
+site has the one right that writes there. A
 [SupervisedStoreRight](../../System/Storage/SupervisedStoreRight.swift) serves a holder that has lives of its
 own. Each new life of the storage domain sends the current life of the holder a new right, and each new life
 of the holder gets the current right at once. Without a network card nobody holds a right, and both domains

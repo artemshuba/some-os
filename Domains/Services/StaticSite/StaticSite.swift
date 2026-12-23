@@ -14,6 +14,10 @@ public enum StaticSite: DomainProgram {
     /// at a time, each of 16 blocks of 4 KiB with what the store keeps beside it.
     public static let readPages = 16
 
+    /// 640 KiB. Responses may use two revisions at once, whose manifests take some 110 KiB each at the limits of
+    /// the format, and the object that a manifest is decoded from takes another 64 KiB meanwhile.
+    public static let heapPageCount = 160
+
     /// How many slots one connection costs the server at most: the four ends of its stream's channels and a page
     /// the stream kept, while a read of the store holds both ends of its answer's channel and a buffer.
     private static let slotsPerConnection = 8
@@ -22,10 +26,6 @@ public enum StaticSite: DomainProgram {
     /// both ends of the shelf's baton, a second allowance for the sessions and one for the shelf, and the two
     /// senders that only the test build duplicates.
     private static let ownSlots = 10
-
-    /// How long the server waits before it asks again for the channels of the next connection, when it had no
-    /// capability left for them.
-    private static let shortageWaitNanoseconds: UInt64 = 50_000_000
 
     /// How many slots the server needs to serve `connectionCount` connections at once.
     public static func slotLimit(forConnections connectionCount: Int) -> Int {
@@ -62,31 +62,9 @@ public enum StaticSite: DomainProgram {
     /// own. Returns once all of them are over.
     private static func serve(_ listener: inout StreamListener, tools: SiteTools) async {
         await withDiscardingTaskGroup { group in
-            while let stream = await nextStream(of: &listener, tools: tools) {
+            while let stream = await listener.next(on: tools.clock) {
                 let session = SiteSession(stream, tools: tools)
                 group.addTask { await session.run() }
-            }
-        }
-    }
-
-    /// The next connection of `listener`; nil once its service is gone. A connection that broke while it opened,
-    /// or a shortage that the responses under way will end, does not close the port.
-    private static func nextStream(of listener: inout StreamListener, tools: SiteTools) async -> ByteStream? {
-        while true {
-            do throws(StreamError) {
-                return try await listener.accept()
-            } catch {
-                switch error {
-                case .broken:
-                    continue
-
-                case .outOfResources:
-                    let end = tools.deadline(after: shortageWaitNanoseconds)
-                    guard (try? await tools.clock.sleep(until: end)) != nil else { return nil }
-
-                case .closed, .cancelled, .timedOut:
-                    return nil
-                }
             }
         }
     }
