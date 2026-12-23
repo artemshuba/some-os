@@ -1,0 +1,9 @@
+why: A file carried from the revision before could then take the path of a new one, and the manifest would not say which is served.
+file: Protocols/SiteFormat/SiteManifest.swift
+build: build-host-tests
+test: test-host FILTER=SiteFormatTests
+sign: Test theStoredListMustAlsoDescribeASite() recorded an issue
+--- old
+            try PublishedList.check(files, allowingCarried: true)
+--- new
+            try PublishedList.check(files.filter { !$0.isCarried }, allowingCarried: true)

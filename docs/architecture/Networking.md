@@ -479,12 +479,13 @@ the store's own library: two revisions, from publications that `Tools/site-forma
 - all eight connections read that file at once, before and after a fault of the server;
 - twelve clients that leave in the middle hold nothing;
 - the site comes back after a fault of the server or the driver, and after a restart with the same disk;
-- an unusable store, a missing manifest, a missing index or an incorrect file length gives 503.
-  An empty store serves the built-in site.
+- an unusable store, a missing manifest, a missing index or an incorrect file length gives 503, and an empty
+  store the built-in site;
 - `shutdown` gets all pages back, and the disk's bytes never change.
 
 It catches [a server that hides a lost store](../../Tests/Breakages/site-hides-a-lost-store.txt),
 [one that may write](../../Tests/Breakages/site-may-write.txt),
+[one that trusts the listed length of a file](../../Tests/Breakages/site-trusts-the-listed-length.txt),
 [one whose next life gets a right that is over](../../Tests/Breakages/site-loses-its-store-with-a-fault.txt)
 and [one whose next life gets fewer slots](../../Tests/Breakages/next-life-gets-the-standard-slot-limit.txt).
 It cannot show a response that keeps one run while it reads the next: whether the pages then run out depends on
