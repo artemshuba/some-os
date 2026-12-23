@@ -1,4 +1,4 @@
-why: A stream whose peer has ended its bytes would be reset while its echo is still on the way.
+why: A stream whose peer has ended its bytes would be given up while its echo is still on the way.
 file: Domains/Services/NetworkService/Streams+Requests.swift
 build: selftest-kernel-tcp
 test: test-tcp
@@ -6,4 +6,4 @@ sign: tcp: cut short
 --- old
         if isOpen(seat), table.state(of: id) == .closed, table.ending(of: id) != .finished {
 --- new
-        if isOpen(seat), table.state(of: id) == .closeWait {
+        if isOpen(seat), table.state(of: id) == .closeWait, seat.writeCount > 0 {
