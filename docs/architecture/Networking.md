@@ -212,7 +212,9 @@ It is a protocol and no library because its manifest is a value of the store's f
 
 - A [SiteManifest](../../Protocols/SiteFormat/SiteManifest.swift) lists every file of a revision: its path,
   media type, length and SHA-256. The bytes of a file are in an entry named after its digest, so files
-  with equal bytes share one, and an unchanged file is not written again.
+  with equal bytes share one, and an unchanged file is not written again. On opening a manifest the
+  reader checks both generations against their size limits, the index, path uniqueness and versioned
+  names. Only versioned entries may follow the current publication as carried files.
 - A page takes several requests, and an update may come between them. So every file but the pages is
   published at a path that names its version, `/v/<16 digits of its SHA-256>/<name>`, and the pages refer to
   it there. A manifest carries the versioned files of the publication before it, and of no earlier one. A
@@ -427,7 +429,8 @@ file. It can only read it, through the storage domain, and has no right to the d
   for at most 30 seconds, so the server takes two of the storage domain's four sessions at most. While both
   are taken, a still newer revision waits and requests get the one in place.
 - **Pieces.** A file is read in runs of 65,424 bytes and written a page at a time, so its size does not decide
-  how much memory a response takes. The first run is read before the head is sent. A file that cannot be read
+  how much memory a response takes. GET and HEAD compare the entry length in the same snapshot with
+  the manifest before sending a response. GET reads the first run before the head. A file that cannot be read
   therefore gets `503 Service Unavailable`. When a later run cannot be read, the connection is reset: the
   client knows from `Content-Length` that the file is not whole.
 - **Caches.** A path under `/v/` names the digest of its bytes, and its response says
@@ -476,8 +479,8 @@ the store's own library: two revisions, from publications that `Tools/site-forma
 - all eight connections read that file at once, before and after a fault of the server;
 - twelve clients that leave in the middle hold nothing;
 - the site comes back after a fault of the server or the driver, and after a restart with the same disk;
-- a store that cannot be used, or a revision without its manifest, gives 503, and an empty store the built-in
-  site;
+- an unusable store, a missing manifest, a missing index or an incorrect file length gives 503.
+  An empty store serves the built-in site.
 - `shutdown` gets all pages back, and the disk's bytes never change.
 
 It catches [a server that hides a lost store](../../Tests/Breakages/site-hides-a-lost-store.txt),

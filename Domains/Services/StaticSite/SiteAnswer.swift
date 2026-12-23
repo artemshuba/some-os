@@ -23,6 +23,15 @@ struct SiteAnswer {
     /// What the server does before the response, in the test build.
     let action: SiteAction
 
+    /// The file the head describes, even for HEAD and for a file with no bytes.
+    var storedFile: (file: SiteFile, revision: SiteRevision)? {
+        guard case .stored(let file, let revision) = content else {
+            return nil
+        }
+
+        return (file, revision)
+    }
+
     /// The response to a request whose head ended in `outcome`, from `source`, where `site` is the built-in one.
     init(to outcome: HeadOutcome, from source: SiteSource, builtIn site: SiteResources) {
         switch outcome {
@@ -106,14 +115,5 @@ struct SiteAnswer {
         if !headersOnly, case .bytes(let content) = content { bytes.append(contentsOf: content) }
 
         return bytes
-    }
-
-    /// The published file whose bytes follow, and its revision; nil when nothing does.
-    func storedContent(headersOnly: Bool) -> (file: SiteFile, revision: SiteRevision)? {
-        guard !headersOnly, case .stored(let file, let revision) = content, file.byteCount > 0 else {
-            return nil
-        }
-
-        return (file, revision)
     }
 }

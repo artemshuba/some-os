@@ -1,6 +1,7 @@
 import SiteFormat
-import StoreFormat
 import Testing
+
+@testable import StoreFormat
 
 struct SiteManifestTests {
     private typealias File = SampleSite.File
@@ -109,6 +110,42 @@ struct SiteManifestTests {
         let manifest = try manifest(files("new"), after: try manifest(files("old")))
         #expect(manifest.files.count == 201)
         #expect(try stored(manifest) == manifest)
+    }
+
+    @Test func theStoredListMustAlsoDescribeASite() throws {
+        let index = Self.index.listed
+        let style = File(versioned: "/a.css", "text/css", "old").listed
+        let carried = SiteFile(
+            path: style.path, type: style.type, byteCount: style.byteCount, digest: style.digest, isCarried: true)
+        let wrong = File(String(decoding: style.path, as: UTF8.self), "text/css", "new").listed
+
+        #expect(throws: PublishedListError.misplacedCarry(1)) {
+            try PublishedList([index, carried], digest: index.digest)
+        }
+
+        for files in [[], [style], [index, index], [index, wrong], [index, style, carried], [carried, index]] {
+            let contents = try unchecked(files)
+            #expect(throws: ObjectError.damaged) { try contents.decoded(as: SiteManifest.self) }
+        }
+    }
+
+    /// Writes the stored representation directly so the publisher cannot reject it first.
+    private func unchecked(_ files: [SiteFile]) throws -> ObjectContents {
+        var encoder = ObjectEncoder()
+        encoder.write([UInt8](repeating: 0, count: Digest.byteCount))
+        encoder.write(UInt32(files.count))
+        for file in files {
+            encoder.write(file.path)
+            encoder.write(file.type)
+            encoder.write(file.byteCount)
+            var digest = [UInt8](repeating: 0, count: Digest.byteCount)
+            var bytes = digest.mutableSpan
+            file.digest.store(into: &bytes, at: 0)
+            encoder.write(digest)
+            encoder.write(file.isCarried)
+        }
+
+        return try ObjectContents(schema: SiteManifest.schema, links: [], payload: encoder.payload)
     }
 
     /// `manifest` as a store gives it back.

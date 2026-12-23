@@ -37,6 +37,10 @@ public struct SiteManifest: Equatable, StoredValue {
 
         publication = try Self.readDigest(from: &decoder)
         let count = try decoder.readInteger(as: UInt32.self)
+        guard count <= 2 * PublishedList.maximumFileCount else {
+            throw .damaged
+        }
+
         var files: [SiteFile] = []
 
         for _ in 0..<count {
@@ -44,11 +48,13 @@ public struct SiteManifest: Equatable, StoredValue {
                 path: try decoder.readBytes(), type: try decoder.readBytes(), byteCount: try decoder.readInteger(),
                 digest: try Self.readDigest(from: &decoder), isCarried: try decoder.readBool())
 
-            guard SiteSyntax.isPath(file.path), SiteSyntax.isMediaType(file.type) else {
-                throw .damaged
-            }
-
             files.append(file)
+        }
+
+        do throws(PublishedListError) {
+            try PublishedList.check(files, allowingCarried: true)
+        } catch {
+            throw .damaged
         }
 
         self.files = files

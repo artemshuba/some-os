@@ -8,6 +8,7 @@ web server and the network driver, and after a restart of the machine with the s
 """
 import concurrent.futures
 import contextlib
+import http.client
 from pathlib import Path
 import runpy
 import socket
@@ -128,9 +129,12 @@ def check_full_house(port, life):
 def check_leavers(port):
     """Clients that leave in the middle of a large file hold nothing: more of them than the server has places."""
     for _ in range(12):
-        with socket.create_connection((HOST, port), timeout=FILM_WAIT) as stream:
-            stream.sendall(request("GET", FILM))
-            check(stream.recv(4096), "no response to leave")
+        with contextlib.closing(http.client.HTTPConnection(HOST, port, timeout=FILM_WAIT)) as client:
+            client.request("GET", FILM)
+            with client.getresponse() as response:
+                check(response.status == 200 and response.length == publications["FILM_BYTES"],
+                      f"no file to leave: {response.status}, length {response.length}")
+                check(response.read(4096), "no file bytes to leave")
     served_again(port, "clients that left")
     print("site publication: 12 clients left in the middle", flush=True)
 
@@ -229,6 +233,19 @@ def main():
             data = Path(work) / f"{name}.img"
             data.write_bytes((images / f"{name}.img").read_bytes()[STORE_OFFSET:])
             return data
+
+        answers = {}
+
+        def check_index(port, _):
+            status = status_of(port, "/")
+            head = exchange(port, [request("HEAD", "/")])
+            answers[name] = (status, head[0], len(head[2]))
+
+        for name in ("no-index", "short-index"):
+            boot(loader, kernel, disk(name), "Store, 16 MiB", check_index)
+        check(all(value == (503, 503, 0) for value in answers.values()),
+              f"expected 503 for GET and HEAD without a HEAD body, got {answers}")
+        print("site publication: 503 for missing index and wrong length on GET and HEAD", flush=True)
 
         site, no_manifest, empty = map(disk, ("site", "no-manifest", "empty"))
         boot(loader, kernel, site, "Store, 16 MiB", first_boot, lives=(2, 2, 2))

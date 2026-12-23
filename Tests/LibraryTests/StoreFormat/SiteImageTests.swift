@@ -40,6 +40,43 @@ struct SiteImageTests {
         try StoreImages.write(disk, as: "no-manifest", StoreChronicle())
     }
 
+    /// The schema and the store object are intact, but a site without any files has no index.
+    @Test func aManifestWithoutAnIndex() async throws {
+        let disk = SimulatedDisk.marked(blockCount: Self.blockCount)
+        var engine = try await disk.openEngine()
+        var encoder = ObjectEncoder()
+        encoder.write([UInt8](repeating: 0, count: Digest.byteCount))
+        encoder.write(UInt32(0))
+        let contents = try ObjectContents(schema: SiteManifest.schema, links: [], payload: encoder.payload)
+        try await replaceManifest(with: contents, in: &engine)
+        try StoreImages.write(disk, as: "no-index", StoreChronicle())
+    }
+
+    /// The entry exists, but the manifest describes only a prefix of the index.
+    @Test func aManifestWithAShortLength() async throws {
+        let disk = SimulatedDisk.marked(blockCount: Self.blockCount)
+        var engine = try await disk.openEngine()
+        let first = try await publish(1, over: nil, in: &engine)
+        let index = try #require(first.file(at: Array("/".utf8)))
+        let short = SiteFile(
+            path: index.path, type: index.type, byteCount: index.byteCount - 1, digest: index.digest)
+        let list = try PublishedList([short], digest: first.publication)
+        let contents = try ObjectContents(encoding: SiteManifest(publishing: list, after: nil))
+        try await replaceManifest(with: contents, in: &engine)
+        try StoreImages.write(disk, as: "short-index", StoreChronicle())
+    }
+
+    /// Changes only the manifest, preserving any existing file entries.
+    private func replaceManifest(
+        with contents: ObjectContents, in engine: inout StoreEngine<SimulatedMedium>
+    ) async throws {
+        let object = try ClientObject(StoreEngine<SimulatedMedium>.buffer(of: contents))
+        let link = try await engine.put(object, knowing: KnownObjects(limit: 0)).link
+        let entry = EntryRow(name: SiteManifest.entryName, value: link)
+        let entries = try await engine.head(of: SiteManifest.collection)?.entries
+        _ = try await engine.commit([.put(entry)], onto: entries, of: SiteManifest.collection)
+    }
+
     /// Commits the publication `number` as the next revision, after `base`, and returns its manifest.
     private func publish(
         _ number: Int, over base: SiteManifest?, in engine: inout StoreEngine<SimulatedMedium>

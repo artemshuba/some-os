@@ -116,7 +116,20 @@ actor SiteSession {
     ) async throws(StreamError) {
         let head = answer.encoded(headersOnly: headersOnly)
 
-        guard let (file, revision) = answer.storedContent(headersOnly: headersOnly) else {
+        guard let (file, revision) = answer.storedFile else {
+            try await send(head, on: &stream)
+            return
+        }
+
+        // Reading the requested prefix alone cannot tell whether the entry is longer than promised.
+        let key = LargeKey(file.contentName)
+        guard let length = try? await revision.snapshot.length(of: key), length == file.byteCount else {
+            let refusal = SiteAnswer(error: .serviceUnavailable)
+            try await send(refusal.encoded(headersOnly: headersOnly), on: &stream)
+            return
+        }
+
+        guard !headersOnly, length > 0 else {
             try await send(head, on: &stream)
             return
         }

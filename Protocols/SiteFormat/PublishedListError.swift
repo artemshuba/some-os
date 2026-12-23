@@ -6,6 +6,9 @@ public enum PublishedListError: Error, Equatable, Sendable {
     /// The files' paths and types take more room than a manifest has for them.
     case tooLarge
 
+    /// A carried file is outside the versioned suffix of a stored manifest.
+    case misplacedCarry(Int)
+
     /// No file is at `/index.html`, which a request for the root gets.
     case noIndex
 

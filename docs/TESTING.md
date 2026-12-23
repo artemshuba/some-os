@@ -233,7 +233,7 @@ web server and the network driver, to the stop at `shutdown`.
 Run `make test-uefi-kernel` separately from the direct suite. It includes
 `test-keyboard`, `test-terminal`, `test-session`, `test-data-disk`, `test-site` and
 `test-site-publication`, which serves the [published site](architecture/Networking.md#checks-of-the-site) from
-the store of a data disk in five boots.
+the store of a data disk in seven boots.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
 record beside each `Core` object. Both the compiler arguments and the hashed dependencies

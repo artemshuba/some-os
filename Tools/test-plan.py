@@ -31,7 +31,7 @@ GUESTS = {
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
     "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2, "test-data-disk": 6,
-    "test-site": 1, "test-site-publication": 5, "test-uefi": 15, "test-uefi-direct": 1,
+    "test-site": 1, "test-site-publication": 7, "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk", "test-site",
            "test-site-publication"}

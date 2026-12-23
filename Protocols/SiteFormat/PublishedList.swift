@@ -22,12 +22,27 @@ public struct PublishedList: Equatable, Sendable {
     ///
     /// - Throws: What is wrong with the first file that is.
     public init(_ files: [SiteFile], digest: Digest) throws(PublishedListError) {
-        guard files.count <= Self.maximumFileCount else {
-            throw .tooManyFiles
+        try Self.check(files, allowingCarried: false)
+        self.files = files
+        self.digest = digest
+    }
+
+    /// Checks the paths together, but counts each generation against its own budget. Only a
+    /// stored manifest may append versioned files carried from the previous publication.
+    static func check(_ files: [SiteFile], allowingCarried: Bool) throws(PublishedListError) {
+        let split = files.firstIndex { $0.isCarried } ?? files.endIndex
+        if !allowingCarried, split != files.endIndex {
+            throw .misplacedCarry(split)
         }
 
-        guard files.reduce(0, { $0 + $1.encodedByteCount }) <= Self.maximumByteCount else {
-            throw .tooLarge
+        for generation in [files[..<split], files[split...]] {
+            guard generation.count <= maximumFileCount else {
+                throw .tooManyFiles
+            }
+
+            guard generation.reduce(0, { $0 + $1.encodedByteCount }) <= maximumByteCount else {
+                throw .tooLarge
+            }
         }
 
         for (index, file) in files.enumerated() {
@@ -39,6 +54,10 @@ public struct PublishedList: Equatable, Sendable {
                 throw .badType(index)
             }
 
+            if index >= split, !file.isCarried || !file.isVersioned {
+                throw .misplacedCarry(index)
+            }
+
             guard file.hasTrueVersion else {
                 throw .wrongVersion(index)
             }
@@ -48,11 +67,8 @@ public struct PublishedList: Equatable, Sendable {
             }
         }
 
-        guard files.contains(where: { $0.path.elementsEqual(Self.indexPath.utf8) }) else {
+        guard files[..<split].contains(where: { $0.path.elementsEqual(indexPath.utf8) }) else {
             throw .noIndex
         }
-
-        self.files = files
-        self.digest = digest
     }
 }
