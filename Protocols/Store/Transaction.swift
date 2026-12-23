@@ -191,4 +191,23 @@ public struct Transaction: ~Copyable, Sendable {
         let reply = try await session.ask(.commit, unanswered: .outcomeUnknown(base: base))
         return Snapshot(of: reply.revision, through: session)
     }
+
+    /// Commits as ``commit()`` does, and waits for room in `store`, which the transaction is of, as often as there
+    /// is none yet. All that it stored stays meanwhile, where a client that starts over stores it again.
+    ///
+    /// - Throws: What ``commit()`` throws, but not ``StoreError/reclaiming(_:)``.
+    public consuming func commit(waitingForRoomIn store: borrowing Store) async throws(StoreError) -> Snapshot {
+        while true {
+            do throws(StoreError) {
+                let reply = try await session.ask(.commit, unanswered: .outcomeUnknown(base: base))
+                return Snapshot(of: reply.revision, through: session)
+            } catch {
+                guard case .reclaiming(let ticket) = error else {
+                    throw error
+                }
+
+                try await store.waitForSpace(ticket)
+            }
+        }
+    }
 }

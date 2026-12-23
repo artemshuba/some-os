@@ -93,7 +93,7 @@ struct LargeValueReclaimTests {
 
             engine.replacePin(of: old, with: draft.value, for: holder)
             #expect(engine.pinnedLinks == [draft.value.chunks.root])
-            #expect(draft.storedBlockCount == 16)
+            #expect(draft.storedBlockCount == 18, "a piece, and both copies of its list")
         }
 
         #expect(refusalCount > 5)
@@ -104,6 +104,22 @@ struct LargeValueReclaimTests {
         let entries = try await engine.head(of: Self.files)?.entries
         let value = try #require(try await engine.largeValue(of: "file", in: entries))
         #expect(try await engine.bytes(of: value) == sampleBytes(LargeValue.chunkByteCount, seed: 199))
+    }
+
+    /// A client that was refused has to know how much room starting over takes: the pieces, and the list of them,
+    /// which each write makes anew. Told less, it would start over and be refused at the same place for ever.
+    @Test func aDraftCountsAllThatWritingItAgainTakes() async throws {
+        let disk = SimulatedDisk.marked(blockCount: 8192)
+        var engine = try await disk.openEngine()
+        let free = engine.freeBlockCount
+        var draft = LargeDraft(of: .empty)
+
+        // Enough pieces for a list of two levels.
+        for number in 0..<200 as Range<UInt64> {
+            let bytes = sampleBytes(LargeValue.chunkByteCount, seed: number)
+            draft = try await engine.write(bytes, at: draft.value.byteCount, to: draft)
+            #expect(draft.storedBlockCount == free - engine.freeBlockCount, "after \(number + 1) pieces")
+        }
     }
 
     /// A store filled with one value refuses the next piece whole, and one commit that takes it away and a cycle

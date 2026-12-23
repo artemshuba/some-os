@@ -270,7 +270,9 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
 - **Waiting for room.** A client that is refused for want of room hears `.full` when making room would give
   none, and otherwise `.reclaiming` with a `SpaceTicket`. The ticket holds nothing and grants nothing: it
   says how many blocks have to be free, and how many the transaction had stored by then, which the client
-  stores again when it starts over. `Store.waitForSpace` sends it back, and the answer comes when the cycle
+  stores again when it starts over: of a large value the lists of its pieces count too, which each write makes
+  anew. A client need not start over: it may wait with its transaction open and ask the same again, and
+  `Transaction.commit(waitingForRoomIn:)` does so for the commit. `Store.waitForSpace` sends it back, and the answer comes when the cycle
   ends (`SpaceWaiter`), or at once when there is room. A client that waits is an entry in a
   list, not a task, so the storage domain goes on serving it. It waits for one whole cycle more when something changed during the
   first, and then hears `.full`: so nobody waits for ever, and a client that repeats what was refused
