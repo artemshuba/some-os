@@ -208,12 +208,11 @@ private func discoverMachine(
         }
 
         #if EFI_KERNEL
-            let dataDisk = try? virtio.take(.block)
-
-            // Both are optional: a machine without a network card has no network, and one without
-            // entropy no secrets for its connections.
+            // Each is optional: a machine without a network card has no network, one without entropy no
+            // secrets for its connections, and one without a data disk no store.
             let network = try? virtio.take(.network)
             let entropy = try? virtio.take(.entropy)
+            let dataDisk = try? virtio.take(.block)
         #endif
     #else
         let clock = discoverDomainDevice(compatibleWith: Clock.deviceTreeName, in: &devices, mappingInto: &memory)

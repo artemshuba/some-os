@@ -4,7 +4,7 @@ build: site-kernel
 test: test-site
 sign: at shutdown:
 --- old
-        let stopped = network?.stop()
+        let networkEnd = network?.stop(untilTick: limit) { dataDisk?.abandon(writingTo: &console) }
 --- new
         _ = network
-        let stopped: NetworkStartup.Shutdown? = nil
+        let networkEnd: NetworkStartup.Shutdown? = nil

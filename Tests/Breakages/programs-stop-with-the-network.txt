@@ -1,0 +1,10 @@
+why: Without a network the programs' right to the store ends with the site's, and nothing installed runs.
+file: System/Profiles/Interactive.swift
+build: efi-kernel
+test: test-shared-disk
+sign: stamp alone:
+--- old
+            site.end()
+--- new
+            site.end()
+            programsRight.end()

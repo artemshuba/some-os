@@ -1,0 +1,10 @@
+why: A publisher whose client was cut off would commit a site without the files that did not come.
+file: Protocols/SiteFormat/PublicationParser.swift
+build: build-host-tests
+test: test-host FILTER=SiteFormatTests
+sign: Test aPublicationCutAnywhereIsNotWhole() recorded an issue
+--- old
+            _ = refuse(.cut)
+            return .cut
+--- new
+            return nil

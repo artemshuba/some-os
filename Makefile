@@ -177,6 +177,14 @@ QEMU_CORES := $(patsubst -smp%,%,$(filter -smp%,$(subst -smp ,-smp,$(QEMU_MACHIN
 # The port QEMU's debugger stub listens on, on localhost only, for `make debug`.
 GDB_PORT ?= 1234
 
+# The host's loopback port that publishes the web site in the running guest.
+PUBLISHER_PORT ?= 8081
+
+# The data disk of run-site, and the first byte of the store in the image it comes from, counted from 1: the store
+# library's images begin with a mebibyte that belongs to somebody else.
+SITE_DISK := build/site-disk.img
+SITE_STORE_START := 1048577
+
 # MARK: - Sources and output
 
 # Where build output goes, relative to the repository root. The self-test kernels are built into
@@ -208,7 +216,7 @@ COMMON_CORE_SOURCES := $(shell find Kernel/Core -name '*.swift' 2>/dev/null | so
 	System/Startup/DisplayLives.swift System/Sessions/LaunchDecision.swift \
 	System/Sessions/ShellProgram.swift System/Sessions/ShellResult+DomainEnd.swift \
 	System/Sessions/ShellRights.swift System/Storage/InspectionRight.swift System/Storage/StorageDomains.swift \
-	System/Storage/StorageLives.swift System/Storage/StoreRight.swift \
+	System/Storage/StorageLives.swift System/Storage/StoreRight.swift System/Storage/SupervisedStoreRight.swift \
 	$(sort $(wildcard System/Network/*.swift))
 EXCEPTION_MIGRATION_SOURCE := Tests/Guest/Boot/ExceptionMigration.swift
 DIRECT_CORE_SOURCES := $(COMMON_CORE_SOURCES) System/Profiles/Direct.swift \
@@ -488,7 +496,7 @@ export QEMU QEMU_MACHINE_FLAGS
 .PHONY: test-core-fault
 .PHONY: test-domain-kernel-trap
 .PHONY: test-net test-tcp test-task-switch test-stack-starvation test-console-writers test-swift-apps test-domain-stops
-.PHONY: test-memory test-heap-retention
+.PHONY: test-memory test-heap-retention test-site-format
 .PHONY: test-second-owner test-other-controller test-boot-stub-exclusives
 .PHONY: test-early-allocation test-interrupt-allocation test-exception-migration test-exception-paths test-hosted-seam
 .PHONY: test-build-system test-breakages test-program-disk build-host-tests concurrency picolibc
@@ -511,13 +519,27 @@ image: efi-kernel
 # run-uefi boots the serial console and serves the site at http://127.0.0.1:8080/.
 # Set SITE_PORT to change the host port or NETWORK=off to omit the network card.
 # Ctrl+C goes to the guest. Type shutdown to exit.
-# DATA_DISK=<image> attaches a raw image as a second disk, here and in run-keyboard.
+# `DATA_DISK=<image>` attaches a raw image as a second disk, here and in run-keyboard. With a store on it the guest
+# takes a new site from publish-site, on the host's port PUBLISHER_PORT.
 run-uefi: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 # run-keyboard: boots the graphical terminal with a serial mirror. Override RESOLUTION=1280x720.
 run-keyboard: efi-kernel
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: publish-site rollback-site site-state
+# publish-site: sends the pages of Site/ to the running guest, which serves them from then on, also after a restart.
+publish-site:
+	@python3 -I Tools/publish-site.py --port $(PUBLISHER_PORT) publish
+
+# rollback-site: has the running guest serve the site of the revision before, or of REVISION=<number>, again.
+rollback-site:
+	@python3 -I Tools/publish-site.py --port $(PUBLISHER_PORT) rollback $(REVISION)
+
+# site-state: asks the running guest which revision of the site it is at.
+site-state:
+	@python3 -I Tools/publish-site.py --port $(PUBLISHER_PORT) state
 
 .PHONY: session-kernel test-session
 # session-kernel: isolate injected peers from both interactive images and direct boot.
@@ -527,22 +549,11 @@ session-kernel:
 	python3 -I $(BUNDLE_CHECK) swift-apps build/session
 	python3 -I $(CORE_INPUTS_CHECK) session build/session
 
-test-uefi-kernel: session-kernel data-disk-store installed-program-disks site-kernel
+test-uefi-kernel: session-kernel site-kernel data-disk-store shared-disks
 
 # test-session: repeated start, fallback and stop with real devices. A second boot has room for every thread
 # stack, and launches a command with none free.
 test-session: session-kernel
-	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
-
-.PHONY: data-disk-store test-data-disk
-# data-disk-store: has the store library write an empty store to a disk image.
-data-disk-store: check-tools
-	@rm -rf build/data-disk
-	@mkdir -p build/data-disk
-	SOMEOS_STORE_IMAGES=$(abspath build/data-disk) $(HOST_TESTS) --filter StoreImageTests.anEmptyStore
-
-# test-data-disk: boots the interactive kernel with a second disk, before and after the boot disk.
-test-data-disk: efi-kernel data-disk-store
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 INSTALLED_TEST_DIR := build/installed-programs
@@ -580,6 +591,73 @@ site-kernel:
 # test-site: serves the built-in site to a host client over QEMU's user network, through faults of the web
 # server and the network driver, and stops it with the guest.
 test-site: site-kernel
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: site-store test-site-publication
+# site-store: has the store library write two publications of the site to a disk image, and stores without one.
+site-store: check-tools
+	@rm -rf build/site-store
+	python3 -I Tests/UEFI/site-publications.py build/site-store
+	SOMEOS_STORE_IMAGES=$(abspath build/site-store) SOMEOS_SITE_PUBLICATIONS=$(abspath build/site-store) \
+		$(HOST_TESTS) --filter 'SiteImageTests|StoreImageTests.anEmptyStore'
+
+# test-site-publication: serves the site from the store of a data disk, through faults of the storage domain, the
+# web server and the network driver and a restart, and refuses one that cannot be read.
+test-site-publication: site-kernel site-store
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: test-site-publisher
+# test-site-publisher: publishes sites to the running product and goes back to earlier ones, while clients read, and
+# restarts it with the same disk.
+test-site-publisher: efi-kernel site-store
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: test-site-faults
+# test-site-faults: breaks the storage domain, the publisher and the network driver around publications, leaves slow
+# clients to the site and cuts the power, on one disk.
+test-site-faults: site-kernel site-store
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+SHARED_TEST_DIR := build/shared-disk
+
+.PHONY: shared-disks test-shared-disk
+# shared-disks: installs `stamp` beside the published site on one data disk, and beside an empty store on another.
+shared-disks: installed-program-disks site-store
+	@rm -rf $(SHARED_TEST_DIR)
+	@mkdir -p $(SHARED_TEST_DIR)
+	set -e; for name in site vacant; do \
+		tail -c +$(SITE_STORE_START) build/site-store/$$name.img > $(SHARED_TEST_DIR)/$$name.img; \
+		$(PROGRAM_DISK_TOOL) install $(SHARED_TEST_DIR)/$$name.img stamp $(INSTALLED_TEST_DIR)/stamp-1.elf \
+			--description '$(INSTALLED_DESCRIPTION_stamp)'; \
+	done
+
+# test-shared-disk: serves the site and starts installed programs from one data disk, through faults of the storage
+# domain, without a network and with a disk that stops answering.
+test-shared-disk: efi-kernel site-kernel shared-disks
+	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
+
+.PHONY: site-disk run-site
+# site-disk: makes the data disk that keeps published sites, unless it is there. Removing it loses them.
+site-disk:
+	@[ -e "$(SITE_DISK)" ] || { $(MAKE) --no-print-directory site-store \
+		&& tail -c +$(SITE_STORE_START) build/site-store/vacant.img > "$(SITE_DISK).new" \
+		&& mv "$(SITE_DISK).new" "$(SITE_DISK)"; }
+
+# run-site: installs PROGRAMS on that disk and boots the interactive system with it, so that the shell runs them and
+# publish-site and rollback-site change the site. `PROGRAMS=` leaves the disk's programs as they are.
+run-site: site-disk
+	@$(MAKE) --no-print-directory program-disk PROGRAM_DISK_IMAGE="$(SITE_DISK)"
+	@$(MAKE) --no-print-directory run-uefi DATA_DISK="$(abspath $(SITE_DISK))"
+
+.PHONY: data-disk-store test-data-disk
+# data-disk-store: has the store library write an empty store to a disk image.
+data-disk-store: check-tools
+	@rm -rf build/data-disk
+	@mkdir -p build/data-disk
+	SOMEOS_STORE_IMAGES=$(abspath build/data-disk) $(HOST_TESTS) --filter StoreImageTests.anEmptyStore
+
+# test-data-disk: boots the interactive kernel with a second disk, before and after the boot disk.
+test-data-disk: efi-kernel data-disk-store
 	@$(MAKE) --no-print-directory -f Loader/Makefile TOOLCHAIN="$(TOOLCHAIN)" $@
 
 .PHONY: test-terminal
@@ -767,6 +845,7 @@ test-quick:
 test:
 	@$(MAKE) --no-print-directory test-harness
 	@$(MAKE) --no-print-directory test-host
+	@$(MAKE) --no-print-directory test-site-format
 	@$(MAKE) --no-print-directory test-store-images
 	@$(MAKE) --no-print-directory test-program-disk
 	@$(MAKE) --no-print-directory test-hosted-seam
@@ -884,6 +963,11 @@ test-host: check-tools
 # settings differ: each of the two would build everything again after the other.
 build-host-tests: check-tools
 	$(SWIFT) test list $(HOST_TESTS_FLAGS)
+
+# test-site-format: checks what the host sends to publish the site against the bytes the guest's reader is tested
+# with, and the paths of the files it sends.
+test-site-format:
+	python3 -I Tests/Build/site-format-test.py
 
 # test-store-images: has the store library write stores of up to 1 TiB to sparse disk images, and
 # reads them with a decoder that shares no code with it.

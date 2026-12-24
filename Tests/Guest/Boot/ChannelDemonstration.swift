@@ -22,12 +22,16 @@ enum ChannelDemonstration {
     /// How many round trips ping makes with pong.
     private static let roundTrips = 1000
 
+    /// How many slots ping may be charged for: fewer than other domains, so that its refusal shows whose limit
+    /// counts.
+    private static let pingSlotLimit = 40
+
     private static let handOffFailedReason: StaticString = "the kernel could not send ping a console for pong"
 
     /// Runs ping and pong, writes their lines, their endings and what the kernel saw.
     static func run(writingTo console: inout Drivers.Console) {
         let openSlotsBefore = DomainRegistry.openSlotCount
-        let ping = TypedDomain(name: Ping.name)
+        let ping = TypedDomain(name: Ping.name, slotLimit: pingSlotLimit)
         let pong = TypedDomain(name: Pong.name)
         let pingChannel = ConsoleChannel(name: Ping.name)
         let pongChannel = ConsoleChannel(name: Pong.name, sharingReadinessWith: pingChannel)
@@ -44,7 +48,7 @@ enum ChannelDemonstration {
             granting: PingGrant(
                 console: DomainServices.mintConsole(writingTo: pingChannel, heldBy: ping.holder),
                 consoles: consoles(heldBy: ping.holder, carrying: pongChannel), requests: requests.first,
-                handoff: handoff.first, roundTrips: roundTrips))
+                handoff: handoff.first, roundTrips: roundTrips, slotLimit: ping.slotLimit))
         pong.start(Pong.self, granting: PongGrant(requests: requests.second, consoles: handoff.second))
 
         // One reader for both: ping waits for pong, so pong's lines must not wait for ping's end.

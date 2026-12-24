@@ -1,0 +1,13 @@
+why: The kernel keeps the rights to the store past the end of their holders, and the storage domain waits for clients that are gone.
+file: System/Startup/DataDisk.swift
+build: efi-kernel
+test: test-shared-disk
+sign: shared disk: the stop waited for the disk:
+--- old
+        for right in rights {
+            right.end()
+        }
+
+        if !isAbandoned, !Self.drain(domains, into: &serial, untilTick: limit) {
+--- new
+        if !isAbandoned, !Self.drain(domains, into: &serial, untilTick: limit) {

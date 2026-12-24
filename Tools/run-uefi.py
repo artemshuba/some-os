@@ -11,16 +11,19 @@ FIRMWARE = Path("/opt/homebrew/share/qemu")
 
 # Where the guest serves its web site; the host forwards a port of its loopback interface alone to it.
 GUEST_SITE_PORT = 8080
+
+# Where the guest takes a new site, when it has a store for one.
+GUEST_PUBLISHER_PORT = 8081
 HOST = "127.0.0.1"
 
 
 def machine(root, disk, ram, *, serial, monitor, writable=False, keyboard=False, window=False, resolution=(1280, 720),
-            data=None, data_first=False, data_writable=True, site_port=None):
-    """The same board and EFI variable template for interactive boots and integration tests. With `site_port`,
-    a network card on QEMU's user network, which reaches nothing outside and forwards that port of the host's
-    loopback interface to the guest's web site.
+            site_port=None, publisher_port=None, data=None, data_first=False, data_writable=True):
+    """The same board and EFI variable template for interactive boots and integration tests.
 
-    `data` is the image of a second disk, attached after the boot disk unless `data_first` is true.
+    With `site_port`, it has a network card on QEMU's user network, which reaches nothing outside and forwards
+    that port of the host's loopback interface to the guest's web site, and `publisher_port` to the publisher of the
+    site. `data` is the image of a second disk, attached after the boot disk unless `data_first` is true.
     """
     shutil.copyfile(FIRMWARE / "edk2-arm-vars.fd", root / "vars.fd")
     cmd = [
@@ -47,8 +50,11 @@ def machine(root, disk, ram, *, serial, monitor, writable=False, keyboard=False,
     if keyboard:
         cmd.extend(["-device", "virtio-keyboard-device"])
     if site_port is not None:
-        forward = f"hostfwd=tcp:{HOST}:{site_port}-:{GUEST_SITE_PORT}"
-        cmd.extend(["-netdev", f"user,id=net,restrict=on,ipv6=off,{forward}",
+        forwards = [(site_port, GUEST_SITE_PORT)]
+        if publisher_port is not None:
+            forwards.append((publisher_port, GUEST_PUBLISHER_PORT))
+        rules = "".join(f",hostfwd=tcp:{HOST}:{port}-:{guest}" for port, guest in forwards)
+        cmd.extend(["-netdev", f"user,id=net,restrict=on,ipv6=off{rules}",
                     "-device", "virtio-net-device,netdev=net"])
     return cmd
 
@@ -62,6 +68,8 @@ def main():
     parser.add_argument("--data-disk", type=Path, help="raw image of a second disk, which stays yours")
     parser.add_argument("--site-port", type=int, default=GUEST_SITE_PORT,
                         help="the host's loopback port for the web site")
+    parser.add_argument("--publisher-port", type=int, default=GUEST_PUBLISHER_PORT,
+                        help="the host's loopback port for publishing the site, open only with a data disk")
     parser.add_argument("--no-network", action="store_true", help="boot without a network card")
     args = parser.parse_args()
     if args.data_disk and not args.data_disk.is_file():
@@ -77,15 +85,19 @@ def main():
         disk = root / "boot.img"
         subprocess.run([sys.executable, "-I", "Tools/uefi-image.py", args.loader, args.kernel, disk], check=True)
         site_port = None if args.no_network else args.site_port
+        # Anyone on this host who reaches the port may publish: without a disk there is nowhere to.
+        publisher_port = args.publisher_port if site_port is not None and args.data_disk else None
         cmd = machine(root, disk, 256, serial="chardev:console", monitor="none", keyboard=args.keyboard,
-                      window=args.keyboard, resolution=(width, height),
-                      data=args.data_disk and args.data_disk.resolve(), site_port=site_port)
+                      window=args.keyboard, resolution=(width, height), site_port=site_port,
+                      publisher_port=publisher_port, data=args.data_disk and args.data_disk.resolve())
         # Without signal=off QEMU takes Ctrl+C for itself and quits. It belongs to the guest's program.
         cmd.extend(["-chardev", "stdio,id=console,signal=off"])
         if args.keyboard:
             print("Type in the QEMU window. Serial output is mirrored here.", flush=True)
         if site_port is not None:
             print(f"The site is at http://{HOST}:{site_port}/ once the guest says it is online.", flush=True)
+        if publisher_port is not None:
+            print(f"`make publish-site` sends Site/ to port {publisher_port}, for the store of the data disk.", flush=True)
         return subprocess.call(cmd, cwd=root)
 
 

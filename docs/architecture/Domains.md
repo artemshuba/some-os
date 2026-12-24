@@ -132,7 +132,9 @@ transfer. With room for fewer, a line of installed programs could wait for its o
 images on their way to a box take pages.
 
 The programs domain has no supervisor. After a fault in it nothing installed can be started until the next boot.
-The storage domain below it restarts, and the programs domain asks the new life again. The digest finds
+The storage domain below it restarts, and the programs domain asks the new life again. A
+[task of its own](../../Domains/Services/Programs/StoreWatch.swift) takes the right to each new life, so
+any number of them may pass while nobody starts a program. The digest finds
 damage, not intent: who may write the disk chooses what is on it.
 
 ### The catalog and what becomes of a launch
@@ -659,9 +661,11 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
   only that holder's slots, so a name a domain read from another is worthless to it. Closing a slot
   moves its generation on, so a stale name finds nothing. A capability closes its slot in its
   `deinit`. A slot is charged to whoever minted it, apart from who holds it, until it closes: a
-  domain is charged at most 64 slots of its own making, those it sent away inside messages and those
-  its peers hold included, so it cannot make the kernel hold channels for it without bound; the
-  kernel mints a grant's past that, charged to itself (`SlotTable.count(chargedTo:)`).
+  domain is charged for a limited number of slots of its own making, those it sent away inside messages
+  and those its peers hold included, so it cannot make the kernel hold channels for it without bound; the
+  kernel mints a grant's past that, charged to itself (`SlotTable.count(chargedTo:)`). Whoever makes the
+  domain sets the limit (`TypedDomain.slotLimit`), 64 unless its need grows with the system's
+  configuration, as [the web server's](Networking.md#web-site) does. The next life keeps it.
 - **The services.** `DomainServices.install()` runs once at boot, before any capability exists:
   dropping a capability calls the services, the kernel's own capabilities' included.
 - **Channels.** `makeChannel(of:capacity:)` gives a `Pair` of a `Sender` and a `Receiver` of one
@@ -702,6 +706,10 @@ thread and lifetime through [TypedDomain](../../Kernel/Core/Domains/TypedDomain.
 - **Streams.** The [Transport](../../Protocols/Transport/) protocol gives a server in a domain the
   connections of a TCP port: a listener and a byte stream for each connection, whose channels and pages
   the server pays for. See [streams to servers](Networking.md#streams-to-servers).
+- **A service whose lives are not the client's.** The storage domain and the web server that reads from it each
+  have a supervisor. A channel ends with either life, so the kernel makes a new one and sends it to the other
+  side, over a channel of channels that each life of the client gets with its grant
+  ([SupervisedStoreRight](Storage.md#the-data-disk-of-the-interactive-system)).
 - **Its console.** `Console.write` reaches `DomainServices` with the slot name; the line goes
   through the slot's console channel as a box's does, and a closed slot writes nothing. A console
   channel counts its slots, a capability handed on included, and closes when the last closes. The

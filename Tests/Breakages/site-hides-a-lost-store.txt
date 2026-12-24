@@ -1,0 +1,17 @@
+why: Visitors would get the page the system was built with in place of what was published, and nobody would know that the disk is lost.
+file: Domains/Services/StaticSite/RevisionShelf.swift
+build: site-kernel
+test: test-site-publication
+sign: 200 for a site that cannot be read
+--- old
+        guard let store else {
+            return .unavailable
+        }
+
+        let count = rightCount
+--- new
+        guard let store else {
+            return .builtIn
+        }
+
+        let count = rightCount

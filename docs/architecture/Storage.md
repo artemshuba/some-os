@@ -31,15 +31,32 @@ when it bears the mark of a new extent. The storage domain sends one `StorageFin
 summary and `about` show it in a `Data disk` row: `Store, 3 MiB`, `No store`, `Unusable`
 or `Timeout`. The reason is on the domain's serial line. A machine without a data disk has no row.
 
-The one right to this store belongs to the [programs domain](Domains.md#installed-programs). It
-reads the collection `programs` and writes nothing. The three domains live until `shutdown`
-([InstalledPrograms](../../System/Programs/InstalledPrograms.swift)). Then the programs domain is asked no
-more and ends, the storage domain has no client left, and the disk domain nobody that asks it. A disk
-that keeps them waiting for three seconds has them stopped instead. The last line about the disk says whether
-every page, slot and thread stack came back.
+The two domains serve this one store to every service that has a right to a collection of it, for the
+whole session. [DataDisk](../../System/Startup/DataDisk.swift) alone starts and ends them:
 
-A disk without a usable store, or one that does not answer within three seconds, has its domains ended before
-the prompt appears. The system then has no installed programs.
+| Service | Its right |
+| --- | --- |
+| [Web server](Networking.md#the-published-site) | To read the collection `site` |
+| [Publisher](Networking.md#publishing) of the site | To read and change it |
+| [Programs domain](Domains.md#installed-programs) | To read the collection `programs` |
+
+Together they keep at most four sessions open, two for the server and one for each of the others: as many as
+the storage domain has. A
+[SupervisedStoreRight](../../System/Storage/SupervisedStoreRight.swift) serves a holder that may start again. Each
+new life of the storage domain sends the current life of the holder a new right, and each new life of the holder
+gets the current right at once. Two rights can wait for a holder, and later ones are dropped, so every
+holder takes them in a task of its own, also while nobody asks it for anything.
+
+Without a network card the two rights to the site end before the prompt appears, and the programs keep the store.
+A disk without a usable store, or one that does not answer within three seconds, has all rights and both domains
+ended by then, and the system starts without it.
+
+`shutdown` ends the holders first: the network with the server and the publisher, then the programs domain. Then
+the kernel lets the rights go, the storage domain has no client left, and the disk domain nobody that asks it.
+All of them have the same three seconds. When one still waits for the disk after that, the line
+`data disk timeout` says so, the store is closed under it, and the shutdown goes on. The last line about the disk is
+`data disk closed after 1 lives of the storage domain, all pages returned`. It compares the machine's pages, slots
+and thread stacks with those before the services started, and says `resources held` when any is missing.
 
 ### Installing programs
 
@@ -74,6 +91,9 @@ running machine: both would publish over each other's store.
 
 `make run-uefi DATA_DISK=build/programs.img` boots a system that lists `stamp` in `help` and runs it. What happens
 between the name and the first instruction is in [Installed programs](Domains.md#installed-programs).
+
+To have a published site on the same disk, name its image: `make run-site` installs `PROGRAMS` on
+`build/site-disk.img` before it boots.
 
 ## The disk
 
@@ -301,7 +321,9 @@ nothing and ends: `make test-unfit-disks` boots on ten such disks, and `make tes
 - **Waiting for room.** A client that is refused for want of room hears `.full` when making room would give
   none, and otherwise `.reclaiming` with a `SpaceTicket`. The ticket holds nothing and grants nothing: it
   says how many blocks have to be free, and how many the transaction had stored by then, which the client
-  stores again when it starts over. `Store.waitForSpace` sends it back, and the answer comes when the cycle
+  stores again when it starts over: of a large value the lists of its pieces count too, which each write makes
+  anew. A client need not start over: it may wait with its transaction open and ask the same again, and
+  `Transaction.commit(waitingForRoomIn:)` does so for the commit. `Store.waitForSpace` sends it back, and the answer comes when the cycle
   ends (`SpaceWaiter`), or at once when there is room. A client that waits is an entry in a
   list, not a task, so the storage domain goes on serving it. It waits for one whole cycle more when something changed during the
   first, and then hears `.full`: so nobody waits for ever, and a client that repeats what was refused

@@ -18,17 +18,22 @@ public struct PingGrant: ~Copyable, Sendable {
     /// How many round trips it makes with pong.
     public let roundTrips: Int
 
+    /// How many slots the kernel lets ping be charged for.
+    public let slotLimit: Int
+
     public init(
         console: consuming Console,
         consoles: consuming Receiver<Console>,
         requests: consuming Sender<Pair<Int, Sender<Int>>>,
         handoff: consuming Sender<Console>,
-        roundTrips: Int
+        roundTrips: Int,
+        slotLimit: Int
     ) {
         self.console = console
         self.consoles = consoles
         self.requests = requests
         self.handoff = handoff
         self.roundTrips = roundTrips
+        self.slotLimit = slotLimit
     }
 }

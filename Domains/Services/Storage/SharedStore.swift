@@ -21,8 +21,8 @@ actor SharedStore {
     /// The engine; nil while a task uses it.
     private var engine: StoreEngine<DiskMedium>?
 
-    /// What is told when a commit begins and ends.
-    private let watch: CommitWatch
+    /// What is told when a commit begins and ends, and when a large value is read.
+    let watch: CommitWatch
 
     /// The task that makes room, while there is none to make.
     private var bell = Turnstile()

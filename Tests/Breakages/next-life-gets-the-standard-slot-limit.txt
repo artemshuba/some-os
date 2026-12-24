@@ -1,0 +1,9 @@
+why: A web server that started again after a fault may hold fewer slots than before, and refuses a client when it is full.
+file: Kernel/Core/Domains/Supervisor.swift
+build: site-kernel
+test: test-site-publication
+sign: read by 8 in the second life
+--- old
+        let next = TypedDomain(name: domain.name, slotLimit: domain.slotLimit)
+--- new
+        let next = TypedDomain(name: domain.name)

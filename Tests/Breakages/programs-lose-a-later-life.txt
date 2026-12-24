@@ -1,0 +1,9 @@
+why: The programs domain takes the right to the store of the first two lives of the storage domain alone, as many as the kernel keeps.
+file: Domains/Services/Programs/StoreWatch.swift
+build: site-kernel
+test: test-shared-disk
+sign: stamp in the fifth life:
+--- old
+        while let right = try? await rights.receive() {
+--- new
+        while lifeCount < 2, let right = try? await rights.receive() {

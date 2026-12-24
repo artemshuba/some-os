@@ -20,7 +20,7 @@ SWIFT_LIBRARY_MODULES := $(patsubst %,$(SWIFT_LIBRARY_MODULE_DIR)/%.swiftmodule,
 # the domains that serve it and those that use it import. A message that carries a capability needs
 # a witness only the kernel's package can make, so a protocol is built in that package; otherwise it
 # follows the domain rules, importing someOS and the libraries alone.
-PROTOCOLS := NetworkLink Block Screen Store ShellSession ProgramLibrary Transport
+PROTOCOLS := NetworkLink Block Screen Store ShellSession ProgramLibrary Transport SiteFormat
 PROTOCOL_MODULE_DIR := $(BUILD_DIR)/modules/Protocols
 PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOLS))
 
@@ -38,7 +38,7 @@ PROTOCOL_MODULES := $(patsubst %,$(PROTOCOL_MODULE_DIR)/%.swiftmodule,$(PROTOCOL
 # libraries alone (DOMAIN_CHECK).
 DRIVER_DOMAINS := Clock Entropy Disk Display Keyboard NetworkDevice
 DRIVER_DOMAINS_FOLDER := Domains/Drivers
-SERVICE_DOMAINS := Storage Programs Compositor Terminal NetworkService StaticSite Shell
+SERVICE_DOMAINS := Storage Programs Compositor Terminal NetworkService StaticSite SitePublisher Shell
 SERVICE_DOMAINS_FOLDER := Domains/Services
 GUEST_DOMAINS := Greeter Ping Pong Faulter Watcher Spinner Counter Client Filler Checker Scribe Author Reader \
 	Hoarder Churner Streamer Inspector Replayer NetworkProbe StreamEcho StreamProbe Painter GraphicsDemo WakeLoad Sleeper

@@ -1,0 +1,9 @@
+why: Clients that left still hold slots and pages of the server when others take their places.
+file: Domains/Services/StaticSite/StaticSite.swift
+build: site-kernel
+test: test-site-faults
+sign: clients left at once:
+--- old
+                if sessionCount == connectionLimit {
+--- new
+                if sessionCount == .max {

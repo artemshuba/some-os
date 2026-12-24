@@ -4,6 +4,6 @@ build: site-kernel
 test: test-site
 sign: HEAD /
 --- old
-        if !headersOnly { bytes.append(contentsOf: content) }
+        if !headersOnly, case .bytes(let content) = content { bytes.append(contentsOf: content) }
 --- new
-        bytes.append(contentsOf: content)
+        if case .bytes(let content) = content { bytes.append(contentsOf: content) }

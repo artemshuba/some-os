@@ -1,0 +1,16 @@
+why: A response that began before an update goes on from another revision than its own.
+file: Domains/Services/StaticSite/SiteSession.swift
+build: efi-kernel
+test: test-site-publisher
+sign: bytes of no version
+--- old
+        guard
+            let run = try? await revision.snapshot.read(key, at: offset, count: count, using: tools.allowance),
+            run.byteCount == count
+        else {
+--- new
+        guard
+            case .published(let newest) = await tools.source(),
+            let run = try? await newest.snapshot.read(key, at: offset, count: count, using: tools.allowance),
+            run.byteCount == count
+        else {

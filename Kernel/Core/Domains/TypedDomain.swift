@@ -37,6 +37,9 @@ import someOS
 ///
 /// - Context: Thread.
 final class TypedDomain {
+    /// The ``slotLimit`` of a domain whose need does not grow with what the machine is configured for.
+    static let standardSlotLimit = 64
+
     private static let unendedReason: StaticString = "a joined typed domain has no ending"
     private static let notRestartableReason: StaticString = "a typed domain was restarted that cannot be"
     private static let stillLivingReason: StaticString = "a typed domain was restarted or dismissed while it lives"
@@ -47,6 +50,14 @@ final class TypedDomain {
 
     /// The domain as a holder of slots: its capabilities' slots are held under this.
     let holder = DomainRegistry.newHolder()
+
+    /// The most open slots the domain may be charged for, those it minted wherever they are now: what its
+    /// capabilities cost the kernel is bounded, even when it hands them on in messages.
+    ///
+    /// Every channel hangs from an open slot of one of its ends, and a message's type is finite, so no
+    /// channel keeps itself alive: a domain keeps at most this many channels in the kernel, each with at
+    /// most `someOS.maximumChannelCapacity` messages.
+    let slotLimit: Int
 
     /// The domain's executor, which its jobs run on.
     private let executor = DomainExecutor()
@@ -122,9 +133,14 @@ final class TypedDomain {
         Scheduler.current.domain?.isStopRequested ?? false
     }
 
-    /// A domain named `name`, not yet started: capabilities can be minted for it.
-    init(name: StaticString) {
+    /// Whether the domain's current life has ended: ``join()`` would return at once.
+    var hasEnded: Bool { ending != nil }
+
+    /// A domain named `name`, not yet started, which may be charged for `slotLimit` slots: capabilities can
+    /// be minted for it.
+    init(name: StaticString, slotLimit: Int = TypedDomain.standardSlotLimit) {
         self.name = name
+        self.slotLimit = slotLimit
     }
 
     // MARK: - Starting and joining

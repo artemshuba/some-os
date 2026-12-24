@@ -1,0 +1,9 @@
+why: A client hears that nothing was published when the storage domain ended in the middle of a commit that was done.
+file: Domains/Services/SitePublisher/PublisherSession.swift
+build: site-kernel
+test: test-site-faults
+sign: the store is not available
+--- old
+        case .store(.outcomeUnknown(let base)): .unknown(base: base)
+--- new
+        case .store(.outcomeUnknown): .refused(.unavailable)

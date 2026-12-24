@@ -125,6 +125,21 @@ let package = Package(
             path: "Tests/LibraryTests/HTTP"
         ),
         .target(
+            name: "SiteFormat",
+            dependencies: ["StoreFormat"],
+            path: "Protocols/SiteFormat",
+            swiftSettings: [
+                .strictMemorySafety(),
+                .treatWarning("StrictMemorySafety", as: .error),
+            ]
+        ),
+        .testTarget(
+            name: "SiteFormatTests",
+            dependencies: ["SiteFormat", "StoreFormat"],
+            path: "Tests/LibraryTests/SiteFormat",
+            resources: [.copy("Fixtures")]
+        ),
+        .target(
             name: "ShellSyntax",
             path: "Libraries/ShellSyntax",
             swiftSettings: [
@@ -196,7 +211,7 @@ let package = Package(
         ),
         .testTarget(
             name: "StoreFormatTests",
-            dependencies: ["StoreFormat", "StoreTrace"],
+            dependencies: ["SiteFormat", "StoreFormat", "StoreTrace"],
             path: "Tests/LibraryTests/StoreFormat"
         ),
         .testTarget(

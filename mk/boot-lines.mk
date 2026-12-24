@@ -343,8 +343,8 @@ DOMAIN_PING_LINE := $(SYSTEM_NAME): domain ping: 1000 round trips with pong over
 	sender it carried
 DOMAIN_PING_CANCEL_LINE := $(SYSTEM_NAME): domain ping: a wait cancelled with its task threw cancelled
 DOMAIN_PING_WAKE_LINE := $(SYSTEM_NAME): domain ping: a woken sender cancelled before it sent let the next one through
-DOMAIN_PING_CHARGE_LINE := $(SYSTEM_NAME): domain ping: channels sent away inside messages still counted against it: \
-	refused after
+DOMAIN_PING_CHARGE_LINE := $(SYSTEM_NAME): domain ping: channels sent away inside messages still counted against its 40 \
+	slots: refused after
 DOMAIN_PONG_READY_LINE := $(SYSTEM_NAME): domain pong: ready for requests: pong pong
 DOMAIN_PONG_LINE := $(SYSTEM_NAME): domain pong: answered 1000 requests on the console ping handed it
 DOMAIN_PING_END_LINE := $(SYSTEM_NAME): domain ping: finished

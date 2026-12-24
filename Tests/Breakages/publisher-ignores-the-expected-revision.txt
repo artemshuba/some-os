@@ -1,0 +1,9 @@
+why: A publisher undoes what somebody else published since it looked, and neither of the two knows.
+file: Domains/Services/SitePublisher/PublisherSession.swift
+build: efi-kernel
+test: test-site-publisher
+sign: another revision: 'published
+--- old
+        guard expected == nil || expected == transaction.base else {
+--- new
+        guard expected == nil || transaction.base < .max else {

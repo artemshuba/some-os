@@ -31,64 +31,42 @@ public enum Programs: DomainProgram {
     public static let heapPageCount = 128
 
     public static func run(_ grant: borrowing ProgramsGrant) async {
-        var unanswered: ProgramRequest?
-
-        // A right to the store ends with the storage domain's life. The next life brings another.
-        while let right = try? await grant.stores.receive() {
-            unanswered = await serve(grant, from: Store(right), startingWith: unanswered.take())
-
-            guard unanswered != nil else {
-                return
-            }
+        guard let rights = try? await grant.storage.receive(), let watch = try? StoreWatch(rights: rights) else {
+            return
         }
 
-        await refuseEach(of: grant, startingWith: unanswered.take())
-    }
+        await withDiscardingTaskGroup { group in
+            group.addTask { await watch.follow() }
 
-    /// Answers `first`, when there is one, and then what the session asks, from `store`. Returns nil once the session
-    /// asks no more, and the question that found no storage domain when `store` ended before.
-    private static func serve(
-        _ grant: borrowing ProgramsGrant, from store: consuming Store, startingWith first: consuming ProgramRequest?
-    ) async -> ProgramRequest? {
-        var shelf = ProgramShelf()
-        var next = first
+            var shelf = ProgramShelf()
 
-        while true {
-            if next == nil {
-                next = try? await grant.requests.receive()
-            }
-
-            guard let request = next.take() else {
-                return nil
-            }
-
-            do throws(StoreError) {
-                let reply = try await shelf.answer(request.query, from: store, using: grant.allowance)
+            while let request = try? await grant.requests.receive() {
+                let reply = await answer(request.query, from: watch, with: &shelf, using: grant.allowance)
 
                 // Nobody may wait for it any more. The answer, and an image in it, is dropped then.
                 try? await request.reply.send(reply)
-            } catch {
-                return request
             }
+
+            group.cancelAll()
         }
     }
 
-    /// Tells the session, for `first`, when there is one, and for whatever else it asks, that there is no store.
-    private static func refuseEach(
-        of grant: borrowing ProgramsGrant, startingWith first: consuming ProgramRequest?
-    ) async {
-        var next = first
+    /// Answers `query` from the newest life of the storage domain that `watch` knows, and from the next when that one
+    /// ends meanwhile. Once none will come, there is no store.
+    private static func answer(
+        _ query: ProgramQuery, from watch: StoreWatch, with shelf: inout ProgramShelf,
+        using allowance: borrowing PageAllowance
+    ) async -> ProgramReply {
+        var tried = 0
 
-        while true {
-            if next == nil {
-                next = try? await grant.requests.receive()
+        while let life = await watch.life(after: tried) {
+            do throws(StoreError) {
+                return try await shelf.answer(query, from: life.store, using: allowance)
+            } catch {
+                tried = life.number
             }
-
-            guard let request = next.take() else {
-                return
-            }
-
-            try? await request.reply.send(ProgramReply(refusing: .noStore))
         }
+
+        return ProgramReply(refusing: .noStore)
     }
 }

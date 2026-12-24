@@ -1,0 +1,9 @@
+why: A page that a client got before an update refers to files that the update took away.
+file: Domains/Services/SitePublisher/SiteUpdate.swift
+build: efi-kernel
+test: test-site-publisher
+sign: files of the page before: /v/
+--- old
+        let manifest = SiteManifest(publishing: list, after: base)
+--- new
+        let manifest = SiteManifest(publishing: list, after: nil)

@@ -1,9 +1,9 @@
 why: The product makes a store on the user's disk, though nobody asked it to.
-file: System/Programs/InstalledPrograms.swift
+file: System/Startup/DataDisk.swift
 build: efi-kernel
 test: test-data-disk
 sign: data disk: the boot changed one
 --- old
-        domains = StorageDomains(over: port, from: Self.firstBlock, mayMakeStore: false, serving: [right])
+            over: port, from: firstBlock, mayMakeStore: false, serving: rights, faultingAt: faults)
 --- new
-        domains = StorageDomains(over: port, from: Self.firstBlock, mayMakeStore: true, serving: [right])
+            over: port, from: firstBlock, mayMakeStore: true, serving: rights, faultingAt: faults)

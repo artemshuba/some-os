@@ -16,11 +16,16 @@ public struct ResponseHead: Equatable, Sendable {
     /// The bytes of the content, which a response to `HEAD` gives without sending them.
     public let contentLength: Int
 
-    /// A head with `status`, describing content of `contentType` and `contentLength` bytes.
-    public init(status: HTTPStatus, contentType: String, contentLength: Int) {
+    /// How long and by whom the response may be kept, such as `no-cache`; empty to say nothing of it.
+    public let cacheControl: String
+
+    /// A head with `status`, describing content of `contentType` and `contentLength` bytes, which may be kept as
+    /// `cacheControl` says.
+    public init(status: HTTPStatus, contentType: String, contentLength: Int, cacheControl: String = "") {
         self.status = status
         self.contentType = contentType
         self.contentLength = contentLength
+        self.cacheControl = cacheControl
     }
 
     /// The head's bytes, through the empty line that ends it.
@@ -35,6 +40,7 @@ public struct ResponseHead: Equatable, Sendable {
         // A 405 names the methods the target allows (RFC 9110, section 15.5.6).
         if status == .methodNotAllowed { Self.appendField("Allow: GET, HEAD", to: &bytes) }
         if !contentType.isEmpty { Self.appendField("Content-Type: " + contentType, to: &bytes) }
+        if !cacheControl.isEmpty { Self.appendField("Cache-Control: " + cacheControl, to: &bytes) }
 
         bytes.append(contentsOf: "Content-Length: ".utf8)
         Self.appendDecimal(contentLength, to: &bytes)

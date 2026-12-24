@@ -4,6 +4,6 @@ build: efi-kernel
 test: test-installed-programs
 sign: installed programs: at shutdown:
 --- old
-        let diskStopped = dataDisk.programs?.stop(within: DataDisk.limitTicks, writingTo: &console)
+        let diskEnd = dataDisk?.stop(untilTick: limit, writingTo: &console)
 --- new
-        let diskStopped: InstalledPrograms.Shutdown? = nil
+        let diskEnd: DataDisk.Shutdown? = nil

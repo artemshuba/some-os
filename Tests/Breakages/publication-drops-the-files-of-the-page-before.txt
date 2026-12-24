@@ -1,0 +1,9 @@
+why: A page that a client got just before an update would lose its style and images with it.
+file: Protocols/SiteFormat/SiteManifest.swift
+build: build-host-tests
+test: test-host FILTER=SiteFormatTests
+sign: Test versionedFilesAreCarriedThroughOnePublication() recorded an issue
+--- old
+            file.isVersioned && !file.isCarried && !list.files.contains { $0.path == file.path }
+--- new
+            file.isVersioned && file.isCarried && !list.files.contains { $0.path == file.path }

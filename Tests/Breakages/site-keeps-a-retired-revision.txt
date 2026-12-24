@@ -1,0 +1,9 @@
+why: A slow client keeps the revision it reads, and with it one of the two sessions, so that nobody gets the next one.
+file: Domains/Services/StaticSite/RevisionShelf.swift
+build: site-kernel
+test: test-site-faults
+sign: a slow client keeps the next revision from being served
+--- old
+        return now < previousEnd
+--- new
+        return now < previousEnd || true

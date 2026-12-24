@@ -1,0 +1,9 @@
+why: A manifest that gives a file fewer bytes than it has would send a cut page as a whole one, and the client could not tell.
+file: Domains/Services/StaticSite/SiteSession.swift
+build: site-kernel
+test: test-site-publication
+sign: 'short-index': (200, 200
+--- old
+        guard let length = try? await revision.snapshot.length(of: key), length == file.byteCount else {
+--- new
+        guard let length = try? await revision.snapshot.length(of: key) else {

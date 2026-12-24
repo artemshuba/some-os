@@ -83,8 +83,8 @@ extension StoreEngine where Medium: ~Copyable {
             in: space)
         let reserve = try await prepareToStore(
             blockCount: parts.count * Self.chunkBlockCount + nodeCount * Self.copyCount)
+        let freeBefore = freeBlockCount
         var edits: [TreeEdit<ChunkRow>] = []
-        var writtenBlockCount = 0
 
         for part in parts {
             let oldByteCount = LargeValue.byteCount(ofChunk: part.index, in: value.byteCount)
@@ -99,12 +99,13 @@ extension StoreEngine where Medium: ~Copyable {
                 to: ObjectSpace<Medium>.chunkOffset + part.bytes.lowerBound, in: &chunk)
 
             let link = try await space.writeChunk(chunk, byteCount: newByteCount, leaving: reserve)
-            writtenBlockCount += link.blockCount
             edits.append(.put(ChunkRow(index: part.index, chunk: link)))
         }
 
         let chunks = try await value.chunks.applying(edits, in: &space)
-        return draft.changed(to: LargeValue(byteCount: byteCount, chunks: chunks), writing: writtenBlockCount)
+        return draft.changed(
+            to: LargeValue(byteCount: byteCount, chunks: chunks), writing: freeBefore - freeBlockCount,
+            forPieces: parts.count)
     }
 
     /// Leaves the value of `draft` its first `byteCount` bytes alone, and returns the draft it becomes. It
@@ -123,19 +124,21 @@ extension StoreEngine where Medium: ~Copyable {
         }
 
         guard byteCount > 0, byteCount < value.byteCount else {
-            return byteCount == 0 ? draft.changed(to: .empty, writing: 0) : draft
+            return byteCount == 0 ? draft.changed(to: .empty, writing: 0, forPieces: 0) : draft
         }
 
         let last = LargeValue.chunkCount(forByteCount: byteCount) - 1
         let nodeCount = try await value.chunks.nodeCount(toApply: [.remove(last)], puttingAtMost: 0, in: space)
         let reserve = try await prepareToStore(blockCount: Self.chunkBlockCount + nodeCount * Self.copyCount)
+        let freeBefore = freeBlockCount
         let lastByteCount = LargeValue.byteCount(ofChunk: last, in: byteCount)
 
         // The last piece is written again even when all of it stays, which is rare.
         let chunk = try space.makeChunk(byteCount: lastByteCount, from: try await space.chunk(last, of: value))
         let link = try await space.writeChunk(chunk, byteCount: lastByteCount, leaving: reserve)
         let chunks = try await value.chunks.ending(with: ChunkRow(index: last, chunk: link), in: &space)
-        return draft.changed(to: LargeValue(byteCount: byteCount, chunks: chunks), writing: link.blockCount)
+        return draft.changed(
+            to: LargeValue(byteCount: byteCount, chunks: chunks), writing: freeBefore - freeBlockCount, forPieces: 1)
     }
 
     /// Requires that one call may move `count` bytes, and that `buffer` holds them.

@@ -28,14 +28,19 @@ final class StorageLives {
     let consoles: [ConsoleChannel]
 
     /// The console channels of the lives past the expected, which only a fault the boot did not ask
-    /// for starts: the boot drains them after the supervisor let the domain go.
+    /// for starts: the boot drains them after the supervisor let the domain go. The last ones alone, so that a
+    /// system that runs for long keeps no more for each fault.
     private(set) var extraConsoles: [ConsoleChannel] = []
 
-    /// The account of each life started, in order.
+    /// The account of each life started, in order, but for those whose pages all came back before the next life.
     private(set) var accounts: [PageAccount] = []
 
-    /// What the last life to say so found on the disk, as far as it was asked for.
-    private var finding: StorageFinding?
+    /// What the last life to say so found on the disk, as of the last ``updateFinding()``; nil when every life ended
+    /// before. Complete once the supervisor let the domain go.
+    private(set) var finding: StorageFinding?
+
+    /// How many lives were started.
+    private var startedCount = 0
 
     /// The first of the disk's 4 KiB blocks that are the store's.
     private let firstBlock: Int
@@ -50,8 +55,8 @@ final class StorageLives {
     /// The right to inspect the store that each life serves; nil when nobody has it.
     private let inspection: InspectionRight?
 
-    /// Where the first life faults on purpose; nil when it does not.
-    private let fault: StorageFault?
+    /// Where each of the first lives faults on purpose, in order. Those after them do not.
+    private let faults: [StorageFault]
 
     /// Where the current life says what it finds.
     private var findings: Receiver<StorageFinding>?
@@ -59,23 +64,16 @@ final class StorageLives {
     /// Where the disk domain is asked, until the supervisor lets the domain go.
     private var disk: Sender<BlockRequest>?
 
-    /// What the last life to say so found on the disk, which may still run; nil when none has said it yet.
-    var currentFinding: StorageFinding? {
-        takeFinding()
-        return finding
-    }
-
     /// The lives of a storage domain that keeps its store from block `firstBlock` on of the disk it asks on
     /// `disk`, or makes it there when `mayMakeStore` is true, each serving `rights` and `inspection`, the
-    /// first of which faults at `fault`, when that is given; their console channels are drained together with
-    /// `console`.
+    /// first of which fault at `faults`; their console channels are drained together with `console`.
     init(
         on disk: consuming Sender<BlockRequest>,
         from firstBlock: Int,
         mayMakeStore: Bool,
         serving rights: [StoreRight],
         inspectedBy inspection: InspectionRight?,
-        faultingAt fault: StorageFault?,
+        faultingAt faults: [StorageFault],
         drainedWith console: ConsoleChannel
     ) {
         consoles = (0..<Self.expectedCount).map { _ in
@@ -85,7 +83,7 @@ final class StorageLives {
         self.mayMakeStore = mayMakeStore
         self.rights = rights
         self.inspection = inspection
-        self.fault = fault
+        self.faults = faults
         self.disk = consume disk
     }
 
@@ -93,14 +91,16 @@ final class StorageLives {
     /// an account of its own, a client for each right, whose holder gets the other end, and the way to say
     /// what it finds.
     func grant(for domain: TypedDomain) -> StorageGrant {
-        let life = accounts.count + 1
+        startedCount += 1
+        let life = startedCount
+        accounts.removeAll { $0.pagesInUse == 0 }
         let account = PageAccount(pageLimit: Storage.allowancePages)
         accounts.append(account)
 
         let findings = DomainServices.makeChannel(
             of: StorageFinding.self, capacity: 1, senderHeldBy: domain.holder, receiverHeldBy: .kernel)
         let current = findings.second
-        takeFinding()
+        updateFinding()
         self.findings = consume current
 
         return StorageGrant(
@@ -112,7 +112,7 @@ final class StorageLives {
             clients: clients(for: domain.holder),
             inspectors: inspectors(for: domain.holder),
             findings: findings.first,
-            fault: life == 1 ? fault : nil)
+            fault: life > faults.count ? nil : faults[life - 1])
     }
 
     /// Ends the lives once the supervisor let the domain go: closes the kernel's way to the disk, so
@@ -120,7 +120,7 @@ final class StorageLives {
     /// waiting for another life finds its own closed; and the console channels of the expected lives that
     /// never started, so that the boot stops waiting for their lines.
     func end() {
-        takeFinding()
+        updateFinding()
         findings = nil
         disk = nil
 
@@ -135,8 +135,8 @@ final class StorageLives {
         }
     }
 
-    /// Keeps what the life that ended said it found, if it did.
-    private func takeFinding() {
+    /// Keeps what the life under way, or the one that ended, said it found, if it did.
+    func updateFinding() {
         if let found = findings?.receiveWithoutWaiting() {
             finding = found
         }
@@ -186,6 +186,10 @@ final class StorageLives {
     private func console(of life: Int) -> ConsoleChannel {
         guard life > consoles.count else {
             return consoles[life - 1]
+        }
+
+        if extraConsoles.count == Supervisor.keptEndingCount {
+            extraConsoles.removeFirst()
         }
 
         let channel = ConsoleChannel(name: Storage.name)

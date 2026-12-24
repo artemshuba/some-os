@@ -204,6 +204,38 @@ query, and the version. An absolute-form target is reduced to its path, as a ser
 of the content in bytes, `Allow` for 405 and `Connection: close`: a server of this library answers one
 request per connection. Run `make test-host FILTER=HTTPTests` for the tests.
 
+## Site format
+
+[SiteFormat](../../Protocols/SiteFormat/) describes a site that is published into the object store as one
+revision. The [publisher](#publishing) writes such a revision, and the [web server](#the-published-site) reads it.
+It is a protocol and no library because its manifest is a value of the store's format, and a library imports nothing.
+
+- A [SiteManifest](../../Protocols/SiteFormat/SiteManifest.swift) lists every file of a revision: its path,
+  media type, length and SHA-256. The bytes of a file are in an entry named after its digest, so files
+  with equal bytes share one, and an unchanged file is not written again. On opening a manifest the
+  reader checks both generations against their size limits, the index, path uniqueness and versioned
+  names. Only versioned entries may follow the current publication as carried files.
+- A page takes several requests, and an update may come between them. So every file but the pages is
+  published at a path that names its version, `/v/<16 digits of its SHA-256>/<name>`, and the pages refer to
+  it there. A manifest carries the versioned files of the publication before it, and of no earlier one. A
+  page from before two updates may find a file missing, but never gets another version of it.
+- [PublishedList](../../Protocols/SiteFormat/PublishedList.swift) refuses a site before any of its bytes
+  are taken: without `/index.html`, with a path no request can name, a path given twice, a version that is
+  not the file's, or a media type with a control character, which could add a field to a response. It has at
+  most 170 files, whose list takes less than half of a manifest, so the carried ones always fit. A site that
+  replaces every file of the one before removes as many entries as it adds, and both stay within the 512
+  names that one commit may change.
+
+[PublicationParser](../../Protocols/SiteFormat/PublicationParser.swift) reads what the host sends in runs of
+any length: a head with a magic that no HTTP request starts with, the list, then the files' bytes. It hashes
+each file as it comes and leaves the bytes with its caller, so a file may be as large as the store has room
+for. A publication may be committed only once the parser says that it ended whole.
+
+[Tools/site-format.py](../../Tools/site-format.py) writes the same bytes on the host, and
+`published()` in [Tools/site-content.py](../../Tools/site-content.py) gives the files of [Site/](../../Site/)
+their versioned paths. One [fixture](../../Tests/LibraryTests/SiteFormat/Fixtures/publication.txt) pins the
+format for both sides: `make test-host FILTER=SiteFormatTests` and `make test-site-format`.
+
 ## IPv4 service
 
 [NetworkService](../../Domains/Services/NetworkService/NetworkService.swift) owns the addresses of one
@@ -360,16 +392,23 @@ the guest: the site is at <http://127.0.0.1:8080/>. `SITE_PORT=` picks another p
 [NetworkStartup](../../System/Network/NetworkStartup.swift) starts it on the boot thread after the display.
 It takes the network card and the entropy device, whose [seed](../../System/Network/ServiceSeeds.swift)
 becomes the machine's key, and prints `network online` or `network unavailable`; without a card it prints
-nothing. Two supervisors run the rest:
+nothing. A supervisor runs each of the rest:
 
 - The **network driver** gets a new [service](../../System/Network/NetworkLives.swift) in each life, at
   10.0.2.15/24 with gateway 10.0.2.2, on the hardware clock. Each life's TCP secret is SipHash of the
   life's number under the machine's key, so no two lives share one.
 - The **web server**, [StaticSite](../../Domains/Services/StaticSite/StaticSite.swift), runs in a domain
   of its own. [SiteLives](../../System/Network/SiteLives.swift) hands each of its lives a new listener on
-  port 8080 in the service under way, a clock and an account of four pages per connection. A server that
+  port 8080 in the service under way, a clock and an account of four pages per connection, and of 16 more
+  with a store. The number of connections also sets how many [slots](Domains.md#communication) the server
+  may be charged for (`StaticSite.slotLimit`): 74 for eight. A connection's place is free as soon as its client
+  has gone, while the task that served it may still wait for the store, so the server counts its tasks itself and
+  accepts no ninth. A server that
   starts again listens in the same life of the service; a service that starts again takes the server's
   listener with it.
+- The **publisher** runs beside it when the data disk may hold a store: see [Publishing](#publishing). What
+  the two servers' lives have in common is in
+  [StreamServerLives](../../System/Network/StreamServerLives.swift).
 
 The server reads each request's head with the [HTTP library](#http-library), in a task of its own, and
 waits 10 seconds for it: a client that sends less gets `408 Request Timeout`. It answers `GET` and `HEAD`
@@ -379,15 +418,87 @@ the corresponding GET. Each response closes the connection, so the server never 
 second request on one. It then reads what the client still sends for two seconds, or 64 KiB, before it
 lets the stream go, so that the client sees the whole response and not a reset.
 
-The site is part of the server's code. [Tools/site-content.py](../../Tools/site-content.py) compiles the
+A client that does not take a page of the response within 10 seconds loses its connection. One that takes a
+little now and then would pass that for as long as it likes, so the whole response has a deadline as well
+([StreamPace](../../Protocols/Transport/StreamPace.swift)): 30 seconds, and one for each 4 KiB of the file.
+
+The built-in site is part of the server's code. [Tools/site-content.py](../../Tools/site-content.py) compiles the
 files of [Site/](../../Site/) into a Swift function the server's domain builds with, and draws the Swift
 bird of the boot panel as a PNG. A domain cannot hold an array literal in a global constant, so each file
-is the body of a function.
+is the body of a function. A page refers to another file as `{{/site.css}}`, which becomes the path that
+file is served at.
 
-`shutdown` stops the network after the shell: the driver stops, the service ends with it, the server's
-listener ends and the server finishes its connections. After releasing the supervisors and the network
+### The published site
+
+With a [data disk](Storage.md#the-data-disk-of-the-interactive-system) whose store holds the collection
+`site`, the server serves its newest revision instead: a [manifest](#site-format) and one large value for each
+file. It can only read it, through the storage domain, and has no right to the disk.
+
+- **One revision for one response.** Each request asks the store for the number of the newest revision,
+  which opens no session. The [RevisionShelf](../../Domains/Services/StaticSite/RevisionShelf.swift) opens a
+  revision once, and every response from it shares its snapshot. The one before stays while responses use it,
+  for at most 30 seconds, so the server takes two of the storage domain's four sessions at most. While both
+  are taken, a still newer revision waits and requests get the one in place.
+- **Pieces.** A file is read in runs of 65,424 bytes and written a page at a time, so its size does not decide
+  how much memory a response takes. GET and HEAD compare the entry length in the same snapshot with
+  the manifest before sending a response. GET reads the first run before the head. A file that cannot be read
+  therefore gets `503 Service Unavailable`. When a later run cannot be read, the connection is reset: the
+  client knows from `Content-Length` that the file is not whole.
+- **Caches.** A path under `/v/` names the digest of its bytes, and its response says
+  `Cache-Control: public, max-age=31536000, immutable`. Every other published file says `no-cache`.
+- **What stands in.** The built-in site is served when there is no store or nothing was published in it. A
+  store that broke, that is starting again or whose manifest cannot be read gives 503. The built-in site never
+  takes its place, since that would hide the loss.
+
+A fault of the storage domain ends every session, and the responses under way. The next life sends the server
+a new right, the shelf drops what it opened from the last one, and requests open the revision again.
+
+### Publishing
+
+`make run-site` boots the system with a data disk of its own, `build/site-disk.img`, which it makes when there is
+none. From another terminal `make publish-site` then sends the files of [Site/](../../Site/), which clients get
+from the next request on; `make rollback-site` goes back to the revision before, or to `REVISION=<number>`; and
+`make site-state` says where the site is. Nothing restarts, and the disk keeps the revisions. The same disk holds the
+[installed programs](Storage.md#installing-programs), which `run-site` puts there first.
+
+[SitePublisher](../../Domains/Services/SitePublisher/SitePublisher.swift) takes them on port 8081, in a domain of
+its own. It has a right to the collection `site` that writes. The web server's right does not, and neither
+domain reaches the disk. Without a data disk there is no publisher, and `run-uefi` forwards no port to one.
+
+- **Whoever reaches the port may publish.** There is no key and no encryption. The host forwards the port from
+  its loopback interface alone, so this is any user of the host.
+- **One request, one line.** The client sends a [publication](#site-format), a rollback or a question for the
+  state, and ends its side. The [answer](../../Domains/Services/SitePublisher/PublisherAnswer.swift) is
+  `published 7`, `current 7 <SHA-256 of the list>`, `refused: ` with the reason, or `unknown 6`. A refusal
+  comes as soon as it is known, and the publisher then reads what is still sent, for ten seconds at most, so that
+  the client sees the answer and not a reset.
+- **All or nothing.** [SiteUpdate](../../Domains/Services/SitePublisher/SiteUpdate.swift) writes the files into
+  one transaction as they come and commits it once the parser says that the publication ended whole. Until then
+  no client sees any of it, and a transfer that breaks leaves nothing. A file whose digest the revision before
+  already has is not written again.
+- **No update is lost.** The [tool](../../Tools/publish-site.py) names the revision its change was made for, and
+  the publisher refuses it when the site is at another.
+- **Going back goes forward.** A rollback commits the earlier content as the next revision, so history only
+  grows. A revision that the store has reclaimed cannot be reached any more, and one without a manifest is
+  refused.
+- **One client at a time.** A second one is told that the publisher is busy. So the publisher takes one session of
+  the storage domain at most. A client that is silent for 10 seconds, or slower than a page a second after the
+  first 30, loses its place. The time that the store takes is not counted as the client's.
+- **Room.** When the store has to reclaim an old revision first, the publisher waits with its transaction open, and
+  then repeats the step that was refused, be it a run of a file or the commit
+  (`Transaction.commit(waitingForRoomIn:)`). The client notices only that its bytes are taken later. The store
+  protects the newest revision and the one before it while the next is written. So a site of which every byte
+  changes may take up to a third of the store's room, and one that does not fit is refused with `no space`.
+- **A lost answer.** A storage domain that ends in the middle of a commit leaves the outcome open, and the answer
+  is `unknown`. The tool then asks for the state, as it does when the connection breaks.
+
+### Shutdown of the network
+
+`shutdown` stops the network after the shell: the driver stops, the service ends with it, the servers'
+listeners end and the servers finish their connections. After releasing the supervisors and the network
 port, the kernel checks buffer pages, slots and thread stacks against their counts before the interactive
-services started. It reports the result together with the service and server checks and the life counts.
+services started. It reports the result together with the service and server checks and the life counts, the publisher's
+among them when there was one.
 
 ### Checks of the site
 
@@ -406,3 +517,83 @@ port and checks that:
 - `shutdown` reports two lives of each and all pages back, and the port then refuses connections.
 
 The other EFI tests boot without a network card, and check that the product behaves as before.
+
+`make test-site-publication` serves the site from the store of a data disk. A host test writes the store with
+the store's own library: two revisions, from publications that `Tools/site-format.py` made. The
+[test](../../Tests/UEFI/site-publication.py) checks that:
+
+- every file comes with its bytes, type and caching, one of 3 MiB and an empty one included, and a versioned
+  file of the revision before is still there;
+- the store refuses each change that the server asks for, through its interface and past it;
+- a fault of the storage domain in the middle of a large file cuts responses short and never changes their
+  bytes, and the site then answers again;
+- all eight connections read that file at once, before and after a fault of the server;
+- twelve clients that leave in the middle hold nothing;
+- the site comes back after a fault of the server or the driver, and after a restart with the same disk;
+- an unusable store, a missing manifest, a missing index or an incorrect file length gives 503, and an empty
+  store the built-in site;
+- `shutdown` gets all pages back, and the disk's bytes never change.
+
+It catches [a server that hides a lost store](../../Tests/Breakages/site-hides-a-lost-store.txt),
+[one that may write](../../Tests/Breakages/site-may-write.txt),
+[one that trusts the listed length of a file](../../Tests/Breakages/site-trusts-the-listed-length.txt),
+[one whose next life gets a right that is over](../../Tests/Breakages/site-loses-its-store-with-a-fault.txt)
+and [one whose next life gets fewer slots](../../Tests/Breakages/next-life-gets-the-standard-slot-limit.txt).
+
+`make test-site-publisher` publishes to the kernel that ships, over the network and with the tool's own
+functions, starting from an empty store of 64 MiB. The [test](../../Tests/UEFI/site-publisher.py) checks that:
+
+- the first site takes the built-in one's place without a restart, and the same site again is no new revision;
+- requests that are cut, damaged, too long, stale, no publication at all or against the format's rules change
+  nothing, and each gets its reason;
+- a second client is told that the publisher is busy, and a client that leaves in the middle, with or without a
+  reset, makes way at once;
+- six clients that read a file of 1 MiB through three updates each get one version of it whole, and never an
+  older one than before;
+- the files a page refers to are still there after the next update;
+- a rollback gives back the site before, a given one and the first;
+- three sites in a row of 170 files with the longest list the format allows are published and served;
+- the revision, its bytes and its history are there after a restart, and the host's own reader accepts the disk;
+- the tool's commands publish, go back and tell the state, and the launcher forwards both ports;
+- a store of 3 MiB, which three sites of 500 KB fill, takes ten in a row, each in the place of an old one, and
+  refuses one that is larger than itself;
+- `shutdown` gets all pages back.
+
+It catches [a publisher that commits a cut transfer](../../Tests/Breakages/publisher-commits-a-cut-transfer.txt),
+[one that ignores the expected revision](../../Tests/Breakages/publisher-ignores-the-expected-revision.txt),
+[one that forgets the page before](../../Tests/Breakages/publisher-forgets-the-page-before.txt),
+[one that a lost client keeps busy](../../Tests/Breakages/publisher-stays-taken-by-a-lost-client.txt),
+[one that does not wait for room](../../Tests/Breakages/publisher-forgets-to-make-room.txt) and a server
+[whose responses go on from the newest revision](../../Tests/Breakages/site-reads-from-the-newest-revision.txt).
+It also prints how long a page takes, and how fast a file is read and published. These are for the reader, not
+limits: guest, QEMU and client share the host's processors.
+
+`make test-site-faults` breaks what a publication depends on, with the test build and one disk in three boots. The
+storage domain's first life faults while files are read, and each of the next three in its first commit: before the
+superblock, with it on its way to the disk, and after the commit but before its answer. The publisher faults before
+or after its commit when a publication has a file with the path that asks for it. The
+[test](../../Tests/UEFI/site-faults.py) checks that:
+
+- after each of these the site is the one before or the new one, whole, and the tool says which;
+- a driver fault in the middle of a transfer publishes nothing;
+- a reader too slow for its revision gives it up after 30 seconds, and the update that waited for that is served
+  then, while all other clients get the revision in place;
+- a reader too slow for its response loses its connection, with a part of the right bytes and no other;
+- a publisher's client that is silent, or sends a byte now and then, is told that it is too slow;
+- 24 clients that leave, eight at a time, hold nothing: eight others are served at once, and updates are seen;
+- after a restart the site is at the same revision, and so it is when QEMU is killed in the middle of a
+  publication; the next one succeeds;
+- each clean `shutdown` reports the lives there must have been, with all pages back.
+
+To see the end of a response without waiting for minutes, the test build gives published files under `/test/` only
+10 seconds. The test catches [a server that keeps a retired
+revision](../../Tests/Breakages/site-keeps-a-retired-revision.txt),
+[one that lets a slow client stay](../../Tests/Breakages/site-lets-a-slow-client-stay.txt),
+[one with more sessions than places](../../Tests/Breakages/site-serves-more-sessions-than-places.txt) and
+[a publisher that hides an unknown commit](../../Tests/Breakages/publisher-hides-an-unknown-commit.txt).
+QEMU's disk is a file, so killing QEMU loses no write that the host has taken: this shows a store cut off in
+the middle of a transaction, and not a disk that loses its cache. The
+[store's own tests](Storage.md#verification) cover that on a simulated disk.
+
+`make test-site-publication` cannot show a response that keeps one run while it reads the next: whether the pages then run out depends on
+how many responses read at the same moment.

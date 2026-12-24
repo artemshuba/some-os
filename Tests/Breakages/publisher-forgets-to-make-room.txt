@@ -1,0 +1,9 @@
+why: A site is refused though an old revision could make way for it.
+file: Domains/Services/SitePublisher/SiteCollection.swift
+build: efi-kernel
+test: test-site-publisher
+sign: refused: no space
+--- old
+        guard case .reclaiming(let ticket) = error else {
+--- new
+        guard case .reclaiming(let ticket) = error, ticket.neededBlockCount == 0 else {

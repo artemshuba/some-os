@@ -44,29 +44,42 @@ enum SystemProfile {
             }
         #endif
 
-        var dataDisk = DataDisk.start(machine.dataDisk, serial: &port)
+        let site = SiteStorage()
+        let programsRight = InstalledPrograms.makeRight()
+        var dataDisk: DataDisk? = DataDisk.start(
+            machine.dataDisk, serving: site.rights + [programsRight], writingTo: &port)
+        let foundDisk = dataDisk?.summary ?? .absent
+        var programs = dataDisk?.isServing == true ? InstalledPrograms(reading: programsRight) : nil
         let display = GraphicalOutput.start(machine.gpu, serial: &port)
-        var network = NetworkStartup.start(network: machine.network, entropy: machine.entropy, writingTo: &port)
+        var network = NetworkStartup.start(
+            network: machine.network, entropy: machine.entropy,
+            storage: dataDisk?.mayHoldStore == true ? site : nil, writingTo: &port)
+
+        // Without a network nobody uses the site. The store's domains go on for the programs.
+        if network == nil {
+            site.end()
+        }
+
         var session = BootSession(
             port, cores: cores, memoryMiB: machine.memoryMiB, input: input, keyboard: keyboard, display: display,
-            dataDisk: dataDisk.state)
-        ShellHost.run(
-            Shell.self, rights: .interactive, findingProgramsIn: dataDisk.programs?.source, on: &session)
+            dataDisk: foundDisk)
+        ShellHost.run(Shell.self, rights: .interactive, findingProgramsIn: programs?.source, on: &session)
 
-        // The disk and the network end before the machine: their domains give back what they hold, and the site's
-        // port stops answering.
+        // The services end before the machine: their domains give back what they hold, and the site's port stops
+        // answering. First those that hold a right to the store, then the store. All of them have the same time to
+        // wait for a disk that does not answer.
         var console = session.finish()
-        let diskStopped = dataDisk.programs?.stop(within: DataDisk.limitTicks, writingTo: &console)
-        let stopped = network?.stop()
+        let limit = InterruptPath.tickCount + DataDisk.limitTicks
+        let networkEnd = network?.stop(untilTick: limit) { dataDisk?.abandon(writingTo: &console) }
+        programs?.stop(untilTick: limit) { dataDisk?.abandon(writingTo: &console) }
+        let diskEnd = dataDisk?.stop(untilTick: limit, writingTo: &console)
+
         // The supervisors retain channel endpoints, and the two ports their queues' pages, until released.
-        dataDisk.programs = nil
         network = nil
-        if let stopped {
-            stopped.report(from: before, writingTo: &console)
-        }
-        if let diskStopped {
-            diskStopped.report(from: before, writingTo: &console)
-        }
+        programs = nil
+        dataDisk = nil
+        diskEnd?.report(from: before, writingTo: &console)
+        networkEnd?.report(from: before, writingTo: &console)
         powerOff()
     }
 }

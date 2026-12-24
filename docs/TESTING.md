@@ -67,14 +67,14 @@ default settings. Counts exclude additional builds and deliberate breakages.
 | Other console strike or text logo | Text rendering and EFI terminal | 8 |
 | Terminal domain | Text rendering, EFI terminal and session lifetime | 10 |
 | Keyboard layout or keyboard domain | Input, pointer, desktop, EFI terminal and session lifetime | 24 |
-| Kernel console session | Console host suites and all EFI product tests | 33 |
-| Display driver or screen protocol | Normal boot, direct display, graphics, layers, pointer, desktop, short replies and EFI product tests | 54 |
+| Kernel console session | Console host suites and all EFI product tests | 50 |
+| Display driver or screen protocol | Normal boot, direct display, graphics, layers, pointer, desktop, short replies and EFI product tests | 71 |
 | Network link, Ethernet, TCP and IPv4 service | Host logic, four direct network boots and the EFI site | 5 |
 | HTTP library | Host tests, module checks and the EFI site | 1 |
 | Shared VirtIO transport | Full direct and EFI suites | See `make test-plan` |
-| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and EFI product tests | 35 |
-| Program disk tool or an installed program | Lint, host tests, `test-program-disk` and `test-installed-programs` | 6 |
-| Storage engine | Full direct integration boot, storage tests, the data disk and installed programs | 40 |
+| Swift application or its runtime | Normal boot, `test-swift-apps`, console host suites and EFI product tests | 52 |
+| Program disk tool or an installed program | Lint, host tests, `test-program-disk`, `test-installed-programs` and `test-shared-disk` | 10 |
+| Storage engine | Full direct integration boot, storage tests and every test with a data disk | 57 |
 | Commands in the root `test-store` recipe alone | Three disk boots on a shared image | 3 |
 | Commands in the root `test-boot` recipe alone | Normal and four-core boots | 2 |
 | Memory, scheduling, exceptions, core synchronization or unknown paths | Direct suite, EFI product, loader and direct-kernel refusal | See `make test-plan` |
@@ -232,8 +232,11 @@ refusal and the first group may grow the kernel heap, for a table the kernel kee
 web server and the network driver, to the stop at `shutdown`.
 
 Run `make test-uefi-kernel` separately from the direct suite. It includes
-`test-keyboard`, `test-terminal`, `test-session`, `test-data-disk`,
-`test-installed-programs` and `test-site`.
+`test-keyboard`, `test-terminal`, `test-session`, `test-data-disk`, `test-installed-programs`, `test-site` and
+`test-site-publication`, which serves the [published site](architecture/Networking.md#checks-of-the-site) from
+the store of a data disk in seven boots, `test-site-publisher`, which publishes sites to the running product
+in three, `test-site-faults`, which breaks the domains around publications and cuts the power in three more, and
+`test-shared-disk`, which has the site and the installed programs share one disk in four.
 It starts with `test-efi-inputs`, which builds both EFI kernels without a guest: each must bundle its
 profile's programs (`Tests/Programs/check-bundle.py`), and `Tests/Build/check-core-inputs.py` reads the
 record beside each `Core` object. Both the compiler arguments and the hashed dependencies
@@ -289,6 +292,17 @@ both disks unchanged. It catches [an image that is not checked](../Tests/Breakag
 [a Ctrl+C left behind what was typed](../Tests/Breakages/waiting-launch-stops-reading.txt).
 `make test-console-writers` checks that [the profile decides](../Tests/Breakages/installed-launch-ignores-profile.txt).
 
+`make test-shared-disk` has the web server, the publisher and the programs domain share one storage domain. In the
+first of four boots `stamp` starts again and again while four clients read a file of 3 MiB twelve times and the site is
+updated: each response must be one version of the file, and `shutdown` with a response under way must return the
+resources of all services without waiting for the disk. The second boot has no network card and must still run
+`stamp`. In the third the disk stops answering a client and a launch, and the stop must take the time of one wait
+and return everything all the same. In the fourth the storage domain faults four times, thrice while nobody asks for a
+program, and `stamp` must run in its fifth life. The start times are printed and not judged. It catches
+[programs that end with the network](../Tests/Breakages/programs-stop-with-the-network.txt),
+[rights the kernel keeps after their holders](../Tests/Breakages/site-outlives-its-disk-right.txt) and
+[a programs domain that misses a later life](../Tests/Breakages/programs-lose-a-later-life.txt).
+
 Run `make test-image-extent` when changing the early image mapping or the EFI slot.
 It relinks the same objects into disposable kernels for direct and EFI entry. Each profile
 boots below and exactly at 2 MiB, with executable code crossing the boundary, with a guard
@@ -333,6 +347,7 @@ check keeps the normal firmware suite independent of the direct build.
 |---|---|---|
 | `test-harness` | The boot test and the exception-log check tell every outcome apart: each is run against a fake QEMU (`Tests/Boot/fake-qemu.sh`) fed chosen output. So does the tool of `make test-breakages` (below), on a small tree of its own (`Tests/Build/breakages-test.py`). The product test's reader must find the same replies however the serial port divides them (`Tests/UEFI/product-test.py`). | The self-test names the case it misjudged. |
 | `test-host` | The pure logic in `Support` and in the libraries works, on macOS, with the pinned toolchain (rule 10 of `docs/INVARIANTS.md`). A console channel, a supervisor and a device's line take random steps beside a plain model of the threads and tasks that use them (`RandomSteps` in `Tests/SupportTests`): nobody may be left asleep, nothing lost, no life start after a stop; a failure names its seed and the fewest steps that show it. For the store's format (`Tests/LibraryTests/StoreFormat`) that includes a disk that loses its power after every write and every flush, with choices of which unflushed blocks it kept, whole, torn or not at all, and one that refuses each request in turn: the store must open with the last answered commit or the one in progress (rules 26 and 27). Opening and making a store are tried on their own (`Opening` there). Up to three things of a store go bad, 4,000 times: it must open as it was, or be refused and not written to. The power goes at every write while a store is made or mended, and again while the next opening finishes that: the same store must come of it. The disk answers any one of those writes and does not keep it: opening must write it again or refuse. Its power is lost up to three times over, with all cuts of the two copies of a superblock and samples of seeded ones of the rest, and it is tried on disks of 1 MiB to 2^48 blocks that take memory only where they were written. Large values (`LargeValues` there) are held against arrays of bytes under seeded writes, cuts, renames, snapshots, commits and steps of making room, and one of 1 GiB is written, read whole and edited. Making room (`Reclaim` there) is held against sets of blocks found in the disk's raw bytes by code that shares nothing with the library: nothing reached is free after any call, and exactly what is reached is in use after a quiet cycle. Every kind of call comes between every two steps of a cycle, sessions go on at random beside cycles, the power goes during them and during the cycle of the life after, the disk refuses each request, and a chain of 100,000 objects must be read in at most two reads an object. Objects in pieces are stored where no two free blocks lie side by side: at random beside cycles, with the power lost after every write, without room for the list of the pieces, and with lists that are broken or name other blocks. Last, 24 short traces of random steps (`Trace` there) go the way of `test-storage-trace` below, and a disk that forgets what it was told to flush must be found out by them, in a few steps. | A failed expectation with its file and line. |
+| `test-site-format` | The host writes a publication of the site as the guest's reader expects it: both are held to one fixture (`Tests/LibraryTests/SiteFormat/Fixtures`). Published pages refer to the versioned paths of the files they come with. | The request or the path that differs. |
 | `test-store-images` | The bytes that the store's engine writes are the format's. The library's tests write six stores to sparse disk images, up to 1 TiB, with trees of several levels, removed revisions, a thousand publications that make room, objects in pieces, made by hand and by the engine, and large values, one of them changed, cut off and renamed; `Tools/read-store.py`, which shares no code with the library, reads all they reach and must find what each test says. A wrong bit in any block in use must be found. | What the reader found wrong, or the image whose contents differ. |
 | `test-program-disk` | A program reaches a data disk whole. `make program-disk` makes a disk and installs two builds of `stamp` on it, one after the other. After each, `Tests/ToolTests/check-program-disk.py` decodes the store with `Tools/read-store.py` and the manifest by itself, and requires one program with the bytes of the ELF file it was given. | Another entry, size or digest, or an old build that is still listed. |
 | `test-hosted-seam` | Both Core profiles and their dependencies build for macOS as Embedded Swift, against the stub `Arch` in `Kernel/Arch/host-stub` (rule 15). Objects only: nothing is linked or run. | A compile error in a module above `Arch`. |
@@ -694,7 +709,7 @@ row covers it. A breakage that comes, goes or finds another test changes its cel
 | 6, one owner | [`PageFrameAllocatorTests`](../Tests/Breakages/page-frames-given-to-two.txt) | [`test-fixture`](../Tests/Breakages/page-frames-may-go-back-twice.txt) | [`test-domain-stops`](../Tests/Breakages/domain-end-keeps-its-arena.txt) | — | — |
 | 9, a hang fails | [`test-harness`](../Tests/Breakages/boot-without-its-marker-passes.txt) | [`test-harness`](../Tests/Breakages/panic-after-the-marker-passes.txt) | [`test-harness`](../Tests/Breakages/boot-that-hangs-passes.txt) | — | — |
 | 17, a domain's arena | [`test-boot`](../Tests/Breakages/domain-allocates-from-the-kernels-heap.txt) | — | [`test-boot`](../Tests/Breakages/domain-end-keeps-its-waiters.txt), [`test-boot`](../Tests/Breakages/domain-end-keeps-its-deadlines.txt), [`test-domain-stops`](../Tests/Breakages/domain-end-keeps-its-waiting-senders.txt) | [`test-boot`](../Tests/Breakages/job-goes-to-the-domain-that-runs.txt) | *untested* |
-| 18, who holds a right | [`SlotTableTests`](../Tests/Breakages/slot-answers-any-holder.txt) | [`SlotTableTests`](../Tests/Breakages/slot-name-finds-the-next-slot.txt), [`test-boot`](../Tests/Breakages/slot-is-charged-to-nobody.txt) | [`test-domain-stops`](../Tests/Breakages/received-buffer-stays-the-kernels.txt) | *untested* | — |
+| 18, who holds a right | [`SlotTableTests`](../Tests/Breakages/slot-answers-any-holder.txt) | [`SlotTableTests`](../Tests/Breakages/slot-name-finds-the-next-slot.txt), [`test-boot`](../Tests/Breakages/slot-is-charged-to-nobody.txt), [`test-boot`](../Tests/Breakages/domain-gets-the-standard-slot-limit.txt) | [`test-domain-stops`](../Tests/Breakages/received-buffer-stays-the-kernels.txt) | *untested* | [`test-site-publication`](../Tests/Breakages/next-life-gets-the-standard-slot-limit.txt) |
 | 19, a domain's fault | — | [`test-boot`](../Tests/Breakages/domain-fault-stays-an-exception.txt), [`test-domain-kernel-trap`](../Tests/Breakages/kernel-fault-ends-a-domain.txt) | — | *untested* | — |
 | 20, preemption and restart | [`test-boot`](../Tests/Breakages/tick-preempts-nobody.txt) | [`SupervisionStateTests`](../Tests/Breakages/supervisor-never-gives-up.txt) | [`test-domain-stops`](../Tests/Breakages/preempted-domain-goes-on-past-its-stop.txt), [`test-domain-stops`](../Tests/Breakages/stop-misses-a-full-console.txt), [`test-domain-stops`](../Tests/Breakages/supervisor-restarts-past-a-stop.txt), [`test-domain-stops`](../Tests/Breakages/stop-sweep-misses-the-fault.txt), [`SupervisionStateTests`](../Tests/Breakages/supervision-forgets-a-stop.txt) | [`ConsoleChannelStateTests`](../Tests/Breakages/console-stop-reaches-one-writer.txt) | [`test-domain-stops`](../Tests/Breakages/domain-end-closes-lent-slots.txt), [`SupervisionStateTests`](../Tests/Breakages/finished-domain-lives-again.txt) |
 | 22, the kernel lock | [`test-boot`](../Tests/Breakages/kernel-code-runs-without-the-lock.txt) | [`test-core-fault`](../Tests/Breakages/panic-leaves-the-other-cores.txt) | [`test-domain-stops`](../Tests/Breakages/stopped-code-keeps-the-kernel-lock.txt) | [`SpinLockTests`](../Tests/Breakages/spin-lock-lets-two-in.txt) | — |

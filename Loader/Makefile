@@ -35,13 +35,14 @@ IMAGE := $(OUT)/$(SYSTEM_NAME).img
 image: $(APP) $(PRODUCT)
 	python3 -I Tools/uefi-image.py $(APP) $(PRODUCT) $(IMAGE)
 
+# The host's loopback ports for the guest's web site and for publishing it, and NETWORK=off for a machine without a network card.
+SITE_PORT ?= 8080
+PUBLISHER_PORT ?= 8081
+NETWORK ?= on
+NETWORK_FLAGS := --site-port $(SITE_PORT) --publisher-port $(PUBLISHER_PORT) $(if $(filter off,$(NETWORK)),--no-network)
+
 # DATA_DISK names a raw image to attach as a second disk.
 DATA_DISK_FLAGS = $(if $(DATA_DISK),--data-disk "$(DATA_DISK)")
-
-# The host's loopback port for the guest's web site, and NETWORK=off for a machine without a network card.
-SITE_PORT ?= 8080
-NETWORK ?= on
-NETWORK_FLAGS := --site-port $(SITE_PORT) $(if $(filter off,$(NETWORK)),--no-network)
 
 # Run the current build on a fresh isolated disk.
 run-uefi: $(APP) $(PRODUCT)
@@ -58,16 +59,11 @@ test-keyboard: $(APP) $(PRODUCT)
 	python3 -I Tests/UEFI/keyboard.py $(APP) $(PRODUCT)
 
 # Every test of the product.
-test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-installed-programs test-site
+test-uefi-kernel: test-terminal test-keyboard test-uefi-memory test-session test-data-disk test-installed-programs test-site test-site-publication test-site-publisher test-site-faults test-shared-disk
 
 .PHONY: test-session
 test-session: $(APP)
 	python3 -I Tests/UEFI/session.py $(APP) build/session/kernel.elf
-
-.PHONY: test-data-disk
-# A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.
-test-data-disk: $(APP) $(OUT)/UNNAMED_DISK/BOOTAA64.EFI
-	python3 -I Tests/UEFI/data-disk.py $(OUT) $(PRODUCT) build/data-disk/empty.img
 
 # Programs that no kernel carries, from the disks the root Makefile installed them on.
 .PHONY: test-installed-programs
@@ -78,6 +74,31 @@ test-installed-programs: $(APP)
 .PHONY: test-site
 test-site: $(APP)
 	python3 -I Tests/UEFI/site.py $(APP) build/site/kernel.elf
+
+# The site in the store of a data disk.
+.PHONY: test-site-publication
+test-site-publication: $(APP)
+	python3 -I Tests/UEFI/site-publication.py $(APP) build/site/kernel.elf build/site-store
+
+# Sites published over the network into the store of a data disk, by the product itself.
+.PHONY: test-site-publisher
+test-site-publisher: $(APP) $(PRODUCT)
+	python3 -I Tests/UEFI/site-publisher.py $(APP) $(PRODUCT) build/site-store
+
+# Faults and slow clients around publications, by the test build.
+.PHONY: test-site-faults
+test-site-faults: $(APP)
+	python3 -I Tests/UEFI/site-faults.py $(APP) build/site/kernel.elf build/site-store
+
+.PHONY: test-data-disk
+# A second disk of every kind beside the boot disk, and a loader that cannot name the boot disk.
+test-data-disk: $(APP) $(OUT)/UNNAMED_DISK/BOOTAA64.EFI
+	python3 -I Tests/UEFI/data-disk.py $(OUT) $(PRODUCT) build/data-disk/empty.img
+
+# The site and the installed programs on one data disk.
+.PHONY: test-shared-disk
+test-shared-disk: $(APP) $(PRODUCT)
+	python3 -I Tests/UEFI/shared-disk.py $(APP) $(PRODUCT) build/site/kernel.elf build/shared-disk
 
 # Exercise the product on two RAM sizes, a reserved page and a broken handoff.
 test-uefi-memory: uefi-files $(OUT)/GUARD/BOOTAA64.EFI $(OUT)/BAD_HEADER/BOOTAA64.EFI

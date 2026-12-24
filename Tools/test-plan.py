@@ -31,11 +31,12 @@ GUESTS = {
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
     "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2, "test-data-disk": 6,
-    "test-installed-programs": 6,
-    "test-site": 1, "test-uefi": 15, "test-uefi-direct": 1,
+    "test-installed-programs": 6, "test-site": 1, "test-site-publication": 7, "test-site-publisher": 3, "test-site-faults": 3,
+    "test-shared-disk": 4, "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk",
-           "test-installed-programs", "test-site"}
+           "test-installed-programs", "test-site", "test-site-publication", "test-site-publisher", "test-site-faults",
+           "test-shared-disk"}
 FIRMWARE = {"test-uefi-kernel", "test-uefi", "test-uefi-direct"}
 FULL = {"test"} | FIRMWARE
 
@@ -58,17 +59,21 @@ DIRECT = register_leaves(GUESTS, Path(__file__).resolve().parents[1] / "Tests/Bu
 # Preserve direct-before-firmware execution order.
 GUESTS = {**{k: v for k, v in GUESTS.items() if k not in PRODUCT | FIRMWARE},
           **{k: GUESTS[k] for k in ("test-keyboard", "test-terminal", "test-uefi-memory", "test-session", "test-data-disk",
-                                    "test-installed-programs", "test-site", "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
+                                    "test-installed-programs", "test-site", "test-site-publication", "test-site-publisher",
+                                    "test-site-faults", "test-shared-disk", "test-uefi-kernel", "test-uefi", "test-uefi-direct")}}
 # Five boots per entry path and one incompatible note. Neither aggregate runs this mixed suite.
 GUESTS["test-image-extent"] = 11
 # Only standalone test rules with a single-line header. The EFI kernel and
 # memory tests share a rule, and the fixture has multiline prerequisites.
 RECIPES = (DIRECT - {"test-fixture"}) | {"test-terminal", "test-keyboard", "test-session", "test-data-disk",
-                                         "test-installed-programs", "test-site", "test-uefi", "test-uefi-direct"}
+                                         "test-installed-programs", "test-site", "test-site-publication", "test-site-publisher",
+                                         "test-site-faults", "test-shared-disk", "test-uefi", "test-uefi-direct"}
 DOMAIN = {"test-fixture", "test-hosted-seam"}
 CONSOLE = {"test-console-host", "test-terminal"}
-STORE = DOMAIN | {"test-host", "test-store-images", "test-program-disk", "test-boot", "test-data-disk",
-                  "test-installed-programs", *STORAGE}
+# What reads a store on the product's data disk.
+DATA_DISK = {"test-data-disk", "test-installed-programs", "test-site-publication", "test-site-publisher", "test-site-faults",
+             "test-shared-disk"}
+STORE = DOMAIN | DATA_DISK | {"test-host", "test-store-images", "test-program-disk", "test-boot", *STORAGE}
 DISPLAY = DOMAIN | {"test-boot", "test-display", "test-display-refused", "test-short-replies"}
 FALLBACK = "Shared code or unknown path"
 
@@ -93,12 +98,17 @@ RULES = {
     "Terminal": CONSOLE | DOMAIN | {"test-session"},
     "Network link": DOMAIN | {"test-host", "test-net", "test-tcp", "test-site"},
     # The lives of the network service and its servers, which both the product and the network tests start.
-    "Network startup": DOMAIN | {"test-net", "test-tcp", "test-site"},
-    "Web site": DOMAIN | {"test-site"},
+    "Network startup": DOMAIN | {"test-net", "test-tcp", "test-site", "test-site-publication", "test-site-publisher", "test-site-faults",
+                                 "test-shared-disk"},
+    "Web site": DOMAIN | {"test-site", "test-site-format", "test-site-publication", "test-site-publisher", "test-site-faults"},
+    "Site publisher": DOMAIN | {"test-site-publisher", "test-site-faults"},
+    # The joint test publishes and reads as the site's own tests do.
+    "Site publisher on the host": {"test-site-publisher", "test-site-faults", "test-shared-disk"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
     "Product test helpers": {"test-harness", "test-console-host", "test-uefi-kernel", "test-desktop", "test-site"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
-    "Site test": {"test-site"},
+    "Site test": {"test-site", "test-site-publication", "test-site-publisher", "test-site-faults", "test-shared-disk"},
+    "Site publication test": {"test-host", "test-site-publication", "test-site-publisher", "test-site-faults", "test-shared-disk"},
     "Foreground application": {"test-console-host", "test-boot", "test-swift-apps", "test-uefi-kernel"},
     "Swift application tests": {"test-swift-apps"},
     "Display and console": DISPLAY | {"test-desktop", "test-pointer", "test-graphics", "test-layers", "test-console-host", "test-uefi-kernel"},
@@ -107,18 +117,21 @@ RULES = {
     "Image extent fixtures": {"test-image-extent"},
     "Storage": STORE,
     "Block device and storage": STORE | {"test-disk-departures", "test-short-replies"},
-    "Data disk": {"test-hosted-seam", "test-data-disk", "test-installed-programs"},
+    "Data disk": {"test-hosted-seam"} | DATA_DISK,
     "Data disk test": {"test-data-disk", "test-installed-programs"},
     # The host's tool and what it installs. The lists it writes are the guest's to read.
-    "Program disk": {"test-host", "test-program-disk", "test-installed-programs"},
-    "Program library": DOMAIN | {"test-host", "test-program-disk", "test-data-disk", "test-installed-programs"},
+    "Program disk": {"test-host", "test-program-disk", "test-installed-programs", "test-shared-disk"},
+    "Program library": DOMAIN | {"test-host", "test-program-disk", "test-data-disk", "test-installed-programs", "test-shared-disk"},
     "Installed programs test": {"test-installed-programs"},
+    "Shared disk test": {"test-shared-disk"},
     "Disk refusal checks": {"test-harness", "test-unfit-disks"},
     "Storage traces": DOMAIN | {"test-host", "test-store-images", "test-storage-replay"},
     "Wake latency": {"test-wake-latency"},
     "Host unit tests": {"test-host"},
     # The kernels compile every library, so the embedded build and the host seam check it as well.
     "HTTP": DOMAIN | {"test-host", "test-site"},
+    "Site format": DOMAIN | {"test-host", "test-site-format", "test-site-publication", "test-site-publisher", "test-site-faults"},
+    "Site format on the host": {"test-host", "test-site-format", "test-site-publication", "test-site-publisher", "test-site-faults"},
     "Test harness": {"test-harness"},
     **{f"Recipe for {target}": {target} for target in RECIPES},
     # The four-core run invokes the ordinary boot recipe with different flags.
@@ -176,14 +189,26 @@ def classify(path):
         return "Display lives"
     if path.startswith(("Tests/LibraryTests/SomeGraphics/", "Tests/LibraryTests/HTTP/")):
         return "Host unit tests"
+    if path.startswith("Protocols/SiteFormat/"):
+        return "Site format"
+    if path.startswith("Tests/LibraryTests/SiteFormat/") or path in ("Tools/site-format.py",
+                                                                     "Tests/Build/site-format-test.py"):
+        return "Site format on the host"
     if path.startswith("Libraries/HTTP/"):
         return "HTTP"
     if path.startswith(("Domains/Services/StaticSite/", "Site/")) or path == "Tools/site-content.py":
         return "Web site"
+    if path.startswith("Domains/Services/SitePublisher/"):
+        return "Site publisher"
+    if path in ("Tools/publish-site.py", "Tests/UEFI/site-publisher.py", "Tests/UEFI/site-faults.py"):
+        return "Site publisher on the host"
     if path.startswith("System/Network/"):
         return "Network startup"
     if path == "Tests/UEFI/site.py":
         return "Site test"
+    if path in ("Tests/UEFI/site-publication.py", "Tests/UEFI/site-publications.py",
+                "Tests/LibraryTests/StoreFormat/SiteImageTests.swift"):
+        return "Site publication test"
     if path == "Tests/Boot/check-graphics.py":
         return "Graphics capture"
     if path in ("Tests/Boot/check-display.py", "Tests/Guest/Boot/Graphics/ScreenHold.swift",
@@ -270,6 +295,8 @@ def classify(path):
         return "Data disk test"
     if path == "Tests/UEFI/installed-programs.py":
         return "Installed programs test"
+    if path == "Tests/UEFI/shared-disk.py":
+        return "Shared disk test"
     if path.startswith(("Domains/Services/Storage/", "System/Storage/",
                         "Tests/Guest/Domains/Author/", "Tests/Guest/Domains/Reader/",
                         "Tests/Guest/Domains/Hoarder/", "Tests/Guest/Domains/Inspector/",
@@ -477,8 +504,9 @@ def plan(paths, recipes=frozenset(), covered=frozenset()):
         selected -= PRODUCT
     # The loader runs its own keyboard and terminal rules. Likewise the
     # unfiltered host suite never executes the console filter in the root file.
-    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk",
-                               "test-installed-programs", "test-site", "test-console-host"})
+    selected.update(recipes & {"test-keyboard", "test-terminal", "test-session", "test-data-disk", "test-installed-programs",
+                               "test-site", "test-site-publication", "test-site-publisher", "test-site-faults",
+                               "test-shared-disk", "test-console-host"})
     ordered = [target for target in GUESTS if target in selected]
     if set(ordered) != selected:
         raise ValueError("a selected target has no entry in the test inventory")

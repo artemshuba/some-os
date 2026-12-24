@@ -26,7 +26,7 @@ MEBIBYTE = 1 << 20
 UNKNOWN = "Unknown command. Type help for commands."
 INCOMPLETE = "not started: image is incomplete"
 UNREADABLE = "not started: the data disk cannot be read"
-STOPPED = f"{name}: data disk stopped, all pages returned\n"
+STOPPED = f"{name}: data disk closed after 1 lives of the storage domain, all pages returned\n"
 
 # What the makefile says of every program it installs.
 WHAT = "Print its build number and words"

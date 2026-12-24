@@ -6,7 +6,7 @@
     import someOS
 
     /// The lives of the network service, one for each life of the network driver: each is a new service,
-    /// with a secret of its own for its connections and a new listener for the site.
+    /// with a secret of its own for its connections and a new listener for each server.
     ///
     /// Apart from the driver's supervisor, which keeps it, so that the two do not keep each other.
     ///
@@ -18,16 +18,16 @@
         private let clock: DomainClock
         private let master: HashKey
         private let limits: TableLimits
-        private let site: SiteLives
+        private let servers: [StreamServerLives]
         private var count: UInt64 = 0
 
         /// Lives on `clock`, whose secrets come from `master`, whose connections `limits` bounds, and
-        /// whose listeners go to `site`.
-        init(clock: DomainClock, master: HashKey, limits: TableLimits, site: SiteLives) {
+        /// whose listeners go to `servers`.
+        init(clock: DomainClock, master: HashKey, limits: TableLimits, servers: [StreamServerLives]) {
             self.clock = clock
             self.master = master
             self.limits = limits
-            self.site = site
+            self.servers = servers
         }
 
         /// Starts the next life of the service, for the life of the driver that runs as `driver` over
@@ -42,9 +42,13 @@
                 panic("net: the limits of the connections do not fit the link")
             }
 
-            let life = IPv4Life(clock: clock, transport: transport, sources: [site.link])
+            let life = IPv4Life(clock: clock, transport: transport, sources: servers.map { $0.link })
             current = life
-            site.currentLife = life
+
+            for server in servers {
+                server.currentLife = life
+            }
+
             return life.start(driver, port: port)
         }
 

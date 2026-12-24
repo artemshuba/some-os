@@ -31,7 +31,7 @@ public struct EntryEdits: Sendable {
     /// The changes, in the order of their names.
     private var rows: [Row] = []
 
-    /// How many blocks the pieces of all large values among them take at most that were written for them.
+    /// How many blocks writing all large values among them once more takes at most.
     public var draftBlockCount: Int {
         rows.reduce(0) { total, row in
             guard case .draft(let draft) = row.change else {

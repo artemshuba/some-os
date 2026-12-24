@@ -42,7 +42,8 @@
                 granting: PingGrant(
                     console: DomainServices.mintConsole(writingTo: pingChannel, heldBy: ping.holder),
                     consoles: ChannelDemonstration.consoles(heldBy: ping.holder, carrying: pongChannel),
-                    requests: requests.first, handoff: handoff.first, roundTrips: roundTrips))
+                    requests: requests.first, handoff: handoff.first, roundTrips: roundTrips,
+                    slotLimit: ping.slotLimit))
             pong.start(Pong.self, granting: PongGrant(requests: requests.second, consoles: handoff.second))
 
             // Ping keeps a sender of its own answers' channel, so it would wait for ever for the answer a

@@ -1,0 +1,9 @@
+why: A web server that started again after both it and the storage domain had faulted would get the right to a life of the store that is over.
+file: System/Storage/SupervisedStoreRight.swift
+build: site-kernel
+test: test-site-publication
+sign: web server: the site did not come back
+--- old
+        current = .some(right)
+--- new
+        if current == nil { current = .some(right) }
