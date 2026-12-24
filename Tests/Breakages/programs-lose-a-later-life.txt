@@ -4,6 +4,8 @@ build: site-kernel
 test: test-shared-disk
 sign: stamp in the fifth life:
 --- old
-        while let right = try? await rights.receive() {
+            newest = StoreLife(right, number: lifeCount)
 --- new
-        while lifeCount < 2, let right = try? await rights.receive() {
+            if lifeCount <= 2 {
+                newest = StoreLife(right, number: lifeCount)
+            }
