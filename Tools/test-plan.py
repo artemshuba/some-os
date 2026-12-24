@@ -31,7 +31,7 @@ GUESTS = {
     "test-interrupt-allocation": 1, "test-exception-migration": 1,
     "test-boot-stub-exclusives": 0, "test-exception-paths": 0,
     "test-keyboard": 4, "test-terminal": 8, "test-uefi-memory": 6, "test-session": 2, "test-data-disk": 6,
-    "test-site": 1, "test-site-publication": 7, "test-site-publisher": 3, "test-site-faults": 3,
+    "test-site": 1, "test-site-publication": 7, "test-site-publisher": 4, "test-site-faults": 3,
     "test-uefi": 15, "test-uefi-direct": 1,
 }
 PRODUCT = {"test-terminal", "test-keyboard", "test-uefi-memory", "test-session", "test-data-disk", "test-site",
@@ -98,7 +98,7 @@ RULES = {
     "Network startup": DOMAIN | {"test-net", "test-tcp", "test-site", "test-site-publication", "test-site-publisher", "test-site-faults"},
     "Web site": DOMAIN | {"test-site", "test-site-format", "test-site-publication", "test-site-publisher", "test-site-faults"},
     "Site publisher": DOMAIN | {"test-site-publisher", "test-site-faults"},
-    "Site publisher on the host": {"test-site-publisher", "test-site-faults"},
+    "Site publisher on the host": {"test-site-format", "test-site-publisher", "test-site-faults"},
     "Keyboard and terminal": CONSOLE | DOMAIN | {"test-desktop", "test-pointer", "test-keyboard", "test-session"},
     "Product test helpers": {"test-harness", "test-console-host", "test-uefi-kernel", "test-desktop", "test-site"},
     "Console session": {"test-console-host", "test-uefi-kernel"},
@@ -186,7 +186,8 @@ def classify(path):
         return "Web site"
     if path.startswith("Domains/Services/SitePublisher/"):
         return "Site publisher"
-    if path in ("Tools/publish-site.py", "Tests/UEFI/site-publisher.py", "Tests/UEFI/site-faults.py"):
+    if path in ("Tools/publish-site.py", "Tests/Build/publish-site-test.py", "Tests/UEFI/site-publisher.py",
+                "Tests/UEFI/site-faults.py"):
         return "Site publisher on the host"
     if path.startswith("System/Network/"):
         return "Network startup"

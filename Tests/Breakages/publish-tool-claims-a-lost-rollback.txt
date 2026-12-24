@@ -1,0 +1,9 @@
+why: The answer to a rollback is lost, and the tool takes the revision that somebody else published for its own.
+file: Tools/publish-site.py
+build: check-tools
+test: test-site-format
+sign: FAIL: test_a_rollback_without_an_answer_does_not_take_another_change_for_its_own
+--- old
+    if listed is None or (revision, served) != (base + 1, listed):
+--- new
+    if listed is not None and (revision, served) != (base + 1, listed):

@@ -8,7 +8,7 @@ enum PublisherAnswer {
     /// The site is at this revision, which the publication with this digest made.
     case current(UInt64, publication: Digest)
 
-    /// The site is at this revision, whose manifest cannot be read.
+    /// The site is at this revision, whose manifest cannot be read or does not fit its files.
     case unreadable(UInt64)
 
     /// Nothing was published yet.

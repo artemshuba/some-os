@@ -14,7 +14,7 @@ struct SiteUpdate: ~Copyable {
     /// What is published.
     private let list: PublishedList
 
-    /// The manifest of the revision before; nil when there is none that can be read.
+    /// The manifest of the revision before; nil when there is none that describes a site.
     private let base: SiteManifest?
 
     /// The site that the transaction changes.
@@ -50,8 +50,8 @@ struct SiteUpdate: ~Copyable {
         copy = nil
     }
 
-    /// The manifest that `transaction` starts from. What it cannot read is no site, and nobody knows which files
-    /// belong to it: the transaction then starts from an empty collection.
+    /// The manifest that `transaction` starts from. Without one that describes a site nobody knows which files are
+    /// good: the transaction then starts from an empty collection.
     private static func openBase(
         of transaction: inout Transaction, using tools: PublisherTools
     ) async throws(StoreError) -> SiteManifest? {

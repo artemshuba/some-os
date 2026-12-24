@@ -39,7 +39,12 @@ def file_list(files):
 
 
 def revision(number):
-    return NO_REVISION if number is None else number
+    """What stands for the revision `number` in a request, or for none when it is None."""
+    if number is None:
+        return NO_REVISION
+    if not 0 <= number < NO_REVISION:
+        raise ValueError(f"no revision has the number {number}")
+    return number
 
 
 def publication(files, expected=None):

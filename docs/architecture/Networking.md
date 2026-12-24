@@ -468,7 +468,8 @@ domain reaches the disk. Without a data disk there is no publisher, and `run-uef
   its loopback interface alone, so this is any user of the host.
 - **One request, one line.** The client sends a [publication](#site-format), a rollback or a question for the
   state, and ends its side. The [answer](../../Domains/Services/SitePublisher/PublisherAnswer.swift) is
-  `published 7`, `current 7 <SHA-256 of the list>`, `refused: ` with the reason, or `unknown 6`. A refusal
+  `published 7`, `current 7 <SHA-256 of the list>`, `current 7 unreadable`, `refused: ` with the reason, or
+  `unknown 6`. A refusal
   comes as soon as it is known, and the publisher then reads what is still sent, for ten seconds at most, so that
   the client sees the answer and not a reset.
 - **All or nothing.** [SiteUpdate](../../Domains/Services/SitePublisher/SiteUpdate.swift) writes the files into
@@ -477,6 +478,11 @@ domain reaches the disk. Without a data disk there is no publisher, and `run-uef
   already has is not written again.
 - **No update is lost.** The [tool](../../Tools/publish-site.py) names the revision its change was made for, and
   the publisher refuses it when the site is at another.
+- **A broken site is no base.** The publisher asks the store for the length of every file that a manifest lists.
+  When one is missing or has another length, the web server would give 503. The state is then `unreadable`, a
+  rollback to that revision is refused, and a publication starts from an empty collection. So the tool sends files
+  that the manifest already names, and that repairs the site. The bytes themselves are not read: a file that
+  the disk damaged without a change of its length passes, and publishing it again does not write it anew.
 - **Going back goes forward.** A rollback commits the earlier content as the next revision, so history only
   grows. A revision that the store has reclaimed cannot be reached any more, and one without a manifest is
   refused.
@@ -489,7 +495,10 @@ domain reaches the disk. Without a data disk there is no publisher, and `run-uef
   protects the newest revision and the one before it while the next is written. So a site of which every byte
   changes may take up to a third of the store's room, and one that does not fit is refused with `no space`.
 - **A lost answer.** A storage domain that ends in the middle of a commit leaves the outcome open, and the answer
-  is `unknown`. The tool then asks for the state, as it does when the connection breaks.
+  is `unknown`. The tool then asks for the state, as it does when the connection breaks. At the revision before,
+  nothing was published. A publication is known to be there by the digest of its list. A rollback has none that the
+  tool knows, and the new revision may be somebody else's: the tool then fails, says where the site is and leaves
+  the next step to its user.
 
 ### Shutdown of the network
 
@@ -554,6 +563,8 @@ functions, starting from an empty store of 64 MiB. The [test](../../Tests/UEFI/s
 - three sites in a row of 170 files with the longest list the format allows are published and served;
 - the revision, its bytes and its history are there after a restart, and the host's own reader accepts the disk;
 - the tool's commands publish, go back and tell the state, and the launcher forwards both ports;
+- a site whose manifest gives its index a wrong length is no target of a rollback, and publishing the same files
+  again repairs it;
 - a store of 3 MiB, which three sites of 500 KB fill, takes ten in a row, each in the place of an old one, and
   refuses one that is larger than itself;
 - `shutdown` gets all pages back.
@@ -562,7 +573,9 @@ It catches [a publisher that commits a cut transfer](../../Tests/Breakages/publi
 [one that ignores the expected revision](../../Tests/Breakages/publisher-ignores-the-expected-revision.txt),
 [one that forgets the page before](../../Tests/Breakages/publisher-forgets-the-page-before.txt),
 [one that a lost client keeps busy](../../Tests/Breakages/publisher-stays-taken-by-a-lost-client.txt),
-[one that does not wait for room](../../Tests/Breakages/publisher-forgets-to-make-room.txt) and a server
+[one that does not wait for room](../../Tests/Breakages/publisher-forgets-to-make-room.txt),
+[one that trusts the listed lengths](../../Tests/Breakages/publisher-trusts-the-listed-lengths.txt),
+[one that goes back to a broken site](../../Tests/Breakages/publisher-goes-back-to-a-broken-site.txt) and a server
 [whose responses go on from the newest revision](../../Tests/Breakages/site-reads-from-the-newest-revision.txt).
 It also prints how long a page takes, and how fast a file is read and published. These are for the reader, not
 limits: guest, QEMU and client share the host's processors.
