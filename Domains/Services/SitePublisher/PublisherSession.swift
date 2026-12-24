@@ -103,6 +103,7 @@ actor PublisherSession {
         _ list: PublishedList, from input: inout PublicationInput, on transaction: consuming Transaction,
         of collection: SiteCollection
     ) async throws(PublisherError) -> UInt64 {
+        let opened = tools.clock.now()
         var update: SiteUpdate
 
         do throws(StoreError) {
@@ -110,6 +111,8 @@ actor PublisherSession {
         } catch {
             throw .store(error)
         }
+
+        input.excuseTime(since: opened, using: tools)
 
         while let event = try await input.next(using: tools) {
             let start = tools.clock.now()

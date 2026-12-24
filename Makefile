@@ -965,9 +965,10 @@ build-host-tests: check-tools
 	$(SWIFT) test list $(HOST_TESTS_FLAGS)
 
 # test-site-format: checks what the host sends to publish the site against the bytes the guest's reader is tested
-# with, and the paths of the files it sends.
+# with, the paths of the files it sends, and what the tool that sends it says of a lost answer.
 test-site-format:
 	python3 -I Tests/Build/site-format-test.py
+	python3 -I Tests/Build/publish-site-test.py
 
 # test-store-images: has the store library write stores of up to 1 TiB to sparse disk images, and
 # reads them with a decoder that shares no code with it.

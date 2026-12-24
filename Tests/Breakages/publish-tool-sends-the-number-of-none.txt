@@ -1,0 +1,9 @@
+why: A rollback to the number that stands for none goes to the revision before instead of being refused.
+file: Tools/publish-site.py
+build: check-tools
+test: test-site-format
+sign: FAIL: test_a_number_that_no_revision_has_is_refused_before_anything_is_asked
+--- old
+    if not text.isdecimal() or not 0 < int(text) < FORMAT["NO_REVISION"]:
+--- new
+    if not text.isdecimal() or not 0 < int(text) <= FORMAT["NO_REVISION"]:

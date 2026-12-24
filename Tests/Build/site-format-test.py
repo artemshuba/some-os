@@ -31,6 +31,11 @@ class SiteFormatTests(unittest.TestCase):
             "state": form["state"](),
         })
 
+    def test_the_number_that_stands_for_none_is_no_revision(self):
+        for number in (-1, form["NO_REVISION"], form["NO_REVISION"] + 1):
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                form["rollback"](target=number)
+
     def test_a_published_page_refers_to_the_versions_it_is_published_with(self):
         files = {path: (kind, data) for path, kind, data in site["published"]()}
         page = files["/index.html"][1].decode()

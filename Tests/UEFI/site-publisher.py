@@ -27,7 +27,7 @@ writer = runpy.run_path("Tools/site-format.py")
 publications = helpers["publications"]
 product, check = helpers["product"], helpers["check"]
 transfer, exchange, request = helpers["transfer"], helpers["exchange"], helpers["request"]
-served_again, HOST = helpers["served_again"], helpers["HOST"]
+served_again, status_of, HOST = helpers["served_again"], helpers["status_of"], helpers["HOST"]
 PublisherError, publish, roll_back, state = (tool[name] for name in ("PublisherError", "publish", "roll_back", "state"))
 
 FILM, ENDED = helpers["FILM"], helpers["ENDED"]
@@ -295,6 +295,26 @@ def check_small_store(port, publisher):
     print(f"site publisher: {CROWDED} revisions in a small store, and none too large", flush=True)
 
 
+def out_of_order(port, step):
+    """Requires that the first answer is that the site cannot be served."""
+    status = status_of(port, "/")
+    check(status == 503, f"{step}: {status} for a site whose index is longer than its manifest says")
+
+
+def check_repair(port, publisher):
+    """A manifest that gives its index another length than the store has is no site. Publishing the same files again
+    makes it one, though the manifest names that very publication."""
+    files = publications["first"]()
+    check(state(publisher) == (2, None), "a site that cannot be served passes for one")
+    refused(lambda: roll_back(2, publisher), "that revision holds no site", "a rollback to a broken site")
+    check(publish(files, publisher) == (3, True), "the same files did not repair the site")
+    check_served(port, files, "after the repair")
+    status, _, content = exchange(port, [request("HEAD", "/")])
+    check((status, content) == (200, b""), f"HEAD after the repair: {status}, {len(content)} bytes")
+    check(publish(files, publisher) == (3, False), "the repaired site became another revision")
+    print("site publisher: publishing the same files again repairs a site", flush=True)
+
+
 @contextlib.contextmanager
 def machine(loader, kernel, data, port, publisher):
     """A machine with the disk `data` and its serial console."""
@@ -332,9 +352,9 @@ def launched_machine(loader, kernel, data, port, publisher):
                 vm.wait()
 
 
-def boot(loader, kernel, data, visit, start=machine, lives=(1, 1, 1, 1)):
-    """Boots with the disk `data`, has `visit` use the site's port and the publisher's, and shuts down with every
-    page back, after the `lives` of the storage domain, the web server, the publisher and the driver."""
+def boot(loader, kernel, data, visit, start=machine, lives=(1, 1, 1, 1), first=served_again):
+    """Boots with the disk `data`, has `first` wait for the site and `visit` use its port and the publisher's, and shuts
+    down with every page back, after the `lives` of the storage domain, the web server, the publisher and the driver."""
     storage, server, taker, driver = lives
     free_port = helpers["helpers"]["free_port"]
     port, publisher = free_port(), free_port()
@@ -342,7 +362,7 @@ def boot(loader, kernel, data, visit, start=machine, lives=(1, 1, 1, 1)):
         serial = helpers["helpers"]["Serial"](console)
         log = serial.until(helpers["prompt"], "boot", 45)
         check("network online, site on port 8080, publisher on port 8081\n" in log, log[-1500:])
-        served_again(port, "first answer")
+        first(port, "first answer")
         visit(port, publisher)
         check(product["banner"] in serial.command("version", "version"), "the shell does not answer")
         console.sendall(b"shutdown\r")
@@ -372,7 +392,8 @@ def main():
                          check_rollbacks, check_largest):
                 step(port, publisher)
             # Not beside another machine.
-            concurrent.futures.wait([small])
+            for other in beside:
+                other.result()
             measure(port, publisher)
             publish(publications["second"](), publisher)
             left.append(state(publisher))
@@ -387,10 +408,12 @@ def main():
 
         vacant = disk("vacant")
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
-            # It has a disk of its own, so it runs beside the first.
-            small = pool.submit(boot, loader, kernel, disk("empty"), check_small_store, start=launched_machine)
+            # These have disks of their own, so they run beside the first.
+            beside = [
+                pool.submit(boot, loader, kernel, disk("empty"), check_small_store, start=launched_machine),
+                pool.submit(boot, loader, kernel, disk("short-index"), check_repair, first=out_of_order),
+            ]
             boot(loader, kernel, vacant, first_boot)
-            small.result()
         boot(loader, kernel, vacant, second_boot)
     print("EFI site publisher PASS")
 

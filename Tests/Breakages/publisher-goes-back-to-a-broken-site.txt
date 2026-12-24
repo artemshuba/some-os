@@ -1,0 +1,9 @@
+why: A rollback makes a revision the newest whose manifest does not fit its files, and the site gives 503 from then on.
+file: Domains/Services/SitePublisher/SiteManifest+Store.swift
+build: efi-kernel
+test: test-site-publisher
+sign: a rollback to a broken site: not refused
+--- old
+                guard try await transaction.length(of: LargeKey(file.contentName)) == file.byteCount else {
+--- new
+                guard try await transaction.length(of: LargeKey(file.contentName)) != nil else {

@@ -94,17 +94,21 @@ def settled_state(port):
             time.sleep(STATE_PAUSE)
 
 
-def change(request, base, port):
-    """Sends `request`, made for the revision `base`, and returns the number of the revision it became."""
+def change(request, base, port, listed=None):
+    """Sends `request`, made for the revision `base`, and returns the number of the revision it became. When the answer
+    is lost, only the SHA-256 `listed` of its list of files tells it from a change that somebody else made."""
     line = ask(request, port)
     if (revision := number_in(line, "published")) is not None:
         return revision
     if line is not None and number_in(line, "unknown") is None:
         raise PublisherError(line)
-    # Nobody else changed the site from `base`: the guest would have refused one of the two.
-    revision, _ = settled_state(port)
+    revision, served = settled_state(port)
     if revision == base:
         raise PublisherError("the change was interrupted, and nothing was published")
+    # The guest makes one change from `base`, and refuses any other: this one, or somebody else's.
+    if listed is None or (revision, served) != (base + 1, listed):
+        raise PublisherError(f"the answer was lost: the site is at revision {revision} now, and it is not known "
+                             "whether this change was made. Look at the site before you try again")
     return revision
 
 
@@ -114,16 +118,20 @@ def publish(files, port=PORT):
     listed = hashlib.sha256(FORMAT["file_list"](files)).hexdigest()
     if served == listed:
         return base, False
-    revision = change(FORMAT["publication"](files, expected=base), base, port)
-    if revision != base + 1 or state(port)[1] != listed:
-        raise PublisherError(f"somebody else published meanwhile: the site is at revision {revision}")
-    return revision, True
+    return change(FORMAT["publication"](files, expected=base), base, port, listed), True
 
 
 def roll_back(target=None, port=PORT):
     """Makes the site of the revision `target`, or of the one before the newest, the next revision."""
     base, _ = state(port)
     return change(FORMAT["rollback"](target, expected=base), base, port)
+
+
+def revision_number(text):
+    """The number of a revision that somebody typed: from 1 up to the one that stands for none in a request."""
+    if not text.isdecimal() or not 0 < int(text) < FORMAT["NO_REVISION"]:
+        raise argparse.ArgumentTypeError(f"no revision has the number {text}")
+    return int(text)
 
 
 FORMAT = runpy.run_path(str(TOOLS / "site-format.py"))
@@ -135,7 +143,7 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("publish", help="send the pages of Site/")
     back = actions.add_parser("rollback", help="go back to an earlier revision")
-    back.add_argument("revision", type=int, nargs="?", help="the one before the newest when none is given")
+    back.add_argument("revision", type=revision_number, nargs="?", help="the one before the newest when none is given")
     actions.add_parser("state", help="say which revision the site is at")
     args = parser.parse_args()
     try:

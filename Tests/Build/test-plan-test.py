@@ -27,7 +27,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan(["Tests/UEFI/data-disk.py"])[1:], (["lint", "test-data-disk", "test-installed-programs"], 12))
         self.assertEqual(plan(["System/Startup/DataDisk.swift"])[1:],
                          (["lint", "test-hosted-seam", "test-data-disk", "test-installed-programs", "test-site-publication",
-                           "test-site-publisher", "test-site-faults", "test-shared-disk"], 29))
+                           "test-site-publisher", "test-site-faults", "test-shared-disk"], 30))
         self.assertEqual(plan(["Tests/UEFI/shared-disk.py"])[1:], (["lint", "test-shared-disk"], 4))
         for name in ("InspectionRight", "StorageDomains", "StorageLives", "StoreRight", "SupervisedStoreRight"):
             self.assertTrue({"test-store", "test-storage-limits"} | planner["DATA_DISK"]
@@ -118,7 +118,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_font_and_its_packaged_license(self):
         self.assertEqual(plan(["Fonts/SwiftBird.txt"])[1:], (["lint", "test-console-host", "test-terminal"], 8))
-        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 66)
+        self.assertEqual(plan(["Fonts/Terminus/OFL.txt"])[2], 67)
 
     def test_shared_and_unknown_always_select_full_matrix(self):
         for path in ["Makefile", "Kernel/Core/Memory/KernelHeap.swift", "FutureService/a.swift"]:
@@ -130,10 +130,10 @@ class SelectionTests(unittest.TestCase):
         keyboard = "Domains/Drivers/Keyboard/Keyboard.swift"
         self.assertEqual(plan([keyboard, keyboard, "Fonts/SwiftBird.txt"])[2], 24)
         _, targets, count = plan([keyboard, "Tests/UEFI/product.py", "Domains/Services/Terminal/Terminal.swift"])
-        self.assertEqual(count, 60)
+        self.assertEqual(count, 61)
         self.assertFalse(planner["PRODUCT"] & set(targets))
         _, targets, count = plan(["Domains/Services/Storage/Storage.swift", "Domains/Drivers/Display/Display.swift"])
-        self.assertEqual(count, 98)
+        self.assertEqual(count, 99)
         self.assertIn("test-host", targets)
         self.assertNotIn("test-console-host", targets)
 
@@ -182,15 +182,15 @@ class SelectionTests(unittest.TestCase):
         _, targets, count = plan(["Protocols/SiteFormat/PublicationParser.swift"])
         self.assertEqual((set(targets), count),
                          ({"lint", "test-host", "test-site-format", "test-fixture", "test-hosted-seam",
-                           "test-site-publication", "test-site-publisher", "test-site-faults"}, 13))
+                           "test-site-publication", "test-site-publisher", "test-site-faults"}, 14))
         for path in ("Tools/site-format.py", "Tests/LibraryTests/SiteFormat/Fixtures/publication.txt"):
             self.assertEqual((set(plan([path])[1]), plan([path])[2]),
                              ({"lint", "test-host", "test-site-format", "test-site-publication",
-                               "test-site-publisher", "test-site-faults"}, 13))
+                               "test-site-publisher", "test-site-faults"}, 14))
         for path in ("Tests/UEFI/site-publication.py", "Tests/UEFI/site-publications.py",
                      "Tests/LibraryTests/StoreFormat/SiteImageTests.swift"):
             self.assertEqual(plan([path])[1:], (["lint", "test-host", "test-site-publication", "test-site-publisher",
-                                                 "test-site-faults", "test-shared-disk"], 17), path)
+                                                 "test-site-faults", "test-shared-disk"], 18), path)
 
     def test_the_site_and_the_lives_of_the_network_keep_their_consumers(self):
         for path in ("Domains/Services/StaticSite/SiteSession.swift", "Site/index.html", "Tools/site-content.py"):
@@ -199,16 +199,17 @@ class SelectionTests(unittest.TestCase):
                               "test-site-publication", "test-site-publisher", "test-site-faults"}, path)
         self.assertEqual(plan(["Tests/UEFI/site.py"])[1:], (["lint", "test-site", "test-site-publication",
                                                              "test-site-publisher", "test-site-faults",
-                                                             "test-shared-disk"], 18))
+                                                             "test-shared-disk"], 19))
         self.assertEqual((set(plan(["Domains/Services/SitePublisher/SiteUpdate.swift"])[1])),
                          {"lint", "test-fixture", "test-hosted-seam", "test-site-publisher", "test-site-faults"})
-        for path in ("Tools/publish-site.py", "Tests/UEFI/site-publisher.py", "Tests/UEFI/site-faults.py"):
-            self.assertEqual(plan([path])[1:], (["lint", "test-site-publisher", "test-site-faults",
-                                                 "test-shared-disk"], 10), path)
+        for path in ("Tools/publish-site.py", "Tests/Build/publish-site-test.py", "Tests/UEFI/site-publisher.py",
+                     "Tests/UEFI/site-faults.py"):
+            self.assertEqual(plan([path])[1:], (["lint", "test-site-format", "test-site-publisher", "test-site-faults",
+                                                 "test-shared-disk"], 11), path)
         _, targets, count = plan(["System/Network/IPv4Life.swift"])
         self.assertEqual((set(targets), count),
                          ({"lint", "test-fixture", "test-hosted-seam", "test-net", "test-tcp", "test-site",
-                           "test-site-publication", "test-site-publisher", "test-site-faults", "test-shared-disk"}, 22))
+                           "test-site-publication", "test-site-publisher", "test-site-faults", "test-shared-disk"}, 23))
 
     def test_network_and_graphics_keep_all_direct_profiles(self):
         _, targets, count = plan(["Domains/Services/NetworkService/NetworkService.swift",
@@ -219,19 +220,19 @@ class SelectionTests(unittest.TestCase):
 
     def test_storage_and_disk_cover_their_consumers(self):
         _, storage, count = plan(["Libraries/StoreFormat/Engine/StoreEngine.swift"])
-        self.assertEqual(count, 57)
+        self.assertEqual(count, 58)
         self.assertTrue(set(planner["STORAGE"]) <= set(storage))
-        self.assertEqual(plan(["Protocols/Block/BlockRequest.swift"])[2], 59)
+        self.assertEqual(plan(["Protocols/Block/BlockRequest.swift"])[2], 60)
         self.assertEqual(plan(["Libraries/StoreTrace/TraceGenerator.swift"])[2], 1)
 
     def test_firmware_and_application_changes(self):
-        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 66)
+        self.assertEqual(plan(["Loader/EFI/Entry.swift"])[2], 67)
         _, targets, count = plan(["Runtime/Swift/output.swift"])
-        self.assertEqual(count, 52)
+        self.assertEqual(count, 53)
         self.assertIn("test-swift-apps", targets)
-        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 52)
-        self.assertEqual(plan(["Commands/Greet/Greet.swift"])[2], 52)
-        self.assertEqual(plan(["Commands/Count/Count.swift"])[2], 52)
+        self.assertEqual(plan(["Commands/Version/Version.swift"])[2], 53)
+        self.assertEqual(plan(["Commands/Greet/Greet.swift"])[2], 53)
+        self.assertEqual(plan(["Commands/Count/Count.swift"])[2], 53)
         # Only the Swift programs' kernel carries the Swift test programs.
         self.assertEqual(plan(["Tests/Guest/Programs/Runtime/printer.swift"])[1:], (["lint", "test-swift-apps"], 1))
         # The bundle's check runs in every profile's boot, as shared code.

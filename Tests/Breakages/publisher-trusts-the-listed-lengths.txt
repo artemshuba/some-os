@@ -1,0 +1,9 @@
+why: The publisher calls a site up to date that the web server refuses to serve, and the tool then sends nothing to repair it.
+file: Domains/Services/SitePublisher/SiteManifest+Store.swift
+build: efi-kernel
+test: test-site-publisher
+sign: a site that cannot be served passes for one
+--- old
+                guard try await snapshot.length(of: LargeKey(file.contentName)) == file.byteCount else {
+--- new
+                guard try await snapshot.length(of: LargeKey(file.contentName)) != nil else {
