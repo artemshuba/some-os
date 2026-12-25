@@ -113,27 +113,33 @@ def check_store(data):
     check(reader.returncode == 0, f"the store on the disk: {reader.stdout[-900:]}")
 
 
+def check_overlap(commands, spans):
+    """A complete command, from send to prompt, must fit between two reads of one response."""
+    check(any(start < sent < returned < end for sent, returned in commands for start, end in spans),
+          "no program started and finished while a response was under way")
+
+
 def check_together(loader, kernel, data):
     """Programs start while clients read a large file and the site is updated. The stop takes a response with it."""
     films = [dict((path, content) for path, _, content in publications["second"]())[FILM], film(2)[2]]
     halt = threading.Event()
-    # When each response was under way.
+    # Exclude connection setup, waiting for EOF and validation of the file.
     spans = []
 
     def read(port):
         """Reads the file again and again until told to stop."""
         while not halt.is_set():
-            started = time.monotonic()
-            status, fields, content = transfer(port, FILM)
+            arrivals = []
+            status, fields, content = transfer(port, FILM, arrivals=arrivals)
             check(status == 200 and content in films,
                   f"{FILM} beside programs: {status}, {len(content)} bytes, {fields.get('Failure')}")
-            spans.append((started, time.monotonic()))
+            spans.append((arrivals[0], arrivals[-1]))
 
     with machine(loader, kernel, data) as guest:
         check("publisher on port 8081\n" in guest.log, guest.log[-1500:])
         served_again(guest.port, "first answer")
         idle = guest.launch("idle")
-        moments, took = [], []
+        commands, took = [], []
 
         with concurrent.futures.ThreadPoolExecutor(READERS) as pool:
             readers = [pool.submit(read, guest.port) for _ in range(READERS)]
@@ -141,8 +147,9 @@ def check_together(loader, kernel, data):
                 # A reader that ended found something wrong, which its result says below.
                 while not any(reader.done() for reader in readers) and (
                         len(took) < LAUNCHES or len(spans) < RESPONSES):
-                    moments.append(time.monotonic())
+                    sent = time.monotonic()
                     took.append(guest.launch(f"beside {len(took)}"))
+                    commands.append((sent, time.monotonic()))
                     if len(took) == LAUNCHES // 2:
                         check(faults["publish"](page("new", film(2)), guest.publisher)[1], "no update beside programs")
             finally:
@@ -150,8 +157,7 @@ def check_together(loader, kernel, data):
             for reader in readers:
                 reader.result()
 
-        check(any(start < moment < end for moment in moments for start, end in spans),
-              "no program started while a response was under way")
+        check_overlap(commands, spans)
         check(transfer(guest.port, "/")[2] == page("new")[0][2], "the update is not served")
         guest.launch("after the update")
         print(f"shared disk: {len(took)} programs started beside {len(spans)} responses and an update, in "

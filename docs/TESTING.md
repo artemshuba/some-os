@@ -293,8 +293,10 @@ both disks unchanged. It catches [an image that is not checked](../Tests/Breakag
 `make test-console-writers` checks that [the profile decides](../Tests/Breakages/installed-launch-ignores-profile.txt).
 
 `make test-shared-disk` has the web server, the publisher and the programs domain share one storage domain. In the
-first of four boots `stamp` starts again and again while four clients read a file of 3 MiB twelve times and the site is
-updated: each response must be one version of the file, and `shutdown` with a response under way must return the
+first of four boots `stamp` runs repeatedly while four clients read a 3 MiB file at least twelve times in total
+and the site is updated. The host must send at least one command and receive its output and the next prompt
+between the first and last nonempty reads of a single response. Each response must contain one version of
+the file, and `shutdown` with a response under way must return the
 resources of all services without waiting for the disk. The second boot has no network card and must still run
 `stamp`. In the third the disk stops answering a client and a launch, and the stop must take the time of one wait
 and return everything all the same. In the fourth the storage domain faults four times, thrice while nobody asks for a

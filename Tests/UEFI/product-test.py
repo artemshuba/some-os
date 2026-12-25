@@ -1,4 +1,4 @@
-"""The product test reads the same replies however the serial port divides them."""
+"""Check the product tests' handling of serial replies and concurrent work."""
 from pathlib import Path
 import runpy
 import unittest
@@ -50,6 +50,14 @@ class Port:
 
 
 class ProductTests(unittest.TestCase):
+    def test_program_must_finish_during_one_response(self):
+        check_overlap = runpy.run_path("Tests/UEFI/shared-disk.py")["check_overlap"]
+        responses = [(1, 4), (7, 10)]
+        for command in [(0, 1), (2, 5), (4, 6), (5, 8), (2, 9), (10, 11)]:
+            with self.subTest(command=command), self.assertRaisesRegex(RuntimeError, "no program started"):
+                check_overlap([command], responses)
+        check_overlap([(2, 5), (8, 9)], responses)
+
     def test_reply_of_a_paste_in_one_read_and_in_many(self):
         for size in (1, 7, 8192):
             with self.subTest(size=size):

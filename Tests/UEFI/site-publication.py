@@ -43,10 +43,10 @@ ENDED = ", all pages returned\n"
 CONNECTING = threading.Lock()
 
 
-def transfer(port, path):
+def transfer(port, path, *, arrivals=None):
     """Everything the server sends for a GET of `path` until it ends or resets the connection: the status and the
     fields, and the content as far as it came. Without a whole head the status is None, and the field `Failure`
-    says how the connection ended and when."""
+    says how the connection ended and when. If supplied, arrivals records the time of each nonempty read."""
     data, started, ended = bytearray(), time.monotonic(), "end of the stream"
     try:
         with contextlib.ExitStack() as opened:
@@ -54,7 +54,11 @@ def transfer(port, path):
                 stream = opened.enter_context(socket.create_connection((HOST, port), timeout=FILM_WAIT))
                 stream.sendall(request("GET", path))
                 data.extend(stream.recv(65536))
+                if arrivals is not None and data:
+                    arrivals.append(time.monotonic())
             while chunk := stream.recv(65536):
+                if arrivals is not None:
+                    arrivals.append(time.monotonic())
                 data.extend(chunk)
     except (ConnectionError, socket.timeout) as error:
         ended = type(error).__name__
