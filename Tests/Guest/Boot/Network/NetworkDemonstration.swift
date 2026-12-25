@@ -104,7 +104,9 @@
             let before = KernelHoldings.now
             let fault = NetworkLife()
             let live = NetworkLife()
-            let supervisor = Supervisor(TypedDomain(name: NetworkDevice.name))
+            // A fresh grant must preserve the configured limit even when neither life fills its slots.
+            let slotLimit = TypedDomain.standardSlotLimit + 1
+            let supervisor = Supervisor(TypedDomain(name: NetworkDevice.name, slotLimit: slotLimit))
             var starts = 0
             var reset = false
 
@@ -130,6 +132,11 @@
                 fault.verifyCopy(address: address), fault.balanced
             else {
                 console.writeDiagnostic("net: reset or copy failed\n")
+                return false
+            }
+
+            guard supervisor.domain.slotLimit == slotLimit else {
+                console.writeDiagnostic("net: restart changed the slot limit\n")
                 return false
             }
 

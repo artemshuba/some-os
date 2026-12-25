@@ -68,7 +68,9 @@ the number of unchanged fields. The Ethernet header still begins at offset 12.
 [NetworkDemonstration](../../Tests/Guest/Boot/Network/NetworkDemonstration.swift) first
 withholds the second ring page to check partial setup cleanup, then stops the
 driver with outstanding RX. The next life faults after TX publication. A copy
-retained over reset belongs to the old delivery account until released.
+retained over reset belongs to the old delivery account until released. The driver
+has one more slot than the standard limit. The kernel checks the limit directly
+on the new domain before the next exchange.
 [NetworkProbe](../../Tests/Guest/Domains/NetworkProbe/NetworkProbe.swift) and the independent
 [host peer](../../Tests/Network/wire.py) check the restarted service. The guest
 transmits before receiving any packet in that life. The peer sends 256 numbered
