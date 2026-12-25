@@ -194,20 +194,35 @@ def check_slow_clients(port, publisher, _):
     return third
 
 
+def check_file_start(stream, wave, client):
+    """The next reader must get a file, even when the previous group left without finishing."""
+    prefix = b"HTTP/1.1 200"
+    first = bytearray()
+    when = f"after {PLACES} clients left at once" if wave else "before any clients left"
+    reader = f"{when}: group {wave + 1}, file {client + 1}"
+    while len(first) < len(prefix):
+        try:
+            chunk = stream.recv(4096)
+        except ConnectionResetError as error:
+            raise RuntimeError(f"{reader} reset after {bytes(first)!r}") from error
+        if not chunk:
+            break
+        first.extend(chunk)
+    check(first.startswith(prefix), f"{reader} started with {bytes(first[:60])!r}")
+
+
 def check_departures(port, publisher, _):
     """As many clients as there are places leave at the same moment, again and again; others then find all of them,
     and each update is seen at once."""
     files = page("left", film(40))
     publish(files, publisher)
-    for _ in range(DEPARTURES):
-        streams = []
-        for _ in range(PLACES):
-            stream = socket.create_connection((HOST, port), timeout=60)
-            stream.sendall(request("GET", FILM))
-            check(stream.recv(4096).startswith(b"HTTP/1.1 200"), "no file to leave")
-            streams.append(stream)
-        for stream in streams:
-            reset(stream)
+    for wave in range(DEPARTURES):
+        with contextlib.ExitStack() as streams:
+            for client in range(PLACES):
+                stream = socket.create_connection((HOST, port), timeout=60)
+                streams.callback(reset, stream)
+                stream.sendall(request("GET", FILM))
+                check_file_start(stream, wave, client)
         with concurrent.futures.ThreadPoolExecutor(PLACES) as pool:
             found = [status for status, _, _ in pool.map(lambda _: transfer(port, "/"), range(PLACES))]
         check(found == [200] * PLACES, f"after {PLACES} clients left at once: {found}")

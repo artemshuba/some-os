@@ -2,6 +2,7 @@
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import Mock
 
 product = runpy.run_path(str(Path(__file__).with_name("product.py")))
 name, banner, prompt, fixture = (product[key] for key in ("name", "banner", "prompt", "fixture"))
@@ -50,6 +51,20 @@ class Port:
 
 
 class ProductTests(unittest.TestCase):
+    def test_file_start_distinguishes_initial_failure_from_lost_capacity(self):
+        check_start = runpy.run_path("Tests/UEFI/site-faults.py")["check_file_start"]
+        stream = Mock()
+        stream.recv.side_effect = [b"HTTP/", b"1.1 ", b"200 OK\r\n"]
+        check_start(stream, 1, 0)
+        for replies in ([b""], [b"HTTP/1.1", b""], [b"HTTP/1.1 503 Service Unavailable"], [ConnectionResetError()]):
+            with self.subTest(replies=replies):
+                stream.recv.side_effect = replies
+                with self.assertRaisesRegex(RuntimeError, "before any clients left: group 1, file 1"):
+                    check_start(stream, 0, 0)
+                stream.recv.side_effect = replies
+                with self.assertRaisesRegex(RuntimeError, "after 8 clients left at once: group 2, file 3"):
+                    check_start(stream, 1, 2)
+
     def test_program_must_finish_during_one_response(self):
         check_overlap = runpy.run_path("Tests/UEFI/shared-disk.py")["check_overlap"]
         responses = [(1, 4), (7, 10)]
