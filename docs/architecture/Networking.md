@@ -504,7 +504,9 @@ domain reaches the disk. Without a data disk there is no publisher, and `run-uef
 ### Shutdown of the network
 
 `shutdown` stops the network after the shell: the driver stops, the service ends with it, the servers'
-listeners end and the servers finish their connections. After releasing the supervisors and the network
+listeners end and the servers finish their connections. The service and both servers share a clock.
+The kernel checks each domain's pages when it ends and checks for outstanding waits on that clock
+once the last server has ended. After releasing the supervisors and the network
 port, the kernel checks buffer pages, slots and thread stacks against their counts before the interactive
 services started. It reports the result together with the service and server checks and the life counts, the publisher's
 among them when there was one.
@@ -524,6 +526,8 @@ port and checks that:
 - neither request that breaks something gets a response, and after each the site answers again and the
   shell still does;
 - `shutdown` reports two lives of each and all pages back, and the port then refuses connections.
+  The test server waits on the shared clock for 250 ms as it exits so that a check made as soon as
+  the network service ends can still see the server's wait.
 
 The other EFI tests boot without a network card, and check that the product behaves as before.
 

@@ -25,14 +25,15 @@
         static func run(_ port: VirtioPort, console: inout Drivers.Console) -> Bool {
             for number in 1...2 {
                 let time = SetTime()
-                let life = IPv4Life(clock: DomainClock { time.nanoseconds })
+                let clock = DomainClock { time.nanoseconds }
+                let life = IPv4Life(clock: clock)
                 let supervisor = Supervisor(TypedDomain(name: NetworkDevice.name))
                 supervisor.start(NetworkDevice.self) { life.start($0, port: port) }
                 let complete = exchange(life, time, number: number, console: &console)
                 supervisor.stop()
                 supervisor.join()
 
-                guard life.endsWithItsDriver() else {
+                guard life.endsWithItsDriver(), clock.waitCount == 0 else {
                     console.writeDiagnostic("ip: service outlived link\n")
                     return false
                 }

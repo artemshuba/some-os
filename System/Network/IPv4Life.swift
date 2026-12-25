@@ -28,9 +28,9 @@
         private var grants: Sender<ListenerGrant>?
         private var progress: Receiver<NetworkProgress>?
 
-        /// Both driver copies and all service messages have been released, and no wait is left.
-        var balanced: Bool {
-            dma.pagesInUse == 0 && delivery.pagesInUse == 0 && outgoing.pagesInUse == 0 && clock.waitCount == 0
+        /// Both driver copies and all service messages have been released.
+        private var returnedPages: Bool {
+            dma.pagesInUse == 0 && delivery.pagesInUse == 0 && outgoing.pagesInUse == 0
         }
 
         /// Whether the service has ended, or never began.
@@ -129,7 +129,8 @@
         }
 
         /// Waits for the service to see that its driver is gone, and ends it if it does not. Returns
-        /// whether it ended by itself, with everything given back.
+        /// whether it ended by itself and returned its pages. The owner of the clock checks its waits
+        /// once every server that shares it has ended.
         func endsWithItsDriver() -> Bool {
             for _ in 0..<Self.answerTicks where !isOver {
                 Scheduler.sleep(ticks: 1)
@@ -137,7 +138,7 @@
 
             let ended = isOver
             if !ended { client.stop() }
-            return client.join().isFinish && ended && balanced
+            return client.join().isFinish && ended && returnedPages
         }
     }
 #endif

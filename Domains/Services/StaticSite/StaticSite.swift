@@ -57,6 +57,11 @@ public enum StaticSite: DomainProgram {
 
             group.cancelAll()
         }
+
+        #if SITE_TEST
+            // Keep a server deadline on the shared clock as the network service ends.
+            try? await tools.clock.sleep(until: tools.deadline(after: 250_000_000))
+        #endif
     }
 
     /// Accepts the connections of `listener` until its service is gone, and serves each in a task of its

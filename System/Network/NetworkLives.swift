@@ -15,6 +15,9 @@
         /// The life of the service under way; nil before the first.
         private(set) var current: IPv4Life?
 
+        /// Waits on the clock shared by the network service and all its servers.
+        var waitCount: Int { clock.waitCount }
+
         private let clock: DomainClock
         private let master: HashKey
         private let limits: TableLimits

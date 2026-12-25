@@ -97,7 +97,7 @@
             let lived = runLives(lives, with: servers, over: port, console: &console)
 
             lives.removeAll()
-            return servers.end(writingTo: &console) && lived
+            return servers.end(writingTo: &console) && clock.waitCount == 0 && lived
         }
 
         /// Runs the service of each of `lives`, under one supervisor of the driver.

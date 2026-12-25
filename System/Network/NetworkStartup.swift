@@ -26,7 +26,10 @@
             let publisherLives: Int?
 
             let driverLives: Int
-            let balanced: Bool
+            let serviceEnded: Bool
+            let siteEnded: Bool
+            let publisherEnded: Bool
+            let waitCount: Int
 
             /// Compares the machine with its state before the interactive services started.
             func report(from before: KernelHoldings, writingTo console: inout Drivers.Console) {
@@ -45,7 +48,17 @@
                 console.write(decimal: driverLives)
                 console.write(" of the driver, ")
 
-                if balanced, after.bufferPagesInUse == before.bufferPagesInUse,
+                if !serviceEnded { console.write("service did not finish cleanly, ") }
+                if !siteEnded { console.write("web server did not finish cleanly, ") }
+                if !publisherEnded { console.write("publisher did not finish cleanly, ") }
+                if waitCount != 0 {
+                    console.write("pending waits: ")
+                    console.write(decimal: waitCount)
+                    console.write(", ")
+                }
+
+                if serviceEnded, siteEnded, publisherEnded, waitCount == 0,
+                    after.bufferPagesInUse == before.bufferPagesInUse,
                     after.openSlotCount == before.openSlotCount, after.threadStacksInUse == before.threadStacksInUse
                 {
                     console.write("all pages returned\n")
@@ -169,8 +182,9 @@
 
             return Shutdown(
                 siteLives: server.endedLifeCount, publisherLives: publisher?.endedLifeCount,
-                driverLives: driver.endedLifeCount,
-                balanced: serviceEnded && server.gaveBack && publisher?.gaveBack != false)
+                driverLives: driver.endedLifeCount, serviceEnded: serviceEnded,
+                siteEnded: server.gaveBack, publisherEnded: publisher?.gaveBack != false,
+                waitCount: lives.waitCount)
         }
 
         #if SITE_TEST
