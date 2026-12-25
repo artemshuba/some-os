@@ -384,7 +384,7 @@ def recover(port, through):
     # Far more than the session reads ahead for the interpreter: most of it still waits in the port.
     stale = "version\r" * 100
 
-    # The test peer asks for a power-off and fails at this byte.
+    # The test peer faults at this byte. ShellChecks exercises a queued shutdown after sender loss.
     failure = "\x04\r"
 
     def send(text):

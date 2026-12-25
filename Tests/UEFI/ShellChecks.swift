@@ -153,14 +153,14 @@ enum ShellCheck {
     private func submit(_ probe: ShellProbe, to endpoint: ShellEndpoint) {
         var batch = ShellBytes()
         _ = batch.append(probe.rawValue)
-        if probe == .fault {
+        if probe == .faultWithShutdown {
             for byte in "shutdown\r".utf8 { _ = batch.append(byte) }
         }
         guard endpoint.submit(batch) else { panic("shell rejected probe") }
     }
 
     private func fault(_ endpoint: ShellEndpoint, in lives: ShellLives) {
-        submit(.fault, to: endpoint)
+        submit(.faultWithShutdown, to: endpoint)
         wait("no shell replacement") { lives.current !== endpoint }
     }
 
@@ -182,7 +182,7 @@ enum ShellCheck {
             case .batchComplete = receive(from: endpoint)
         else { panic("invalid peer greeting") }
         endpoint.phase = .idle
-        submit(.fault, to: endpoint)
+        submit(.faultWithShutdown, to: endpoint)
         wait("old sender still open") { !endpoint.isLive }
         guard domain.join().isFaultInCode else { panic("old peer did not fault") }
         guard endpoint.next() == nil else { panic("dispatched stale shell request") }

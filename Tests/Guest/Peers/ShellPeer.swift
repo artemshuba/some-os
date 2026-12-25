@@ -16,7 +16,7 @@ public enum ShellProbe: UInt8 {
     case unlisted = 1
     case exhaustion
     case flood
-    case fault
+    case pasteFault
     case exit
     case malformed
     case pair
@@ -26,6 +26,9 @@ public enum ShellProbe: UInt8 {
     /// Past the line feed, 10, which is what an empty line sends.
     case fill = 11
     case starveGroup
+
+    /// Only the guest fixture submits this batch. It waits for the sender to end before reading.
+    case faultWithShutdown = 14
 }
 
 /// Keep the real editor and command loop for all ordinary batches.
@@ -91,7 +94,10 @@ public enum ExercisedShell: DomainProgram {
                     let words = [Array("reader".utf8), Array("fill".utf8)]
                     try await grant.output.send(.request(.launch(ShellLaunch(unchecked: words))))
                     guard case .completion = try await grant.input.receive() else { return }
-                case .fault:
+                case .pasteFault:
+                    // The host is serving requests here. A shutdown sent before the fault could take effect.
+                    _ = overflow(batch.count)
+                case .faultWithShutdown:
                     try await grant.output.send(.request(.powerOff))
                     _ = overflow(batch.count)
                 case .exit:

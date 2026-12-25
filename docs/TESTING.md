@@ -190,8 +190,9 @@ two joined commands are refused as a whole, whether the second took the last sta
 which catches [a refusal told as a cancel](../Tests/Breakages/group-refusal-reads-as-a-cancel.txt). `CommandTests`
 catches [a quoted bar that splits](../Tests/Breakages/shell-splits-at-a-quoted-bar.txt). Another
 pastes commands behind a program that fails and behind a fault of the interpreter, and requires that
-only what is typed at the next prompt runs. The
-other sessions exercise surface refusal, a silent terminal, a full stream and a stalled
+only what is typed at the next prompt runs. During this paste the interpreter faults without
+requesting shutdown, since the host can act on a request while its sender is still alive.
+The other sessions exercise surface refusal, a silent terminal, a full stream and a stalled
 presentation. The build checks the linked `swift-apps` inventory before boot.
 The [test peer](../Tests/Guest/Peers/ShellPeer.swift) requests the bundled
 `hello` directly. Other sessions withhold launch, summary or shutdown from
