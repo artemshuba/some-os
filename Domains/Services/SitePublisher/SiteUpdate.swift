@@ -139,11 +139,23 @@ struct SiteUpdate: ~Copyable {
     private mutating func writeRun(of index: Int) async throws(StoreError) {
         let key = LargeKey(list.files[index].contentName)
         var isWritten = false
+        #if SITE_TEST
+            // Refuse the second run once, even when background reclamation finishes before the write.
+            var refuseOnce =
+                writtenByteCount == UInt64(LargeKey.maximumTransferByteCount)
+                && list.files[index].path.elementsEqual("/test/wait-for-room".utf8)
+        #endif
 
         while !isWritten {
             let pages = try copyRun()
 
             do throws(StoreError) {
+                #if SITE_TEST
+                    if refuseOnce {
+                        refuseOnce = false
+                        throw StoreError.reclaiming(SpaceTicket(neededBlockCount: 1, storedBlockCount: 0))
+                    }
+                #endif
                 copy = .some(try await transaction.write(key, at: writtenByteCount, count: runByteCount, from: pages))
                 isWritten = true
             } catch {

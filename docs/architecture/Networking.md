@@ -580,7 +580,6 @@ It catches [a publisher that commits a cut transfer](../../Tests/Breakages/publi
 [one that ignores the expected revision](../../Tests/Breakages/publisher-ignores-the-expected-revision.txt),
 [one that forgets the page before](../../Tests/Breakages/publisher-forgets-the-page-before.txt),
 [one that a lost client keeps busy](../../Tests/Breakages/publisher-stays-taken-by-a-lost-client.txt),
-[one that does not wait for room](../../Tests/Breakages/publisher-forgets-to-make-room.txt),
 [one that trusts the listed lengths](../../Tests/Breakages/publisher-trusts-the-listed-lengths.txt),
 [one that goes back to a broken site](../../Tests/Breakages/publisher-goes-back-to-a-broken-site.txt) and a server
 [whose responses go on from the newest revision](../../Tests/Breakages/site-reads-from-the-newest-revision.txt).
@@ -595,6 +594,9 @@ or after its commit when a publication has a file with the path that asks for it
 
 - after each of these the site is the one before or the new one, whole, and the tool says which;
 - a driver fault in the middle of a transfer publishes nothing;
+- the publisher waits for space and retries the second write of `/test/wait-for-room` without losing the first.
+  The test build injects one reclamation ticket before that write. The storage domain handles the wait and
+  the host checks the entire file. On the small disk alone, background cleanup can finish before a write needs room;
 - a reader too slow for its revision gives it up after 30 seconds, and the update that waited for that is served
   then, while all other clients get the revision in place;
 - a reader too slow for its response loses its connection, with a part of the right bytes and no other;
@@ -610,6 +612,7 @@ revision](../../Tests/Breakages/site-keeps-a-retired-revision.txt),
 [one that lets a slow client stay](../../Tests/Breakages/site-lets-a-slow-client-stay.txt),
 [one with more sessions than places](../../Tests/Breakages/site-serves-more-sessions-than-places.txt) and
 [a publisher that hides an unknown commit](../../Tests/Breakages/publisher-hides-an-unknown-commit.txt).
+It also catches [a publisher that does not wait for room](../../Tests/Breakages/publisher-forgets-to-make-room.txt).
 QEMU's disk is a file, so killing QEMU loses no write that the host has taken: this shows a store cut off in
 the middle of a transaction, and not a disk that loses its cache. The
 [store's own tests](Storage.md#verification) cover that on a simulated disk.

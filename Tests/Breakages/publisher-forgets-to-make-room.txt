@@ -1,7 +1,7 @@
 why: A site is refused though an old revision could make way for it.
 file: Domains/Services/SitePublisher/SiteCollection.swift
-build: efi-kernel
-test: test-site-publisher
+build: site-kernel
+test: test-site-faults
 sign: refused: no space
 --- old
         guard case .reclaiming(let ticket) = error else {

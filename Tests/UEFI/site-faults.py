@@ -118,6 +118,14 @@ def check_network_fault(port, publisher, files):
     return files
 
 
+def check_space_retry(port, publisher, _):
+    """Keep the first run and retry the second in the same transaction after a temporary refusal."""
+    files = page("retry", ("/test/wait-for-room", BINARY, film(17, 100_000)[2]))
+    check(publish(files, publisher) == (5, True), "the retried write did not publish revision 5")
+    check_served(port, files, "after a temporary refusal for lack of space")
+    return files
+
+
 # MARK: - Slow clients
 
 
@@ -266,8 +274,8 @@ def main():
         def faults(port, publisher):
             files = check_reading_fault(port, publisher)
             # The storage domain's life after its last fault stays, for all that comes then.
-            for step in (check_commit_faults, check_publisher_faults, check_network_fault, check_slow_clients,
-                         check_departures):
+            for step in (check_commit_faults, check_publisher_faults, check_network_fault, check_space_retry,
+                         check_slow_clients, check_departures):
                 files = step(port, publisher, files)
             last.append((state(publisher), files))
 
